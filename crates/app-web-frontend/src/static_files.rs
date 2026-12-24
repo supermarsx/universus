@@ -84,6 +84,19 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "art/world-3.webp" => "world-3.webp",
         "art/world-4.webp" => "world-4.webp",
         "art/world-5.webp" => "world-5.webp",
+        // Brightness only, for masks in the colours of a theme.
+        "space/space-nebula-960.webp" => "space-nebula-960.webp",
+        "space/space-nebula-1920.webp" => "space-nebula-1920.webp",
+        "space/space-nebula-2880.webp" => "space-nebula-2880.webp",
+        "space/space-veil-960.webp" => "space-veil-960.webp",
+        "space/space-veil-1920.webp" => "space-veil-1920.webp",
+        "space/space-veil-2880.webp" => "space-veil-2880.webp",
+        "space/space-stars-960.webp" => "space-stars-960.webp",
+        "space/space-stars-1920.webp" => "space-stars-1920.webp",
+        "space/space-stars-2880.webp" => "space-stars-2880.webp",
+        "space/space-stars-warm-960.webp" => "space-stars-warm-960.webp",
+        "space/space-stars-warm-1920.webp" => "space-stars-warm-1920.webp",
+        "space/space-stars-warm-2880.webp" => "space-stars-warm-2880.webp",
     );
     let css = styles::style_sheet(|name| files.urls[name].clone());
     files.add("site.css", css.into_bytes());
