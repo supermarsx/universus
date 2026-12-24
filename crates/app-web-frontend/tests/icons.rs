@@ -127,7 +127,8 @@ fn the_rule_of_a_sheet_leaves_the_places_alone() {
         .lines()
         .filter(|line| line.contains("image-set("))
         .collect();
-    assert_eq!(sheets.len(), 2, "the rules of the icons look different");
+    // One for each sheet, and one for things at up to 48 pixels.
+    assert_eq!(sheets.len(), 3, "the rules of the icons look different");
     for rule in sheets {
         assert!(!rule.contains("background:"), "{rule}");
         assert!(!rule.contains("background-position"), "{rule}");
