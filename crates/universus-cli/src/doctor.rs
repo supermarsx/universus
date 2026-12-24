@@ -15,6 +15,11 @@ use crate::place::Place;
 use crate::screen::{duration, now_unix, utc, Colour, Screen};
 use crate::settings::{EnvFile, Site};
 
+/// Whether a run stopped after it had stopped the game.
+fn is_closed(memory: &Value) -> bool {
+    memory["restore"].is_object() || memory["under_way"]["step"] == "start"
+}
+
 /// The message about a run that did not come to its end.
 fn unfinished(memory: &Value) -> Option<String> {
     if let Some(since) = memory["restore"]["since"].as_i64() {
@@ -110,6 +115,7 @@ pub fn status(
             .collect();
         screen.table(&["SERVICE", "STATE", "SINCE"], &rows);
     }
+    let closed = is_closed(&memory);
     let bad: Vec<&str> = services
         .iter()
         .filter(|one| !one.is_well())
@@ -117,14 +123,20 @@ pub fn status(
         .collect();
     if !services.is_empty() {
         screen.say("");
-        if bad.is_empty() {
+        if bad.is_empty() && closed {
+            // What is left of a stopped run may be healthy and still be no game.
+            screen.say(screen.paint(
+                "The site is closed; the line \"Unfinished\" says how it goes on.",
+                Colour::Bad,
+            ));
+        } else if bad.is_empty() {
             screen.say(screen.paint("Everything runs.", Colour::Good));
         } else {
             screen.say(screen.paint(&format!("Not well: {}", bad.join(", ")), Colour::Bad));
             screen.say(format!("Next: universus logs {}", bad[0]));
         }
     }
-    let well = bad.is_empty() && !services.is_empty();
+    let well = bad.is_empty() && !services.is_empty() && !closed;
     let answer = json!({
         "ok": well,
         "project": project,
@@ -786,5 +798,9 @@ mod tests {
         assert!(text.contains("universus update") && text.contains("data is safe"));
         let text = unfinished(&json!({"restore": {"to": "newest", "since": 0}})).unwrap();
         assert!(text.contains("restore --continue") && text.contains("universus start"));
+        assert!(is_closed(&json!({"restore": {"since": 0}})));
+        assert!(is_closed(&json!({"under_way": {"step": "start"}})));
+        assert!(!is_closed(&json!({"under_way": {"step": "build"}})));
+        assert!(!is_closed(&json!({})));
     }
 }
