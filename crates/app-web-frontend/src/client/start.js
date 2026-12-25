@@ -16,7 +16,26 @@
     kept.remove();
   }
 
+  /** A whole page that was refused for too many requests loads by itself, like a part of one (`loadAgain`). */
+  function loadPageAgain() {
+    const KEY = 'universus.page-again';
+    const node = $('[data-again]');
+    try {
+      const storage = window.sessionStorage;
+      if (!node) return storage.removeItem(KEY);
+      const tries = numeric(storage.getItem(KEY)) + 1;
+      const wait = numeric(node.dataset.again) + Math.random() * AGAIN_SPREAD;
+      // Without a place to count there would be no end to it.
+      storage.setItem(KEY, String(tries));
+      if (tries > AGAIN_TRIES || wait > AGAIN_LONGEST) return undefined;
+      node.textContent = t('shell.view.again', { wait: formatDuration(Math.ceil(wait)) });
+      window.setTimeout(() => window.location.reload(), wait * 1000);
+    } catch (_) { /* private mode */ }
+    return undefined;
+  }
+
   function start() {
+    loadPageAgain();
     startServerClock();
     notices.start();
     takeFirstAnswers();

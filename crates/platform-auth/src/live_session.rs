@@ -145,7 +145,22 @@ pub enum SessionRejection {
     Unavailable(String),
 }
 
+/// How the cause begins when the gateway did not look, because the player has
+/// made too many requests. The seconds to wait follow.
+#[cfg(feature = "gateway-lookup")]
+const TOO_MANY: &str = "too many requests, again in ";
+
 impl SessionRejection {
+    /// The seconds to wait, if the check was refused for too many requests. That
+    /// is no outage.
+    #[cfg(feature = "gateway-lookup")]
+    pub fn retry_after(&self) -> Option<u64> {
+        match self {
+            Self::Unavailable(cause) => cause.strip_prefix(TOO_MANY)?.parse().ok(),
+            _ => None,
+        }
+    }
+
     pub fn status(&self) -> u16 {
         match self {
             Self::Unauthenticated => 401,
@@ -314,6 +329,14 @@ impl SessionLookup for GatewaySessionLookup {
                 .map(|answer| Some(answer.data))
                 .map_err(|error| error.without_url().to_string()),
             401 => Ok(None),
+            429 => {
+                let wait = response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|wait| wait.to_str().ok()?.parse::<u64>().ok())
+                    .unwrap_or(5);
+                Err(format!("{TOO_MANY}{wait}"))
+            }
             status => Err(format!("session check answered {status}")),
         }
     }

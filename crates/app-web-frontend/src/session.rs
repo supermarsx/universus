@@ -21,7 +21,7 @@ use platform_auth::{
 use tokio::sync::watch;
 
 use crate::i18n::negotiate;
-use crate::pages::errors::unavailable_page;
+use crate::pages::errors::{unavailable_page, unchecked_page};
 use crate::pages::public::sign_in_redirect;
 use crate::proxy::traced;
 use crate::{staff_view, AppState};
@@ -445,13 +445,11 @@ pub(crate) async fn require_authenticated(
             request.extensions_mut().insert(claims);
             next.run(request).await
         }
-        Err(SessionRejection::Unavailable(error)) => {
-            tracing::error!(%error, "session check failed");
-            unavailable_page(
-                negotiate(request.headers(), state.developer_pages),
-                state.developer_pages,
-            )
-        }
+        Err(rejection @ SessionRejection::Unavailable(_)) => unchecked_page(
+            &rejection,
+            negotiate(request.headers(), state.developer_pages),
+            state.developer_pages,
+        ),
         // A script gets an answer, a person the sign-in page.
         Err(_) if request.uri().path().starts_with("/api/") => {
             StatusCode::UNAUTHORIZED.into_response()
@@ -763,6 +761,26 @@ mod tests {
             .iter()
             .map(|value| value.to_str().unwrap().to_string())
             .collect()
+    }
+
+    /// UIX-036: a page that the limit of requests stops says so, names the time and
+    /// carries what its script needs to load it again. It is no outage.
+    #[tokio::test]
+    async fn a_page_refused_for_too_many_requests_is_no_outage() {
+        let refused = (StatusCode::TOO_MANY_REQUESTS, serde_json::Value::Null);
+        let gateway = gateway(refused, StatusCode::OK).await;
+        let cookie = format!("universus_token={}", session_token(900));
+        for path in ["/overview", "/no-such-page"] {
+            let response = open(&gateway.state, path, &cookie).await;
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS, "{path}");
+            // The gateway of this test names no time.
+            assert_eq!(response.headers()["retry-after"], "5");
+            let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            let page = String::from_utf8_lossy(&body);
+            assert!(page.contains(r#"data-again="5""#) && page.contains(r#"href="""#));
+            assert!(!page.contains("We cannot check your login"), "{page}");
+        }
+        gateway.server.abort();
     }
 
     #[tokio::test]

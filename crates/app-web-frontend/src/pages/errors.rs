@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Extension, OriginalUri};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header::RETRY_AFTER, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::i18n::{Language, Locale};
@@ -37,12 +37,47 @@ pub(crate) async fn unknown_page(
     uri: OriginalUri,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(SessionRejection::Unavailable(_)) =
+    if let Err(rejection @ SessionRejection::Unavailable(_)) =
         session::authenticate(&state, &headers, SessionRequirement::default()).await
     {
-        return unavailable_page(language.0, state.developer_pages);
+        return unchecked_page(&rejection, language.0, state.developer_pages);
     }
     not_found_page(state, language, uri).await.into_response()
+}
+
+/// The session was not checked: because the player made too many requests, or
+/// because of an outage.
+pub(crate) fn unchecked_page(
+    rejection: &SessionRejection,
+    locale: &'static Locale,
+    developer: bool,
+) -> Response {
+    let Some(wait) = rejection.retry_after() else {
+        if let SessionRejection::Unavailable(error) = rejection {
+            tracing::error!(%error, "session check failed");
+        }
+        return unavailable_page(locale, developer);
+    };
+    // `start.js` loads the page again after that time (UIX-036). An empty
+    // address is that of this page.
+    let message = format!(
+        r#"<span role="status" data-again="{wait}">{text}</span></p>
+  <p><a class="button" href="">{retry}</a>"#,
+        text = escape(locale.text("shell.error.too_many")),
+        retry = escape(locale.text("shell.view.retry")),
+    );
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(RETRY_AFTER, wait.to_string())],
+        Html(render_error_page(
+            locale,
+            developer,
+            "429",
+            locale.text("shell.view.failed"),
+            &message,
+        )),
+    )
+        .into_response()
 }
 
 /// The session cannot be checked at the moment.
