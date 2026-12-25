@@ -3,11 +3,11 @@
 
   /** The part before the dash of a symbol: how a thing of that kind is described. */
   const THING_TEXTS = {
-    b: aboutBuilding, t: aboutTech, u: aboutUnit, o: () => '',
+    b: aboutBuilding, t: aboutTech, u: aboutUnit, o: () => '', p: () => '',
     r: (key) => described(`gameplay.resource_about.${key}`)
   };
   /** `b-metal_mine` is a thing; `research` and `l-shield` are only signs. */
-  const isThing = (symbol) => /^[btuor]-/.test(symbol);
+  const isThing = (symbol) => /^[btuorp]-/.test(symbol);
 
   /** The name of a thing as a button that opens its window. */
   const thingLink = (symbol, name) => (isThing(symbol)
@@ -15,7 +15,7 @@
     : escapeHtml(name));
 
   /** The parts of a card that are worth repeating. They have no ids and no controls. */
-  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-pay > .cost';
+  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-pay > .cost, .shop-card > .cost, .item-price, .money-list, .card-output';
 
   /**
    * The large picture once there is one, and until then the small design, only
@@ -32,7 +32,7 @@
     const symbol = button.dataset.thing;
     const source = button.closest('.order-card, li, tr');
     const { level, planetType, moon } = source?.dataset ?? {};
-    const portrait = symbol.startsWith('o-') && source ? $('.shop-art', source)?.outerHTML : '';
+    const portrait = /^[op]-/.test(symbol) && source ? $('.shop-art', source)?.outerHTML : '';
     const facts = source ? $$(THING_FACTS, source).map((node) => node.outerHTML).join('') : '';
     const about = THING_TEXTS[symbol[0]](symbol.slice(2)) || $('.order-about', source ?? document.createElement('p'))?.textContent || '';
     const dialog = document.createElement('dialog');
@@ -46,5 +46,12 @@
 
   document.addEventListener('click', (event) => {
     const button = event.target.closest?.('button[data-thing]');
-    if (button) openThing(button);
+    if (button) return openThing(button);
+    // Keep one keyboard stop and return focus to the same card after closing.
+    const image = event.target.closest?.('.order-card > .art, .order-card > .order-icon, .unit-tiles > li > :first-child');
+    const title = image?.parentElement.querySelector('button.thing-link[data-thing]');
+    if (title) {
+      title.focus({ preventScroll: true });
+      openThing(title);
+    }
   });

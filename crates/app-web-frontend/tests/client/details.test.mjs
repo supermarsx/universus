@@ -31,6 +31,14 @@ function page(drawn = '') {
   };
   const parts = ['art', 'shared', 'details'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
   const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink };`)(...Object.values(known));
+  made.image = (thing, name) => {
+    let focused = false;
+    const button = { dataset: { thing }, textContent: name, closest: () => null, focus() { focused = true; } };
+    const image = { parentElement: { querySelector: () => button } };
+    press({ target: { closest: selector => selector.includes('.order-card > .art') ? image : null } });
+    assert.ok(focused);
+    return opened.at(-1);
+  };
   /** Presses the name of a thing on a card with this data and these parts. */
   made.open = (thing, name, source = { dataset: {} }) => {
     const button = { dataset: { thing }, textContent: name, closest: () => source };
@@ -61,6 +69,7 @@ test('all catalogue cards and details share the same local light and large artwo
     assert.match(card, /data-catalogue><img [^>]+sizes="360px"/);
     assert.equal(card.match(/<img /g).length, 1);
     assert.match(open(symbol, key), /data-catalogue><img [^>]+sizes="320px"/);
+    assert.equal(page('0123|' + key + ':p').image(symbol, key), open(symbol, key));
   }
   for (const name of ['metal', 'darkMatter']) {
     const portrait = open('r-' + name, name);
