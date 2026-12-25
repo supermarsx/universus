@@ -11,6 +11,7 @@ fn browser_script_tests_pass() {
             "--test",
             "--test-reporter=spec",
             "commands.test.mjs",
+            "demolition.test.mjs",
             "pictures.test.mjs",
             "realtime.test.mjs",
             "register.test.mjs",

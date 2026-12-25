@@ -504,6 +504,7 @@ td .storage-line { min-width: 6.5rem; }
 .order-card.facility > .order-pay { align-self: stretch; margin-block-start: auto; }
 .order-card.facility > .order-action { align-self: stretch; margin-block-start: 0; }
 .order-card.facility .order-action > button { width: 100%; }
+.order-action [data-build] + [data-demolish] { margin-block-start: var(--space-2); }
 .order-card.facility .unit-form { container-type: inline-size; }
 @container (max-width: 20rem) {
   .order-card.facility .unit-form button[type="submit"] { grid-column: 1 / -1; }

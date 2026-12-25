@@ -33,12 +33,12 @@
         <section class="planet-hero">${homeworld.html()}</section>
         <section class="panel moon-head"><div><h2 dir="auto">${escapeHtml(moon.name)}</h2><p>${galaxyLink(moon)} · ${worldName(moon) ? `${tipWord(escapeHtml(worldName(moon)), tipCard(worldCard(moon)))} · ` : ''}${escapeHtml(t('gameplay.kilometres', { amount: numeric(moon.diameter) }))} · ${escapeHtml(t('gameplay.moons.fields', { used: numeric(moon.fieldsUsed), total: numeric(moon.fieldsMax) }))}</p>${costList(moon) === '<ul class="cost"></ul>' ? `<p class="field-hint">${escapeHtml(t('gameplay.moons.no_stock'))}</p>` : costList(moon)}</div><a class="button secondary" href="/fleet?from=moon-${id(moon.id)}">${icon('fleet')}<span>${escapeHtml(t('gameplay.overview.send_fleet'))}</span></a></section>
         <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.moons'))}">${tabs.map(([name, label]) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${name === chosen}" data-tab="${name}">${escapeHtml(label)}</button>`).join('')}</div>
-        ${panel('buildings', `${queuePanel({ title: t('gameplay.buildings.queue'), empty: t('gameplay.moons.queue_empty'), items: builds.map((order) => ({ title: t('gameplay.to_level', { name: buildingName(order.itemType), level: numeric(order.levelTarget) }), detail: isRunning(order) ? t('gameplay.buildings.building') : t('gameplay.buildings.pays_later'), remaining: isRunning(order) ? order.finishesInSeconds : null, total: order.finishesInSeconds, action: cancelButton(order.orderId, buildingName(order.itemType)) })) })}<ul class="order-grid order-section">${buildings.map((item) => buildingCard(item, stock)).join('')}</ul>`)}
+        ${panel('buildings', `${queuePanel({ title: t('gameplay.buildings.queue'), empty: t('gameplay.moons.queue_empty'), items: builds.map((order) => ({ title: t('gameplay.to_level', { name: buildingName(order.itemType), level: numeric(order.levelTarget) }), detail: isRunning(order) ? t('gameplay.buildings.building') : t('gameplay.buildings.pays_later'), remaining: isRunning(order) ? order.finishesInSeconds : null, total: order.finishesInSeconds, action: cancelButton(order.orderId, buildingName(order.itemType)) })) })}<ul class="order-grid order-section">${buildings.map((item) => buildingCard(item, stock, { busy: builds.length > 0 || unitQueue.length > 0 })).join('')}</ul>`)}
         ${panel('units', `<section class="panel"><h2>${escapeHtml(t('gameplay.overview.stationed'))}</h2>${unitTiles({ ...moon.ships, ...moon.defences }, t('gameplay.overview.none_stationed'))}</section>${queuePanel({ title: t('gameplay.shipyard.queue'), empty: t('gameplay.shipyard.queue_empty'), items: unitQueue.map(unitQueueItem) })}<section class="order-section">${units.length ? `<ul class="order-grid">${units.map((option) => unitCard(option, stock, held.get(ruleKey(option.shipType)) || 0)).join('')}</ul>` : emptyState(t('gameplay.moons.no_units'))}</section>`)}
         ${panel('phalanx', phalanx ? phalanxPanel(moon, phalanx, scans, target) : lockedPart('phalanx', t('gameplay.moons.no_phalanx'), t('gameplay.moons.phalanx_text')))}
         ${panel('gate', moon.hasJumpGate ? gatePanel(moon, moons) : lockedPart('gate', t('gameplay.moons.no_gate'), t('gameplay.moons.gate_text')))}`;
       homeworld.start(root, { at: moon, kind: 'moon', parent, fleets, attacks, builds, units: unitQueue });
-      $$('[data-moon]', root).forEach((button) => button.addEventListener('click', () => { root.dataset.moon = button.dataset.moon; reload(); }));
+      $$('.moon-choice [data-moon]', root).forEach((button) => button.addEventListener('click', () => { root.dataset.moon = button.dataset.moon; reload(); }));
       wireTabs($('.tabs', root), (tab) => { root.dataset.tab = tab.dataset.tab; });
       wireOrder(root, '[data-build]', async (button) => {
         const answer = await sendOnce(`${at}/build`, { buildingType: button.dataset.build }, button.getAttribute('aria-label')).catch((error) => {
@@ -47,6 +47,7 @@
         });
         return t('gameplay.moons.ordered', { name: buildingName(answer.itemType ?? button.dataset.build) });
       }, reload);
+      wireDemolition(root, at, moon, reload);
       wireCancel($('#panel-buildings', root), (order) => `${at}/build-queue/${id(order)}/cancel`, reload);
       wireCancel($('#panel-units', root), (order) => `${at}/unit-queue/${id(order)}/cancel`, reload);
       wireUnitForms($('#panel-units', root), units, (shipType, quantity) => sendOnce(`${at}/units`, { shipType, quantity }), reload);
