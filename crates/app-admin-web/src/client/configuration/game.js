@@ -57,6 +57,9 @@
       if (setting.key === 'buildings.demolition_enabled') {
         setting.name = t('configuration.settings.demolition');
         setting.description = t('configuration.settings.demolition_hint');
+      } else if (setting.key === 'auth.require_2fa_for_purchases') {
+        setting.name = t('configuration.settings.purchase_factor');
+        setting.description = t('configuration.settings.purchase_factor_hint');
       }
     }
     return answer;

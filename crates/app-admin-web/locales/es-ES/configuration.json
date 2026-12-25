@@ -96,6 +96,8 @@
   "configuration.settings.use_global": "Usar valor global",
   "configuration.settings.clear_category": "Quitar valores propios de esta sección",
   "configuration.settings.categories": "Áreas",
+  "configuration.settings.purchase_factor": "Exigir autenticación de dos factores (2FA) en las compras",
+  "configuration.settings.purchase_factor_hint": "Exigir un inicio de sesión con dos factores para comprar o gastar Materia Oscura, aceptar regalos o activar productos prémium.",
   "configuration.settings.demolition": "Demolición de edificios",
   "configuration.settings.demolition_hint": "Permite a los jugadores demoler un nivel de un edificio cada vez.",
   "configuration.settings.caption": "Ajustes y sus valores",

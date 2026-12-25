@@ -80,6 +80,8 @@
   "configuration.settings.use_global": "Usa valore globale",
   "configuration.settings.clear_category": "Rimuovi i valori locali di questa sezione",
   "configuration.settings.categories": "Aree",
+  "configuration.settings.purchase_factor": "Richiedi l’autenticazione a due fattori (2FA) per gli acquisti",
+  "configuration.settings.purchase_factor_hint": "Richiedi l’accesso a due fattori per acquistare o spendere Materia Oscura, accettare regali o attivare prodotti premium.",
   "configuration.settings.demolition": "Demolizione degli edifici",
   "configuration.settings.demolition_hint": "Consente ai giocatori di demolire gli edifici un livello alla volta.",
   "configuration.settings.caption": "Impostazioni e valori",

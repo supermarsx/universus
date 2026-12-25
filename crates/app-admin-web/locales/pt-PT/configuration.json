@@ -96,6 +96,8 @@
   "configuration.settings.use_global": "Usar valor global",
   "configuration.settings.clear_category": "Remover os valores próprios desta secção",
   "configuration.settings.categories": "Áreas",
+  "configuration.settings.purchase_factor": "Exigir autenticação de dois fatores (2FA) nas compras",
+  "configuration.settings.purchase_factor_hint": "Exigir início de sessão com dois fatores para comprar ou gastar Matéria Negra, aceitar presentes ou ativar produtos premium.",
   "configuration.settings.demolition": "Demolição de edifícios",
   "configuration.settings.demolition_hint": "Permite aos jogadores demolir um nível de cada vez em cada edifício.",
   "configuration.settings.caption": "Definições e respetivos valores",

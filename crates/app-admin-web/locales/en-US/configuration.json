@@ -92,6 +92,8 @@
   "configuration.settings.use_global": "Use global value",
   "configuration.settings.clear_category": "Clear overrides in this area",
   "configuration.settings.categories": "Areas",
+  "configuration.settings.purchase_factor": "Require two-factor authentication (2FA) for purchases",
+  "configuration.settings.purchase_factor_hint": "Require a two-factor sign-in to buy or spend Dark Matter, accept gifts or activate premium products.",
   "configuration.settings.demolition": "Building demolition",
   "configuration.settings.demolition_hint": "Allow players to demolish one building level at a time.",
   "configuration.settings.caption": "Settings and their values",

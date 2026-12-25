@@ -80,6 +80,7 @@ pub fn router() -> Router {
         .route("/api/payments/orders/:id/checkout", post(checkout_handler))
         .route("/api/payments/orders/:id/check", post(check_handler))
         .route("/api/payments/orders/:id/cancel", post(cancel_handler))
+        .route_layer(axum::middleware::from_fn(super::shop::purchase_session))
         .merge(
             Router::new()
                 .route("/api/webhooks/payments/:provider", post(webhook_handler))
@@ -123,6 +124,9 @@ fn failed(error: PurchaseError) -> Rejection {
     match error {
         PurchaseError::Invalid(what) => bad_request(&format!("Invalid {what}")),
         PurchaseError::NotFound => not_found("Not found"),
+        PurchaseError::Refused(platform_db::PURCHASE_2FA_REQUIRED) => {
+            return super::shop::purchase_factor_required()
+        }
         PurchaseError::EmailUnverified => return email_unverified(),
         PurchaseError::Refused("too_many_attempts") => refusal(
             StatusCode::TOO_MANY_REQUESTS,

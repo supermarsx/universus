@@ -147,6 +147,24 @@ pub(crate) async fn give_cosmetic(
     Ok(given == 1)
 }
 
+/// Shop and appearance settings must apply the same rule to paid themes.
+pub(crate) async fn wearable_kind(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    code: &str,
+) -> Result<Option<String>, PremiumShopError> {
+    let Some(owned) = transaction.query_opt(
+        "SELECT owned.kind, (owned.source = 'purchase' OR cosmetic.price IS NOT NULL) AS paid
+         FROM player_cosmetics AS owned JOIN cosmetics AS cosmetic ON cosmetic.code = owned.cosmetic_code
+         WHERE owned.user_id = $1 AND owned.cosmetic_code = $2 FOR SHARE OF cosmetic",
+        &[&user_id, &code],
+    ).await? else { return Ok(None); };
+    if owned.get::<_, bool>("paid") {
+        crate::premium::require_purchase_factor(transaction, user_id).await?;
+    }
+    Ok(Some(owned.get("kind")))
+}
+
 impl Database {
     pub(crate) async fn cosmetic_client(
         &self,
@@ -232,14 +250,9 @@ impl Database {
         let mut client = self.cosmetic_client().await?;
         let transaction = client.transaction().await?;
         lock_player(&transaction, user_id).await?;
-        let kind: String = transaction
-            .query_opt(
-                "SELECT kind FROM player_cosmetics WHERE user_id = $1 AND cosmetic_code = $2",
-                &[&user_id, &code],
-            )
+        let kind = wearable_kind(&transaction, user_id, code)
             .await?
-            .ok_or(PremiumShopError::NotFound("cosmetic"))?
-            .get("kind");
+            .ok_or(PremiumShopError::NotFound("cosmetic"))?;
         // First off, then on: only one row of a kind may be worn at any moment.
         transaction
             .execute(

@@ -36,6 +36,7 @@ pub fn router() -> Router {
         .route("/api/shop/purchases", post(purchase_handler))
         .route("/api/shop/gifts", get(gifts_handler))
         .route("/api/shop/gifts/:id", post(answer_gift_handler))
+        .route_layer(axum::middleware::from_fn(purchase_session))
 }
 
 type Handled = Result<Response, Rejection>;
@@ -48,6 +49,26 @@ pub(super) fn player(user: &platform_auth::AuthUser) -> Result<i32, Rejection> {
     user.user_id
         .parse()
         .map_err(|_| bad_request("The account id is not valid").into())
+}
+
+pub(super) async fn purchase_session(
+    request: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next<axum::body::Body>,
+) -> Response {
+    let sid = request
+        .extensions()
+        .get::<platform_auth::Claims>()
+        .and_then(|claims| claims.sid.clone());
+    platform_db::with_purchase_session(sid, next.run(request)).await
+}
+
+pub(super) fn purchase_factor_required() -> Rejection {
+    refusal(
+        StatusCode::FORBIDDEN,
+        platform_db::PURCHASE_2FA_REQUIRED,
+        "Enable two-factor authentication and sign in with it to buy or activate paid products.",
+    )
+    .into()
 }
 
 pub(super) fn email_unverified() -> Rejection {
@@ -68,6 +89,9 @@ pub(super) fn failed(error: PremiumShopError) -> Rejection {
         PremiumShopError::UniverseNotOnline(access) => super::universe::not_playable(*access),
         PremiumShopError::Invalid(what) => bad_request(&format!("Invalid {what}")),
         PremiumShopError::NotFound(what) => not_found(&format!("Unknown {what}")),
+        PremiumShopError::Conflict(platform_db::PURCHASE_2FA_REQUIRED) => {
+            return purchase_factor_required()
+        }
         PremiumShopError::EmailUnverified => return email_unverified(),
         PremiumShopError::InsufficientFunds { balance, price } => (
             StatusCode::CONFLICT,
@@ -134,6 +158,8 @@ async fn shop_handler(
         .map_err(failed)?;
     Ok(success(json!({
         "balance": view.balance,
+        "requiresTwoFactor": view.requires_two_factor,
+        "needsTwoFactor": view.needs_two_factor,
         "items": view.items.iter().map(|item| {
             let mut shown = item.as_json();
             if let Some(sale) = view.sales.iter().find(|sale| sale.code == item.code) {

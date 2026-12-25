@@ -34,6 +34,60 @@ use crate::{
     UniversePlayAccess,
 };
 
+pub const PURCHASE_2FA_REQUIRED: &str = "purchase_2fa_required";
+
+tokio::task_local! {
+    static PURCHASE_SESSION: Option<String>;
+}
+
+/// Attach only the authenticated player's session. Jobs and other callers
+/// without a session cannot make purchases when the policy is enabled.
+pub async fn with_purchase_session<T>(
+    sid: Option<String>,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    PURCHASE_SESSION.scope(sid, work).await
+}
+
+// Lock the policy and proof until the purchase commits. A session must
+// have proved the current enrollment, not one that has since been replaced.
+async fn purchase_policy<C: GenericClient + Sync>(
+    client: &C,
+    user_id: i32,
+) -> Result<(bool, bool), PremiumShopError> {
+    let sid = PURCHASE_SESSION.try_with(Clone::clone).ok().flatten();
+    let row = client
+        .query_one(
+            "SELECT current_value::boolean AS required,
+                CASE WHEN current_value::boolean THEN NOT EXISTS (
+                    SELECT 1 FROM auth_sessions AS s
+                    JOIN auth_second_factors AS f ON f.user_id = s.user_id
+                    JOIN users AS u ON u.id = s.user_id AND s.universe_id = u.universe_id
+                                   AND s.auth_epoch_at_issue = u.auth_epoch
+                    WHERE s.user_id = $1 AND s.session_id = $2
+                      AND NOT s.staff_site AND s.revoked_at IS NULL
+                      AND s.expires_at > clock_timestamp()
+                      AND s.second_factor_at >= f.confirmed_at
+                    FOR SHARE OF s, f
+                ) ELSE FALSE END AS unmet
+         FROM config_parameters WHERE parameter_key = 'auth.require_2fa_for_purchases'
+           AND retired_at IS NULL FOR SHARE",
+            &[&user_id, &sid],
+        )
+        .await?;
+    Ok((row.get("required"), row.get("unmet")))
+}
+
+pub(crate) async fn require_purchase_factor(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+) -> Result<(), PremiumShopError> {
+    if purchase_policy(transaction, user_id).await?.1 {
+        return Err(PremiumShopError::Conflict(PURCHASE_2FA_REQUIRED));
+    }
+    Ok(())
+}
+
 /// How long a gift waits for its receiver.
 pub const GIFT_DAYS: i32 = 14;
 /// Gifts that one player may have waiting.
@@ -137,6 +191,7 @@ pub async fn spend_dark_matter(
     if price <= 0 {
         return Err(PremiumShopError::Invalid("price"));
     }
+    require_purchase_factor(transaction, user_id).await?;
     let balance: i32 = transaction
         .query_opt(
             "SELECT dark_matter FROM users WHERE id = $1 FOR NO KEY UPDATE",
@@ -173,6 +228,7 @@ pub(crate) async fn pay(
     if price != 0 {
         return spend_dark_matter(transaction, user_id, price, reason, reference).await;
     }
+    require_purchase_factor(transaction, user_id).await?;
     Ok(transaction
         .query_one("SELECT dark_matter FROM users WHERE id = $1", &[&user_id])
         .await?
@@ -384,6 +440,8 @@ pub struct PremiumEffectRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PremiumShopView {
+    pub requires_two_factor: bool,
+    pub needs_two_factor: bool,
     pub balance: i32,
     /// With the prices of now.
     pub items: Vec<PremiumItem>,
@@ -517,7 +575,10 @@ impl Database {
                 item.price = dark_matter_price(sale.price)?;
             }
         }
+        let (requires_two_factor, needs_two_factor) = purchase_policy(&**client, user_id).await?;
         Ok(PremiumShopView {
+            requires_two_factor,
+            needs_two_factor,
             balance,
             items,
             sales,
@@ -863,6 +924,7 @@ pub(crate) async fn start_effect(
     purchase_id: Option<i64>,
     item: &PremiumItem,
 ) -> Result<i64, PremiumShopError> {
+    require_purchase_factor(transaction, user_id).await?;
     let (Some(group), Some(hours)) = (&item.group, item.duration_hours) else {
         return Err(PremiumShopError::Database(format!(
             "{} has no duration",

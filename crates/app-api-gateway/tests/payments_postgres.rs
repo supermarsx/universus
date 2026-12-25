@@ -91,6 +91,123 @@ async fn balance(app: &Router, player: &Actor) -> i64 {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purchases_require_proof_in_the_current_session_only_when_enabled() {
+    let db = TestDatabase::create().await;
+    let sql = db.client().await;
+    let (fake, gateways) = stripe().await;
+    let app = router(&db).layer(Extension(gateways));
+    let buyer = sign_in(&db, "Buyer", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let (_, shop) = call(&app, "GET", "/api/shop", &buyer, None).await;
+    assert_eq!(shop["data"]["requiresTwoFactor"], false);
+    assert_eq!(shop["data"]["needsTwoFactor"], false);
+    let placed = place(&app, &buyer, "command-1").await;
+    let checkout = format!("/api/payments/orders/{}/checkout", placed["order"]["id"]);
+    let gift = json!({"commandId":"command-2","item":"booster-production-bronze","price":500,"giftTo":"Buyer"});
+    let (status, sent) = call(&app, "POST", "/api/shop/purchases", &other, Some(gift)).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let answer = format!("/api/shop/gifts/{}", sent["data"]["giftId"]);
+    let badge = json!({"commandId":"command-3","cosmetic":"matrix-badge","price":500});
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/shop-enhanced/purchases",
+        &buyer,
+        Some(badge.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let start = balance(&app, &buyer).await;
+    sql.batch_execute(
+        "UPDATE config_parameters SET current_value = 'true'
+                       WHERE parameter_key = 'auth.require_2fa_for_purchases'",
+    )
+    .await
+    .unwrap();
+    let (_, shop) = call(&app, "GET", "/api/shop", &buyer, None).await;
+    assert_eq!(shop["data"]["requiresTwoFactor"], true);
+    assert_eq!(shop["data"]["needsTwoFactor"], true);
+    sql.execute("INSERT INTO player_cosmetics(user_id,cosmetic_code,kind,source)
+                 VALUES ($1,'matrix-complete','theme','purchase'), ($1,'architect-theme','theme','matrix')", &[&buyer.id]).await.unwrap();
+    for (theme, expected) in [
+        ("matrix-complete", StatusCode::FORBIDDEN),
+        ("architect-theme", StatusCode::OK),
+        ("command", StatusCode::OK),
+    ] {
+        let (status, body) = call(
+            &app,
+            "PUT",
+            "/api/themes/user/preferences",
+            &buyer,
+            Some(json!({"themeKey":theme})),
+        )
+        .await;
+        assert_eq!(status, expected, "{body}");
+        if expected == StatusCode::FORBIDDEN {
+            assert_eq!(body["code"], "purchase_2fa_required");
+        }
+    }
+    let boost = json!({"commandId":"command-4","item":"booster-production-bronze","price":500});
+    let wear = json!({"cosmetic":"matrix-badge"});
+    for (actor, path, body) in [
+        (&buyer, "/api/payments/orders", order("command-5")),
+        (&buyer, checkout.as_str(), json!({"locale":"pt-PT"})),
+        (&buyer, "/api/shop/purchases", boost.clone()),
+        (&buyer, "/api/shop-enhanced/my-cosmetics/wear", wear.clone()),
+        (&other, "/api/shop-enhanced/purchases", badge),
+        (&buyer, answer.as_str(), json!({"accept":true})),
+        (
+            &other,
+            "/api/shop/purchases",
+            json!({"commandId":"command-6","item":"booster-production-bronze","price":500,"giftTo":"Buyer"}),
+        ),
+    ] {
+        let (status, refusal) = call(&app, "POST", path, actor, Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} {refusal}");
+        assert_eq!(refusal["code"], "purchase_2fa_required");
+    }
+    assert_eq!(balance(&app, &buyer).await, start);
+    // An order already handed to the provider still settles exactly once.
+    let notice = paid(&fake, "cs_test_1");
+    assert_eq!(deliver(&app, &notice).await, StatusCode::OK);
+    assert_eq!(deliver(&app, &notice).await, StatusCode::OK);
+    assert_eq!(balance(&app, &buyer).await, start + 500);
+    sql.execute("INSERT INTO auth_second_factors
+        (user_id, secret_key_id, secret_nonce, secret_ciphertext, confirmed_at)
+        VALUES ($1,'test',decode(repeat('00',12),'hex'),decode(repeat('00',32),'hex'),clock_timestamp())",
+        &[&buyer.id]).await.unwrap();
+    let (_, shop) = call(&app, "GET", "/api/shop", &buyer, None).await;
+    assert_eq!(shop["data"]["needsTwoFactor"], true);
+    sql.execute(
+        "UPDATE auth_sessions SET second_factor_at=clock_timestamp() WHERE user_id=$1",
+        &[&buyer.id],
+    )
+    .await
+    .unwrap();
+    let (_, shop) = call(&app, "GET", "/api/shop", &buyer, None).await;
+    assert_eq!(shop["data"]["requiresTwoFactor"], true);
+    assert_eq!(shop["data"]["needsTwoFactor"], false);
+    for (path, body) in [
+        ("/api/shop-enhanced/my-cosmetics/wear", wear),
+        (answer.as_str(), json!({"accept":true})),
+        ("/api/shop/purchases", boost),
+    ] {
+        let (status, result) = call(&app, "POST", path, &buyer, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{path} {result}");
+    }
+    assert_eq!(balance(&app, &buyer).await, start);
+    place(&app, &buyer, "command-5").await;
+    sql.execute(
+        "UPDATE auth_second_factors SET confirmed_at=clock_timestamp() WHERE user_id=$1",
+        &[&buyer.id],
+    )
+    .await
+    .unwrap();
+    let (_, shop) = call(&app, "GET", "/api/shop", &buyer, None).await;
+    assert_eq!(shop["data"]["needsTwoFactor"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn from_the_order_to_the_booster() {
     let db = TestDatabase::create().await;
     let (fake, gateways) = stripe().await;

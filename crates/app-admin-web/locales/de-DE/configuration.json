@@ -92,6 +92,8 @@
   "configuration.settings.use_global": "Globalen Wert verwenden",
   "configuration.settings.clear_category": "Eigene Werte in diesem Bereich entfernen",
   "configuration.settings.categories": "Bereiche",
+  "configuration.settings.purchase_factor": "Zwei-Faktor-Authentifizierung (2FA) für Käufe verlangen",
+  "configuration.settings.purchase_factor_hint": "Für den Kauf oder die Verwendung von Dunkler Materie, das Annehmen von Geschenken und das Aktivieren von Premiumprodukten ist eine Anmeldung mit zwei Faktoren erforderlich.",
   "configuration.settings.demolition": "Gebäudeabriss",
   "configuration.settings.demolition_hint": "Erlaubt Spielern, Gebäude um jeweils eine Stufe zurückzubauen.",
   "configuration.settings.caption": "Einstellungen und ihre Werte",

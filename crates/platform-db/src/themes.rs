@@ -171,15 +171,13 @@ impl Database {
             .as_deref()
             .filter(|theme| FREE_THEMES.contains(theme));
         if let Some(theme) = change.theme.as_deref() {
-            if free.is_none() {
-                transaction
-                    .query_opt(
-                        "SELECT 1 FROM player_cosmetics
-                         WHERE user_id = $1 AND cosmetic_code = $2 AND kind = 'theme'",
-                        &[&user_id, &theme],
-                    )
+            if free.is_none()
+                && crate::cosmetics::wearable_kind(&transaction, user_id, theme)
                     .await?
-                    .ok_or(PremiumShopError::NotFound("theme"))?;
+                    .as_deref()
+                    != Some("theme")
+            {
+                return Err(PremiumShopError::NotFound("theme"));
             }
             // First off, then on: only one may be worn at any moment.
             transaction

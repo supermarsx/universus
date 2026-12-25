@@ -85,6 +85,7 @@ pub fn router() -> Router {
         .route("/api/shop-enhanced/matrix/progress", get(progress_handler))
         .route("/api/shop-enhanced/matrix/visit", post(visit_handler))
         .route("/api/shop-enhanced/matrix/claim", post(claim_handler))
+        .route_layer(axum::middleware::from_fn(super::shop::purchase_session))
 }
 
 type Handled = Result<Response, Rejection>;

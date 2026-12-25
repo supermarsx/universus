@@ -95,6 +95,8 @@ Switching demolition off blocks new orders immediately. If it is still off when 
 
 **Allow the deletion of old records.** Retention shows how many there are of each kind. Nothing is deleted before somebody approves it, and that approval is for every following day as well. Set the time for payment records only after advice.
 
+**Require two-factor authentication for purchases.** In global game settings, open Economy and enable "Require two-factor authentication (2FA) for purchases" (`auth.require_2fa_for_purchases`). It is off by default. Changing it also requires permission to manage security. Players must have verified their current second factor in the session they use to start or resume checkout, spend Dark Matter, send or accept gifts, activate premium effects or equip paid cosmetics. The rule applies even with a full discount. Players can still browse, decline gifts, remove cosmetics and check or cancel orders. Existing effects continue and payments already made still settle.
+
 **Refund a purchase.** Payments, the order, "Refund". The Dark Matter goes back; if it was spent, the account owes it. Change a balance by hand only when the payment page shows no order for it.
 
 **Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for approval under Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Nobody can give anything to themselves or their household.

@@ -289,6 +289,7 @@ impl Database {
             .await?
             .ok_or(PurchaseError::NotFound)?
             .get("universe_id");
+        crate::premium::require_purchase_factor(&transaction, user_id).await?;
         let known = transaction
             .query_opt(
                 "SELECT id, pack_code, currency::TEXT AS currency, provider FROM payment_orders
@@ -712,6 +713,7 @@ async fn start_checkout(
     ) {
         return Err(PurchaseError::Refused("not_payable"));
     }
+    crate::premium::require_purchase_factor(transaction, user_id).await?;
     match order.get::<_, String>("review").as_str() {
         "waiting" => return Ok(None),
         "refused" => return Err(PurchaseError::Refused("not_payable")),

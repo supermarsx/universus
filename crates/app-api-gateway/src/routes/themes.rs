@@ -38,7 +38,8 @@ pub fn router() -> Router {
         .route("/api/themes/user/preferences", get(get_preferences_handler))
         .route(
             "/api/themes/user/preferences",
-            put(update_preferences_handler),
+            put(update_preferences_handler)
+                .route_layer(axum::middleware::from_fn(super::shop::purchase_session)),
         )
         .route("/api/themes/user/custom-css", get(get_custom_css_handler))
         .route(
@@ -49,6 +50,9 @@ pub fn router() -> Router {
 
 fn failed(error: PremiumShopError) -> Rejection {
     match error {
+        PremiumShopError::Conflict(platform_db::PURCHASE_2FA_REQUIRED) => {
+            return super::shop::purchase_factor_required()
+        }
         PremiumShopError::NotFound("theme") => refusal(
             StatusCode::NOT_FOUND,
             "theme_not_owned",

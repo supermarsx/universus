@@ -96,6 +96,8 @@
   "configuration.settings.use_global": "Utiliser la valeur globale",
   "configuration.settings.clear_category": "Supprimer les valeurs locales de cette section",
   "configuration.settings.categories": "Domaines",
+  "configuration.settings.purchase_factor": "Exiger l’authentification à deux facteurs (2FA) pour les achats",
+  "configuration.settings.purchase_factor_hint": "Exiger une connexion à deux facteurs pour acheter ou dépenser de la matière noire, accepter des cadeaux ou activer des produits premium.",
   "configuration.settings.demolition": "Démolition des bâtiments",
   "configuration.settings.demolition_hint": "Permet aux joueurs de démolir les bâtiments un niveau à la fois.",
   "configuration.settings.caption": "Réglages et leurs valeurs",

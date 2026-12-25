@@ -784,3 +784,27 @@ async fn merge_with_money(db: &TestDatabase, client: &Client) {
         assert_eq!(balance(client, id).await, i64::from(id) - 995);
     }
 }
+
+#[tokio::test]
+async fn a_full_discount_and_missing_session_cannot_bypass_purchase_protection() {
+    let shop = Shopper::open(START).await;
+    shop.client.batch_execute(
+        "UPDATE config_parameters SET current_value='true' WHERE parameter_key='auth.require_2fa_for_purchases';
+         INSERT INTO promotion_codes (code, starts_at, ends_at, kind, area, percent, allow_free)
+         VALUES ('FREE', now(), now()+interval '1 day', 'percent', 'shop', 100, true)"
+    ).await.unwrap();
+    let input = PremiumPurchaseInput {
+        planet_id: Some(shop.planet_id),
+        ..order("command-1", "pack-starter", 0)
+    };
+    let buy = || {
+        shop.database
+            .buy_premium_item_with_code(shop.user_id, &input, Some("FREE"))
+    };
+    assert_eq!(
+        buy().await,
+        Err(PremiumShopError::Conflict("purchase_2fa_required"))
+    );
+    shop.client.batch_execute("UPDATE config_parameters SET current_value='false' WHERE parameter_key='auth.require_2fa_for_purchases'").await.unwrap();
+    assert_eq!(buy().await.unwrap()["paid"], 0);
+}
