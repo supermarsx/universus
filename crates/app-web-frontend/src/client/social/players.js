@@ -46,11 +46,28 @@
       : t('social.reward.booster', { effect: effectName(reward.effect), percent: numeric(reward.percent), hours: numeric(reward.hours) });
   }
 
+  // Row-major positions on the two four-by-four sheets. Never infer a hidden goal.
+  const goalPictures = [
+    'first_fleet', 'fleet_commander', 'fleet_admiral', 'first_colony',
+    'star_empire', 'moonrise', 'pathfinder', 'deep_space_veteran',
+    'secret_expedition', 'eyes_in_the_dark', 'spymaster', 'million_metal',
+    'crystal_cutter', 'deuterium_refiner', 'metal_empire', 'foundations',
+    'architect', 'megastructure', 'apprentice', 'scholar',
+    'shipwright', 'arsenal', 'first_trade', 'merchant',
+    'first_victory', 'iron_wall', 'battle_hardened', 'conqueror',
+    'alliance_member', 'first_war_won', 'alliance_diplomat', 'season_podium'
+  ];
+  function goalPicture(item) {
+    const index = goalPictures.indexOf(item.code);
+    if (index < 0) return '<span class="order-icon">' + icon(item.code ? 'trophy' : 'lock') + '</span>';
+    return `<span aria-hidden="true" class="goal-picture sheet-${index < 16 ? 'a' : 'b'} col-${index % 4} row-${Math.floor(index / 4) % 4}"></span>`;
+  }
+
   function achievementItem(item) {
     const goal = numeric(item.threshold);
     const progress = Math.min(numeric(item.progress), goal);
     const reward = rewardText(item.reward);
-    return `<li class="achievement${item.unlocked ? ' is-earned' : ''}"><span class="order-icon${item.unlocked ? ' is-good' : ''}">${icon(item.unlocked ? 'trophy' : item.code ? 'star' : 'lock')}</span><div><h3>${escapeHtml(achievementName(item))}</h3><p>${escapeHtml(achievementAbout(item))}</p>${item.unlocked ? `<small>${escapeHtml(t('social.achievements.earned_at'))} ${momentOf(item.unlockedAt)}</small>` : goal ? `<progress max="${goal}" value="${progress}" aria-label="${escapeHtml(t('social.achievements.progress_of', { name: achievementName(item) }))}"></progress><small>${escapeHtml(t('gameplay.of', { amount: progress, total: goal }))}</small>` : ''}</div><div class="achievement-worth">${item.points ? `<strong>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</strong>` : ''}${reward ? `<small>${escapeHtml(reward)}</small>` : ''}</div></li>`;
+    return `<li class="achievement${item.unlocked ? ' is-earned' : ''}">${goalPicture(item)}<div><h3>${escapeHtml(achievementName(item))}</h3><p>${escapeHtml(achievementAbout(item))}</p>${item.unlocked ? `<small>${escapeHtml(t('social.achievements.earned_at'))} ${momentOf(item.unlockedAt)}</small>` : goal ? `<progress max="${goal}" value="${progress}" aria-label="${escapeHtml(t('social.achievements.progress_of', { name: achievementName(item) }))}"></progress><small>${escapeHtml(t('gameplay.of', { amount: progress, total: goal }))}</small>` : ''}</div><div class="achievement-worth">${item.points ? `<strong>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</strong>` : ''}${reward ? `<small>${escapeHtml(reward)}</small>` : ''}</div></li>`;
   }
 
   async function loadAchievements(root) {

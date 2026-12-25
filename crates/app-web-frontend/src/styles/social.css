@@ -63,6 +63,23 @@
 .badge-form > ul { width: 100%; }
 .achievement-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: 0 var(--space-6); }
 .achievement { padding: .7rem 0; border-block-end: 1px solid var(--line); align-items: start; }
+.goal-picture {
+  width: clamp(3.5rem, 5vw, 4.75rem);
+  aspect-ratio: 1;
+  background-size: 410% 410%;
+  background-position: var(--tile-x, .4%) var(--tile-y, .4%);
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.goal-picture.sheet-a { background-image: url(static:goals-a.webp); }
+.goal-picture.sheet-b { background-image: url(static:goals-b.webp); }
+.goal-picture.col-1 { --tile-x: 33.47%; }
+.goal-picture.col-2 { --tile-x: 66.53%; }
+.goal-picture.col-3 { --tile-x: 99.6%; }
+.goal-picture.row-1 { --tile-y: 33.47%; }
+.goal-picture.row-2 { --tile-y: 66.53%; }
+.goal-picture.row-3 { --tile-y: 99.6%; }
+.achievement.is-earned .goal-picture { box-shadow: inset 0 0 0 2px var(--sun); }
 .achievement h3 { margin: 0; }
 .achievement p { color: var(--muted); font-size: var(--text-s); }
 .achievement progress { margin-block: var(--space-2) var(--space-1); }
