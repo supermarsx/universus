@@ -114,6 +114,8 @@ jobs:
       # Everything, including the PostgreSQL tests: the harness starts its own
       # server, runs the given command and cleans up.
       - name: Workspace tests on a disposable PostgreSQL
+        env:
+          CHROME: /usr/bin/google-chrome
         run: bash scripts/test/pg-harness.sh cargo test --workspace --locked
 
   # Every page of both sites in every theme and size (A11-015, A11-016). There

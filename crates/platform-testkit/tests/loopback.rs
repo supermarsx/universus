@@ -13,6 +13,12 @@ const ALLOWED: &[&str] = &[
     // Reads what Docker prints.
     "crates/platform-testkit/src/server.rs",
     "crates/platform-testkit/tests/loopback.rs",
+    // The command for operators listens nowhere: it only looks whether a port of this
+    // machine is free, on 127.0.0.1. These read, check and explain the PORTS that the
+    // operator chose for Docker; an example of one stands in a text or a test.
+    "crates/universus-cli/src/compose.rs",
+    "crates/universus-cli/src/reach.rs",
+    "crates/universus-cli/src/settings.rs",
     // Runs in a container only (tests/e2e/compose.yml).
     "tests/e2e/imitations.mjs",
 ];

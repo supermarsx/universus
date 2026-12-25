@@ -284,6 +284,54 @@ async fn a_full_disk_refuses_messages_and_keeps_those_confirmed() {
     assert_eq!(broker.waiting(QUEUE).await, 1);
 }
 
+/// A broker that starts while the disk is full refuses, and takes messages again by
+/// itself as soon as it has looked at the disk once more: `stats_interval` decides
+/// when. With the interval of the game that is after a second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_on_a_full_disk_refuses_only_until_the_next_look_at_it() {
+    for (settings, recovers) in [
+        ("s/^free_disk_min.*/free_disk_min = 0/", true),
+        (NO_LOOK_AT_THE_DISK, false),
+    ] {
+        let broker = TestBroker::start_with(Wishes {
+            size: Some("160m"),
+            settings: Some(settings),
+            ..Wishes::default()
+        })
+        .await;
+        let (_open, channel) = confirming(&broker).await;
+        assert_eq!(confirmed(&channel, QUEUE, b"room").await, Ok(true));
+        broker.go_down().await;
+        // One megabyte is left, enough to start.
+        broker
+            .inside("dd if=/dev/zero of=/var/lib/lavinmq/other bs=64k 2>/dev/null; truncate -s -1M /var/lib/lavinmq/other")
+            .unwrap();
+        broker.come_back().await;
+        let (_open, channel) = confirming(&broker).await;
+        let answer = confirmed(&channel, QUEUE, b"no room").await;
+        assert_ne!(answer, Ok(true), "confirmed on a full disk");
+        broker.inside("rm /var/lib/lavinmq/other").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let recovered = loop {
+            let (_open, channel) = confirming(&broker).await;
+            let answer = confirmed(&channel, QUEUE, b"room again").await;
+            println!("{settings}: {answer:?}");
+            if answer == Ok(true) {
+                break true;
+            }
+            if Instant::now() > deadline {
+                break false;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
+        assert_eq!(recovered, recovers, "{settings}");
+    }
+}
+
+/// The alarm for a full disk is off: no reserve, and a look at it every ten minutes.
+const NO_LOOK_AT_THE_DISK: &str =
+    "s/^free_disk_min.*/free_disk_min = 0/; s/^stats_interval.*/stats_interval = 600000/";
+
 /// Again and again the disk is full to the last byte in the middle of publishing, and
 /// the broker does not look at the free space in time: its alarm is as good as off
 /// here. It may end then, and Docker starts it again; but it confirms nothing that it
@@ -298,9 +346,7 @@ async fn a_disk_that_fills_at_once_costs_nothing_that_was_confirmed() {
     let broker = TestBroker::start_with(Wishes {
         volume: volume.as_deref(),
         size: Some("160m"),
-        settings: Some(
-            "s/^free_disk_min.*/free_disk_min = 0/; s/^stats_interval.*/stats_interval = 600000/",
-        ),
+        settings: Some(NO_LOOK_AT_THE_DISK),
         ..Wishes::default()
     })
     .await;
@@ -358,6 +404,11 @@ async fn a_disk_that_fills_at_once_costs_nothing_that_was_confirmed() {
     assert_eq!(lost, 0, "confirmed messages are gone");
     assert_eq!(there.len(), found.len(), "messages appear twice");
     assert!(there.is_subset(&sent), "a message is there in part only");
+    // If its last start was still on the full disk, it refuses until it looks at the
+    // disk again, which these settings put off for ten minutes: another start looks.
+    // `a_start_on_a_full_disk_…` shows that the game's settings need no such help.
+    broker.go_down().await;
+    broker.come_back().await;
     let (_open, channel) = confirming(&broker).await;
     assert_eq!(confirmed(&channel, QUEUE, b"room again").await, Ok(true));
 }

@@ -15,6 +15,11 @@ const PURE: &[&str] = &[
     "unicode-normalization",
 ];
 
+/// What only the programs of a rules crate (`src/bin`) may use. `draw_objects` packs
+/// the drawn pictures of the game's objects as WebP: a pure change of bytes, run by
+/// hand, and no rule of the game sees it.
+const ONLY_IN_PROGRAMS: &[(&str, &str)] = &[("game-object-visuals", "webp")];
+
 /// Why each is allowed is said in the specification.
 const ADAPTERS_OF_PLATFORM: &[(&str, &str)] = &[
     ("platform-db", "adapter-provider-bot"),
@@ -89,8 +94,10 @@ fn arc_005_rules_use_no_database_no_network_and_no_clock() {
         .into_iter()
         .filter(|(name, _)| name.starts_with("game-"))
     {
+        let for_programs = |used: &str| ONLY_IN_PROGRAMS.contains(&(name.as_str(), used));
         for used in dependencies(&directory) {
-            if !used.starts_with("game-") && !PURE.contains(&used.as_str()) {
+            if !used.starts_with("game-") && !PURE.contains(&used.as_str()) && !for_programs(&used)
+            {
                 wrong.push(format!("{name} uses {used}"));
             }
         }
@@ -105,6 +112,11 @@ fn arc_005_rules_use_no_database_no_network_and_no_clock() {
             let text = fs::read_to_string(file).unwrap();
             for clock in CLOCKS.iter().filter(|clock| text.contains(**clock)) {
                 wrong.push(format!("{} reads {clock}", file.display()));
+            }
+            for (_, used) in ONLY_IN_PROGRAMS.iter().filter(|(owner, used)| {
+                *owner == name && text.contains(&format!("{}::", used.replace('-', "_")))
+            }) {
+                wrong.push(format!("{} uses {used}", file.display()));
             }
         }
     }
