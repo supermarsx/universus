@@ -108,6 +108,7 @@ struct UnitRequest {
 struct MoonBuildingPayload {
     demolition_enabled: bool,
     demolition_busy: bool,
+    demolition_seconds: i64,
     building_type: String,
     name: String,
     current_level: i32,
@@ -253,6 +254,7 @@ struct MoonOrderPayload {
     item_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     level_target: Option<i32>,
+    is_demolition: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     quantity: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -608,6 +610,12 @@ async fn buildings(
                 MoonBuildingPayload {
                     demolition_enabled,
                     demolition_busy,
+                    demolition_seconds: if demolition_enabled && current_level > 0 {
+                        platform_db::quotes::demolition_seconds(&context.orders, building)
+                            .unwrap_or_default()
+                    } else {
+                        0
+                    },
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
                     current_level,
@@ -1014,6 +1022,7 @@ fn order_payload(moon_id: i32, order: platform_db::GameplayQueueRow) -> MoonOrde
         moon_id,
         item_type: camel_case(&order.item_type),
         level_target: order.target_level,
+        is_demolition: order.is_demolition,
         quantity: order.quantity,
         delivered: order.delivered,
         finishes_in_seconds: order.finishes_in_seconds,

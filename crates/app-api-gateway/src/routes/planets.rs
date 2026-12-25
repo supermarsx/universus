@@ -152,6 +152,7 @@ struct BuildPlanetResponse {
     queue_id: String,
     planet_id: String,
     building_type: String,
+    is_demolition: bool,
     level_target: i32,
     finishes_in_seconds: i64,
     queued: bool,
@@ -180,6 +181,7 @@ struct BuildingQuotePayload {
 struct BuildingCatalogItem {
     demolition_enabled: bool,
     demolition_busy: bool,
+    demolition_seconds: i64,
     building_type: String,
     name: String,
     current_level: i32,
@@ -198,6 +200,7 @@ struct ConstructionQueuePayload {
     planet_id: String,
     building_type: String,
     name: String,
+    is_demolition: bool,
     level_target: i32,
     finishes_in_seconds: i64,
     status: String,
@@ -473,6 +476,12 @@ async fn get_building_catalog_handler(
                 Ok(quote) => BuildingCatalogItem {
                     demolition_enabled,
                     demolition_busy,
+                    demolition_seconds: if demolition_enabled && current_level > 0 {
+                        platform_db::quotes::demolition_seconds(&context, building)
+                            .unwrap_or_default()
+                    } else {
+                        0
+                    },
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
                     current_level,
@@ -484,6 +493,12 @@ async fn get_building_catalog_handler(
                 Err(error) => BuildingCatalogItem {
                     demolition_enabled,
                     demolition_busy,
+                    demolition_seconds: if demolition_enabled && current_level > 0 {
+                        platform_db::quotes::demolition_seconds(&context, building)
+                            .unwrap_or_default()
+                    } else {
+                        0
+                    },
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
                     current_level,
@@ -585,6 +600,7 @@ async fn get_construction_queue_handler(
                     name: building
                         .map(|building| rules_display_name(building.key()))
                         .unwrap_or_else(|| "Unknown building".to_string()),
+                    is_demolition: item.is_demolition,
                     level_target: item.target_level.unwrap_or_default(),
                     finishes_in_seconds: item.finishes_in_seconds,
                     status: item.status,
@@ -638,6 +654,7 @@ async fn build_planet_handler(
             queue_id: item.id,
             planet_id: item.planet_id,
             building_type: quote.api_id.to_string(),
+            is_demolition: item.is_demolition,
             level_target: item.target_level.unwrap_or_default(),
             finishes_in_seconds: item.finishes_in_seconds,
             queued: true,

@@ -1319,15 +1319,33 @@ async fn demolition_requires_an_explicit_level_and_obeys_the_admin_switch() {
         .await;
     assert_eq!(catalog[0]["demolitionEnabled"], true);
     assert_eq!(catalog[0]["demolitionBusy"], false);
+    let seconds = catalog[0]["demolitionSeconds"].as_i64().unwrap();
+    assert!(seconds >= 30);
     let invalid = json!({"buildingType":"metalMine","commandId":"missing-level"});
     assert_eq!(
         api.send("POST", route, Some(invalid)).await.0,
         StatusCode::BAD_REQUEST
     );
+    let mut id = None;
     for _ in 0..2 {
         let reply = api.data("POST", route, Some(payload.clone())).await;
         assert_eq!(reply["level"], 2);
+        assert_eq!(reply["isDemolition"], true);
+        let queue_id = reply["queueId"].as_str().unwrap().to_owned();
+        assert!(!queue_id.is_empty());
+        assert_eq!(id.get_or_insert(queue_id.clone()), &queue_id);
     }
+    let queue = api
+        .data("GET", "/api/planets/:planet/build-queue", None)
+        .await;
+    assert_eq!(queue[0]["isDemolition"], true);
+    assert_eq!(queue[0]["levelTarget"], 2);
+    let catalog = api
+        .data("GET", "/api/planets/:planet/buildings", None)
+        .await;
+    assert_eq!(catalog[0]["currentLevel"], 3);
+    assert_eq!(catalog[0]["demolitionBusy"], true);
+    assert_eq!(catalog[0]["demolitionSeconds"], seconds);
     let stale = json!({"buildingType":"metalMine","expectedLevel":3,"commandId":"demo-route-2"});
     api.conflict(route, Some(stale)).await;
 }

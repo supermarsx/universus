@@ -99,9 +99,15 @@ pub(super) async fn demolish<const MOON: bool>(
         .await
         .map_err(map_write_error)
     {
-        Ok(level) => {
-            success(serde_json::json!({"buildingType":camel_case(building.key()),"level":level}))
-        }
+        Ok(order) => success(serde_json::json!({
+            "buildingType": camel_case(building.key()),
+            "level": order.target_level,
+            "levelTarget": order.target_level,
+            "finishesInSeconds": order.finishes_in_seconds,
+            "queueId": order.id,
+            "isDemolition": true,
+            "status": order.status,
+        })),
         Err(GatewayGameplayError::BadRequest(message)) => bad_request(&message),
         Err(GatewayGameplayError::NotFound) => crate::response::not_found(if MOON {
             "Moon not found"
