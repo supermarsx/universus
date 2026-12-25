@@ -537,8 +537,10 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   </main>
   @sidebar
 </div>
+<div class="player-bottom">
 @footer
 <nav class="tab-bar" aria-label="{{shell.nav.quick}}"><ul>@tabs<li><button type="button" class="nav-link" id="menu-button" aria-haspopup="dialog">@icon-menu<span>{{shell.menu}}</span></button></li></ul></nav>
+</div>
 <dialog id="menu-dialog" class="sheet" aria-labelledby="menu-title"><div class="dialog-heading"><h2 id="menu-title">{{shell.menu}}</h2><button type="button" class="tool" data-close aria-label="{{shell.close}}">@icon-close</button></div><nav aria-label="{{shell.nav.main}}">@nav</nav></dialog>"##;
 
 #[cfg(test)]
@@ -621,7 +623,9 @@ mod tests {
             r#"<header class="deck">"#,
             r#"<nav class="rail""#,
             "<main",
+            r#"<div class="player-bottom">"#,
             "<footer",
+            r#"<nav class="tab-bar""#,
             r#"id="resource-bar""#,
             r#"id="colony-switcher""#,
             r#"id="notices""#,

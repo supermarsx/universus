@@ -261,9 +261,9 @@ pub(crate) fn foot_line(locale: &'static Locale, path: &str, first: &str) -> Str
     let template = r#"<footer class="site-footer">
   @first
   <p><a href="/help">{{page.help}}</a></p>
-  <p>{{shell.server_time}} <time data-server-clock>@clock UTC</time></p>
+  <p class="server-time"><span>{{shell.server_time}}</span> <time data-server-clock>@clock UTC</time></p>
   <a href="/status">{{public.status.link}}</a>@barrier
-  <p>Universus &copy; 2026</p>
+  <p class="copyright">Universus &copy; 2026</p>
 </footer>"#;
     let minutes = now().as_secs() / 60;
     locale

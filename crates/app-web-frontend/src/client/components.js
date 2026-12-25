@@ -419,6 +419,15 @@
 
   /** I18-007: the time by which the game goes, in UTC like in mails and reports. */
   function startServerClock() {
+    const bottom = $('.player-bottom');
+    if (bottom) {
+      if (typeof homeworld !== 'undefined') homeworld.statusClock();
+      // Include the tabs, safe area and any extra lines after zoom or font loading.
+      const reserve = () => document.documentElement.style.setProperty('--player-bottom', `${bottom.offsetHeight}px`);
+      reserve();
+      if (window.ResizeObserver) new ResizeObserver(reserve).observe(bottom, { box: 'border-box' });
+      else window.addEventListener('resize', reserve);
+    }
     const format = new Intl.DateTimeFormat(language, { timeStyle: 'medium', timeZone: 'UTC' });
     const draw = (node) => { node.textContent = `${format.format(serverNow())} UTC`; };
     $$('[data-server-clock]').forEach((node) => {

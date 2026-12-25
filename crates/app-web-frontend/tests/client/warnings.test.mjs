@@ -62,7 +62,7 @@ test('the time of the server is shown in UTC and goes on (I18-007)', () => {
   const node = {};
   let beat;
   scope.window.setInterval = (task, _, argument) => { beat = () => task(argument); };
-  run({ ...scope, $$: () => [node] }, CLOCK, 'startServerClock')();
+  run({ ...scope, $: () => null, $$: () => [node] }, CLOCK, 'startServerClock')();
   assert.equal(node.textContent, '12:00:00 UTC');
   state.now += 61_000;
   beat();

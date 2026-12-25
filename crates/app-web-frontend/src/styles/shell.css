@@ -516,6 +516,43 @@ body { padding-block-end: var(--notice-room, 0px); }
 }
 .public-header :is(a, .button) { white-space: nowrap; }
 
+/* The player clock and quick navigation share a single fixed edge. The
+   measured height includes wrapped labels, installed-app insets and zoom. */
+@media screen {
+  .player-bottom {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 25;
+    background: var(--deck);
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    padding-block-end: env(safe-area-inset-bottom);
+  }
+  .player-bottom .tab-bar { position: static; padding-block-end: 0; }
+  .player-bottom .site-footer { justify-content: flex-start; gap: .25rem clamp(.75rem, 2vw, 2rem); padding: .3rem 1rem; }
+  .player-bottom .server-time { margin-inline-start: auto; white-space: nowrap; }
+  .player-bottom .server-time time { color: var(--text); font-weight: 600; }
+  .player-bottom .scene-phase { margin-inline-start: -.4rem; }
+  .player-bottom .site-footer > a, .player-bottom .site-footer > p > a { display: inline-flex; align-items: center; min-height: 2rem; }
+  body.app:has(.player-bottom) { padding-block-end: calc(var(--player-bottom, 3rem) + var(--notice-room, 0px)); }
+  html:has(body.app .player-bottom) { scroll-padding-block-end: calc(var(--player-bottom, 3rem) + var(--notice-room, 0px) + 1rem); }
+  .app:has(.player-bottom) .notices { --notice-edge: calc(var(--player-bottom, 3rem) + .5rem); }
+  .app:has(.player-bottom) .rail-links { max-height: calc(100dvh - var(--deck-height) - var(--player-bottom, 3rem)); }
+  .player-bottom .language-list { max-height: calc(100dvh - var(--player-bottom, 3rem) - 1rem); overflow-y: auto; }
+}
+@media screen and (max-width: 47.9rem) {
+  html:has(.player-bottom) { --player-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
+  .player-bottom .site-footer { gap: .15rem .6rem; padding: .15rem .5rem; font-size: .75rem; }
+  .player-bottom .server-time > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .player-bottom .copyright { display: none; }
+  .player-bottom .languages summary { padding-inline: .35rem; gap: .25rem; }
+  .player-bottom .language-list { max-height: 80dvh; }
+}
+@media screen and (max-width: 26rem) {
+  .player-bottom .site-footer { gap: .125rem .4rem; font-stretch: var(--narrow); }
+  .player-bottom .languages summary .icon:first-child { display: none; }
+  .player-bottom .scene-phase { margin-inline-start: 0; }
+}
+
 /* Staff look at the game of a player. It stays in sight on every page. */
 .staff-view-banner { position: sticky; top: 0; z-index: 30; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .5rem 1rem; background: var(--raised); border-block-end: 2px solid var(--sun); }
 .staff-view-banner p { margin: 0; }
