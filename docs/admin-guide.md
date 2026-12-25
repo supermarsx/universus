@@ -71,6 +71,19 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Change a value.** In Game settings, choose Global defaults or a universe. An inherited value follows changes to the global default on that database server. Set an override to keep a value fixed, even if it matches the current default. Reset an override to resume inheritance. Changes affect new orders and flights. Production changes apply from the time of the change, including while players are offline.
 
+**Configure alliance combat.** In Game settings, choose Global defaults or a universe and open Alliance Combat System (ACS). Staff need the combat settings permission. Turning off ACS blocks new groups, invitations, joins, defensive missions and depot extensions. Fleets already launched continue and can be recalled. Separate switches control joint attacks, allied defense and participation by pact partners.
+
+| ACS limit | Default | Allowed range |
+|---|---:|---:|
+| Players per new attack group, including the leader | 5 | 2–16 |
+| Invitations per group | 32 | 1–32 |
+| Delay a joining fleet can add, as a share of remaining flight time | 30% | 0–100% |
+| Defending fleets at one planet, including those on the way | 15 | 1–15 |
+| Stay including depot extensions, in seconds | 172,800 | 60–172,800 |
+| Deuterium supplied per depot level per hour | 10,000 | 0–1,000,000,000 |
+
+Set depot supply to zero to disable extensions. Use **Use global value** to remove a universe override.
+
 **Delay vacation during attacks.** In Game settings, open Vacation mode globally or for a universe. The incoming attack window defaults to 60 minutes. Set it to zero to disable the delay. The maximum wait defaults to 360 minutes. Both immediate and scheduled starts wait until there are no imminent attacks or the original deadline arrives. Further attacks cannot extend the deadline. The player's own fleets and the minimum vacation length still apply.
 
 **Control building demolition.** Under Game settings, choose Global defaults or a universe, then open Buildings. Building demolition (`buildings.demolition_enabled`) starts on. A demolition occupies the construction queue on a planet or moon and removes one level when the timer ends. Players pay no resources and recover none of the original construction cost. Choose “Use global value” to remove a universe override or “Use default” to turn the global setting back on.
