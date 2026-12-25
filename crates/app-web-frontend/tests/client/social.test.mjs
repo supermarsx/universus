@@ -24,6 +24,31 @@ function functions(files, names, given = {}) {
   return new Function(...Object.keys(known), `return (() => {\n${files.map((file) => read(`src/client/${file}`)).join('\n')}\nreturn { ${names.join(', ')} };\n})();`)(...Object.values(known));
 }
 
+test('Matrix filters preserve the active tab and tolerate an empty collection', () => {
+  const items = [{ code: 'a', kind: 'theme' }, { code: 'b', kind: 'badge' }];
+  const cards = items.map(({ code }) => ({ dataset: { card: code } }));
+  const buttons = ['all', 'theme', 'badge'].map(kind => ({
+    dataset: { kind }, setAttribute(_, value) { this.pressed = value; },
+    addEventListener(_, handler) { this.click = handler; }
+  }));
+  let url = new URL('https://example.test/matrix-shop?tab=cosmetics&kind=theme');
+  const { wireCategories } = functions(['commerce/matrix-shop.js'], ['wireCategories'], {
+    registerView() {}, query: () => url.searchParams,
+    window: { location: url, history: { replaceState(_, title, next) { url = next; } } },
+    $: selector => selector === '#panel-cosmetics' ? buttons : null,
+    $$: (selector, panel) => selector === '[data-kind]' ? panel || [] : cards
+  });
+  wireCategories({}, 'mine', []);
+  wireCategories({}, 'cosmetics', items);
+  assert.deepEqual(cards.map(card => card.hidden), [false, true]);
+  buttons[2].click();
+  assert.deepEqual(cards.map(card => card.hidden), [true, false]);
+  assert.equal(buttons[2].pressed, 'true');
+  buttons[0].click();
+  assert.equal(url.search, '?tab=cosmetics');
+  assert.ok(cards.every(card => !card.hidden));
+});
+
 test('a description knows a small markup and no HTML (ALL-013)', () => {
   const { markupHtml } = functions(['social/alliance.js'], ['markupHtml'], { registerView() {}, URL });
   assert.equal(markupHtml('We **win** and *share*.\nSecond line\n\n- one\n- **two**'),
