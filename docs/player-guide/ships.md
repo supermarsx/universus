@@ -22,6 +22,9 @@ Ships are built on the page Shipyard. You order a number, pay for all of them at
 | Espionage probe | Tiny and very fast. Brings back a report of its target. |
 | Colony ship | Founds a new colony and is used up by it. |
 | Solar satellite | Supplies energy from orbit. It cannot fly and is easily shot down. |
+| Salvager | Heavy warship. Surviving attackers of this type share up to 10% of fresh debris. |
+| Surveyor | Fast scout. Adds 25% to expedition metal finds once per fleet, subject to cargo and reward limits. |
+| Excavator | Stationary mining rig. Each active rig boosts mine output by 1% and needs up to 10 energy. One per combined mine level, up to 25. |
 
 ## What they cost
 
@@ -43,6 +46,9 @@ Ships are built on the page Shipyard. You order a number, pay for all of them at
 | Espionage probe | 0 | 1,000 | 0 | Shipyard 3, Combustion drive 3, Espionage technology 2 |
 | Colony ship | 10,000 | 20,000 | 10,000 | Shipyard 4, Impulse drive 3 |
 | Solar satellite | 0 | 2,000 | 500 | Shipyard 1 |
+| Salvager | 65,000 | 35,000 | 18,000 | Shipyard 10, Hyperspace drive 6, Armor technology 8 |
+| Surveyor | 8,000 | 13,000 | 4,000 | Shipyard 6, Impulse drive 5, Astrophysics 3 |
+| Excavator | 3,500 | 1,500 | 800 | Shipyard 4, Energy technology 4, Laser technology 3 |
 
 One order can hold up to 100,000\* units, and up to 10\* orders can wait at one place.
 
@@ -68,6 +74,9 @@ These are the values without research. Each level of Weapons technology, Shieldi
 | Espionage probe | 100 | 0.01 | 0.01 | 0 |
 | Colony ship | 3,000 | 100 | 50 | 7,500 |
 | Solar satellite | 200 | 1 | 1 | 0 |
+| Salvager | 10,000 | 380 | 1,450 | 12,000 |
+| Surveyor | 2,100 | 90 | 160 | 6,500 |
+| Excavator | 500 | 12 | 2 | 0 |
 | Rocket launcher | 200 | 20 | 80 | 0 |
 | Light laser | 200 | 25 | 100 | 0 |
 | Heavy laser | 800 | 100 | 250 | 0 |
@@ -100,6 +109,8 @@ These are the values without research. Each level of Weapons technology, Shieldi
 | Recycler | Hyperspace drive | 15 | 6,000 | 900 |
 | Espionage probe | Combustion drive | 0 | 100,000,000 | 1 |
 | Colony ship | Impulse drive | 0 | 2,500 | 1,000 |
+| Salvager | Hyperspace drive | 0 | 6,500 | 780 |
+| Surveyor | Impulse drive | 0 | 18,000 | 130 |
 
 Each level of the right drive makes the ship faster: 10% for each level of Combustion drive, 20% for Impulse drive and 30% for Hyperspace drive. Some ships change to a better engine by themselves once your research has the level in the table. They then burn more fuel. How long a flight takes is in [Fleets and missions](fleets.md#how-long-a-flight-takes).
 
@@ -107,7 +118,7 @@ Each level of the right drive makes the ship faster: 10% for each level of Combu
 
 - To carry things: Small cargo ship, later Large cargo ship, which carries five times as much and needs less fuel for it.
 - To look: Espionage probe.
-- To collect debris: Recycler. No other ship can.
+- To collect debris: Recycler or Salvager.
 - To fight early: Light fighter in numbers. Then Cruiser, which is made to shoot them down.
 
 \* A setting of your universe. This is the usual value; the operator can change it.
