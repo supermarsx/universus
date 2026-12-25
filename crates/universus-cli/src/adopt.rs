@@ -586,6 +586,7 @@ mod tests {
                     "com.docker.compose.project": "game",
                     "com.docker.compose.service": DOOR,
                     "com.docker.compose.oneoff": "False",
+                    "com.docker.compose.container-number": "1",
                     "com.docker.compose.project.working_dir": "/srv/game",
                 },
                 "Env": [
@@ -608,6 +609,7 @@ mod tests {
             "Name": "/universus_database", "State": {"Running": true},
             "Config": {"Labels": {
                 "com.docker.compose.project": "game", "com.docker.compose.service": "database",
+                "com.docker.compose.container-number": "1",
             }, "Env": ["POSTGRES_PASSWORD=one"]},
             "HostConfig": {"PortBindings": {
                 "5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "5432"}],
@@ -701,6 +703,36 @@ mod tests {
         let elsewhere = ask(&[&one], &nowhere, None).unwrap_err();
         assert!(elsewhere.message.contains("/srv/game"), "{elsewhere:?}");
         assert_eq!(ask(&[], &here, None).unwrap_err().code, Code::NotSetUp);
+    }
+
+    /// Compose writes project and service into the images it builds, and a container
+    /// that somebody starts from one inherits them.
+    #[test]
+    fn a_container_with_labels_of_its_image_does_not_count() {
+        let database = database();
+        let mut helper = database.clone();
+        let labels = helper["Config"]["Labels"].as_object_mut().unwrap();
+        labels.remove("com.docker.compose.container-number");
+        let mut extra = database.clone();
+        extra["Config"]["Labels"]["com.docker.compose.oneoff"] = json!("True");
+
+        let everything = [&database, &helper, &extra].map(Container);
+        assert!(the_one(&everything, "database").is_err());
+        let ours: Vec<Container> = everything
+            .into_iter()
+            .filter(|one| !one.is_extra())
+            .collect();
+        assert_eq!(ours.len(), 1);
+        assert!(the_one(&ours, "database").is_ok());
+
+        let copy = door(|door| {
+            let labels = door["Config"]["Labels"].as_object_mut().unwrap();
+            labels.remove("com.docker.compose.container-number");
+            labels["com.docker.compose.project"] = json!("copy");
+        });
+        let door = door(|_| {});
+        let doors = [&door, &copy].map(Container);
+        assert_eq!(project_of(&doors, |_| true, None).unwrap(), "game");
     }
 
     #[test]

@@ -192,6 +192,22 @@ fn a_takeover_and_the_next_deploy_change_no_way_in() {
             "universus-cli1-takeover-database:local",
         ],
     );
+    // Compose wrote its labels into the image, so this container of somebody else looks
+    // like a second database.
+    let label = format!("label=com.docker.compose.project={PROJECT}");
+    let service = "label=com.docker.compose.service=database";
+    let looks_like_ours = [
+        "ps",
+        "--filter",
+        &label,
+        "--filter",
+        service,
+        "--format",
+        "{{.Names}}",
+    ];
+    let databases = game.must("docker", &looks_like_ours);
+    assert_eq!(databases.lines().count(), 2, "{databases}");
+    assert!(databases.lines().any(|name| name == PROBE), "{databases}");
     let before = game.ways_in();
     assert!(before.contains(WEB) && before.contains(API), "{before}");
 
@@ -228,4 +244,31 @@ fn a_takeover_and_the_next_deploy_change_no_way_in() {
     let said = String::from_utf8_lossy(&refused.stdout);
     assert!(said.contains("NO LONGER") && said.contains(API), "{said}");
     assert_eq!(game.ways_in(), before, "after a deploy without a yes");
+
+    // Neither stopping nor deleting touches what somebody else started.
+    game.must(env!("CARGO_BIN_EXE_universus"), &["stop"]);
+    let running = game.must(
+        "docker",
+        &["ps", "--filter", &label, "--format", "{{.Names}}"],
+    );
+    assert_eq!(running.trim(), PROBE, "after stopping");
+    // It says that an image stays, because that container uses it.
+    let deleted = game.universus(&["uninstall", "--yes", "--project", PROJECT]);
+    let left = game.must(
+        "docker",
+        &[
+            "ps",
+            "--all",
+            "--filter",
+            &label,
+            "--format",
+            "{{.Names}} {{.State}}",
+        ],
+    );
+    assert_eq!(
+        left.trim(),
+        format!("{PROBE} running"),
+        "{}",
+        String::from_utf8_lossy(&deleted.stdout)
+    );
 }

@@ -11,6 +11,11 @@ use crate::compose::{ADMIN_DOOR, DOOR};
 use crate::failure::{failed, Code, Failure, Result};
 use crate::run::Runner;
 
+/// Finds only containers that Compose started. It writes the labels of the project and
+/// the service into the images it builds as well, so whatever somebody starts from such
+/// an image has them too. The number of the container is on the container alone.
+pub const STARTED: &str = "label=com.docker.compose.container-number";
+
 /// One container, as `inspect` describes it. It holds secrets: never show it whole.
 pub struct Container<'a>(pub &'a Value);
 
@@ -38,9 +43,11 @@ impl<'a> Container<'a> {
         self.0["State"]["Running"] == true
     }
 
-    /// `docker compose run`, which is no part of the installation.
+    /// No part of the installation: from `docker compose run`, or started by somebody
+    /// from an image of the game (see [`STARTED`]).
     pub fn is_extra(&self) -> bool {
-        self.label("oneoff").eq_ignore_ascii_case("true")
+        self.label("container-number").is_empty()
+            || self.label("oneoff").eq_ignore_ascii_case("true")
     }
 
     pub fn settings(&self) -> BTreeMap<&'a str, &'a str> {
@@ -99,10 +106,13 @@ impl<'a> Container<'a> {
     }
 }
 
-/// All containers with such a label, also those that stand still.
+/// All containers of Compose with such a label, also those that stand still.
 pub fn containers(runner: &Runner, program: &str, label: &str) -> Result<Vec<Value>> {
     let filter = format!("label=com.docker.compose.{label}");
-    let ids = runner.look(program, &["ps", "--all", "--quiet", "--filter", &filter])?;
+    let arguments = [
+        "ps", "--all", "--quiet", "--filter", STARTED, "--filter", &filter,
+    ];
+    let ids = runner.look(program, &arguments)?;
     if !ids.worked {
         return Err(Failure::new(
             Code::NoEngine,
