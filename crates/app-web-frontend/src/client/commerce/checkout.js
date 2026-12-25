@@ -8,11 +8,19 @@
       return `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(t('commerce.buy.unavailable_text'))}</p></section>`;
     }
     const price = (item) => `<li><strong>${escapeHtml(money(item))}</strong>${item.regular ? saleNote({ regular: escapeHtml(money(item.regular)), endsAt: item.saleEndsAt, stockLeft: item.stockLeft }) : ''}</li>`;
-    return `<section class="order-section"><h2>${escapeHtml(t('commerce.tab.buy'))}</h2>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}<p>${escapeHtml(t('commerce.buy.about'))}</p><ul class="order-grid">${offer.packs.map((pack) => orderCard({
+    return `<section class="order-section"><h2>${escapeHtml(t('commerce.tab.buy'))}</h2>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}<p>${escapeHtml(t('commerce.buy.about'))}${offer.supportsGifts ? ' ' + escapeHtml(t('commerce.pack_gift.options')) : ''}</p><ul class="order-grid">${offer.packs.map((pack) => orderCard({
       symbol: 'darkMatter', portrait: shopArt(pack.code, 'pack'), title: darkMatterText(pack.darkMatter), about: t('commerce.buy.once'), key: pack.code,
       body: `<ul class="money-list">${pack.prices.map(price).join('')}</ul>`,
       action: `<button type="button" data-pack="${escapeHtml(pack.code)}" aria-label="${escapeHtml(t('commerce.buy.choose_named', { name: darkMatterText(pack.darkMatter) }))}">${escapeHtml(t('commerce.buy.choose'))}</button>`
     })).join('')}</ul></section>`;
+  }
+
+  function packDelivery(fields) {
+    if (fields.delivery.value === 'self') return {};
+    if (fields.delivery.value === 'code') return { giftCode: true };
+    const giftTo = fields.recipient.value.trim();
+    if (fields.delivery.value !== 'player' || !giftTo) throw new Error(t('commerce.error.gift_recipient_invalid'));
+    return { giftTo };
   }
 
   const sellerLines = (seller) => [seller.name, seller.address, seller.contact, seller.taxId && t('commerce.buy.tax_id', { id: seller.taxId })].filter(Boolean);
@@ -31,6 +39,9 @@
       title: t('commerce.checkout.title'), submit: t('commerce.checkout.pay_plain'),
       fields: `<div data-test-mark>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}</div>
         <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(pack.code, 'pack'), darkMatterNamed(pack.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.total'))}</dt><dd data-total aria-live="polite">${manyCurrencies ? escapeHtml(t('commerce.checkout.choose_currency')) : escapeHtml(money(pack.prices[0]))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.seller'))}</dt><dd>${seller.length ? seller.map((line) => `<span dir="auto">${escapeHtml(line)}</span>`).join('') : escapeHtml(t('commerce.checkout.no_seller'))}</dd></div></dl><p class="field-hint">${escapeHtml(t('commerce.checkout.tax'))}</p>
+        ${offer.supportsGifts ? `${choiceHtml({ fieldId: 'buy-delivery', name: 'delivery', label: t('commerce.pack_gift.delivery'), value: 'self', options: [['self', t('commerce.pack_gift.self')], ['player', t('commerce.pack_gift.player')], ['code', t('commerce.pack_gift.code')]] })}
+        <div data-recipient hidden>${fieldHtml({ fieldId: 'buy-recipient', name: 'recipient', label: t('commerce.pack_gift.recipient'), max: 50, hint: t('commerce.pack_gift.player_warning'), more: 'disabled autocomplete="off" autocapitalize="off" spellcheck="false"' })}</div>
+        <p data-code-note class="callout" hidden>${escapeHtml(t('commerce.pack_gift.code_warning'))}</p>` : ''}
         ${manyCurrencies ? choiceHtml({ fieldId: 'buy-currency', name: 'currency', label: t('commerce.checkout.currency'), empty: t('social.choose'), options: pack.prices.map((price) => [price.currency, `${price.currency} – ${money(price)}`]) }) : `<input type="hidden" name="currency" value="${escapeHtml(pack.prices[0].currency)}">`}
         ${choiceHtml({ fieldId: 'buy-provider', name: 'provider', label: t('commerce.checkout.provider'), empty: t('social.choose'), options: offer.providers.map((provider) => [provider.provider, provider.isTest ? t('commerce.checkout.provider_test', { name: providerName(provider.provider) }) : providerName(provider.provider)]) })}
         ${choiceHtml({ fieldId: 'buy-country', name: 'country', label: t('commerce.checkout.country'), empty: t('social.choose'), options: countries(offer.allowedCountries) })}
@@ -46,6 +57,15 @@
           const provider = offer.providers.find((item) => item.provider === fields.provider.value);
           if (provider) $('[data-test-mark]', form).innerHTML = provider.isTest ? testMark() : '';
         };
+        const delivery = () => {
+          const player = fields.delivery.value === 'player';
+          $('[data-recipient]', form).hidden = fields.recipient.disabled = !player;
+          $('[data-code-note]', form).hidden = fields.delivery.value !== 'code';
+        };
+        if (offer.supportsGifts) {
+          fields.delivery.addEventListener('change', delivery);
+          delivery();
+        }
         ['currency', 'provider'].forEach((name) => fields[name].addEventListener('change', draw));
         fields.code.addEventListener('input', () => { if (found) { found = null; draw(); } });
         $('[data-try]', form).addEventListener('click', (event) => withButtonLock(event.currentTarget, async () => {
@@ -69,7 +89,7 @@
         // The buyer agrees to a price that was shown, not to one still to be found.
         if (code && found?.code !== code) throw new Error(t('commerce.code.try_first'));
         const answer = await send('/api/payments/orders', keys.sign({
-          pack: pack.code, currency: fields.currency.value, provider: fields.provider.value, country: fields.country.value,
+          ...(offer.supportsGifts ? packDelivery(fields) : {}), pack: pack.code, currency: fields.currency.value, provider: fields.provider.value, country: fields.country.value,
           acceptTerms: fields.terms.checked, acceptImmediateDelivery: fields.now.checked, confirmAge: Boolean(fields.age?.checked),
           locale: language, ...(code ? { promoCode: code } : {}), shownAmountMinor: total.minor
         }));
@@ -96,25 +116,72 @@
 
   /** Nothing more is expected of these by itself. */
   const ORDER_OVER = ['paid', 'failed', 'cancelled', 'expired', 'partly_refunded', 'refunded', 'disputed', 'chargeback_won', 'chargeback_lost'];
-  const orderTone = (order) => (order.status === 'paid' && order.credited ? 'good' : ['failed', 'chargeback_lost', 'disputed'].includes(order.status) ? 'danger' : ['created', 'pending'].includes(order.status) ? 'warn' : '');
+  const codeReady = (order) => order.giftCode && !order.giftRedeemed && !order.credited
+    && !['waiting', 'refused'].includes(order.review) && ['paid', 'chargeback_won'].includes(order.status);
+  const orderTone = (order) => (codeReady(order) ? 'warn' : order.status === 'paid' && (order.credited || order.giftRedeemed) ? 'good' : ['failed', 'chargeback_lost', 'disputed'].includes(order.status) ? 'danger' : ['created', 'pending'].includes(order.status) ? 'warn' : '');
   /** Paid is not credited: only what the server has booked counts as done. */
   function orderState(order) {
     if (order.review === 'waiting') return 'review';
     if (order.review === 'refused') return 'review_refused';
+    if (codeReady(order)) return 'gift_ready';
+    if (order.status === 'paid' && order.giftCode && order.giftRedeemed) return 'gift_redeemed';
+    if (order.status === 'paid' && (order.giftDirect || order.giftTo) && order.credited) return 'gift_sent';
     if (order.status === 'paid' && !order.credited) return 'paid_waiting';
     return order.status;
   }
   const orderStatus = (order) => named(`commerce.order_state.${orderState(order)}`, order.status);
 
+  function deliveryNote(order) {
+    if (order.giftCode) return escapeHtml(t('commerce.pack_gift.code'));
+    if (order.giftDirect && !order.giftTo) return escapeHtml(t('commerce.pack_gift.player'));
+    if (order.giftTo) return `${escapeHtml(t('commerce.gift.you_to'))} <bdi>${escapeHtml(order.giftTo)}</bdi>`;
+    return '';
+  }
+
   function orderTable(orders) {
     return dataTable({
       caption: t('commerce.orders_caption'), rows: orders, empty: t('commerce.orders_empty'), columns: [
-        { label: t('commerce.checkout.what'), html: (order) => `<a href="/shop?order=${id(order.id)}">${shopLine(shopArt(order.pack, 'pack'), escapeHtml(darkMatterText(order.darkMatter)))}</a>${order.isTest ? ` <span class="status-chip">${escapeHtml(t('commerce.test'))}</span>` : ''}` },
+        { label: t('commerce.checkout.what'), html: (order) => `<a href="/shop?order=${id(order.id)}">${shopLine(shopArt(order.pack, 'pack'), escapeHtml(darkMatterText(order.darkMatter)))}</a>${deliveryNote(order) ? `<small>${deliveryNote(order)}</small>` : ''}${order.isTest ? ` <span class="status-chip">${escapeHtml(t('commerce.test'))}</span>` : ''}` },
         { label: t('commerce.price'), number: true, value: (order) => money(order.price) },
         { label: t('commerce.order.date'), html: (order) => momentOf(order.createdAt) },
         { label: t('commerce.order.state'), html: (order) => statusChip(orderStatus(order), orderTone(order)) }
       ]
     });
+  }
+
+  /** Only the explicit issue response contains a code. Do not retain it in
+   * the order, navigation history or notifications. */
+  async function issueGiftCode(root, order) {
+    if (!codeReady(order)) return;
+    if (!await confirmAction({
+      title: t('commerce.pack_gift.issue'), confirm: t('commerce.pack_gift.issue'),
+      text: t('commerce.pack_gift.rotate_warning'), danger: true
+    }) || !root.isConnected) return;
+    try {
+      const { code } = await send(`/api/payments/orders/${id(order.id)}/gift-code`, {});
+      if (!root.isConnected) return;
+      const dialog = document.createElement('dialog');
+      dialog.setAttribute('aria-labelledby', 'issued-title');
+      dialog.innerHTML = `<h2 id="issued-title">${escapeHtml(t('commerce.pack_gift.code'))}</h2><p id="issued-warning">${escapeHtml(t('commerce.pack_gift.secret'))}</p>
+        <textarea readonly rows="3" dir="ltr" autocomplete="off" spellcheck="false" aria-labelledby="issued-title" aria-describedby="issued-warning"></textarea>
+        <p role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.close'))}</button><button type="button" data-copy-pack>${escapeHtml(t('account.copy'))}</button></div>`;
+      const field = $('textarea', dialog);
+      field.value = code;
+      $('[data-copy-pack]', dialog).addEventListener('click', async () => {
+        field.select();
+        try {
+          await navigator.clipboard.writeText(field.value);
+          $('[role="status"]', dialog).textContent = t('account.copied');
+        } catch { $('[role="status"]', dialog).textContent = t('account.copy_failed'); }
+      });
+      const erase = () => { field.value = ''; dialog.remove(); window.removeEventListener('pagehide', erase); };
+      whenLeft(root, erase);
+      dialog.addEventListener('close', erase, { once: true });
+      window.addEventListener('pagehide', erase, { once: true });
+      document.body.append(dialog);
+      openDialog(dialog);
+      field.select();
+    } catch (error) { tellRefusal(error); }
   }
 
   async function showOrder(root, wanted) {
@@ -126,12 +193,16 @@
     whenLeft(root, () => { checks = CHECKS; window.clearTimeout(root._orderTimer); });
     loading(root, t('gameplay.loading'));
 
+    const policy = captureApi('/api/shop');
     async function look(isFirst) {
-      const order = await api(`/api/payments/orders/${id(wanted)}${isFirst ? '' : '/check'}`, isFirst ? {} : { method: 'POST', body: '{}' });
+      const [order, shop] = await Promise.all([
+        api(`/api/payments/orders/${id(wanted)}${isFirst ? '' : '/check'}`, isFirst ? {} : { method: 'POST', body: '{}' }),
+        policy
+      ]);
       if (!root.isConnected) return;
       const previous = root.dataset.orderState;
       const state = orderState(order.order ?? order);
-      if (previous !== `${state}`) draw(order.order ?? order);
+      if (previous !== `${state}`) draw(order.order ?? order, shop.value);
       root.dataset.orderState = state;
       if (['created', 'pending', 'paid_waiting'].includes(state) && checks < CHECKS) {
         checks += 1;
@@ -139,19 +210,27 @@
           // The next look tells; the page never guesses.
           root._orderTimer = window.setTimeout(() => look(true).catch(() => {}), CHECK_EVERY);
         }), checks === 1 ? 500 : CHECK_EVERY);
-      } else if (state === 'paid') shell.refresh();
+      } else if (state === 'paid' || state === 'gift_sent' || state === 'gift_redeemed') shell.refresh();
     }
 
-    function draw(order) {
+    function draw(order, shop) {
+      const blocked = shop?.needsTwoFactor;
       const state = orderState(order);
       const isWaiting = ['created', 'pending', 'paid_waiting'].includes(state);
       const back = query().get('cancelled') === '1' && isWaiting;
       const about = `commerce.order_about.${back ? 'came_back' : state}`;
       const canPay = !order.review || ['none', 'approved'].includes(order.review);
+      const delivery = deliveryNote(order);
+      const canIssue = codeReady(order);
+      const reversed = delivery && ['refunded', 'partly_refunded', 'disputed', 'chargeback_lost'].includes(state);
       root.innerHTML = `<p class="back-link"><a href="/shop?tab=history">${escapeHtml(t('commerce.order.back'))}</a></p>
-        <section class="panel order-page" data-state="${escapeHtml(state)}">${order.isTest ? testMark() : ''}<div role="status"><h2>${escapeHtml(orderStatus(order))}</h2><p>${escapeHtml(texts[about] ? t(about, { amount: darkMatterText(order.darkMatter) }) : '')}</p></div>${isWaiting && !back ? `<p class="loading-line"><span class="spinner" aria-hidden="true"></span>${escapeHtml(t('commerce.order.checking'))}</p>` : ''}
+        <section class="panel order-page" data-state="${escapeHtml(state)}">${order.isTest ? testMark() : ''}<div role="status"><h2>${escapeHtml(orderStatus(order))}</h2><p>${escapeHtml(!reversed && texts[about] ? t(about, { amount: darkMatterText(order.darkMatter) }) : '')}</p></div>${isWaiting && !back ? `<p class="loading-line"><span class="spinner" aria-hidden="true"></span>${escapeHtml(t('commerce.order.checking'))}</p>` : ''}
+        ${delivery ? `<p>${delivery}</p>` : ''}
+        ${canIssue || (canPay && isWaiting) ? purchaseNotice(shop) : ''}
         <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(order.pack, 'pack'), darkMatterNamed(order.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.price'))}</dt><dd>${escapeHtml(money(order.price))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.provider'))}</dt><dd>${escapeHtml(providerName(order.provider))}</dd></div><div><dt>${escapeHtml(t('commerce.order.date'))}</dt><dd>${momentOf(order.createdAt)}</dd></div><div><dt>${escapeHtml(t('commerce.order.number'))}</dt><dd><code>${escapeHtml(order.reference)}</code></dd></div></dl>
-        <div class="button-row">${['created', 'pending'].includes(state) && canPay ? `<button type="button" data-pay>${escapeHtml(t('commerce.order.pay'))}</button><button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${state === 'review' ? `<button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${ORDER_OVER.includes(order.status) ? `<a class="button" href="/shop">${escapeHtml(t('commerce.order.to_shop'))}</a>` : ''}</div></section>`;
+        <div class="button-row">${canIssue ? `<button type="button" data-issue-pack${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.pack_gift.issue'))}</button>` : ''}${['created', 'pending'].includes(state) && canPay ? `<button type="button" data-pay${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.order.pay'))}</button><button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${state === 'review' ? `<button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${ORDER_OVER.includes(order.status) ? `<a class="button" href="/shop">${escapeHtml(t('commerce.order.to_shop'))}</a>` : ''}</div></section>`;
+      const issue = $('[data-issue-pack]', root);
+      issue?.addEventListener('click', () => withButtonLock(issue, () => issueGiftCode(root, order)));
       const pay = $('[data-pay]', root);
       pay?.addEventListener('click', () => withButtonLock(pay, async () => {
         try {

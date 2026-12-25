@@ -382,3 +382,108 @@ test('alliance dashboard owns invitations, applications and founding while the d
   assert.match(root.innerHTML, /href="\/chat\?channel=alliance"/);
   assert.doesNotMatch(root.innerHTML, /found-form|alliance-search/);
 });
+
+test('paid packs choose exactly one delivery path, independently of a discount code', () => {
+  const { packDelivery } = functions(['commerce/checkout.js'], ['packDelivery']);
+  const fields = { delivery: { value: 'player' }, recipient: { value: '  Maia  ' }, code: { value: 'PROMO' } };
+  assert.deepEqual(packDelivery(fields), { giftTo: 'Maia' });
+  fields.delivery.value = 'code';
+  assert.deepEqual(packDelivery(fields), { giftCode: true });
+  fields.delivery.value = 'self';
+  assert.deepEqual(packDelivery(fields), {});
+  fields.delivery.value = 'player';
+  fields.recipient.value = '  ';
+  assert.throws(() => packDelivery(fields), /another available player/);
+});
+
+test('direct gifts and single-use packs have their own order states and never promise a buyer credit', () => {
+  const { orderState, deliveryNote } = functions(['commerce/checkout.js'], ['orderState', 'deliveryNote']);
+  const paid = { status: 'paid', credited: 500, giftTo: 'Maia<script>' };
+  assert.equal(orderState(paid), 'gift_sent');
+  assert.equal(orderState({ ...paid, giftTo: null, giftDirect: true }), 'gift_sent');
+  assert.match(deliveryNote(paid), /Maia&lt;script/);
+  const code = { status: 'paid', credited: 0, giftCode: true, giftRedeemed: false };
+  assert.equal(orderState(code), 'gift_ready');
+  assert.equal(orderState({ ...code, giftRedeemed: true }), 'gift_redeemed');
+  assert.equal(orderState({ ...code, status: 'chargeback_won' }), 'gift_ready');
+  assert.equal(orderState({ ...code, review: 'waiting' }), 'review');
+  assert.equal(orderState({ ...code, status: 'disputed' }), 'disputed');
+});
+
+test('gift codes require a confirmed paid order and disappear on close without entering markup', async () => {
+  const code = 'a4'.repeat(24);
+  const order = { id: 45, status: 'paid', giftCode: true };
+  const root = { isConnected: true };
+  const sent = [];
+  let confirmed = false;
+  let closed;
+  const dialog = { setAttribute() {}, addEventListener(_, run) { closed = run; }, remove() {} };
+  const field = { value: '', select() {} };
+  const { issueGiftCode } = functions(['commerce/checkout.js'], ['issueGiftCode'], {
+    confirmAction: async () => confirmed,
+    send: async (...args) => { sent.push(args); return { code }; },
+    window: { addEventListener() {}, removeEventListener() {} },
+    document: { createElement: () => dialog, body: { append() {} } },
+    $: (selector) => selector === 'textarea' ? field : { addEventListener() {} },
+    whenLeft() {}, openDialog() {}, tellRefusal(error) { throw error; },
+    t: (key) => key
+  });
+  await issueGiftCode(root, order);
+  confirmed = true;
+  for (const change of [{ status: 'pending' }, { giftRedeemed: true }, { giftCode: false }, { status: 'refunded' }]) {
+    await issueGiftCode(root, { ...order, ...change });
+  }
+  assert.equal(sent.length, 0);
+  await issueGiftCode(root, order);
+  assert.deepEqual(sent, [['/api/payments/orders/45/gift-code', {}]]);
+  assert.equal(field.value, code);
+  assert.ok(!dialog.innerHTML.includes(code));
+  closed();
+  assert.equal(field.value, '');
+});
+
+test('redeeming a gift submits only the trimmed code and clears the field on success', async () => {
+  const code = 'F0'.repeat(24);
+  const sent = [];
+  let dialog;
+  let updates = 0;
+  const { redeemPack } = functions(['commerce/shared.js', 'commerce/shop.js'], ['redeemPack'], {
+    send: async (...args) => { sent.push(args); return { darkMatter: 500 }; },
+    fieldHtml: () => '', formDialog: (options) => { dialog = options; }, shell: { refresh() { updates++; } }
+  });
+  redeemPack(() => { updates++; });
+  const giftToken = { value: 'bad' };
+  await assert.rejects(dialog.task({ giftToken }), /Check the code/);
+  assert.equal(sent.length, 0);
+  giftToken.value = ' ' + code + ' ';
+  const result = await dialog.task({ giftToken });
+  assert.equal(giftToken.value, '');
+  assert.deepEqual(sent, [['/api/payments/gifts/redeem', { code }]]);
+  assert.equal(updates, 2);
+  assert.match(result, /500/);
+  assert.ok(!result.includes(code));
+});
+
+test('older servers cannot sell a gift as an ordinary order and enabled checkout posts the chosen player', async () => {
+  let dialog;
+  const sent = [];
+  const { openCheckout } = functions(['commerce/shared.js', 'commerce/checkout.js'], ['openCheckout'], {
+    formDialog: (options) => { dialog = options; }, choiceHtml: ({ name }) => '<select name="' + name + '"></select>',
+    fieldHtml: () => '', orderKeys: () => ({ sign: (body) => body, done() {} }), $: () => ({}),
+    send: async (path, body) => { sent.push({ path, body }); return { order: { id: 8 } }; },
+    window: { location: { assign: (url) => assert.equal(url, '/shop?order=8') } }
+  });
+  const pack = { code: 'dm-500', darkMatter: 500, prices: [{ currency: 'USD', amount: '2.99', amountMinor: 299 }] };
+  const offer = { providers: [{ provider: 'stripe' }], seller: {}, allowedCountries: ['US'] };
+  const fields = { code: { value: '' }, delivery: { value: 'player' }, recipient: { value: 'Nina' }, currency: { value: 'USD' },
+    provider: { value: 'stripe' }, country: { value: 'US' }, terms: { checked: true }, now: { checked: true } };
+  openCheckout(offer, pack);
+  assert.doesNotMatch(dialog.fields, /name="delivery"/);
+  openCheckout({ ...offer, supportsGifts: true }, pack);
+  assert.match(dialog.fields, /name="delivery"/);
+  await dialog.task(fields, {});
+  assert.equal(sent[0].path, '/api/payments/orders');
+  assert.equal(sent[0].body.giftTo, 'Nina');
+  assert.equal(sent[0].body.giftCode, undefined);
+  assert.equal(sent[0].body.shownAmountMinor, 299);
+});

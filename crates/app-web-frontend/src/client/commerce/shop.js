@@ -29,12 +29,13 @@
         ${tabStrip(t('page.shop'), tabs, chosen)}
         ${tabPanel('items', chosen, itemGroups(shop))}
         ${tabPanel('buy', chosen, later('pack-offer'))}
-        ${tabPanel('gifts', chosen, giftList(gifts))}
+        ${tabPanel('gifts', chosen, giftCodePanel() + giftList(gifts))}
         ${tabPanel('history', chosen, `<section class="panel">${panelHead(t('commerce.orders'))}${later('order-list')}</section><section class="panel">${panelHead(t('commerce.ledger'))}${ledger.length ? `<ul class="plain-list" id="ledger">${ledger.map(ledgerRow).join('')}</ul>${olderButton(ledger, LEDGER_PAGE)}` : emptyState(t('commerce.ledger_empty'))}</section>`)}`;
       if (shop.needsTwoFactor) {
-        $('[data-item], [data-answer="accept"]', root).forEach(button => { button.disabled = true; });
+        $$('[data-item], [data-answer="accept"], [data-redeem-pack]', root).forEach(button => { button.disabled = true; });
       }
       keepTab(root);
+      $('[data-redeem-pack]', root).addEventListener('click', () => redeemPack(reload));
       $$('[data-item]', root).forEach((button) => button.addEventListener('click', () => openPurchase(shop.items.find((item) => item.code === button.dataset.item), context)));
       wireDeeds(root, '[data-gift]', async ({ dataset }) => {
         const accept = dataset.answer === 'accept';
@@ -48,7 +49,7 @@
       const [packs, list] = [$('#pack-offer', root), $('#order-list', root)];
       const [offer, orders] = await payments;
       packs.innerHTML = offer.ok ? packList(offer.value) : `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(offer.error)}</p></section>`;
-      if (shop.needsTwoFactor) $('[data-pack]', packs).forEach(button => { button.disabled = true; });
+      if (shop.needsTwoFactor) $$('[data-pack]', packs).forEach(button => { button.disabled = true; });
       list.innerHTML = orders.ok ? orderTable(orders.value) : `<p class="plan-hint is-error">${escapeHtml(orders.error)}</p>`;
       [packs, list].forEach((part) => part.setAttribute('aria-busy', 'false'));
       $$('[data-pack]', packs).forEach((button) => button.addEventListener('click', () => openCheckout(offer.value, offer.value.packs.find((pack) => pack.code === button.dataset.pack))));
@@ -130,6 +131,35 @@
   function codePrice(answer, code, currency = null) {
     const found = answer.prices.find((price) => price.code === code && (currency === null || price.currency === currency));
     return found ? numeric(found.price) : null;
+  }
+
+  function giftCodePanel() {
+    return `<section class="panel"><h2>${escapeHtml(t('commerce.pack_gift.title'))}</h2><p>${escapeHtml(t('commerce.pack_gift.redeem_hint'))}</p><div class="button-row"><button type="button" data-redeem-pack>${escapeHtml(t('commerce.pack_gift.redeem'))}</button><a href="/shop?tab=buy">${escapeHtml(t('commerce.pack_gift.send'))}</a></div></section>`;
+  }
+
+  function redeemPack(reload) {
+    formDialog({
+      opened: (form) => {
+        const erase = () => { form.elements.giftToken.value = ''; window.removeEventListener('pagehide', erase); };
+        form.closest('dialog').addEventListener('close', erase, { once: true });
+        window.addEventListener('pagehide', erase, { once: true });
+      },
+      title: t('commerce.pack_gift.redeem'), submit: t('commerce.pack_gift.redeem'),
+      fields: fieldHtml({
+        fieldId: 'redeem-pack', name: 'giftToken', label: t('commerce.pack_gift.code'),
+        hint: t('commerce.pack_gift.redeem_hint'), max: 128,
+        more: 'autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr"'
+      }),
+      task: async ({ giftToken }) => {
+        const code = giftToken.value.trim();
+        if (!/^[0-9a-f]{48}$/i.test(code)) throw new Error(t('commerce.error.gift_code_invalid'));
+        const result = await send('/api/payments/gifts/redeem', { code });
+        giftToken.value = '';
+        shell.refresh();
+        reload();
+        return t('commerce.order_about.paid', { amount: darkMatterText(result.darkMatter) });
+      }
+    });
   }
 
   function giftList(gifts) {
