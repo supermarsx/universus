@@ -1,4 +1,5 @@
 {
+  "forecast.missing": "Mancano: {amounts}.",
   "forecast.enough_in": "Abbastanza tra {time}",
   "forecast.day_time": "{day} {time}",
   "forecast.last": "L’ultima risorsa ad arrivare: {name}.",

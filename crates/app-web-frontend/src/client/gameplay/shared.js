@@ -75,7 +75,7 @@
   function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, body = '', mark = '', action = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol }) {
     const panoramic = symbol.startsWith('b-');
     const picture = key ? art.html(key, { level, place, size: panoramic ? 360 : 88 }) : '';
-    return `<li class="order-card${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay">${costList(cost, stock, mark)}${seconds || (stock && !locked) ? `<div class="order-line">${seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''}${stock && !locked ? priceLine(cost, stock, units, key) : ''}</div>` : ''}</div>` : ''}${action ? `<div class="order-action">${action}</div>` : ''}</li>`;
+    return `<li class="order-card${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay">${costList(cost, stock, mark)}${seconds || (stock && !locked) ? `<div class="order-line">${seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''}${stock && !locked ? priceLine(cost, stock, units, key) : ''}</div>` : ''}</div>` : ''}${action ? `<div class="order-action">${cost && stock && !locked ? '<p class="order-shortfall" data-shortfall></p>' : ''}${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
   /** The level of a building, for the header of a page. `nodes` are those of the tech tree. */
@@ -125,15 +125,18 @@
 
   /** Buttons with `data-order` place an order. `place` returns the text of the success. */
   function wireOrder(root, selector, placeOrder, reload) {
-    $$(selector, root).forEach((button) => button.addEventListener('click', () => withButtonLock(button, async () => {
-      try {
-        notify({ tone: 'good', id: 'order', text: await placeOrder(button) });
-      } catch (error) {
-        return notify({ tone: 'danger', id: 'order', text: error.message });
-      }
-      shell.refresh();
-      reload();
-    })));
+    $$(selector, root).forEach((button) => button.addEventListener('click', () => {
+      if (!readyToOrder(button)) return;
+      return withButtonLock(button, async () => {
+        try {
+          notify({ tone: 'good', id: 'order', text: await placeOrder(button) });
+        } catch (error) {
+          return notify({ tone: 'danger', id: 'order', text: error.message });
+        }
+        shell.refresh();
+        reload();
+      });
+    }));
   }
 
   // --- Unit orders, used by the shipyard, the defences, the silo and moons ---
@@ -193,7 +196,9 @@
           feedback(form, t('gameplay.whole_number'), true);
           return input.focus();
         }
-        withButtonLock($('[type="submit"]', form), async () => {
+        const submit = $('[type="submit"]', form);
+        if (!readyToOrder(submit, quantity)) return;
+        withButtonLock(submit, async () => {
           try {
             await order(option.shipType, quantity);
             feedback(form, '');

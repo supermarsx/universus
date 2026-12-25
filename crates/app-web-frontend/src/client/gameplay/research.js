@@ -41,11 +41,10 @@
         if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, locked: true, badge: levelChip(tech.level), body: `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
         const payer = planets.find((item) => String(item.id) === String(quote.planetId)) || planet;
         const cost = priceOf(quote);
-        const enough = affordable(cost, payer);
         return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, badge: levelChip(tech.level), cost, stock: stockOf(payer), seconds: quote.timeSeconds,
           body: payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`,
-          action: `<button type="button" class="${enough ? '' : 'secondary'}" data-research="${escapeHtml(tech.techId)}"${queue.length ? refusal(t('tooltips.research_busy')) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
+          action: `<button type="button" data-research="${escapeHtml(tech.techId)}"${queue.length ? ' data-queue-busy' + refusal(t('tooltips.research_busy')) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
         });
       };
       const tab = (name, label) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${researchTab === name}" data-tab="${name}">${escapeHtml(label)}</button>`;

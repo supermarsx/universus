@@ -30,7 +30,7 @@ function scripts(given = {}) {
     art: { html: () => '' },
     RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given
   };
-  const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony', 'priceLine', 'outlookOf', 'blockers', 'waitFor', 'waitCard'];
+  const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony', 'priceLine', 'outlookOf', 'blockers', 'waitFor', 'waitCard', 'describeOrder', 'orderShortfall'];
   return new Function(...Object.keys(known), `${read('src/client/tooltip.js')}\n${read('src/client/gameplay/forecast.js')}\n${read('src/client/gameplay/energy.js')}\n${read('src/client/gameplay/tips.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
 }
 
@@ -51,6 +51,43 @@ test('a refused button is not disabled and carries its reason (A11-022)', () => 
   const html = refusal('Too few');
   assert.ok(html.includes('aria-disabled="true"') && html.includes('data-tip="Too few"') && html.includes('data-tip-refused'));
   assert.ok(!/ disabled/.test(html));
+});
+
+test('orders are unavailable until the last unit arrives and a later shortage blocks them again', () => {
+  const attrs = new Map([['aria-describedby', 'existing']]);
+  const button = {
+    dataset: {}, hasAttribute: (key) => attrs.has(key), getAttribute: (key) => attrs.get(key),
+    setAttribute: (key, value) => attrs.set(key, value), removeAttribute: (key) => attrs.delete(key),
+    toggleAttribute: (key, on) => on ? attrs.set(key, '') : attrs.delete(key)
+  };
+  const line = { closest: () => ({}) }, mark = { id: 'wait-shipyard' }, note = {};
+  const { describeOrder, orderShortfall, outlookOf, waitFor } = scripts({
+    $: (selector) => selector === '[data-shortfall]' ? note : button,
+    amountsText: (amounts) => Object.entries(amounts).map(([key, amount]) => `${amount} ${key}`).join(' and ')
+  });
+  const outlook = outlookOf({ metal: 10, deuterium: 5 }, { productionPerHour: { metal: 3600, deuterium: -3600 }, energy: { net: 5 } });
+  const draw = (now) => describeOrder(line, mark, orderShortfall(waitFor({ metal: 12, deuterium: 3 }, outlook, now)));
+  draw(1999);
+  assert.equal(note.textContent, 'Missing: 1 metal.');
+  assert.equal(attrs.get('aria-disabled'), 'true');
+  assert.ok(attrs.has('data-tip-refused'));
+  assert.equal(attrs.get('aria-describedby'), 'existing wait-shipyard wait-shipyard-missing');
+  draw(2000);
+  assert.equal(note.textContent, '');
+  assert.ok(!attrs.has('aria-disabled') && !attrs.has('data-tip-refused'));
+  draw(3000);
+  assert.equal(note.textContent, 'Missing: 1 deuterium.');
+  assert.equal(attrs.get('aria-disabled'), 'true');
+  assert.equal(orderShortfall(waitFor({ metal: 356, energy: 16 }, outlook, 0)), 'Missing: 346 metal and 11 energy.');
+  button.dataset.pending = 'true';
+  draw(2000);
+  assert.equal(attrs.get('aria-disabled'), 'true', 'the pending command owns the lock');
+  button.dataset.pending = 'false';
+  attrs.set('data-queue-busy', '');
+  button.dataset.tip = 'Already researching';
+  draw(2000);
+  assert.equal(button.dataset.tip, 'Already researching');
+  assert.equal(attrs.get('aria-disabled'), 'true', 'the occupied research queue still blocks the order');
 });
 
 test('a shortened number has the whole one behind it, others have nothing', () => {

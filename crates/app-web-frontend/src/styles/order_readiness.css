@@ -1,0 +1,16 @@
+/* Keep the action in place as the shortfall counts down. Longer translations wrap. */
+.order-shortfall {
+  min-block-size: 2lh;
+  margin-block-end: var(--space-1);
+  color: var(--warn);
+  font-size: var(--text-s);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.order-action button[data-tip-refused]:not([data-pending="true"]) {
+  background: var(--raised);
+  border-color: var(--line-strong);
+  color: var(--muted);
+  filter: grayscale(1);
+  cursor: not-allowed;
+}

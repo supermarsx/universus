@@ -71,15 +71,40 @@ export async function forecast() {
       must('at which rate', all.includes('At the current rate.'), all);
       must('and what is missing', /(Metal|Crystal|Deuterium) [\d,]+ \([\d,]+ missing\)/.test(all), all);
       must('the figure itself has a sign as well', await page.js(`Boolean(${line('shipyard')}.closest('.order-pay').querySelector('.cost .is-short .icon + .sr-only ~ .icon'))`));
-      must('no sentence stands on the card', !/at the current rate|Missing:|Enough/i.test(await page.js(`${line('shipyard')}.closest('.order-card').innerText`)));
+      const build = 'document.querySelector(\'[data-card="shipyard"] [data-build]\')';
+      must('the exact shortfall is visible beside the button', await page.js(`(() => {
+        const card = ${build}.closest('.order-card');
+        const note = card.querySelector('[data-shortfall]');
+        const missing = [...card.querySelectorAll('.cost .is-short:not(.energy-mark)')].map((item) => {
+          const amount = item.querySelector('.sr-only:last-child').textContent.match(/[\\d,]+ missing/)[0].split(' ')[0];
+          return amount + ' ' + item.className.match(/resource-(\\w+)/)[1];
+        });
+        return note.checkVisibility() && note.innerText.startsWith('Missing: ') && missing.length > 0 && missing.every((item) => note.innerText.includes(item));
+      })()`));
       must('nothing where all is there', await text('metal_mine') === '' || /Enough/.test(await text('metal_mine')));
-      must('the button tells it too', await page.js(`(()=>{const b=document.querySelector('[data-build="shipyard"],[data-card="shipyard"] [data-build]');return b.getAttribute('aria-describedby').split(' ').map(i=>document.getElementById(i)?.getAttribute('aria-label')).join(' ')})()`) === await text('shipyard'));
+      must('keyboard users hear both the estimate and the missing amount', await page.js(`(() => {
+        const b = ${build};
+        const ids = b.getAttribute('aria-describedby').split(' ');
+        return ids.includes(${mark('shipyard')}.id) && ids.includes(b.closest('.order-card').querySelector('[data-shortfall]').id);
+      })()`));
+      must('the button is grey, blocked and reachable', await page.js(`(() => {
+        const b = ${build};
+        b.focus();
+        return document.activeElement === b && b.getAttribute('aria-disabled') === 'true' && getComputedStyle(b).filter.includes('grayscale');
+      })()`));
+      const clicks = page.requests.length;
+      await page.key('Enter');
+      await page.js(`(${build}.click(),1)`);
+      await sleep(250);
+      must('no build was sent', !page.requests.slice(clicks).some(({ url, method }) => method === 'POST' && url.endsWith('/build')));
+      await page.key('Escape');
       await shot('buildings-desktop');
       // The time the page promises, without waiting for it.
       const seconds = await page.js(`(()=>{const parts=${line('shipyard')}.querySelector('[data-text]').textContent.split(' ');const of={d:86400,h:3600,m:60,s:1};return parts.reduce((sum,part)=>sum+parseInt(part)*of[part.at(-1)],0)})()`);
       await sql(`UPDATE planets SET last_resource_update = last_resource_update - interval '${seconds} seconds' WHERE id = ${planet}`);
       await open('/buildings');
       must('then it is there', await text('shipyard') === '', await text('shipyard'));
+      must('the order can be placed', await page.js(`!${build}.matches('[aria-disabled="true"], [data-tip-refused]') && !${build}.closest('.order-card').querySelector('[data-shortfall]').textContent`));
       await sql(`UPDATE planets SET metal = 1200, crystal = 700, deuterium = 300, last_resource_update = now() + interval '1 second' WHERE id = ${planet}`);
     });
 
@@ -197,7 +222,15 @@ export async function forecast() {
       await page.fill({ '[data-card="small_cargo"] input': '9' });
       const said = await text('small_cargo');
       must('and when for nine', /Enough in|Storage too small/.test(said), said);
+      const order = 'document.querySelector(\'[data-card="small_cargo"] [type="submit"]\')';
+      must('nine are blocked even though one fits', await page.js(`${order}.matches('[aria-disabled=true]') && ${order}.closest('.order-card').querySelector('[data-shortfall]').innerText.includes('metal')`));
+      const start = page.requests.length;
+      await page.js(`(${order}.form.requestSubmit(),1)`);
+      await sleep(250);
+      must('the form also refuses the order', !page.requests.slice(start).some(({ url }) => url.endsWith('/shipyard/build')));
       await shot('shipyard-desktop');
+      await page.fill({ '[data-card="small_cargo"] input': '1' });
+      must('one can be ordered immediately', await page.js(`!${order}.matches('[aria-disabled=true]') && !${order}.closest('.order-card').querySelector('[data-shortfall]').textContent`));
       await set(BASE);
     });
 

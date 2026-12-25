@@ -247,8 +247,8 @@
 
   function drawWait(line) {
     const { cost, stock, units } = JSON.parse(line.dataset.wait);
-    const outlook = outlookFor(stock);
-    if (!outlook) return;
+    // Older gateways only send the raw stock for the other colonies.
+    const outlook = outlookFor(stock) ?? outlookOf(stock.place ?? stock, {});
     const now = serverNow();
     const count = Math.max(1, numeric(line.dataset.count));
     const whole = Object.fromEntries(Object.entries(cost).map(([name, amount]) => [name, numeric(amount) * count]));
@@ -265,18 +265,43 @@
     else if (wait.why) drawMark(mark, { icons: [noWaitIcon(wait, isMoon), 'warning'], label: noWaitName(wait, isMoon) });
     else drawMark(mark, { icons: ['wait'], text: waitText(wait.seconds), label: t('forecast.enough_in', { time: waitText(wait.seconds) }) });
     drawWays($('[data-ways]', line), isShort ? shortcuts(wait, outlook.planet) : []);
-    describeOrder(line, mark);
+    const shortfall = orderShortfall(wait);
+    const limit = units && count > most && !shortfall ? t('tooltips.unit_limit') : '';
+    describeOrder(line, mark, shortfall || limit);
     drawPrice(line, cost, { ...present, energy: outlook.energy });
     if (units) drawMost(line, most, cost, present);
-    else $('.order-action [data-build], .order-action [data-research]', line.closest('.order-card'))?.classList.toggle('secondary', isShort);
   }
 
-  /** The button that places the order tells the same, for those who reach it first. */
-  function describeOrder(line, mark) {
-    const button = $('.order-action :is([data-build], [data-research], [type="submit"])', line.closest('.order-card'));
-    if (!button || !mark.id) return;
-    const known = (button.getAttribute('aria-describedby') || '').split(' ').filter(Boolean);
-    if (!known.includes(mark.id)) button.setAttribute('aria-describedby', [mark.id, ...known].join(' '));
+  /** Show the whole order's exact shortfall, including free energy when required. */
+  function orderShortfall(wait) {
+    const missing = { ...wait.missing };
+    if (wait.why === 'energy') missing.energy = wait.amount;
+    return Object.keys(missing).length ? t('forecast.missing', { amounts: amountsText(missing) }) : '';
+  }
+
+  /** The mark gives the time and the line gives the amount, also when reached by keyboard. */
+  function describeOrder(line, mark, reason) {
+    const card = line.closest('.order-card');
+    const button = $('.order-action :is([data-build], [data-research], [type="submit"])', card);
+    if (!button) return;
+    const note = $('[data-shortfall]', card);
+    if (note.textContent !== reason) note.textContent = reason;
+    if (mark.id && !note.id) {
+      note.id = `${mark.id}-missing`;
+      const known = (button.getAttribute('aria-describedby') || '').split(' ').filter(Boolean);
+      button.setAttribute('aria-describedby', [...new Set([...known, mark.id, note.id])].join(' '));
+    }
+    // A stock update cannot cancel a queue restriction or a command in flight.
+    if (button.dataset.pending === 'true' || button.hasAttribute('data-queue-busy')) return;
+    if ((button.dataset.tip ?? '') !== reason) refuse(button, reason);
+  }
+
+  /** Recheck at activation too. A reactor can burn fuel between two clock ticks. */
+  function readyToOrder(button, quantity = 1) {
+    const line = $('[data-wait]', button.closest('.order-card'));
+    line.dataset.count = quantity;
+    drawWait(line);
+    return button.dataset.pending !== 'true' && button.getAttribute('aria-disabled') !== 'true';
   }
 
   function drawWays(target, ways) {
@@ -312,8 +337,6 @@
     const why = most ? '' : t(affordable(cost, present) ? 'tooltips.unit_limit' : 'tooltips.unit_short');
     refuse(button, why);
     if (most && formatCompact(most) !== formatNumber(most)) button.dataset.tip = formatNumber(most);
-    const order = $('[type="submit"]', form);
-    if (order.dataset.pending !== 'true') refuse(order, why);
   }
 
   /** One storage of a colony, live. */
