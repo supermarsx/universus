@@ -22,13 +22,58 @@
     return /^[A-Za-z0-9_-]{20,200}$/.test(token) ? token : '';
   }
 
-  /** Same rules as the API, so that the player need not send to find out. */
+  // The gateway counts UTF-8 bytes and uses Rust's Unicode case properties.
+  function passwordRules(password) {
+    const bytes = new TextEncoder().encode(password).length;
+    return {
+      length: bytes >= 8 && bytes <= 1024,
+      upper: /\p{Uppercase}/u.test(password),
+      lower: /\p{Lowercase}/u.test(password),
+      digit: /[0-9]/.test(password)
+    };
+  }
+
   function passwordProblem(password) {
-    if (password.length < 8) return t('shell.field.too_short', { min: 8 });
-    if (!/\p{Lu}/u.test(password)) return t('public.password.upper');
-    if (!/\p{Ll}/u.test(password)) return t('public.password.lower');
-    if (!/[0-9]/.test(password)) return t('public.password.digit');
-    return '';
+    const rules = passwordRules(password);
+    const failed = Object.keys(rules).find((key) => !rules[key]);
+    return failed ? t(`public.password.${failed}`) : '';
+  }
+
+  // A local estimate, never a submission requirement. Count characters here,
+  // so an emoji or accented letter does not inflate the length estimate.
+  function passwordStrength(password) {
+    if (!password) return 'empty';
+    const length = Array.from(password).length;
+    const distinct = new Set(password.toLowerCase()).size;
+    if (length < 10 || distinct < 6 || /^(.{1,12})\1+$/u.test(password)
+      || /^(?:passw[o0]rd|qwerty|123456|abcdef|universus)[\d\W_]*$/iu.test(password)) return 'weak';
+    return length >= 16 && distinct >= 10 ? 'strong' : 'fair';
+  }
+
+  function wirePasswordHints(form) {
+    const input = form.elements.password;
+    const hint = $('#password-hint', form);
+    if (!input || !hint) return;
+    hint.classList.add('password-hints');
+    hint.setAttribute('aria-live', 'polite');
+    hint.setAttribute('aria-atomic', 'true');
+    let previous;
+    const update = () => {
+      const rules = passwordRules(input.value);
+      const rating = passwordStrength(input.value);
+      const checks = Object.entries(rules).map(([key, met]) =>
+        `<span data-rule="${key}" data-met="${met}"><span aria-hidden="true">${met ? '✓' : '○'}</span><span class="sr-only">${escapeHtml(t(met ? 'public.password.met' : 'public.password.missing'))} </span>${escapeHtml(t(`public.password.rule_${key}`))}</span>`
+      ).join('');
+      const html = `<span class="password-strength" data-strength="${rating}">${escapeHtml(t('public.password.strength'))} <strong>${escapeHtml(t(`public.password.${rating}`))}</strong></span><span class="password-rules">${checks}</span>`;
+      // Announce a change of state only. The password stays in the field.
+      if (previous !== html) {
+        hint.innerHTML = html;
+        previous = html;
+      }
+    };
+    input.addEventListener('input', update);
+    input.addEventListener('change', update);
+    update();
   }
 
   function checkNewPassword(form) {
@@ -570,6 +615,7 @@
 
   function wireAuthentication() {
     $$('[data-auth-form]').forEach((form) => {
+      if (form.elements.password_confirm) wirePasswordHints(form);
       form.addEventListener('input', (event) => { if (event.target.id) fieldError(event.target, ''); });
       AUTH_FORMS[form.dataset.authForm](form);
       releaseForm(form);

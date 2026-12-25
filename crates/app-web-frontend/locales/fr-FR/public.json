@@ -161,5 +161,17 @@
   "public.status.state.resolved": "Résolu",
   "public.status.notice": { "one": "Quelque chose ne fonctionne pas correctement en ce moment.", "many": "Plusieurs choses ne fonctionnent pas correctement en ce moment.", "other": "Plusieurs choses ne fonctionnent pas correctement en ce moment." },
   "public.status.notice_link": "En savoir plus",
-  "public.appeal.still_open": "Pas encore de réponse."
+  "public.appeal.still_open": "Pas encore de réponse.",
+  "public.password.length": "Utilisez entre 8 et 1024 octets UTF-8. Le é compte pour deux octets.",
+  "public.password.rule_length": "8–1024 octets UTF-8",
+  "public.password.rule_upper": "Une majuscule",
+  "public.password.rule_lower": "Une minuscule",
+  "public.password.rule_digit": "Un chiffre (0–9)",
+  "public.password.met": "Validé",
+  "public.password.missing": "Manquant",
+  "public.password.strength": "Robustesse estimée",
+  "public.password.empty": "Non saisie",
+  "public.password.weak": "Faible",
+  "public.password.fair": "Moyenne",
+  "public.password.strong": "Forte"
 }

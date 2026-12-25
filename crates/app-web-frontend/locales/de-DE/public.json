@@ -160,5 +160,17 @@
   "public.status.state.resolved": "Behoben",
   "public.status.notice": { "one": "Gerade funktioniert etwas nicht richtig.", "other": "Gerade funktioniert mehreres nicht richtig." },
   "public.status.notice_link": "Mehr dazu",
-  "public.appeal.still_open": "Noch keine Antwort."
+  "public.appeal.still_open": "Noch keine Antwort.",
+  "public.password.length": "Verwende 8–1024 UTF-8-Bytes. Umlaute zählen als zwei Bytes.",
+  "public.password.rule_length": "8–1024 UTF-8-Bytes",
+  "public.password.rule_upper": "Großbuchstabe",
+  "public.password.rule_lower": "Kleinbuchstabe",
+  "public.password.rule_digit": "Ziffer (0–9)",
+  "public.password.met": "Erfüllt",
+  "public.password.missing": "Fehlt",
+  "public.password.strength": "Geschätzte Stärke",
+  "public.password.empty": "Keine Eingabe",
+  "public.password.weak": "Schwach",
+  "public.password.fair": "Mittel",
+  "public.password.strong": "Stark"
 }

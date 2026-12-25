@@ -12,6 +12,7 @@
     finish(root);
     const form = $('form', root);
     if (!form) return;
+    wirePasswordHints(form);
     onSubmit(form, t('public.reset.progress'), async () => {
       const { current, password } = form.elements;
       try {

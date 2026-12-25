@@ -160,5 +160,17 @@
   "public.status.state.resolved": "Resolved",
   "public.status.notice": { "one": "Something is not working properly right now.", "other": "Several things are not working properly right now." },
   "public.status.notice_link": "More about it",
-  "public.appeal.still_open": "No answer yet."
+  "public.appeal.still_open": "No answer yet.",
+  "public.password.length": "Use 8–1024 UTF-8 bytes. Most English letters count as one byte.",
+  "public.password.rule_length": "8–1024 UTF-8 bytes",
+  "public.password.rule_upper": "Uppercase letter",
+  "public.password.rule_lower": "Lowercase letter",
+  "public.password.rule_digit": "Digit (0–9)",
+  "public.password.met": "Met",
+  "public.password.missing": "Missing",
+  "public.password.strength": "Estimated strength",
+  "public.password.empty": "Not entered",
+  "public.password.weak": "Weak",
+  "public.password.fair": "Fair",
+  "public.password.strong": "Strong"
 }

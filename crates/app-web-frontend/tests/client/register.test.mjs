@@ -8,6 +8,52 @@ import { test } from 'node:test';
 
 const source = readFileSync(new URL('../../src/client/auth.js', import.meta.url), 'utf8');
 
+test('new passwords use the gateway byte bounds, Unicode case and ASCII digits', () => {
+  const { passwordProblem, passwordStrength } = new Function('globalThis', 't',
+    `${source}\nreturn { passwordProblem, passwordStrength };`)({}, key => key);
+  assert.equal(passwordProblem('Ää1abc'), ''); // six characters, eight bytes
+  assert.equal(passwordProblem('Ää1ab'), 'public.password.length');
+  assert.equal(passwordProblem('Aa1' + 'é'.repeat(510) + 'b'), '');
+  assert.equal(passwordProblem('Aa1' + 'é'.repeat(511)), 'public.password.length');
+  assert.equal(passwordProblem('Ⅳabcdef1'), ''); // Uppercase, outside Unicode Lu
+  assert.equal(passwordProblem('Abcdefg١'), 'public.password.digit');
+  assert.equal(passwordProblem('abcdefg1'), 'public.password.upper');
+  assert.equal(passwordProblem('ABCDEFG1'), 'public.password.lower');
+  assert.equal(passwordStrength(''), 'empty');
+  for (const password of ['Password123456', 'Abcdefg1Abcdefg1']) {
+    assert.equal(passwordStrength(password), 'weak');
+    assert.equal(passwordProblem(password), '', 'an estimate never blocks a valid password');
+  }
+  assert.equal(passwordStrength('Kite7-olive'), 'fair');
+  assert.equal(passwordStrength('Kite7-olive-Cloud-325'), 'strong');
+});
+
+test('the password checklist updates locally and announces only changed states in each language', () => {
+  for (const language of ['en-US', 'pt-PT', 'fr-FR', 'es-ES', 'it-IT', 'de-DE']) {
+    const texts = JSON.parse(readFileSync(new URL(`../../locales/${language}/public.json`, import.meta.url)));
+    const t = key => { assert.ok(texts[key], language + key); return texts[key]; };
+    const events = {};
+    let writes = 0, content;
+    const password = { value: '', addEventListener(name, fn) { events[name] = fn; } };
+    const hint = {
+      classList: { add() {} }, setAttribute(name, value) { this[name] = value; },
+      set innerHTML(html) { writes += 1; content = html; }
+    };
+    const wire = new Function('globalThis', 't', 'escapeHtml', '$', 'fetch',
+      `${source}\nreturn wirePasswordHints;`)({}, t, String, () => hint, () => assert.fail('sent a password'));
+    wire({ elements: { password } });
+    assert.equal(hint['aria-live'], 'polite');
+    assert.equal(content.match(/data-met="false"/g).length, 4);
+    password.value = 'Kite7-olive-Cloud-325';
+    events.input();
+    assert.equal(content.match(/data-met="true"/g).length, 4);
+    assert.match(content, /data-strength="strong"/);
+    assert.ok(!content.includes(password.value));
+    events.change();
+    assert.equal(writes, 2);
+  }
+});
+
 /** Sends the form once; `refusal` is the code of the answer. */
 async function signUp(refusal, universes) {
   const select = {

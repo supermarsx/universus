@@ -7,7 +7,7 @@
   }
   const FORM_FEEDBACK = '<p class="form-feedback" role="status" aria-live="polite"></p>';
   const newPasswordFields = () => [
-    accountField({ id: 'password', label: t('public.field.new_password'), hint: t('public.field.password_hint'), attributes: 'type="password" name="password" required minlength="8" maxlength="1024" autocomplete="new-password"' }),
+    accountField({ id: 'password', label: t('public.field.new_password'), hint: t('public.field.password_hint'), attributes: 'type="password" name="password" required maxlength="1024" autocomplete="new-password"' }),
     accountField({ id: 'password-confirm', label: t('public.field.password_confirm'), attributes: 'type="password" name="password_confirm" required autocomplete="new-password"' })
   ].join('');
   const currentPasswordField = (id = 'current-password') => accountField({ id, label: t('account.current_password'), attributes: 'type="password" name="current" required maxlength="1024" autocomplete="current-password"' });

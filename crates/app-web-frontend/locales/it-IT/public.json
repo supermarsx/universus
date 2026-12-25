@@ -161,5 +161,17 @@
   "public.status.state.resolved": "Risolto",
   "public.status.notice": { "one": "Al momento qualcosa non funziona bene.", "many": "Al momento diverse cose non funzionano bene.", "other": "Al momento diverse cose non funzionano bene." },
   "public.status.notice_link": "Scopri di più",
-  "public.appeal.still_open": "Ancora nessuna risposta."
+  "public.appeal.still_open": "Ancora nessuna risposta.",
+  "public.password.length": "Usa da 8 a 1024 byte UTF-8. La è conta come due byte.",
+  "public.password.rule_length": "8–1024 byte UTF-8",
+  "public.password.rule_upper": "Una maiuscola",
+  "public.password.rule_lower": "Una minuscola",
+  "public.password.rule_digit": "Una cifra (0–9)",
+  "public.password.met": "Soddisfatto",
+  "public.password.missing": "Manca",
+  "public.password.strength": "Sicurezza stimata",
+  "public.password.empty": "Da inserire",
+  "public.password.weak": "Debole",
+  "public.password.fair": "Media",
+  "public.password.strong": "Forte"
 }

@@ -385,7 +385,7 @@ fn new_password_fields() -> String {
         field(
             "password",
             "public.field.new_password",
-            r#"type="password" name="password" required minlength="8" maxlength="1024" autocomplete="new-password""#,
+            r#"type="password" name="password" required maxlength="1024" autocomplete="new-password""#,
             Some("public.field.password_hint"),
         ),
         field(
