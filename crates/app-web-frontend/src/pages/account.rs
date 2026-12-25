@@ -39,14 +39,23 @@ pub(crate) fn body_for(title: &str) -> Option<String> {
         "Privacy and Data Management" => "privacy",
         _ => return None,
     };
-    // Filled by `template_page`, which knows the settings.
-    let more = if view == "privacy" {
-        r#" data-backup-days="@backup-days""#
-    } else {
-        ""
-    };
+    // Real links keep the address, history and open-in-new-tab behaviour of
+    // every form. The page switcher replaces only the contents of the shell.
+    let links: String = ROUTES
+        .iter()
+        .map(|tab| {
+            let current = if tab.title == title {
+                r#" aria-current="page""#
+            } else {
+                ""
+            };
+            let key = crate::i18n::page_key(tab.path);
+            format!(r#"<a href="{}"{current}>{{{{{key}}}}}</a>"#, tab.path)
+        })
+        .collect();
     Some(format!(
-        r#"<div class="account-view" data-view="{view}"{more}><div class="loading-state"><span class="spinner" aria-hidden="true"></span>{{{{account.loading}}}}</div></div>"#
+        r#"<div class="settings-frame"><nav class="settings-tabs" aria-label="{{{{shell.settings}}}}">{links}</nav>
+<div class="account-view" data-view="{view}"><div class="loading-state"><span class="spinner" aria-hidden="true"></span>{{{{account.loading}}}}</div></div></div>"#
     ))
 }
 
@@ -54,6 +63,18 @@ pub(crate) fn body_for(title: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::client::CLIENT_JS;
+
+    #[test]
+    fn every_settings_address_has_one_current_tab_and_links_to_all_the_others() {
+        for entry in ROUTES {
+            let body = body_for(entry.title).unwrap();
+            assert_eq!(body.matches("aria-current=").count(), 1);
+            assert!(body.contains(&format!(r#"href="{}" aria-current="page""#, entry.path)));
+            for tab in ROUTES {
+                assert_eq!(body.matches(&format!(r#"href="{}""#, tab.path)).count(), 1);
+            }
+        }
+    }
 
     #[test]
     fn every_account_page_has_a_view_in_the_script() {

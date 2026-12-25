@@ -118,12 +118,13 @@ async function look(page, site, url) {
   // The policy of the page would stop an injected script, and says so here.
   check(`${label}: nothing was stopped by the policy`, !page.errors.some((error) => /Content Security Policy/i.test(error)), page.errors);
 }
-const named = (page) => page.js("[...document.querySelectorAll('.rail .nav-link')].map(a=>a.getAttribute('href'))");
+const named = (page) => page.js("[...document.querySelectorAll('.rail .nav-link, .settings-tabs a')].map(a=>a.getAttribute('href'))");
 
 const chrome = await browser();
 try {
   const game = await chrome.tab();
   await comeIn(game, RICH);
+  await game.go(GAME + '/account/settings');
   const pages = [...new Set(await named(game))];
   check('the game has its pages', pages.length > 35, pages.length);
   const battle = await one('SELECT MAX(id) FROM combat_reports');

@@ -17,7 +17,7 @@ const who = (name) => !WHO || WHO.split(',').includes(name);
 
 const PUBLIC = ['/', '/login', '/register', '/forgot-password', '/reset-password?token=x', '/verify-email?token=x', '/confirm-email?token=x', '/terms', '/privacy-policy', '/status', '/appeal','/nothing-here'];
 /** Pages that the navigation does not name. */
-const MORE = ['/messages?to=OdoKray', '/account/2fa', '/account/password', '/account/email', '/account/phone'];
+const MORE = ['/messages?to=OdoKray'];
 /** What the gateway keeps from staff: texts of others, purchases, and what has no route for them. */
 const HIDDEN = ['/reports', '/messages', '/notifications', '/chat', '/shop', '/matrix-shop', '/achievements', '/alliance/', '/alliance-', '/leaderboard', '/players'];
 /** Buttons that show something else or fill in a form nobody can send, by their data and id. */
@@ -91,12 +91,13 @@ export async function walk(world) {
   }
 
   /** The pages in the navigation, so that a new one is never forgotten. */
-  const named = (page) => page.js("[...document.querySelectorAll('.rail .nav-link')].map(a=>a.getAttribute('href'))");
+  const named = (page) => page.js("[...document.querySelectorAll('.rail .nav-link, .settings-tabs a')].map(a=>a.getAttribute('href'))");
 
   const first = await browser();
   const start = await first.tab();
   await comeIn(start, RICH);
   themes = await themesOf(start, world.ids[RICH]);
+  await start.go(GAME + '/account/settings');
   const player = [...new Set([...await named(start), ...MORE])];
   check('the game has its pages', player.length > 35, player);
   // A transition, however short, would leave every size as it was until the next frame.

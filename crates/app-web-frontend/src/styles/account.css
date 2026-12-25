@@ -1,4 +1,48 @@
 /* Account pages. */
+.settings-frame {
+  container-type: inline-size;
+  min-width: 0;
+  background: var(--deck);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .25rem;
+  padding: .375rem;
+  border-block-end: 1px solid var(--line);
+}
+.settings-tabs a {
+  display: grid;
+  place-items: center;
+  padding: .45rem .375rem;
+  min-height: 2.75rem;
+  border-radius: calc(var(--radius) * .75);
+  font-size: .875rem;
+  line-height: 1.25;
+  font-weight: 550;
+  text-align: center;
+  text-decoration: none;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+.settings-tabs a:is(:hover, :focus-visible) { color: var(--text); background: var(--raised); }
+.settings-tabs a[aria-current] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--sun) 11%, var(--deck));
+  box-shadow: inset 0 -3px var(--sun);
+  font-weight: 700;
+}
+.settings-frame > .account-view { padding: clamp(.375rem, 1.4cqi, .875rem); }
+@container (max-width: 39rem) {
+  .settings-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .125rem; }
+  .settings-tabs a { padding-block: .25rem; }
+}
+@media (forced-colors: active) {
+  .settings-tabs a[aria-current] { outline: 2px solid Highlight; outline-offset: -3px; }
+}
 .account-view > * + * { margin-block-start: var(--gap); }
 .narrow-form { max-width: 26rem; }
 .panel > form:not(.stacked-form), form.panel { display: grid; gap: var(--space-3); align-content: start; justify-items: start; }

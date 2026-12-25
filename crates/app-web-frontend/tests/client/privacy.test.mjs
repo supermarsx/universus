@@ -56,7 +56,8 @@ async function open({ links = WITH_PASSWORD, old = 1, confirmed = true, gone = f
       return { token: 'grant', parts: [1, 2] };
     }
   };
-  const root = { dataset: { backupDays: '45' }, innerHTML: '' };
+  const shell = { dataset: { backupDays: '45' } };
+  const root = { isConnected: true, closest: () => shell, innerHTML: '' };
   // The dialog itself is not part of this test, only that it is opened.
   const load = new Function(...Object.keys(helpers), 'proof', `${source}\nconfirmPassword = proof;\nreturn loadPrivacy;`);
   await load(...Object.values(helpers), async () => { seen.proofs += 1; return confirmed; })(root);

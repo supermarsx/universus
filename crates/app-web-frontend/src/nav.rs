@@ -59,6 +59,7 @@ fn nav_entries() -> Vec<&'static RouteEntry> {
         // The .html duplicates and second addresses of a page are left out.
         if entry.access == AccessLevel::Authenticated
             && !entry.path.ends_with(".html")
+            && (!entry.path.starts_with("/account/") || entry.path == "/account/settings")
             && !entries.iter().any(|known| known.title == entry.title)
         {
             entries.push(entry);
@@ -68,6 +69,9 @@ fn nav_entries() -> Vec<&'static RouteEntry> {
 }
 
 fn is_current(entry: &RouteEntry, path: &str) -> bool {
+    if entry.path == "/account/settings" {
+        return pages::account::ROUTES.iter().any(|tab| tab.path == path);
+    }
     page_key(entry.path) == page_key(path)
         || pages::routes()
             .iter()
@@ -168,7 +172,7 @@ pub(crate) async fn template_page(
         page_changes::first_answers(&state, &headers, client, uri.path(), planet)
     });
     let ads = pages::ads::PageAds::find(&state, &headers, uri.path(), locale).await;
-    let body = page_body_for(title).replace("@backup-days", &state.backup_keep_days.to_string());
+    let body = page_body_for(title);
     let html = Shell {
         locale,
         developer: state.developer_pages,
@@ -184,7 +188,17 @@ pub(crate) async fn template_page(
         sidebar: &ads.sidebar,
         script: "site.js",
     }
-    .render();
+    .render()
+    // Privacy can open in place from any player page. Keep this operator
+    // setting on the persistent shell, outside the shared locale script.
+    .replacen(
+        r#"<main id="main""#,
+        &format!(
+            r#"<main id="main" data-backup-days="{}""#,
+            state.backup_keep_days
+        ),
+        1,
+    );
     let html = match &answers {
         // Staff who look at a player get each page from the server.
         None => html,
@@ -671,7 +685,9 @@ mod tests {
         };
         assert_eq!(current("/fleet.html"), ["/fleet"]);
         assert_eq!(current("/alliance/dashboard"), ["/alliance"]);
-        assert_eq!(current("/account/2fa"), ["/account/2fa"]);
+        for tab in pages::account::ROUTES {
+            assert_eq!(current(tab.path), ["/account/settings"]);
+        }
     }
 
     #[test]

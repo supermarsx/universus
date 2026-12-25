@@ -78,6 +78,9 @@
         api('/api/privacy/restriction'), api('/api/auth/oauth/links')
       ]);
     } catch (error) { return failure(root, error, () => loadPrivacy(root)); }
+    // A different tab may already have replaced this form during the requests.
+    if (!root.isConnected) return;
+    const backupDays = root.closest('[data-backup-days]').dataset.backupDays;
     const text = (key, values) => escapeHtml(t(key, values));
     const { hasPassword } = links;
     const policyVersion = consents.currentPolicyVersion;
@@ -108,7 +111,7 @@
           <div class="field field-check"><input type="checkbox" id="correct-clear" name="clear"><label for="correct-clear">${text('account.privacy.clear_phone')}</label></div></div>
           <button type="submit">${text('account.privacy.correct_do')}</button>${FORM_FEEDBACK}</form>
         ${restriction.active ? '' : `<form method="post" class="panel" data-kind="restriction" novalidate><h2>${text('account.privacy.restrict')}</h2><p>${text('account.privacy.restrict_text')}</p><button type="submit" class="secondary">${text('account.privacy.restrict_do')}</button>${FORM_FEEDBACK}</form>`}
-        <form method="post" class="panel" data-kind="erasure" novalidate><h2>${text('account.privacy.erase')}</h2><p>${text('account.privacy.erase_text')}</p><p>${text('account.privacy.backups', { days: root.dataset.backupDays })}</p>${hasPassword ? `<div class="stacked-form">${currentPasswordField('erase-password')}</div>` : `<p>${text('account.privacy.erase_provider')}</p>`}<button type="submit" class="danger">${text('account.privacy.erase_do')}</button>${FORM_FEEDBACK}</form>
+        <form method="post" class="panel" data-kind="erasure" novalidate><h2>${text('account.privacy.erase')}</h2><p>${text('account.privacy.erase_text')}</p><p>${text('account.privacy.backups', { days: backupDays })}</p>${hasPassword ? `<div class="stacked-form">${currentPasswordField('erase-password')}</div>` : `<p>${text('account.privacy.erase_provider')}</p>`}<button type="submit" class="danger">${text('account.privacy.erase_do')}</button>${FORM_FEEDBACK}</form>
       </div>
       <section class="panel" id="ads"><h2>${text('account.privacy.ads')}</h2><div data-ad-consent></div></section>
       <section class="panel" id="analytics"><h2>${text('account.privacy.analytics')}</h2><p>${text('account.privacy.analytics_text')}</p><p>${analytics ? text(isGiven(analytics) ? 'account.privacy.given' : 'account.privacy.not_given', { date: privacyDate(analytics.collectedAtUnix) }) : text('account.privacy.never_asked')}</p><div class="button-row"><button type="button" class="secondary" data-analytics="${isGiven(analytics) ? 'withdrawn' : 'granted'}">${text(isGiven(analytics) ? 'account.privacy.withdraw' : 'account.privacy.allow')}</button></div>${FORM_FEEDBACK}</section>
@@ -122,7 +125,15 @@
     finish(root);
     takeProviderResult();
     adConsentControl($('[data-ad-consent]', root));
-    if (window.location.hash) document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+    // Reopening a form after a save must not jump back to the original link.
+    const frame = root.closest('.settings-frame');
+    if (window.location.hash && !frame.dataset.fragmentShown) {
+      const target = document.getElementById(window.location.hash.slice(1));
+      if (target && root.contains(target)) {
+        frame.dataset.fragmentShown = 'true';
+        target.scrollIntoView();
+      }
+    }
 
     const reopen = (key) => reopenView(root, loadPrivacy, t(key));
     const withPanel = (button, task) => button?.addEventListener('click', () => {

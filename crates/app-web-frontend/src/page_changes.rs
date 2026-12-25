@@ -199,11 +199,9 @@ struct Page {
     needs: &'static [&'static str],
 }
 
-/// The privacy page takes settings of the operator and is always a document.
+/// The player shell carries the operator's backup period even on an in-place visit.
 fn changes_in_place(entry: &RouteEntry) -> bool {
-    entry.access == AccessLevel::Authenticated
-        && !entry.path.ends_with(".html")
-        && entry.path != "/account/privacy"
+    entry.access == AccessLevel::Authenticated && !entry.path.ends_with(".html")
 }
 
 /// Every page of the game in one language, as a script. It names no player.
@@ -478,7 +476,8 @@ mod tests {
         let pages = pages_of(i18n::default_locale());
         let pages = pages.as_object().unwrap();
         assert!(pages.len() > 30);
-        assert!(!pages.contains_key("/account/privacy") && !pages.contains_key("/login"));
+        assert!(pages.contains_key("/account/privacy") && !pages.contains_key("/login"));
+        assert!(needs("/account/privacy").is_empty());
         let site = test_router();
         for (path, page) in pages {
             let request = Request::get(path)
@@ -488,6 +487,10 @@ mod tests {
             let response = site.clone().oneshot(request).await.unwrap();
             let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
             let html = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(
+                html.contains(r#"<main id="main" data-backup-days=""#),
+                "{path}"
+            );
             let text = |name: &str| page[name].as_str().unwrap();
             for part in [
                 format!("<title>{} - Universus</title>", escape(text("title"))),
