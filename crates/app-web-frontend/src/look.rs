@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Extension, Form, Path};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
@@ -426,9 +426,22 @@ pub(crate) async fn style_sheet(
         .bearer_auth(token)
         .timeout(PATIENCE)
         .send()
-        .await
-        .and_then(reqwest::Response::error_for_status);
-    let look = match look {
+        .await;
+    // A player's limit is not a gateway outage. Preserve the same wait as
+    // the session check, with no gateway error body in the style sheet.
+    if let Ok(response) = &look {
+        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let wait = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+                .unwrap_or(5);
+            let mut sheet = answer(StatusCode::TOO_MANY_REQUESTS, String::new());
+            sheet.headers_mut().insert(RETRY_AFTER, wait.into());
+            return sheet;
+        }
+    }
+    let look = match look.and_then(reqwest::Response::error_for_status) {
         Ok(look) => look.json::<Answer>().await,
         Err(error) => Err(error),
     };
@@ -751,6 +764,10 @@ mod tests {
                 )
             }),
         );
+        site_with_gateway(gateway).await
+    }
+
+    async fn site_with_gateway(gateway: Router) -> (Router, tokio::task::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let mut state = test_state();
@@ -881,6 +898,30 @@ mod tests {
             assert_eq!(game, open(&site, "/look/page.css", true).await.2, "{css}");
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn a_theme_request_at_the_limit_keeps_the_wait_and_never_serves_the_error_as_css() {
+        let gateway = Router::new().route(
+            "/api/themes/current",
+            get(|| async {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("retry-after", "18")],
+                    "error",
+                )
+            }),
+        );
+        let (site, server) = site_with_gateway(gateway).await;
+        for path in ["/look/game.css", "/look/page.css"] {
+            let (status, headers, css) = open(&site, path, true).await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(headers["retry-after"], "18");
+            assert_eq!(headers[CONTENT_TYPE], "text/css; charset=utf-8");
+            assert_eq!(headers[CACHE_CONTROL], "private, no-store");
+            assert!(css.is_empty());
+        }
+        server.abort();
     }
 
     #[tokio::test]
