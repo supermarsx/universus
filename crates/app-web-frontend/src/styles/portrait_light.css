@@ -42,8 +42,8 @@
 .art[data-art="anti_ballistic_missile"] { --light-at: 32% 64%; --lamp: var(--sun-bright); }
 .order-card.facility > .art[data-art="anti_ballistic_missile"] img { object-position: 50% 5%; }
 .art[data-art="interplanetary_missile"] { --light-at: 22% 76%; --lamp: var(--sun-bright); }
-.art[data-art="rocket_launcher"] { --light-at: 36% 72%; --lamp: var(--sun-bright); }
-.art[data-art="gauss_cannon"] { --light-at: 76% 18%; --lamp: var(--sun-bright); }
+.art[data-art="rocket_launcher"] { --light-at: 26% 20%; --lamp: var(--sun-bright); }
+.art[data-art="gauss_cannon"] { --light-at: 72% 28%; --lamp: var(--sun-bright); }
 .art[data-art="small_shield_dome"] { --light-at: 30% 23%; }
 .art[data-art="large_shield_dome"] { --light-at: 29% 26%; --lamp: var(--sun-bright); }
 .art[data-art="metal"] { --light-at: 42% 31%; }
@@ -89,7 +89,7 @@
 .art:is([data-art="metal_mine"], [data-art="robotics_factory"], [data-art="energy"]) {
   --beam: 20% 11%; --cycle: 3.8s; --effect: furnace;
 }
-.art:is([data-art="fusion_reactor"], [data-art="deuterium_tank"], [data-art="gauss_cannon"]) {
+.art:is([data-art="fusion_reactor"], [data-art="deuterium_tank"]) {
   --beam: 12% 6%; --effect: core-trace;
 }
 .art:is([data-art="crystal_mine"], [data-art="terraformer"]) {
@@ -120,96 +120,96 @@
 .order-card.facility > .art { --square-inset: -25% 0; }
 .art[data-art="energy_technology"] {
   --light-at: 50% 40%; --trace-inset: var(--square-inset, 0);
-  --trace: linear-gradient(90deg, #8ecaff, #e1fbff 52%, #8ecaff);
+  --trace: linear-gradient(90deg, var(--fx-arc-5), var(--fx-core-2) 52%, var(--fx-arc-5));
   --trace-edge: polygon(30% 45%, 36% 43%, 40% 40%, 45% 37%, 48% 37%, 52% 31%, 55% 30%, 59% 31%, 63% 31%, 66% 33%, 69% 38%, 75% 42%, 75% 43%, 68% 39%, 65% 34%, 62% 32%, 59% 32%, 55% 31%, 53% 32%, 49% 38%, 45% 38%, 41% 41%, 37% 44%, 30% 46%);
   --effect: discharge; --cycle: 3.8s;
 }
 .art[data-art="laser_technology"] {
   --light-at: 53.5% 45%; --trace-inset: var(--square-inset, 0);
   /* A bright packet crosses the prism and reaches the receiver. */
-  --trace: radial-gradient(ellipse 4% .65% at 29% 56.4%, #fff8cc, #ff6742 44%, transparent);
+  --trace: radial-gradient(ellipse 4% .65% at 29% 56.4%, var(--fx-core-8), var(--fx-fire-3) 44%, transparent);
   --trace-origin: 29% 56.4%; --angle: -21.8deg;
   --dx: 60%; --dy: -24%; --effect: transit; --cycle: 4.7s; --trace-direction: normal;
 }
 .art[data-art="ion_technology"] {
   --light-at: 52% 43%; --trace-inset: var(--square-inset, 0);
   /* Interrupt the narrow ion stream behind the housings. */
-  --trace: linear-gradient(90deg, #c385ff, white, #bd72ff);
+  --trace: linear-gradient(90deg, var(--fx-plasma-2), white, var(--fx-plasma-1));
   --trace-edge: polygon(0 40%, 25% 41%, 25% 42%, 42% 42.5%, 42% 41.5%, 63% 42.8%, 63% 44%, 74% 44.6%, 74% 44%, 84% 44.5%, 84% 46%, 74% 45.4%, 74% 44.6%, 63% 44%, 63% 45%, 42% 43.5%, 42% 42.5%, 25% 42%, 25% 43%, 0 42%);
   --effect: discharge; --cycle: 5.3s; --phase: -2.2s;
 }
 .art[data-art="hyperspace_technology"] {
   --light-at: 52.4% 59.4%; --trace-origin: var(--light-at);
-  --trace: radial-gradient(ellipse 16% 24% at var(--light-at), transparent 86%, #c7b1ff 92%, transparent 98%);
+  --trace: radial-gradient(ellipse 16% 24% at var(--light-at), transparent 86%, var(--fx-plasma-3) 92%, transparent 98%);
   --trace-edge: inset(0 0 40% 0); --effect: tunnel; --cycle: 6s; --trace-direction: normal;
 }
 .art[data-art="plasma_technology"] {
   --light-at: 58% 47%; --trace-origin: 27% 48%;
-  --trace: radial-gradient(ellipse 42% 54% at var(--trace-origin), transparent 82%, #ff80c2 90%, #fff2fb 94%, transparent);
+  --trace: radial-gradient(ellipse 42% 54% at var(--trace-origin), transparent 82%, var(--fx-plasma-5) 90%, var(--fx-core-3) 94%, transparent);
   --trace-edge: inset(9% 30% 11% 32%); --effect: field; --cycle: 4.6s;
 }
 .art[data-art="combustion_drive"] {
   --light-at: 50% 48%; --trace-inset: var(--square-inset, 0);
-  --trace: linear-gradient(180deg, transparent 46%, #ffe1a3 53%, #ffac53 67%, transparent 81%);
+  --trace: linear-gradient(180deg, transparent 46%, var(--fx-core-9) 53%, var(--fx-fire-9) 67%, transparent 81%);
   --trace-edge: polygon(43% 46%, 57% 46%, 63% 80%, 51% 74%, 35% 82%);
   --effect: discharge; --cycle: 2.9s;
 }
 .art[data-art="impulse_drive"] {
   --light-at: 57% 48%;
-  --trace: radial-gradient(ellipse 3% 12% at var(--light-at), transparent 45%, #8ffcff 65%, transparent);
+  --trace: radial-gradient(ellipse 3% 12% at var(--light-at), transparent 45%, var(--fx-arc-6) 65%, transparent);
   --effect: transit; --dx: 33%; --dy: 0%; --trace-direction: normal; --cycle: 3.7s;
 }
 .art[data-art="hyperspace_drive"] {
   --light-at: 91.5% 47%; --trace-origin: var(--light-at);
-  --trace: radial-gradient(ellipse 7.4% 14.8% at var(--light-at), transparent 70%, #70fff3 85%, transparent 96%);
+  --trace: radial-gradient(ellipse 7.4% 14.8% at var(--light-at), transparent 70%, var(--fx-arc-4) 85%, transparent 96%);
   --effect: field; --cycle: 3.1s;
 }
 .art[data-art="weapons_technology"] {
   --light-at: 76% 21%;
-  --trace: linear-gradient(90deg, transparent 55%, #4198ff 68%, #a8edff 84%, transparent);
+  --trace: linear-gradient(90deg, transparent 55%, var(--fx-arc-1) 68%, var(--fx-arc-8) 84%, transparent);
   --trace-edge: polygon(55% 26%, 92% 14%, 92% 16.3%, 55% 28.5%);
   --effect: discharge; --cycle: 5.6s;
 }
 .art[data-art="shielding_technology"] {
   --light-at: 49% 33%; --trace-origin: 49% 75%;
-  --trace: radial-gradient(ellipse 43.5% 65% at var(--trace-origin), transparent 95%, #69bfff 98%, transparent);
+  --trace: radial-gradient(ellipse 43.5% 65% at var(--trace-origin), transparent 95%, var(--fx-arc-3) 98%, transparent);
   --trace-edge: inset(0 0 35% 0); --effect: field; --cycle: 6.4s;
 }
 .art[data-art="armour_technology"] {
   --light-at: 44% 43%;
-  --trace: linear-gradient(115deg, transparent 28%, #fff1ca 42%, transparent 51%);
+  --trace: linear-gradient(115deg, transparent 28%, var(--fx-core-4) 42%, transparent 51%);
   --trace-edge: polygon(20% 42%, 47% 44%, 79% 57%, 99% 54%, 99% 56%, 79% 59%, 47% 46%, 20% 44%);
   --effect: reflection; --cycle: 7.6s;
 }
 .art[data-art="espionage_technology"] {
   --light-at: 46% 46%; --trace-inset: var(--square-inset, 0); --trace-origin: var(--light-at);
-  --trace: radial-gradient(ellipse 10% 12% at 46% 38%, transparent 67%, #e8bbff 82%, transparent 94%);
+  --trace: radial-gradient(ellipse 10% 12% at 46% 38%, transparent 67%, var(--fx-plasma-4) 82%, transparent 94%);
   --trace-edge: inset(20% 49% 64% 40%); --effect: lens; --cycle: 5.7s;
 }
 .art[data-art="computer_technology"] {
   --light-at: 51% 57%;
-  --trace: linear-gradient(90deg, #f8c568, #fff5cd, #68edff);
+  --trace: linear-gradient(90deg, var(--fx-fire-1), var(--fx-core-6), var(--fx-arc-2));
   --trace-edge: polygon(29% 63%, 71% 75%, 71% 76%, 29% 64%);
   --effect: reflection; --cycle: 3.9s;
 }
 .art[data-art="astrophysics"] {
   --light-at: 52% 22%;
-  --trace: radial-gradient(circle at 51% 22%, #ffe4cf .25%, transparent .86%),
-    radial-gradient(circle at 43% 18%, #91c9ff .15%, transparent .66%),
+  --trace: radial-gradient(circle at 51% 22%, var(--fx-core-10) .25%, transparent .86%),
+    radial-gradient(circle at 43% 18%, var(--fx-arc-7) .15%, transparent .66%),
     radial-gradient(circle at 59% 8%, white .2%, transparent .8%),
-    radial-gradient(circle at 54% 37%, #c0dcff .13%, transparent .55%);
+    radial-gradient(circle at 54% 37%, var(--fx-arc-9) .13%, transparent .55%);
   --effect: starlight; --cycle: 6.7s;
 }
 .art[data-art="intergalactic_research_network"] {
   --light-at: 42% 11%;
-  --trace: radial-gradient(circle at 42% 11%, #ffe6c3 .23%, #ff5537 .49%, transparent 1.1%),
-    radial-gradient(circle at 67% 52.7%, #ff9a60 .25%, transparent .72%),
-    radial-gradient(circle at 80% 60.8%, #ff986f .15%, transparent .52%);
+  --trace: radial-gradient(circle at 42% 11%, var(--fx-core-11) .23%, var(--fx-fire-2) .49%, transparent 1.1%),
+    radial-gradient(circle at 67% 52.7%, var(--fx-fire-7) .25%, transparent .72%),
+    radial-gradient(circle at 80% 60.8%, var(--fx-fire-5) .15%, transparent .52%);
   --effect: beacon-fade; --cycle: 4.5s; --trace-direction: normal;
 }
 .art[data-art="graviton_technology"] {
   --light-at: 50.4% 44.4%; --trace-inset: var(--square-inset, 0); --trace-origin: var(--light-at);
-  --trace: radial-gradient(ellipse 6.4% 5.7% at var(--light-at), transparent 66%, #ffa544 78%, #fff6cf 87%, transparent 97%);
+  --trace: radial-gradient(ellipse 6.4% 5.7% at var(--light-at), transparent 66%, var(--fx-fire-8) 78%, var(--fx-core-7) 87%, transparent 97%);
   --trace-edge: polygon(40% 40%, 54% 35%, 58% 41%, 50% 44%);
   --effect: lens; --cycle: 4.4s;
 }
@@ -241,3 +241,35 @@
 }
 @keyframes starlight { 0%, 75% { opacity: .18; } 40%, 100% { opacity: .82; } }
 @keyframes beacon-fade { 0%, 32%, 100% { opacity: .08; } 16% { opacity: .8; } }
+
+/* Register the square launcher with the panoramic crop at the firing tube.
+   Retain a still ignition when motion is disabled. */
+.order-card.facility > .art[data-art="rocket_launcher"] img { object-position: 50% 20%; }
+.art[data-art="rocket_launcher"]::before,
+:root[data-motion="full"] .art[data-art="rocket_launcher"]::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 4% 5% at 26% 20%, var(--fx-core-1) 25%, var(--fx-core-8) 58%, transparent),
+    radial-gradient(ellipse 6% 6% at 23% 16%, var(--fx-core-5), var(--fx-fire-10) 43%, transparent),
+    radial-gradient(ellipse 4% 5% at 20% 13%, var(--fx-fire-11), transparent),
+    radial-gradient(ellipse 3% 6% at 24% 12%, var(--fx-fire-6), transparent),
+    radial-gradient(ellipse 16% 19% at 25% 19%, var(--fx-fire-4), transparent);
+  mix-blend-mode: screen;
+}
+:root[data-motion="full"] .art:is([data-art="rocket_launcher"], [data-art="gauss_cannon"])::before {
+  transform-origin: var(--light-at);
+  animation: ignition 6s ease-out infinite;
+}
+:root[data-motion="full"] .art[data-art="gauss_cannon"]::before {
+  --beam: 14% 18%; animation-delay: -3.4s;
+}
+@keyframes ignition {
+  0%, 74%, 87%, 100% { opacity: 0; transform: scale(.55); }
+  76% { opacity: 1; transform: scale(1); }
+  80% { opacity: .46; transform: scale(1.23); }
+}
+/* Let the night photography supply the ambient light. */
+:root[data-motion="full"] .art[data-portrait-light="night"]::before {
+  background: radial-gradient(ellipse 6% 7% at var(--light-at), rgb(255 246 221 / .36), transparent);
+  animation: instrument-light var(--cycle, 6s) ease-in-out var(--phase, -1s) infinite alternate;
+}

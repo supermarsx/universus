@@ -9,8 +9,8 @@ import { SIZES, axe, badBreaks, bare, layout, loading, none } from './checks.mjs
 import { RUN, comeIn } from './world.mjs';
 
 const { SHOTS } = process.env;
-const PICTURED = ['/buildings', '/research', '/shipyard', '/defences', '/missiles', '/fleet', '/galaxy', '/moons', '/reports', '/simulator', '/vacation', '/alliance', '/marketplace', '/achievements', '/notifications', '/leaderboard', '/shop', '/matrix-shop'];
-const QUIET = ['/overview', '/messages', '/account/settings'];
+const PICTURED = ['/buildings', '/research', '/shipyard', '/defences', '/missiles', '/fleet', '/galaxy', '/moons', '/reports', '/simulator', '/vacation', '/alliance', '/marketplace', '/achievements', '/notifications', '/leaderboard', '/shop', '/matrix-shop', '/account/settings'];
+const QUIET = ['/overview', '/messages', '/players'];
 const THEMES = ['command', 'polar', 'ember', 'verdant', 'matrix-complete', 'architect-theme'];
 const LAPTOP = [1366, 768, false];
 
@@ -91,14 +91,14 @@ export async function looks() {
           const head = await box('.page-head');
           must(`${address}: height`, head.height >= height[0] && head.height <= height[1], head);
           const said = await page.js("(()=>{const n=document.querySelector('.page-head');return{h1:document.querySelectorAll('h1').length,title:n.querySelector('h1').innerText,place:n.querySelector('.page-place').innerText,facts:n.querySelectorAll('.page-facts>div').length,picture:!!n.querySelector('img')||getComputedStyle(n.querySelector('.page-picture'),'::before').backgroundImage!=='none'}})()");
-          must(`${address}: contents`, said.h1 === 1 && said.title && (['/leaderboard', '/notifications'].includes(address) ? !said.place : /\[\d+:\d+:\d+\]/.test(said.place)) && said.facts >= 2 && said.facts <= 4 && said.picture, said);
+          must(`${address}: contents`, said.h1 === 1 && said.title && (['/leaderboard', '/notifications', '/vacation', '/marketplace', '/alliance', '/shop', '/matrix-shop', '/account/settings'].includes(address) ? !said.place : /\[\d+:\d+:\d+\]/.test(said.place) && said.facts >= 2) && said.facts <= 4 && said.picture, said);
           const view = await page.js("(()=>{const i=document.querySelector('.page-picture img')||document.querySelector('.page-picture'),a=i.getBoundingClientRect(),h=document.querySelector('.page-head').getBoundingClientRect(),s=getComputedStyle(i);return{at:i.tagName==='IMG'?s.transform+s.transformOrigin:getComputedStyle(i,'::before').backgroundImage,right:a.right-h.right,left:(a.left-h.left)/h.width,top:a.top-h.top,bottom:a.bottom-h.bottom}})()");
-          if (['/research', '/shipyard', '/defences', '/fleet', '/galaxy', '/missiles', '/moons', '/reports', '/achievements', '/simulator', '/notifications', '/leaderboard'].includes(address)) {
-            must(`${address}: its own scene`, view.at.includes(address.slice(1) + '-'), view.at);
+          if (['/research', '/shipyard', '/defences', '/fleet', '/galaxy', '/missiles', '/moons', '/reports', '/achievements', '/simulator', '/notifications', '/leaderboard', '/vacation', '/marketplace', '/alliance', '/shop', '/matrix-shop', '/account/settings'].includes(address)) {
+            must(`${address}: its own scene`, view.at.includes(address.split('/').pop() + '-'), view.at);
             await page.js("(()=>{const img=new Image();img.src=JSON.parse(getComputedStyle(document.querySelector('.page-picture'),'::before').backgroundImage.slice(4,-1));return img.decode()})()");
           }
           must(`${address}: no edge of the picture shows`, view.right >= -1.5 && view.left < .3 && view.top <= 1.5 && view.bottom >= -1.5, view);
-          if (address !== '/matrix-shop') views.set(address, view.at);
+          views.set(address, view.at);
           const cut = await page.js("[...document.querySelectorAll('.page-facts dt,.page-facts dd')].filter(n=>n.getClientRects().length&&n.scrollWidth>n.clientWidth+1).map(n=>n.innerText)");
           must(`${address}: no words are cut`, !cut.length, cut);
           const covered = await page.js(`(()=>{const head=document.querySelector('.page-head'),link=head.querySelector('#page-help a');if(!link)return[];

@@ -477,6 +477,17 @@ const COLONY_SWITCHER: &str = r#"<div class="colony-switcher" id="colony-switche
 /// What the header of a page shows (UIX-025): the name of a page with a picture
 /// of the planet, or `quiet` where reading comes first. The overview has its own living picture.
 pub(crate) fn head_of(path: &str) -> &'static str {
+    match path.trim_end_matches(".html") {
+        "/alliance/diplomacy" => return "diplomacy",
+        "/alliance/treasury" => return "treasury",
+        "/alliance/depot" => return "depot",
+        "/alliance/wars" => return "wars",
+        "/alliance/manage" => return "manage",
+        "/alliance/find" => return "find",
+        "/matrix-shop" => return "matrix-shop",
+        page if page.starts_with("/account/") => return "settings",
+        _ => {}
+    }
     const PICTURED: [&str; 17] = [
         "buildings",
         "research",
@@ -497,10 +508,7 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "shop",
     ];
     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
-    let page = match first.trim_end_matches(".html") {
-        "matrix-shop" => "shop",
-        page => page,
-    };
+    let page = first.trim_end_matches(".html");
     PICTURED
         .into_iter()
         .find(|known| *known == page)
@@ -674,9 +682,9 @@ mod tests {
         );
         assert_eq!(head_of("/fleet.html"), "fleet");
         assert_eq!(head_of("/vacation"), "vacation");
-        assert_eq!(head_of("/alliance/wars"), "alliance");
-        assert_eq!(head_of("/matrix-shop"), "shop");
-        assert_eq!(head_of("/account/2fa"), "quiet");
+        assert_eq!(head_of("/alliance/wars"), "wars");
+        assert_eq!(head_of("/matrix-shop"), "matrix-shop");
+        assert_eq!(head_of("/account/2fa"), "settings");
     }
 
     #[test]

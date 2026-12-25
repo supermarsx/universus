@@ -153,7 +153,7 @@ fn needs(path: &str) -> &'static [&'static str] {
             "/api/alliance/members",
             "/api/alliance/ranks",
         ],
-        "/alliance/find" => &["/api/alliance"],
+        "/alliance/find" => &["/api/alliances?search=&page=1"],
         "/shop" => &[
             "/api/shop",
             "/api/shop/gifts",

@@ -55,9 +55,22 @@
 .page-head[data-head="vacation"][data-light="night"] { --scene: url(static:vacation-night-960.webp); --scene-large: url(static:vacation-night-1920.webp); }
 .page-head[data-head="simulator"] { --scene: url(static:simulator-960.webp); --scene-large: url(static:simulator-1920.webp); --scene-height: 36%; }
 .page-head[data-head="leaderboard"] { --scene: url(static:leaderboard-960.webp); --scene-large: url(static:leaderboard-1920.webp); }
+.page-head[data-head="alliance"] { --scene: url(static:alliance-960.webp); --scene-large: url(static:alliance-1920.webp); }
+.page-head[data-head="diplomacy"] { --scene: url(static:diplomacy-960.webp); --scene-large: url(static:diplomacy-1920.webp); }
+.page-head[data-head="treasury"] { --scene: url(static:treasury-960.webp); --scene-large: url(static:treasury-1920.webp); }
+.page-head[data-head="depot"] { --scene: url(static:depot-960.webp); --scene-large: url(static:depot-1920.webp); }
+.page-head[data-head="wars"] { --scene: url(static:wars-960.webp); --scene-large: url(static:wars-1920.webp); }
+.page-head[data-head="manage"] { --scene: url(static:manage-960.webp); --scene-large: url(static:manage-1920.webp); }
+.page-head[data-head="find"] { --scene: url(static:find-960.webp); --scene-large: url(static:find-1920.webp); }
+.page-head[data-head="marketplace"] { --scene: url(static:marketplace-960.webp); --scene-large: url(static:marketplace-1920.webp); }
+.page-head[data-head="shop"] { --scene: url(static:shop-960.webp); --scene-large: url(static:shop-1920.webp); }
+.page-head[data-head="matrix-shop"] { --scene: url(static:matrix-shop-960.webp); --scene-large: url(static:matrix-shop-1920.webp); }
+.page-head[data-head="settings"] { --scene: url(static:settings-960.webp); --scene-large: url(static:settings-1920.webp); }
+.page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head="settings"], [data-head="vacation"]) { --scene-x: 70%; }
+.page-head[data-head="vacation"] { --scene-height: 53%; }
 /* The local light changes the exposure of orbital shots and interior displays. */
 .page-head[data-light="night"] .page-picture img,
-.page-head[data-light="night"]:is([data-head="leaderboard"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"]) .page-picture::before {
+.page-head[data-light="night"]:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head="settings"], [data-head="leaderboard"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"]) .page-picture::before {
   --exposure: brightness(.71) contrast(1.13) saturate(.79) hue-rotate(10deg);
 }
 .page-head[data-head="galaxy"][data-light="night"] .page-picture::before {
@@ -66,11 +79,11 @@
 .page-picture img, .page-picture::before { filter: var(--exposure, none); }
 :root[data-motion="full"] .page-picture img { transition: filter 1.2s ease; }
 /* Keep the subject above the fold on panoramic screens. Only luminance changes. */
-:root[data-motion="full"] .page-head:is([data-head="vacation"], [data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
+:root[data-motion="full"] .page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head="settings"], [data-head="vacation"], [data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
   animation: scene-light 9s ease-in-out infinite alternate;
 }
 @keyframes scene-light { from { filter: var(--exposure, brightness(1)) brightness(.97); } to { filter: var(--exposure, brightness(1)) brightness(1.055); } }
-.page-picture::before { content: ""; position: absolute; inset: 0; background: var(--scene, none) 50% var(--scene-height, 50%) / cover no-repeat; }
+.page-picture::before { content: ""; position: absolute; inset: 0; background: var(--scene, none) var(--scene-x, 50%) var(--scene-height, 50%) / cover no-repeat; }
 @media (min-width: 60rem), (min-resolution: 1.5dppx) { .page-picture::before { background-image: var(--scene-large, var(--scene, none)); } }
 /* Keep the survey and dome clear of the title's gradient on phones. */
 @media (max-width: 47.9rem) {
@@ -108,6 +121,7 @@
 
 @media (max-width: 47.9rem) {
   :root { --head-height: 8.25rem; --head-pad: var(--space-3); }
+  .page-head:has(.page-place:empty) .page-picture { --head-dark: 49%; }
   .page-head { --head-dark: 64%; --view-at: 82%; margin-block-end: var(--space-3); }
   .page-words { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .page-head:not([data-head="quiet"]) h1 { font-size: 1.35rem; }

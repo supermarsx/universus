@@ -121,3 +121,43 @@
     --edge: #808080;
   }
 }
+
+/* Additive light for the photographic portraits, independent of the UI theme. */
+:root {
+  --fx-arc-1: #4198ff;
+  --fx-arc-2: #68edff;
+  --fx-arc-3: #69bfff;
+  --fx-arc-4: #70fff3;
+  --fx-arc-5: #8ecaff;
+  --fx-arc-6: #8ffcff;
+  --fx-arc-7: #91c9ff;
+  --fx-arc-8: #a8edff;
+  --fx-arc-9: #c0dcff;
+  --fx-core-1: #fff;
+  --fx-core-2: #e1fbff;
+  --fx-core-3: #fff2fb;
+  --fx-core-4: #fff1ca;
+  --fx-core-5: #fff5b9;
+  --fx-core-6: #fff5cd;
+  --fx-core-7: #fff6cf;
+  --fx-core-8: #fff8cc;
+  --fx-core-9: #ffe1a3;
+  --fx-core-10: #ffe4cf;
+  --fx-core-11: #ffe6c3;
+  --fx-plasma-1: #bd72ff;
+  --fx-plasma-2: #c385ff;
+  --fx-plasma-3: #c7b1ff;
+  --fx-plasma-4: #e8bbff;
+  --fx-plasma-5: #ff80c2;
+  --fx-fire-1: #f8c568;
+  --fx-fire-2: #ff5537;
+  --fx-fire-3: #ff6742;
+  --fx-fire-4: #ff792bca;
+  --fx-fire-5: #ff986f;
+  --fx-fire-6: #ff993f;
+  --fx-fire-7: #ff9a60;
+  --fx-fire-8: #ffa544;
+  --fx-fire-9: #ffac53;
+  --fx-fire-10: #ffae46;
+  --fx-fire-11: #ffd989;
+}
