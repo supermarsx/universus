@@ -156,6 +156,8 @@ pub struct BalanceSettings {
     /// Id of the last recorded change, 0 before the first.
     pub revision: i64,
     pub building_demolition_enabled: bool,
+    pub attack_window_minutes: i32,
+    pub max_pending_minutes: i32,
     pub combat: CombatSettings,
     pub fleet: FleetSettings,
     pub economy: EconomySettings,
@@ -230,6 +232,8 @@ pub(crate) const BALANCE_KEYS: &[&str] = &[
     "universe.max_galaxies",
     "universe.max_planets",
     "universe.max_systems",
+    "vacation.attack_window_minutes",
+    "vacation.max_pending_minutes",
 ];
 
 /// Read all rule settings with one statement, which makes them one consistent
@@ -334,6 +338,8 @@ impl BalanceValues {
         let settings = BalanceSettings {
             revision,
             building_demolition_enabled: self.get(BUILDING_DEMOLITION_ENABLED)?,
+            attack_window_minutes: self.get("vacation.attack_window_minutes")?,
+            max_pending_minutes: self.get("vacation.max_pending_minutes")?,
             combat: CombatSettings {
                 max_rounds: self.get("combat.max_battle_rounds")?,
                 rapid_fire_enabled: self.get("combat.rapid_fire_enabled")?,

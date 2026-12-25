@@ -2824,7 +2824,8 @@ async fn vacation_protects_and_waits_for_fleets() {
         }
         other => panic!("{other:?}"),
     }
-    // The defender may leave, although a fleet is on its way.
+    // With the incoming attack delay disabled, protection starts immediately.
+    world.setting("vacation.attack_window_minutes", "0").await;
     world
         .database
         .gameplay_start_vacation(&world.defender.id)

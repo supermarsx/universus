@@ -216,3 +216,161 @@ async fn a_fleet_defers_or_misses_the_start_without_starving_other_players() {
     assert!(away.active && !away.schedule_blocked);
     assert_eq!(away.scheduled_end_at, Some(end));
 }
+
+async fn attack(world: &World, command: &str) -> String {
+    world
+        .launch(world.mission(command, "attack", "planet", &[("light_fighter", 1)]))
+        .await
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn immediate_start_waits_for_combat_and_honours_the_original_return() {
+    let world = World::create().await;
+    let db = &world.database;
+    let user = &world.defender;
+    world
+        .stock(world.attacker.planet_id, "light_fighter = 10")
+        .await;
+    let fleet = attack(&world, "raid").await;
+    let warning = db.gameplay_vacation(&user.id).await.unwrap();
+    assert_eq!(
+        (warning.attack_window_minutes, warning.max_pending_minutes),
+        (60, 360)
+    );
+    assert!(warning.incoming_attack && !warning.active && warning.pending_until.is_none());
+    let end = now(&world).await + MINIMUM + 24 * 3600;
+    let pending = db
+        .gameplay_start_vacation_until(&user.id, Some(end))
+        .await
+        .unwrap();
+    let start = pending.scheduled_start_at.unwrap();
+    assert_eq!(pending.pending_until, Some(start + 6 * 3600));
+    assert_eq!(pending.pending_reason, Some("incoming_attack"));
+    assert!(pending.schedule_blocked && !pending.active);
+    assert_eq!(db.gameplay_start_vacation(&user.id).await.unwrap(), pending);
+    world.make_due().await;
+    set_due(&world, user.user_id, start, Some(end)).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 0);
+    assert_eq!(world.tick().await.arrivals, 1);
+    assert!(world.fleet(&fleet).await.arrival_resolved_at_unix.is_some());
+    set_due(&world, user.user_id, start, Some(end)).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 1);
+    let active = db.gameplay_vacation(&user.id).await.unwrap();
+    assert!(active.active && !active.schedule_blocked && !active.incoming_attack);
+    assert_eq!(active.scheduled_end_at, Some(end));
+    assert_eq!(active.pending_until, None);
+    assert_eq!(active.pending_reason, None);
+}
+
+#[tokio::test]
+async fn scheduled_wait_uses_universe_rules_is_cancellable_and_has_a_fixed_cap() {
+    let world = World::create().await;
+    let db = &world.database;
+    let user = &world.defender;
+    world
+        .stock(world.attacker.planet_id, "light_fighter = 10")
+        .await;
+    attack(&world, "one").await;
+    world.setting("vacation.attack_window_minutes", "0").await;
+    assert!(
+        !db.gameplay_vacation(&user.id)
+            .await
+            .unwrap()
+            .incoming_attack
+    );
+    world
+        .client
+        .execute(
+            r#"UPDATE universes SET game_settings = game_settings ||
+            '{"vacation.attack_window_minutes":"120","vacation.max_pending_minutes":"45"}'::jsonb
+            WHERE id = $1"#,
+            &[&world.universe_id],
+        )
+        .await
+        .unwrap();
+    let start = now(&world).await - 5;
+    db.gameplay_schedule_vacation(&user.id, Some(start + 500), None)
+        .await
+        .unwrap();
+    set_due(&world, user.user_id, start, None).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 0);
+    let waiting = db.gameplay_vacation(&user.id).await.unwrap();
+    assert_eq!(
+        (waiting.attack_window_minutes, waiting.max_pending_minutes),
+        (120, 45)
+    );
+    let until = waiting.pending_until.unwrap();
+    assert!((now(&world).await + 45 * 60 - until).abs() <= 5);
+    let cancelled = db
+        .gameplay_schedule_vacation(&user.id, None, None)
+        .await
+        .unwrap();
+    assert!(cancelled.pending_until.is_none() && !cancelled.schedule_blocked);
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 0);
+    // A scheduled attack delay must not shorten protection or silently change the return.
+    set_due(&world, user.user_id, start, Some(start + MINIMUM)).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 1);
+    let missed = db.gameplay_vacation(&user.id).await.unwrap();
+    assert!(missed.schedule_blocked && !missed.active && missed.scheduled_start_at.is_none());
+    set_due(&world, user.user_id, start, None).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 0);
+    // Advance the wait without sleeping. A new attack cannot move this cutoff.
+    world
+        .client
+        .execute(
+            "UPDATE users SET vacation_pending_until = to_timestamp($2::BIGINT)
+        WHERE id = $1",
+            &[&user.user_id, &(start + 90)],
+        )
+        .await
+        .unwrap();
+    attack(&world, "two").await;
+    set_due(&world, user.user_id, start, None).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 0);
+    assert_eq!(
+        db.gameplay_vacation(&user.id).await.unwrap().pending_until,
+        Some(start + 90)
+    );
+    world
+        .client
+        .execute(
+            "UPDATE users SET vacation_pending_until = now() - INTERVAL '1 second'
+        WHERE id = $1",
+            &[&user.user_id],
+        )
+        .await
+        .unwrap();
+    set_due(&world, user.user_id, start, None).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 1);
+    let active = db.gameplay_vacation(&user.id).await.unwrap();
+    assert!(active.active && active.pending_until.is_none());
+}
+
+#[tokio::test]
+async fn distant_raids_and_friendly_deliveries_do_not_hold_up_protection() {
+    let world = World::create().await;
+    world
+        .stock(
+            world.attacker.planet_id,
+            "light_fighter = 1, small_cargo = 1",
+        )
+        .await;
+    let mut slow = world.mission("slow", "attack", "planet", &[("light_fighter", 1)]);
+    slow.speed_percent = 10;
+    let raid = world.launch(slow).await.unwrap();
+    assert!(raid.duration_seconds > 3600);
+    world.setting("fleet.speed_multiplier", "10").await;
+    let delivery = world
+        .launch(world.mission("goods", "transport", "planet", &[("small_cargo", 1)]))
+        .await
+        .unwrap();
+    assert!(delivery.duration_seconds < 3600);
+    let status = world
+        .database
+        .gameplay_start_vacation(&world.defender.id)
+        .await
+        .unwrap();
+    assert!(status.active && !status.incoming_attack && status.pending_until.is_none());
+}

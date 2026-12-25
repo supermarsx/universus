@@ -27,6 +27,13 @@ pub struct GameplayVacationRow {
     pub scheduled_end_at: Option<i64>,
     /// A blocked start without a remaining date means the window was missed.
     pub schedule_blocked: bool,
+    pub attack_window_minutes: i32,
+    pub max_pending_minutes: i32,
+    /// Unresolved attack within this universe's warning window.
+    pub incoming_attack: bool,
+    pub pending_reason: Option<&'static str>,
+    /// Unix time at which incoming attacks stop delaying this request.
+    pub pending_until: Option<i64>,
 }
 
 /// A fleet that keeps its owner from starting a vacation.
@@ -151,11 +158,28 @@ impl Database {
         if !fleets.is_empty() {
             return Err(GameplayVacationError::FleetsInFlight(fleets));
         }
-        pause_play(&transaction, user_id).await?;
-        if let Some(end) = end_at {
-            let state = read_state(&transaction, user_id, false).await?;
-            state.check_schedule(None, Some(end), false)?;
-            set_schedule(&transaction, user_id, None, Some(end), false).await?;
+        if let Some(until) = state.attack_delay() {
+            if state.deadline.is_some() {
+                // A repeated immediate request cannot restart the wait or
+                // discard an existing automatic return.
+                return Ok(state.row);
+            }
+            set_schedule(
+                &transaction,
+                user_id,
+                Some(state.now),
+                end_at,
+                true,
+                Some(until),
+            )
+            .await?;
+        } else {
+            pause_play(&transaction, user_id).await?;
+            if let Some(end) = end_at {
+                let state = read_state(&transaction, user_id, false).await?;
+                state.check_schedule(None, Some(end), false)?;
+                set_schedule(&transaction, user_id, None, Some(end), false, None).await?;
+            }
         }
         let state = read_state(&transaction, user_id, false).await?;
         transaction.commit().await.map_err(map_write_db_error)?;
@@ -179,7 +203,7 @@ impl Database {
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
         let state = read_state(&transaction, user_id, true).await?;
         state.check_schedule(start_at, end_at, false)?;
-        set_schedule(&transaction, user_id, start_at, end_at, false).await?;
+        set_schedule(&transaction, user_id, start_at, end_at, false, None).await?;
         let state = read_state(&transaction, user_id, false).await?;
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(state.row)
@@ -269,7 +293,8 @@ pub(crate) async fn pause_play(
         .execute(
             "UPDATE users SET vacation_mode = TRUE, vacation_started_at = clock_timestamp(),
                     vacation_scheduled_start_at = NULL, vacation_scheduled_end_at = NULL,
-                    vacation_schedule_blocked = FALSE, vacation_schedule_retry_at = NULL
+                    vacation_schedule_blocked = FALSE, vacation_schedule_retry_at = NULL,
+                    vacation_pending_until = NULL
              WHERE id = $1",
             &[&user_id],
         )
@@ -323,7 +348,8 @@ pub(crate) async fn resume_play(
         .execute(
             "UPDATE users SET vacation_mode = FALSE, vacation_started_at = NULL,
                     vacation_scheduled_start_at = NULL, vacation_scheduled_end_at = NULL,
-                    vacation_schedule_blocked = FALSE, vacation_schedule_retry_at = NULL
+                    vacation_schedule_blocked = FALSE, vacation_schedule_retry_at = NULL,
+                    vacation_pending_until = NULL
              WHERE id = $1",
             &[&user_id],
         )
@@ -337,9 +363,17 @@ struct VacationState {
     may_end: bool,
     now: i64,
     restricted: bool,
+    deadline: Option<i64>,
 }
 
 impl VacationState {
+    fn attack_delay(&self) -> Option<i64> {
+        let until = self
+            .deadline
+            .unwrap_or_else(|| self.now + i64::from(self.row.max_pending_minutes) * 60);
+        (self.row.incoming_attack && until > self.now).then_some(until)
+    }
+
     fn check_schedule(
         &self,
         start: Option<i64>,
@@ -380,16 +414,20 @@ async fn set_schedule(
     start: Option<i64>,
     end: Option<i64>,
     blocked: bool,
+    deadline: Option<i64>,
 ) -> Result<(), GameplayWriteError> {
     transaction
         .execute(
             "UPDATE users SET vacation_scheduled_start_at = to_timestamp($2::BIGINT),
                 vacation_scheduled_end_at = to_timestamp($3::BIGINT),
                 vacation_schedule_blocked = $4,
+                vacation_pending_until = to_timestamp($5::BIGINT),
                 vacation_schedule_retry_at = CASE WHEN $4 AND $2::BIGINT IS NOT NULL
-                    THEN clock_timestamp() + INTERVAL '15 seconds' END
+                    THEN LEAST(clock_timestamp() + INTERVAL '15 seconds',
+                        CASE WHEN to_timestamp($5::BIGINT) > clock_timestamp()
+                             THEN to_timestamp($5::BIGINT) END) END
          WHERE id = $1",
-            &[&user_id, &start, &end, &blocked],
+            &[&user_id, &start, &end, &blocked, &deadline],
         )
         .await
         .map_err(map_write_db_error)?;
@@ -417,22 +455,27 @@ async fn apply_due(
     let fleets = fleets_in_flight(transaction, user_id).await?;
     // Allow normal scheduler jitter for a first, unobstructed start. A fleet
     // delay or an outage must never commit a player to a later return.
-    let grace = !plan.schedule_blocked && fleets.is_empty() && state.now - start <= 60;
+    let delay = state.attack_delay();
+    let grace =
+        !plan.schedule_blocked && fleets.is_empty() && delay.is_none() && state.now - start <= 60;
     if !grace
         && plan
             .scheduled_end_at
             .is_some_and(|end| end <= state.now + MIN_VACATION_SECONDS)
     {
-        set_schedule(transaction, user_id, None, None, true).await?;
+        set_schedule(transaction, user_id, None, None, true, None).await?;
         return Ok(true);
     }
-    if !fleets.is_empty() {
+    if !fleets.is_empty() || delay.is_some() {
         set_schedule(
             transaction,
             user_id,
             Some(start),
             plan.scheduled_end_at,
             true,
+            // Own fleets may still be out at the deadline. Keep the cap
+            // until the request is cancelled, missed or actually starts.
+            state.deadline.or(delay),
         )
         .await?;
         return Ok(false);
@@ -452,9 +495,17 @@ async fn apply_due(
             .ok_or(GameplayVacationError::InvalidSchedule)?;
         if end < earliest && (!grace || paused.now - start > 60) {
             attempt.rollback().await.map_err(map_write_db_error)?;
-            set_schedule(transaction, user_id, None, None, true).await?;
+            set_schedule(transaction, user_id, None, None, true, None).await?;
         } else {
-            set_schedule(&attempt, user_id, None, Some(end.max(earliest)), false).await?;
+            set_schedule(
+                &attempt,
+                user_id,
+                None,
+                Some(end.max(earliest)),
+                false,
+                None,
+            )
+            .await?;
             attempt.commit().await.map_err(map_write_db_error)?;
         }
     } else {
@@ -480,9 +531,26 @@ async fn read_state(
             .await
             .map_err(map_write_db_error)?;
     }
+    let rules = crate::config::load_balance_for_user(&**transaction, user_id)
+        .await
+        .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
+    // Fleet launches and resolutions lock the player too. Check status, not
+    // just the clock: an overdue attack still has to resolve before protection.
     let row = transaction
         .query_opt(
             "SELECT vacation_mode,
+                    EXTRACT(EPOCH FROM vacation_pending_until)::BIGINT AS deadline,
+                    $3::INTEGER > 0 AND (EXISTS (
+                        SELECT 1 FROM fleets f JOIN planets p ON p.id = f.target_planet_id
+                        WHERE p.user_id = $1 AND f.user_id <> $1 AND f.status = 'outbound'
+                          AND (f.target_owner_id IS NULL OR f.target_owner_id = $1)
+                          AND f.mission_type IN ('attack', 'acs_attack', 'acs_join', 'destroy')
+                          AND f.arrives_at <= statement_timestamp() + make_interval(mins => $3)
+                    ) OR EXISTS (
+                        SELECT 1 FROM missile_attacks m JOIN planets p ON p.id = m.target_planet_id
+                        WHERE m.defender_id = $1 AND p.user_id = $1 AND m.status = 'in_flight'
+                          AND m.arrives_at <= statement_timestamp() + make_interval(mins => $3)
+                    )) AS incoming_attack,
                     FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::BIGINT AS now_sec,
                     EXTRACT(EPOCH FROM vacation_scheduled_start_at)::BIGINT AS scheduled_start,
                     EXTRACT(EPOCH FROM vacation_scheduled_end_at)::BIGINT AS scheduled_end,
@@ -496,12 +564,21 @@ async fn read_state(
                     COALESCE(vacation_started_at + $2 * INTERVAL '1 second' <= clock_timestamp(),
                              TRUE) AS may_end
              FROM users WHERE id = $1",
-            &[&user_id, &(MIN_VACATION_SECONDS as f64)],
+            &[
+                &user_id,
+                &(MIN_VACATION_SECONDS as f64),
+                &rules.attack_window_minutes,
+            ],
         )
         .await
         .map_err(map_write_db_error)?
         .ok_or(GameplayWriteError::NotFound)?;
+    let now = row.get("now_sec");
+    let deadline = row.get::<_, Option<i64>>("deadline");
+    let incoming_attack = row.get("incoming_attack");
+    let pending_until = deadline.filter(|until| *until > now && incoming_attack);
     Ok(VacationState {
+        deadline,
         row: GameplayVacationRow {
             active: row.get("vacation_mode"),
             started_at: row.get("started_at"),
@@ -509,9 +586,14 @@ async fn read_state(
             scheduled_start_at: row.get("scheduled_start"),
             scheduled_end_at: row.get("scheduled_end"),
             schedule_blocked: row.get("vacation_schedule_blocked"),
+            attack_window_minutes: rules.attack_window_minutes,
+            max_pending_minutes: rules.max_pending_minutes,
+            incoming_attack,
+            pending_until,
+            pending_reason: pending_until.map(|_| "incoming_attack"),
         },
         may_end: row.get("may_end"),
-        now: row.get("now_sec"),
+        now,
         restricted: row.get("restricted"),
     })
 }

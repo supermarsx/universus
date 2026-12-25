@@ -849,9 +849,9 @@ async fn missiles_without_a_valid_target_are_lost_without_effect() {
     }
 }
 
-/// VAC-003 for whoever launched; whoever is attacked may leave, as with fleets.
+/// Own missiles block a start. Incoming missiles delay it through resolution.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn own_missiles_in_flight_hold_up_a_vacation_and_incoming_ones_do_not() {
+async fn own_missiles_block_vacation_and_incoming_missiles_delay_it() {
     let world = scene().await;
     let attack = launch(&world, order(&world, "one", 1)).await.unwrap();
     match world
@@ -867,15 +867,32 @@ async fn own_missiles_in_flight_hold_up_a_vacation_and_incoming_ones_do_not() {
         }
         other => panic!("{other:?}"),
     }
-    world
+    make_due(&world).await;
+    let pending = world
         .database
         .gameplay_start_vacation(&world.defender.id)
         .await
-        .expect("incoming missiles do not matter");
-    impact(&world).await;
-    assert_eq!(
-        reports(&world, &world.attacker).await[0].outcome,
-        "target_protected"
+        .unwrap();
+    assert!(!pending.active && pending.incoming_attack);
+    assert_eq!(pending.pending_reason, Some("incoming_attack"));
+    assert_eq!(tick(&world).await.resolved, 1);
+    assert_eq!(reports(&world, &world.attacker).await[0].outcome, "hit");
+    world
+        .client
+        .execute(
+            "UPDATE users SET vacation_schedule_retry_at = NULL WHERE id = $1",
+            &[&world.defender.user_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(world.database.process_due_vacations(1).await.unwrap(), 1);
+    assert!(
+        world
+            .database
+            .gameplay_vacation(&world.defender.id)
+            .await
+            .unwrap()
+            .active
     );
     world
         .database
