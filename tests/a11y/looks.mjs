@@ -427,6 +427,36 @@ export async function looks() {
     const choose = (key, value) => page.js(`(()=>{const s=document.querySelector('#look-${key}');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}));return 1})()`);
     const HINT = "document.querySelector('[data-motion-hint]')";
 
+    await scene('research lights fit the photograph and stop with reduced motion', async () => {
+      await open('/research');
+      const portraits = () => page.js(`(async () => {
+        const frames = [...document.querySelectorAll('#panel-list .facility > .art[data-art]')];
+        return Promise.all(frames.map(async frame => {
+          const image = frame.querySelector('img');
+          image.loading = 'eager';
+          await image.decode();
+          const light = getComputedStyle(frame, '::before');
+          const picture = getComputedStyle(image);
+          const height = Math.max(frame.clientHeight, frame.clientWidth * image.naturalHeight / image.naturalWidth);
+          return { key: frame.dataset.art, animation: light.animationName, content: light.content,
+            trace: light.backgroundImage !== 'none' && !!light.getPropertyValue('--trace'),
+            aligned: Math.abs(parseFloat(light.height) - height) < 4 && getComputedStyle(frame).overflow === 'hidden',
+            stable: picture.animationName === 'none' && picture.transform === 'none' };
+        }));
+      })()`);
+      const moving = await portraits();
+      must('all technologies illustrated', moving.length === 16, moving);
+      for (const card of moving) {
+        must('light confined to the instrument', card.stable && card.aligned && card.trace
+          && !['none', 'instrument-light'].includes(card.animation), card);
+      }
+      await device(STILL);
+      must('motion preference applied', await page.until("document.documentElement.dataset.motion==='reduced'", 2000));
+      for (const card of await portraits()) {
+        must('no moving layer', card.stable && card.animation === 'none' && card.content === 'none', card);
+      }
+    });
+
     await scene('one choice for everything that moves goes before the device', async () => {
       await look("motion = 'auto', motion_asked = TRUE, reduce_motion = FALSE");
       await open('/buildings');
