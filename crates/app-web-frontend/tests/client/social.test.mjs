@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = Object.assign({}, ...['social', 'commerce', 'shell', 'gameplay'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const texts = Object.assign({}, ...['social', 'commerce', 'shell', 'gameplay', 'tooltips'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
 
 /** Functions of the scripts by name, with the parts of the page they use. */
 function functions(files, names, given = {}) {
@@ -511,4 +511,69 @@ test('older servers cannot sell a gift as an ordinary order and enabled checkout
   assert.equal(sent[0].body.giftTo, 'Nina');
   assert.equal(sent[0].body.giftCode, undefined);
   assert.equal(sent[0].body.shownAmountMinor, 299);
+});
+
+test('Global rankings use universe names, highlight my place and return to local profiles and history', async () => {
+  const calls = [];
+  let url = new URL('https://example.test/leaderboard?board=global&category=research');
+  const root = { setAttribute() {} };
+  const button = () => ({ addEventListener(type, handler) { this[type] = handler; } });
+  const own = button();
+  const category = { ...button(), value: 'economy' };
+  const next = { ...button(), dataset: { page: '2' } };
+  const table = { dataset: {}, isConnected: true };
+  const history = { dataset: {} };
+  let tab, scrolled, lastFacts, unavailable = false, refusal, unranked = false;
+  const { playerName, dataTable } = functions(['components.js'], ['playerName', 'dataTable'], {
+    $: () => null, $$: () => [], tipSign: () => '', tipCard: () => '', tipWord: String, tipText: String
+  });
+  const { loadLeaderboard, rankColumns } = functions(['social/shared.js', 'social/leaderboard.js'], ['loadLeaderboard', 'rankColumns'], {
+    window: { location: url, history: { replaceState(_, title, next) { url = next; } } },
+    query: () => url.searchParams, playerName,
+    $: selector => ({ '#ranking-table': table, '#ranking-history': history, '[data-own]': own,
+      '.is-own': { scrollIntoView() { scrolled = true; } }, '#ranking': root })[selector],
+    $$: selector => selector === '[data-page]' ? [next] : [category],
+    wireTabs: (_, choose) => { tab = board => choose({ id: 'tab-' + board, dataset: { board } }); },
+    api: async path => {
+      calls.push(path);
+      if (unavailable) throw { status: 503 };
+      if (path.includes('/history')) return { days: [] };
+      if (unranked && path.includes('page=own')) throw { status: 404 };
+      const first = path.includes('page=1');
+      return { ownRank: unranked ? null : 51, total: 70, pages: 2, page: first ? 1 : 2,
+        entries: [{ rank: first ? 1 : 51, id: 8, name: 'Alfa', universeName: 'Beta<', points: 210 }] };
+    },
+    pageHead: { fill({ facts }) { lastFacts = facts; } },
+    dataTable, loading() {}, finish() {}, failure(_, error) { throw error; },
+    notify: ({ text }) => { refusal = text; }, emptyState: String, refusal: () => ''
+  });
+  await loadLeaderboard(root);
+  assert.match(root.innerHTML, /aria-selected="true" data-board="global"/);
+  assert.deepEqual(calls, ['/api/leaderboard/global?category=research&page=1']);
+  assert.equal(history.hidden, true);
+  assert.match(table.innerHTML, /data-global-rank>Your global rank 51/);
+  assert.match(table.innerHTML, /Beta&lt;/);
+  assert.doesNotMatch(table.innerHTML, /href=|Change|is-own/);
+  await own.click();
+  assert.equal(calls.at(-1), '/api/leaderboard/global?category=research&page=own');
+  assert.match(table.innerHTML, /class="is-own"/);
+  assert.equal(scrolled, true);
+  await category.change();
+  assert.equal(url.search, '?board=global&category=economy');
+  await next.click();
+  assert.equal(calls.at(-1), '/api/leaderboard/global?category=economy&page=2');
+  assert.equal(lastFacts[1][2], '51');
+  unranked = true;
+  await own.click();
+  assert.equal(refusal, texts['social.rank.not_ranked']);
+  assert.match(table.innerHTML, /Not ranked/);
+  unavailable = true;
+  await assert.rejects(own.click(), { status: 503 });
+  unavailable = false;
+  await tab('players');
+  assert.equal(history.hidden, false);
+  assert.ok(calls.includes('/api/leaderboard/history?board=players'));
+  assert.match(table.innerHTML, /href="\/players\?id=8"/);
+  assert.equal(rankColumns('alliances').length, 4);
+  assert.equal(url.search, '?category=economy');
 });

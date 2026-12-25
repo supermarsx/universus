@@ -11,21 +11,62 @@
     return `<span class="${change > 0 ? 'positive' : 'negative'}">${escapeHtml(t(change > 0 ? 'social.rank.up' : 'social.rank.down', { count: Math.abs(change) }))}</span>`;
   }
 
+  function rankColumns(board) {
+    const alliance = board === 'alliances';
+    const ranked = (entry, content) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${content}</span>`;
+    const points = { label: t('social.points'), number: true, about: t(alliance ? 'tooltips.alliance_points' : 'tooltips.points'), value: (entry) => formatNumber(entry.points) };
+    // A name on another universe is not a local player or alliance identifier.
+    if (board === 'global') return [
+      { label: t('social.player'), html: (entry) => ranked(entry, playerName(entry.name)) },
+      { label: t('social.rank.universe'), value: (entry) => entry.universeName },
+      points
+    ];
+    const change = { label: t('social.rank.change'), number: true, about: t('tooltips.rank_change'), html: rankChange };
+    if (alliance) return [
+      { label: t('page.alliance'), html: (entry) => ranked(entry, allianceLink(entry.id, entry.tag, entry.name)) },
+      { label: t('social.members'), number: true, value: (entry) => formatNumber(entry.members) },
+      points, change
+    ];
+    return [
+      { label: t('social.player'), html: (entry) => ranked(entry, `<span>${playerLink(entry.id, entry.name)}${entry.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</span>`) },
+      { label: t('page.alliance'), html: (entry) => (entry.allianceId ? allianceLink(entry.allianceId, entry.allianceTag) : '<span class="idle">–</span>') },
+      points, change
+    ];
+  }
+
   async function loadLeaderboard(root) {
     const wanted = query();
+    const boards = [['players', t('social.rank.players')], ['alliances', t('social.rank.alliances')], ['global', t('social.rank.global')]];
     const state = {
-      board: wanted.get('board') === 'alliances' ? 'alliances' : 'players',
+      board: boards.find(([name]) => name === wanted.get('board'))?.[0] || 'players',
       category: SCORE_KINDS.includes(wanted.get('category')) ? wanted.get('category') : 'total',
       page: wanted.get('page') || '1'
     };
     root.innerHTML = `
-      <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.leaderboard'))}">${[['players', t('social.rank.players')], ['alliances', t('social.rank.alliances')]].map(([name, label]) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="ranking" aria-selected="${name === state.board}" data-board="${name}">${escapeHtml(label)}</button>`).join('')}</div>
+      <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.leaderboard'))}">${boards.map(([name, label]) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="ranking" aria-selected="${name === state.board}" data-board="${name}">${escapeHtml(label)}</button>`).join('')}</div>
       <div id="ranking" role="tabpanel" aria-labelledby="tab-${state.board}">
         <div class="ranking-tools"><fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('social.rank.category'))}</legend>${SCORE_KINDS.map((kind) => `<label><input type="radio" name="category" value="${kind}"${kind === state.category ? ' checked' : ''}><span>${escapeHtml(scoreName(kind))}</span></label>`).join('')}</fieldset><button type="button" class="secondary" data-own>${escapeHtml(t('social.rank.own'))}</button></div>
         <section class="panel" id="ranking-table"></section><section class="panel" id="ranking-history"></section>
       </div>`;
     const table = $('#ranking-table', root);
     const history = $('#ranking-history', root);
+
+    function choose(changes) {
+      Object.assign(state, changes);
+      const address = new URL(window.location.href);
+      for (const [key, fallback] of [['board', 'players'], ['category', 'total'], ['page', '1']]) {
+        if (state[key] === fallback) address.searchParams.delete(key);
+        else address.searchParams.set(key, state[key]);
+      }
+      window.history.replaceState(window.history.state, '', address);
+      if (changes.board || changes.category) {
+        delete table.dataset.loaded;
+        delete history.dataset.loaded;
+        pageHead.fill({ facts: [] });
+        drawHistory();
+      }
+      return draw();
+    }
 
     async function draw() {
       loading(table, t('gameplay.loading'));
@@ -34,25 +75,22 @@
       try {
         const board = await api(`/api/leaderboard/${name}?category=${category}&page=${id(wantedPage)}`);
         if (!isCurrent()) return;
-        const isPlayers = name === 'players';
+        const global = name === 'global';
+        const ownRank = board.ownRank ? formatNumber(board.ownRank) : t('social.rank.none');
         if (table.isConnected) pageHead.fill({ facts: [
-          ['ranking', t(isPlayers ? 'social.rank.players' : 'social.rank.alliances'), formatNumber(board.total)],
-          ['trophy', t('social.rank.rank'), board.ownRank ? formatNumber(board.ownRank) : t('social.rank.none')]
+          ['ranking', t(name === 'alliances' ? 'social.rank.alliances' : 'social.rank.players'), formatNumber(board.total)],
+          ['trophy', t(global ? 'social.rank.global_rank' : 'social.rank.rank'), ownRank]
         ] });
-        const column = isPlayers
-          ? { label: t('social.player'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span><span>${playerLink(entry.id, entry.name)}${entry.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</span></span>` }
-          : { label: t('page.alliance'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${allianceLink(entry.id, entry.tag, entry.name)}</span>` };
-        const second = isPlayers
-          ? { label: t('page.alliance'), html: (entry) => (entry.allianceId ? allianceLink(entry.allianceId, entry.allianceTag) : '<span class="idle">–</span>') }
-          : { label: t('social.members'), number: true, value: (entry) => formatNumber(entry.members) };
+        const summary = global ? panelHead(t('social.rank.all_universes'), null,
+          `<span class="rank-badge" data-global-rank>${escapeHtml(t('social.rank.global_rank'))} ${escapeHtml(ownRank)}</span>`) : '';
         const current = numeric(board.page);
         const pages = Math.max(1, numeric(board.pages));
-        table.innerHTML = `${dataTable({
+        table.innerHTML = `${summary}${dataTable({
           caption: t('social.rank.caption', { category: scoreName(category), count: Number(board.total) }), rows: board.entries, empty: t('social.rank.empty'),
           isOwn: (entry) => board.ownRank && entry.rank === board.ownRank,
-          columns: [column, second, { label: t('social.points'), number: true, about: t(isPlayers ? 'tooltips.points' : 'tooltips.alliance_points'), value: (entry) => formatNumber(entry.points) }, { label: t('social.rank.change'), number: true, about: t('tooltips.rank_change'), html: rankChange }]
+          columns: rankColumns(name)
         })}${pager(current, pages)}`;
-        $$('[data-page]', table).forEach((button) => button.addEventListener('click', () => { state.page = button.dataset.page; draw(); }));
+        $$('[data-page]', table).forEach((button) => button.addEventListener('click', () => choose({ page: button.dataset.page })));
         finish(table);
         const own = $('.is-own', table);
         if (wantedPage === 'own') own?.scrollIntoView({ block: 'center' });
@@ -60,15 +98,16 @@
         if (!isCurrent()) return;
         // No own place: not ranked, or without an alliance.
         if (wantedPage === 'own' && error.status === 404) {
-          state.page = '1';
-          notify({ id: 'ranking', text: t(name === 'players' ? 'social.rank.not_ranked' : 'social.rank.no_alliance') });
-          return draw();
+          notify({ id: 'ranking', text: t(name === 'alliances' ? 'social.rank.no_alliance' : 'social.rank.not_ranked') });
+          return choose({ page: '1' });
         }
         failure(table, error, draw);
       }
     }
 
     async function drawHistory() {
+      history.hidden = state.board === 'global';
+      if (history.hidden) return;
       loading(history, t('gameplay.loading'));
       const { board, category } = state;
       try {
@@ -77,7 +116,7 @@
         rankHistory(history, days, category, board);
         finish(history);
       } catch (error) {
-        if (board !== state.board) return;
+        if (board !== state.board || category !== state.category) return;
         if (error.status !== 404) return failure(history, error, drawHistory);
         rankHistory(history, [], category, board);
         finish(history);
@@ -86,13 +125,11 @@
 
     wireTabs($('.tabs', root), (tab) => {
       if (state.board === tab.dataset.board) return;
-      state.board = tab.dataset.board;
-      state.page = '1';
       $('#ranking', root).setAttribute('aria-labelledby', tab.id);
-      draw(); drawHistory();
+      return choose({ board: tab.dataset.board, page: '1' });
     });
-    $$('[name="category"]', root).forEach((input) => input.addEventListener('change', () => { state.category = input.value; state.page = '1'; draw(); drawHistory(); }));
-    $('[data-own]', root).addEventListener('click', () => { state.page = 'own'; draw(); });
+    $$('[name="category"]', root).forEach((input) => input.addEventListener('change', () => choose({ category: input.value, page: '1' })));
+    $('[data-own]', root).addEventListener('click', () => choose({ page: 'own' }));
     await Promise.all([draw(), drawHistory()]);
     root.setAttribute('aria-busy', 'false');
   }
