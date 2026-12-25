@@ -188,7 +188,7 @@
   "shell.app.step_add": "Elige «Añadir a pantalla de inicio».",
   "shell.app.step_confirm": "Toca «Añadir». Después abres Universus desde la pantalla de inicio, como cualquier otra aplicación.",
   "shell.app.back": "Atrás",
-  "shell.app.update": "Hay una versión nueva de este sitio. Termina antes lo que estés escribiendo: al recargar se vacían los formularios.",
+  "shell.app.update": "Hay una actualización de la aplicación disponible. Guarda los cambios antes de recargar.",
   "shell.app.reload": "Recargar para actualizar",
   "shell.app.offline.title": "No tienes conexión",
   "shell.app.offline.text": "Esta página necesita conexión con el juego. No hay nada pendiente de enviar. La página se abrirá sola cuando vuelvas a tener conexión.",

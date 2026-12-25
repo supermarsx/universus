@@ -188,7 +188,7 @@
   "shell.app.step_add": "Choisissez « Sur l’écran d’accueil ».",
   "shell.app.step_confirm": "Touchez « Ajouter ». Vous ouvrez ensuite Universus depuis l’écran d’accueil, comme toute autre application.",
   "shell.app.back": "Retour",
-  "shell.app.update": "Une nouvelle version de ce site est disponible. Terminez d’abord votre saisie : le rechargement vide les formulaires.",
+  "shell.app.update": "Une mise à jour de l’application est disponible. Enregistrez vos modifications avant de recharger.",
   "shell.app.reload": "Recharger pour mettre à jour",
   "shell.app.offline.title": "Vous êtes hors ligne",
   "shell.app.offline.text": "Cette page a besoin d’une connexion au jeu. Rien n’est en attente d’envoi. La page s’ouvrira d’elle-même dès que vous serez reconnecté.",

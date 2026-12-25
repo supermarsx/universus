@@ -188,7 +188,7 @@
   "shell.app.step_add": "Scegli “Aggiungi alla schermata Home”.",
   "shell.app.step_confirm": "Tocca “Aggiungi”. Poi apri Universus dalla schermata Home, come ogni altra app.",
   "shell.app.back": "Indietro",
-  "shell.app.update": "È disponibile una nuova versione di questo sito. Finisci prima ciò che stai scrivendo: ricaricando, i moduli si svuotano.",
+  "shell.app.update": "È disponibile un aggiornamento dell’app. Salva le modifiche prima di ricaricare.",
   "shell.app.reload": "Ricarica per aggiornare",
   "shell.app.offline.title": "Sei offline",
   "shell.app.offline.text": "Questa pagina ha bisogno di una connessione al gioco. Non c’è nulla in attesa di essere inviato. La pagina si apre da sola quando torni connesso.",

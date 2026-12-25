@@ -307,8 +307,9 @@ const sentAt = await page.js('window.sentAt');
 check('and not from another page', sentAt.every((at) => at <= leftAt) && builds.length === sentAt.length + 1, { leftAt, sentAt, builds });
 mode.dueFor = 0;
 
-// --- A new version of the site --------------------------------------------------------------------
+// --- A new version of the app --------------------------------------------------------------------
 
+const updateNotice = 'An app update is ready. Save your changes before reloading.';
 const before = await cacheNames();
 await page.go(`${HERE}/overview`);
 await page.js('(window.stillHere=true,1)');
@@ -322,7 +323,7 @@ const pointAt = async (path) => {
   await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
 };
 await pointAt('/marketplace');
-check('a new version is announced', await page.has('There is a new version of this site', 8000));
+check('a new version is announced', await page.has(updateNotice, 8000));
 await sleep(4000);
 check('and nothing is loaded again by itself', await page.js("window.stillHere===true&&location.pathname==='/overview'"));
 await page.js("([...document.querySelectorAll('.notice-action')].find(n=>n.textContent==='Reload to update').click(),1)");
@@ -330,7 +331,7 @@ check('until the player says so', await page.until('window.stillHere===undefined
 await page.ready();
 await page.js('(window.stillHere=true,1)');
 await pointAt('/marketplace');
-await page.has('There is a new version of this site', 8000);
+await page.has(updateNotice, 8000);
 await press(page, '/buildings');
 check('or goes to another page, which comes as a new document', await page.until('window.stillHere===undefined') && await page.heading('Buildings'));
 check('the new worker brings its own files', await page.until("caches.keys().then(names=>names.includes('universus-files-second'))"), await cacheNames());
@@ -346,7 +347,7 @@ await page.go(`${HERE}/overview`);
 await page.js('(window.stillHere=true,1)');
 mode.build = 'unnamed';
 await pointAt('/marketplace');
-check('a server that goes back to a version without a name is noticed', await page.has('There is a new version of this site', 8000));
+check('a server that goes back to a version without a name is noticed', await page.has(updateNotice, 8000));
 await press(page, '/buildings');
 check('and the next page comes from it whole', await page.until('window.stillHere===undefined') && await page.heading('Buildings'));
 mode.build = '';

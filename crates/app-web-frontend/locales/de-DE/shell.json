@@ -186,7 +186,7 @@
   "shell.app.step_add": "Wähle „Zum Home-Bildschirm“.",
   "shell.app.step_confirm": "Tippe auf „Hinzufügen“. Danach öffnest du Universus vom Home-Bildschirm aus wie jede andere App.",
   "shell.app.back": "Zurück",
-  "shell.app.update": "Es gibt eine neue Version dieser Seite. Beende zuerst, was du gerade eingibst: Beim Neuladen werden Formulare geleert.",
+  "shell.app.update": "Ein App-Update ist verfügbar. Speichere deine Änderungen vor dem Neuladen.",
   "shell.app.reload": "Neu laden und aktualisieren",
   "shell.app.offline.title": "Du bist offline",
   "shell.app.offline.text": "Diese Seite braucht eine Verbindung zum Spiel. Es wartet nichts darauf, gesendet zu werden. Die Seite öffnet sich von selbst, sobald du wieder verbunden bist.",

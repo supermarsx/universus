@@ -186,7 +186,7 @@
   "shell.app.step_add": "Choose “Add to Home Screen”.",
   "shell.app.step_confirm": "Tap “Add”. You then open Universus from your home screen, like any other app.",
   "shell.app.back": "Back",
-  "shell.app.update": "There is a new version of this site. Finish what you are typing first: reloading empties forms.",
+  "shell.app.update": "An app update is ready. Save your changes before reloading.",
   "shell.app.reload": "Reload to update",
   "shell.app.offline.title": "You are offline",
   "shell.app.offline.text": "This page needs a connection to the game. Nothing is waiting to be sent. The page opens by itself once you are connected again.",
