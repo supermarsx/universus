@@ -19,7 +19,7 @@
   /** Choices of movement, pictures and background, each with what there is, the usual first (UIX-026 to UIX-028). */
   const LOOK_CHOICES = {
     motion: ['motion', ['auto', 'always', 'reduced']],
-    daytime: ['daytime', ['day', 'night']],
+    daytime: ['daytime', ['auto', 'day', 'night']],
     pageHeader: ['header', ['large', 'small', 'off']],
     backdrop: ['backdrop', ['auto', 'normal', 'weak', 'off']]
   };

@@ -477,7 +477,7 @@ const COLONY_SWITCHER: &str = r#"<div class="colony-switcher" id="colony-switche
 /// What the header of a page shows (UIX-025): the name of a page with a picture
 /// of the planet, or `quiet` where reading comes first. The overview has its own living picture.
 pub(crate) fn head_of(path: &str) -> &'static str {
-    const PICTURED: [&str; 16] = [
+    const PICTURED: [&str; 17] = [
         "buildings",
         "research",
         "shipyard",
@@ -488,6 +488,7 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "moons",
         "reports",
         "simulator",
+        "vacation",
         "notifications",
         "alliance",
         "marketplace",
@@ -668,11 +669,11 @@ mod tests {
                 // Reading comes first.
                 "/messages",
                 "/chat",
-                "/vacation",
                 "/players"
             ]
         );
         assert_eq!(head_of("/fleet.html"), "fleet");
+        assert_eq!(head_of("/vacation"), "vacation");
         assert_eq!(head_of("/alliance/wars"), "alliance");
         assert_eq!(head_of("/matrix-shop"), "shop");
         assert_eq!(head_of("/account/2fa"), "quiet");

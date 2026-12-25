@@ -9,7 +9,7 @@ import { SIZES, axe, badBreaks, bare, layout, loading, none } from './checks.mjs
 import { RUN, comeIn } from './world.mjs';
 
 const { SHOTS } = process.env;
-const PICTURED = ['/buildings', '/research', '/shipyard', '/defences', '/missiles', '/fleet', '/galaxy', '/moons', '/reports', '/simulator', '/alliance', '/marketplace', '/achievements', '/notifications', '/leaderboard', '/shop', '/matrix-shop'];
+const PICTURED = ['/buildings', '/research', '/shipyard', '/defences', '/missiles', '/fleet', '/galaxy', '/moons', '/reports', '/simulator', '/vacation', '/alliance', '/marketplace', '/achievements', '/notifications', '/leaderboard', '/shop', '/matrix-shop'];
 const QUIET = ['/overview', '/messages', '/account/settings'];
 const THEMES = ['command', 'polar', 'ember', 'verdant', 'matrix-complete', 'architect-theme'];
 const LAPTOP = [1366, 768, false];
@@ -458,7 +458,7 @@ export async function looks() {
 
     await scene('day and night are browser choices beside motion', async () => {
       await open('/account/appearance');
-      must('only Day and Night', await page.js("[...document.querySelector('#look-daytime').options].map(option=>option.value).join(',')==='day,night'"));
+      must('planet time and fixed views', await page.js("[...document.querySelector('#look-daytime').options].map(option=>option.value).join(',')==='auto,day,night'"));
       for (const light of ['night', 'day']) {
         await choose('daytime', light);
         await open('/buildings');

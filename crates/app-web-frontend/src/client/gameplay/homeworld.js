@@ -211,8 +211,8 @@
   });
   const utcDate = new Intl.DateTimeFormat(language, { timeZone: 'UTC', day: 'numeric', month: 'short' });
 
-  function sunTimes() {
-    const events = daytime.events();
+  function sunTimes(place) {
+    const events = daytime.events(place);
     if (!events) return null;
     const now = serverNow();
     const time = (ms) => {
@@ -325,25 +325,33 @@
       });
     }
 
-    registerTip('sun-times', sunTimes);
+    let clockPlace;
+    registerTip('sun-times', () => sunTimes(clockPlace));
 
     function statusClock() {
       const clock = $('.app .site-footer [data-server-clock]')?.closest('p');
       if (!clock || $('.site-footer [data-sun-times]')) return;
       clock.insertAdjacentHTML('afterend', `<button type="button" class="tip-word scene-phase" data-sun-times${tipLive('sun-times')}>${icon('clock')}<span data-phase-name></span></button>`);
       const badge = clock.nextElementSibling;
-      const update = () => {
-        const part = daytime.phase();
+      const update = ({ part }) => {
         if (badge.dataset.phase === part) return;
         badge.dataset.phase = part;
         const name = partName(part);
         $('[data-phase-name]', badge).textContent = name;
         badge.setAttribute('aria-label', `${t('shell.server_time')} · ${name}`);
       };
-      update();
-      window.setInterval(update, 15000);
-      document.addEventListener('universus:clock', update);
-      document.addEventListener('visibilitychange', update);
+      let stop;
+      function follow(place) {
+        stop?.();
+        clockPlace = place;
+        badge.hidden = !place?.day;
+        if (badge.hidden) return;
+        const actual = { actual: true };
+        update(daytime.at(place, actual));
+        stop = daytime.watch(place, update, actual);
+      }
+      document.addEventListener('universus:clock-place', event => follow(event.detail));
+      follow(colony.current);
     }
 
     function show(own) {

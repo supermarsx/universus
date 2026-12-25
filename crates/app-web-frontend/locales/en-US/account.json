@@ -241,6 +241,7 @@
   "account.look.motion_yes": "Yes, show them",
   "account.look.motion_no": "No",
   "account.look.daytime": "Picture lighting",
+  "account.look.daytime.auto": "Planet time",
   "account.look.daytime.day": "Day",
   "account.look.daytime.night": "Night",
   "account.look.daytime_text": "Applies to planets, moons and game artwork in this browser.",

@@ -94,7 +94,7 @@ test('the token to appeal is never written into the page', async () => {
   assert.ok(state.innerHTML.includes('public.appeal.open') && !state.innerHTML.includes('seal'));
 });
 
-test('appearance keeps just Day and Night beside motion and saves lighting in this browser', async () => {
+test('appearance offers planet time and fixed lighting beside motion and saves lighting in this browser', async () => {
   const root = {};
   const changes = [];
   let change;
@@ -114,7 +114,7 @@ test('appearance keeps just Day and Night beside motion and saves lighting in th
   await loadAppearance(root);
   assert.match(root.innerHTML, /id="look-motion".*value="reduced" selected.*id="look-daytime" data-choice="daytime" aria-describedby="look-daytime-text"/);
   const options = root.innerHTML.match(/<select id="look-daytime"[^>]*>(.*?)<\/select>/)[1];
-  assert.deepEqual([...options.matchAll(/value="(\w+)"/g)].map(([, value]) => value), ['day', 'night']);
+  assert.deepEqual([...options.matchAll(/value="(\w+)"/g)].map(([, value]) => value), ['auto', 'day', 'night']);
   assert.match(options, /value="night" selected/);
   await change();
   select.value = 'day';

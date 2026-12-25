@@ -241,6 +241,7 @@
   "account.look.motion_yes": "Ja, zeigen",
   "account.look.motion_no": "Nein",
   "account.look.daytime": "Beleuchtung der Bilder",
+  "account.look.daytime.auto": "Planetenzeit",
   "account.look.daytime.day": "Tag",
   "account.look.daytime.night": "Nacht",
   "account.look.daytime_text": "Gilt für Planeten, Monde und Spielgrafiken in diesem Browser.",

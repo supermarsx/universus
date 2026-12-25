@@ -242,6 +242,7 @@
   "account.look.motion_yes": "Oui, les afficher",
   "account.look.motion_no": "Non",
   "account.look.daytime": "Éclairage des images",
+  "account.look.daytime.auto": "Heure de la planète",
   "account.look.daytime.day": "Jour",
   "account.look.daytime.night": "Nuit",
   "account.look.daytime_text": "Ce choix s’applique aux planètes, aux lunes et aux illustrations du jeu dans ce navigateur.",

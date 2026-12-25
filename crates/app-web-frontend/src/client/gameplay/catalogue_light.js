@@ -8,6 +8,7 @@
     };
     function follow(place) {
       stop?.();
+      document.dispatchEvent?.(new CustomEvent('universus:clock-place', { detail: place }));
       paint(daytime.at(place));
       stop = daytime.watch(place, paint);
     }
