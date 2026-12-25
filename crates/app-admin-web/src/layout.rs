@@ -140,7 +140,8 @@ pub(crate) fn outside(visit: &Visit, visitor: Visitor) -> Response {
   <p class="callout still-loading" data-still-loading>{still_loading}</p>
   <h1>{title}</h1>
   {body}
-</main>"##,
+</main>
+<footer class="site-footer"></footer>"##,
         skip = escape(locale.text("shell.skip")),
         brand = icon(&visit.base, "brand"),
         area = escape(locale.text("admin.area")),
@@ -149,7 +150,17 @@ pub(crate) fn outside(visit: &Visit, visitor: Visitor) -> Response {
         title = escape(title),
         languages = language_menu(&visit.base, locale),
     );
-    let html = document(visit, title, "", r#"class="public auth-page admin""#, &page);
+    let sky = format!(
+        r#"<meta name="sky" content="{base}/assets/sky.js" data-surface="{base}/assets/sky-surface.webp" data-band="{base}/assets/sky-band.webp" data-moon="{base}/assets/sky-moon.webp">"#,
+        base = visit.base,
+    );
+    let html = document(
+        visit,
+        title,
+        &sky,
+        r#"class="public auth-page admin""#,
+        &page,
+    );
     (status, Html(html)).into_response()
 }
 

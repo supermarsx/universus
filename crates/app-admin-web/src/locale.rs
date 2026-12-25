@@ -24,8 +24,8 @@ struct Source {
     name: &'static str,
     /// The texts shared with the player site come first.
     areas: [&'static str; AREAS],
-    /// Files of the player site that name what the game knows by a code.
-    named: [&'static str; 3],
+    /// Player texts for the sky controls and names of game objects.
+    named: [&'static str; 4],
 }
 
 /// Which of their texts name a code. The browser finds them as `name.<code>`,
@@ -61,6 +61,7 @@ macro_rules! source {
             tag: $tag,
             name: $name,
             named: [
+                player_text!($tag, "public.json"),
                 player_text!($tag, "social.json"),
                 player_text!($tag, "commerce.json"),
                 player_text!($tag, "gameplay.json"),
@@ -105,6 +106,9 @@ impl Source {
                 .unwrap_or_else(|error| panic!("locales/{}: {error}", self.tag))
         };
         let named = self.named.iter().flat_map(read).filter_map(|(key, text)| {
+            if key.starts_with("public.sky.") {
+                return Some((key, text));
+            }
             let code = NAMES
                 .iter()
                 .find_map(|area| key.strip_prefix(area))

@@ -38,6 +38,7 @@
     });
     $('[data-reload]')?.addEventListener('click', () => window.location.reload());
     wireSteps();
+    startSky();
     if (document.body.classList.contains('app')) watchSession(sessionTimes.end, { label: t('shell.session.continue'), run: continueSession });
     if (document.body.classList.contains('app')) {
       startNavigation();

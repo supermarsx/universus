@@ -23,6 +23,13 @@ static FILES: LazyLock<Vec<(Cow<'static, str>, PackedFile)>> = LazyLock::new(|| 
     let mut files: Vec<File> = [
         ("site.css", styles::style_sheet().into_bytes().into()),
         ("site.js", client::script().into_bytes().into()),
+        (
+            "sky.js",
+            Cow::Borrowed(&include_bytes!("../../app-web-frontend/src/client/sky.js")[..]),
+        ),
+        ("sky-surface.webp", shared!("art/sky-surface.webp")),
+        ("sky-band.webp", shared!("art/sky-band.webp")),
+        ("sky-moon.webp", shared!("art/sky-moon.webp")),
         ("icons.svg", shared!("icons.svg")),
         ("archivo.woff2", shared!("fonts/archivo.woff2")),
         ("horizon.webp", shared!("art/horizon.webp")),
@@ -63,6 +70,37 @@ pub(crate) fn serve(name: &str, asked: &HeaderMap) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sign_in_sky_uses_local_assets_and_translated_controls() {
+        for locale in locale::all() {
+            let visit = crate::site::Visit {
+                base: "/staff".into(),
+                path: "/".into(),
+                method: axum::http::Method::GET,
+                headers: HeaderMap::new(),
+                client_address: None,
+                game_url: None,
+                locale,
+            };
+            let page = crate::layout::outside(&visit, crate::session::Visitor::SignedOut);
+            let bytes = hyper::body::to_bytes(page.into_body()).await.unwrap();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            assert!(html.contains(r#"<footer class="site-footer">"#));
+            for name in [
+                "sky.js",
+                "sky-surface.webp",
+                "sky-band.webp",
+                "sky-moon.webp",
+            ] {
+                assert!(html.contains(&format!("/staff/assets/{name}")));
+                assert_eq!(serve(name, &visit.headers).status(), StatusCode::OK);
+            }
+            for key in ["public.sky.pause", "public.sky.play"] {
+                assert_ne!(locale.text(key), key);
+            }
+        }
+    }
 
     #[test]
     fn every_file_the_style_sheet_names_exists() {
