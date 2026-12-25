@@ -77,6 +77,7 @@
   "refusals.unit_count_full": "Vous ne pouvez pas avoir plus d’unités de ce type ici.",
   "refusals.building_queue_full": "La file de construction est pleine. Limite\u00a0: {limit}.",
   "refusals.building_in_use": "{building}\u00a0: ce bâtiment est utilisé et ne peut pas être amélioré maintenant.",
+  "refusals.purchase_2fa_required": "Activez la vérification en deux étapes et utilisez-la pour vous connecter avant tout achat ou activation de produits payants.",
   "refusals.demolition_disabled": "La démolition est désactivée dans cet univers.",
   "refusals.demolition_busy": "Attendez la fin des constructions, de la production d’unités et des recherches qui utilisent ce site.",
   "refusals.demolition_storage": "Transférez d’abord des ressources. Elles dépasseraient la nouvelle capacité de stockage.",

@@ -2,6 +2,12 @@
 
   const LEDGER_PAGE = 50;
 
+  function purchaseNotice(shop) {
+    return shop?.needsTwoFactor
+      ? `<p class="panel callout">${escapeHtml(t('refusals.purchase_2fa_required'))} <a href="/account/2fa">${escapeHtml(t('page.account.2fa'))}</a></p>`
+      : '';
+  }
+
   async function loadShop(root) {
     const reload = () => loadShop(root);
     const wantedOrder = query().get('order');
@@ -19,12 +25,15 @@
       const chosen = wantedTab(root, tabs);
       pageHead.fill({ facts: [['darkMatter', t('commerce.balance'), formatNumber(shop.balance)], ['clock', t('commerce.active'), formatNumber(shop.effects.length)]] });
       const context = { shop, home, me, reload, keys: root._shopKeys ||= orderKeys() };
-      root.innerHTML = `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li>${shopArt(effect.item)}<span><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > serverNow() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</span></li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
+      root.innerHTML = `${purchaseNotice(shop)}<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li>${shopArt(effect.item)}<span><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > serverNow() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</span></li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
         ${tabStrip(t('page.shop'), tabs, chosen)}
         ${tabPanel('items', chosen, itemGroups(shop))}
         ${tabPanel('buy', chosen, later('pack-offer'))}
         ${tabPanel('gifts', chosen, giftList(gifts))}
         ${tabPanel('history', chosen, `<section class="panel">${panelHead(t('commerce.orders'))}${later('order-list')}</section><section class="panel">${panelHead(t('commerce.ledger'))}${ledger.length ? `<ul class="plain-list" id="ledger">${ledger.map(ledgerRow).join('')}</ul>${olderButton(ledger, LEDGER_PAGE)}` : emptyState(t('commerce.ledger_empty'))}</section>`)}`;
+      if (shop.needsTwoFactor) {
+        $('[data-item], [data-answer="accept"]', root).forEach(button => { button.disabled = true; });
+      }
       keepTab(root);
       $$('[data-item]', root).forEach((button) => button.addEventListener('click', () => openPurchase(shop.items.find((item) => item.code === button.dataset.item), context)));
       wireDeeds(root, '[data-gift]', async ({ dataset }) => {
@@ -39,6 +48,7 @@
       const [packs, list] = [$('#pack-offer', root), $('#order-list', root)];
       const [offer, orders] = await payments;
       packs.innerHTML = offer.ok ? packList(offer.value) : `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(offer.error)}</p></section>`;
+      if (shop.needsTwoFactor) $('[data-pack]', packs).forEach(button => { button.disabled = true; });
       list.innerHTML = orders.ok ? orderTable(orders.value) : `<p class="plan-hint is-error">${escapeHtml(orders.error)}</p>`;
       [packs, list].forEach((part) => part.setAttribute('aria-busy', 'false'));
       $$('[data-pack]', packs).forEach((button) => button.addEventListener('click', () => openCheckout(offer.value, offer.value.packs.find((pack) => pack.code === button.dataset.pack))));

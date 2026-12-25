@@ -77,6 +77,7 @@
   "refusals.unit_count_full": "Não podes ter mais unidades deste tipo aqui.",
   "refusals.building_queue_full": "A fila de construção está cheia. Limite: {limit}.",
   "refusals.building_in_use": "Este edifício está em uso e não pode ser melhorado agora: {building}.",
+  "refusals.purchase_2fa_required": "Ativa a autenticação de dois fatores e inicia sessão com ela para comprar ou ativar produtos pagos.",
   "refusals.demolition_disabled": "A demolição está desativada neste universo.",
   "refusals.demolition_busy": "Espera que terminem as construções, a produção de unidades e as investigações que usam este local.",
   "refusals.demolition_storage": "Transfere primeiro alguns recursos. Excederiam a nova capacidade de armazenamento.",

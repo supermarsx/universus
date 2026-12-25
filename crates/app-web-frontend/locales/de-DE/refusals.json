@@ -77,6 +77,7 @@
   "refusals.unit_count_full": "Mehr Einheiten dieser Art kannst du hier nicht haben.",
   "refusals.building_queue_full": "Die Warteschlange für Gebäude ist voll. Grenze: {limit}.",
   "refusals.building_in_use": "{building} ist in Betrieb und kann gerade nicht ausgebaut werden.",
+  "refusals.purchase_2fa_required": "Aktiviere die Zwei-Faktor-Authentifizierung und melde dich damit an, um kostenpflichtige Produkte zu kaufen oder zu aktivieren.",
   "refusals.demolition_disabled": "In diesem Universum ist der Abriss deaktiviert.",
   "refusals.demolition_busy": "Warte, bis Bau, Einheitenproduktion und Forschung an diesem Ort abgeschlossen sind.",
   "refusals.demolition_storage": "Lagere zuerst Rohstoffe aus. Sie würden die neue Lagerkapazität übersteigen.",
