@@ -53,6 +53,12 @@
     if (scope.universeId && answer.settings.some((setting) => Number(setting.universeId) !== scope.universeId)) {
       throw new Error(t('configuration.settings.unavailable'));
     }
+    for (const setting of answer.settings) {
+      if (setting.key === 'buildings.demolition_enabled') {
+        setting.name = t('configuration.settings.demolition');
+        setting.description = t('configuration.settings.demolition_hint');
+      }
+    }
     return answer;
   }
   const readSetting = async (key, category, scope = {}) => (await readSettings(scope, category)).settings.find((setting) => setting.key === key);

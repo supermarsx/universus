@@ -92,6 +92,8 @@
   "configuration.settings.use_global": "Use global value",
   "configuration.settings.clear_category": "Clear overrides in this area",
   "configuration.settings.categories": "Areas",
+  "configuration.settings.demolition": "Building demolition",
+  "configuration.settings.demolition_hint": "Allow players to demolish one building level at a time.",
   "configuration.settings.caption": "Settings and their values",
   "configuration.settings.none": "There are no settings here.",
   "configuration.settings.setting": "Setting",

@@ -96,6 +96,8 @@
   "configuration.settings.use_global": "Usar valor global",
   "configuration.settings.clear_category": "Remover os valores próprios desta secção",
   "configuration.settings.categories": "Áreas",
+  "configuration.settings.demolition": "Demolição de edifícios",
+  "configuration.settings.demolition_hint": "Permite aos jogadores demolir um nível de cada vez em cada edifício.",
   "configuration.settings.caption": "Definições e respetivos valores",
   "configuration.settings.none": "Não há definições aqui.",
   "configuration.settings.setting": "Definição",

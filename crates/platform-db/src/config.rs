@@ -155,6 +155,7 @@ pub struct MissileSettings {
 pub struct BalanceSettings {
     /// Id of the last recorded change, 0 before the first.
     pub revision: i64,
+    pub building_demolition_enabled: bool,
     pub combat: CombatSettings,
     pub fleet: FleetSettings,
     pub economy: EconomySettings,
@@ -163,8 +164,11 @@ pub struct BalanceSettings {
     pub missiles: MissileSettings,
 }
 
+const BUILDING_DEMOLITION_ENABLED: &str = "buildings.demolition_enabled";
+
 pub(crate) const BALANCE_KEYS: &[&str] = &[
     "buildings.cost_multiplier",
+    BUILDING_DEMOLITION_ENABLED,
     "buildings.max_queue_size",
     "buildings.time_multiplier",
     "combat.armor_reduction",
@@ -329,6 +333,7 @@ impl BalanceValues {
     fn build(&self, revision: i64) -> Result<BalanceSettings, SettingsError> {
         let settings = BalanceSettings {
             revision,
+            building_demolition_enabled: self.get(BUILDING_DEMOLITION_ENABLED)?,
             combat: CombatSettings {
                 max_rounds: self.get("combat.max_battle_rounds")?,
                 rapid_fire_enabled: self.get("combat.rapid_fire_enabled")?,

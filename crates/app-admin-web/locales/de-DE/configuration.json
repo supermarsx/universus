@@ -92,6 +92,8 @@
   "configuration.settings.use_global": "Globalen Wert verwenden",
   "configuration.settings.clear_category": "Eigene Werte in diesem Bereich entfernen",
   "configuration.settings.categories": "Bereiche",
+  "configuration.settings.demolition": "Gebäudeabriss",
+  "configuration.settings.demolition_hint": "Erlaubt Spielern, Gebäude um jeweils eine Stufe zurückzubauen.",
   "configuration.settings.caption": "Einstellungen und ihre Werte",
   "configuration.settings.none": "Hier gibt es keine Einstellungen.",
   "configuration.settings.setting": "Einstellung",

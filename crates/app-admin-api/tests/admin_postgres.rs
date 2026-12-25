@@ -1220,6 +1220,56 @@ async fn act_019_several_players_need_a_second_confirmation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn demolition_switch_follows_global_and_universe_resets() {
+    let site = Site::open().await;
+    let master = site.staff("Master", "game_master").await;
+    let player = site.player("Builder").await;
+    let set = "PATCH /api/admin/settings";
+    let reset = "POST /api/admin/settings/reset";
+    let key = "buildings.demolition_enabled";
+    let enabled = || async {
+        let (status, _, bytes) =
+            Site::request(&site.game, "GET /api/meta/balance", &player.token, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        body["data"]["settings"][key].as_bool().unwrap()
+    };
+    assert!(enabled().await);
+    assert_eq!(
+        site.refused(
+            set,
+            &master,
+            json!({"universeId":1,"key":key,"value":"yes"})
+        )
+        .await,
+        "400 value_not_accepted"
+    );
+    site.change(set, &master, json!({"key":key,"value":"false"}))
+        .await;
+    assert!(
+        !site
+            .database
+            .balance_settings()
+            .await
+            .unwrap()
+            .building_demolition_enabled
+    );
+    assert!(!enabled().await);
+    site.change(
+        set,
+        &master,
+        json!({"universeId":1,"key":key,"value":"true"}),
+    )
+    .await;
+    assert!(enabled().await);
+    site.change(reset, &master, json!({"universeId":1,"key":key}))
+        .await;
+    assert!(!enabled().await);
+    site.change(reset, &master, json!({"key":key})).await;
+    assert!(enabled().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn scoped_settings_follow_live_defaults_unless_pinned() {
     let site = Site::open().await;
     let master = site.staff("Master", "game_master").await;

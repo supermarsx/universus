@@ -96,6 +96,8 @@
   "configuration.settings.use_global": "Utiliser la valeur globale",
   "configuration.settings.clear_category": "Supprimer les valeurs locales de cette section",
   "configuration.settings.categories": "Domaines",
+  "configuration.settings.demolition": "Démolition des bâtiments",
+  "configuration.settings.demolition_hint": "Permet aux joueurs de démolir les bâtiments un niveau à la fois.",
   "configuration.settings.caption": "Réglages et leurs valeurs",
   "configuration.settings.none": "Il n’y a aucun réglage ici.",
   "configuration.settings.setting": "Réglage",

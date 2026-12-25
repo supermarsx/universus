@@ -71,6 +71,8 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Change a value.** In Game settings, choose Global defaults or a universe. An inherited value follows changes to the global default on that database server. Set an override to keep a value fixed, even if it matches the current default. Reset an override to resume inheritance. Changes affect new orders and flights. Production changes apply from the time of the change, including while players are offline.
 
+**Control building demolition.** Under Game settings, choose Global defaults or a universe, then open Buildings. Building demolition (`buildings.demolition_enabled`) starts on. When enabled, players can permanently remove one building level at a time on planets and moons without a refund. Switching it off blocks new demolitions immediately. Choose “Use global value” to remove a universe override or “Use default” to turn the global setting back on.
+
 **Check the session timer.** The bottom bar shows the time remaining before the earlier of the idle timeout and the fixed session limit. Other admin tabs can send updates over a live connection. If an editor is open, finish the edit before refreshing the view.
 
 **Review your own request.** On a single database server, a sole administrator with no other approver can confirm their own assistant requests and pending grants. Open the request, review its effects and confirm your identity when asked. The decision is logged. A second administrator or approver ends this exception. Player erasure still requires independent approval.
