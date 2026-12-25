@@ -233,3 +233,59 @@ test('tabs that share one panel keep it in sight', () => {
   tabs[1].heard.click();
   assert.equal(panel.hidden, false);
 });
+
+test('all shop products have a fixed square tile independent of sort order or locale', () => {
+  const { shopArt } = functions(['commerce/shared.js'], ['shopArt']);
+  const rows = (step, table) => read(`../../database/sql/steps/${step}.sql`)
+    .split(`INSERT INTO ${table}`)[1].split('ON CONFLICT')[0];
+  const codes = (sql) => [...sql.matchAll(/\('([a-z0-9-]+)',/g)].map((match) => match[1]);
+  const products = {
+    premium: codes(rows('167_premium_shop', 'premium_items')),
+    matrix: codes(rows('180_cosmetics', 'cosmetics')),
+    matter: ['ad-free', ...codes(rows('165_payment_orders', 'payment_packs'))]
+  };
+  assert.deepEqual(Object.values(products).map((list) => list.length), [16, 15, 5]);
+  for (const [sheet, list] of Object.entries(products)) {
+    list.forEach((code, index) => {
+      const tile = shopArt(code);
+      assert.ok(tile.includes(`shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}`), code);
+      assert.match(tile, /aria-hidden="true"/);
+      assert.doesNotMatch(tile, /style=|<img/);
+    });
+  }
+  assert.match(shopArt('custom"><script>', 'pack'), /shop-matter shop-x1 shop-y1/);
+  assert.doesNotMatch(shopArt('"><script>', 'unknown'), /script/);
+});
+
+test('cards, purchase dialogs, gifts and Matrix rewards show the same product art', () => {
+  let dialog;
+  const shop = functions(['gameplay/shared.js', 'gameplay/details.js', 'commerce/shared.js', 'commerce/shop.js', 'commerce/checkout.js', 'commerce/matrix-shop.js'],
+    ['shopArt', 'itemCard', 'cosmeticCard', 'packList', 'openPurchase', 'openCheckout', 'openCosmetic', 'matrixPanel', 'promoReward', 'discountText'], {
+      formDialog: ({ fields }) => { dialog = fields; }, choiceHtml: () => '', fieldHtml: () => '', orderKeys: () => ({}),
+      isMoment: () => false, statusChip: String, panelHead: String
+    });
+  const officer = { code: 'officer-admiral', group: 'admiral', category: 'officer', price: 5000, durationHours: 168 };
+  const cosmetic = { code: 'matrix-cruiser', kind: 'ship_skin', rarity: 'epic', price: 1500, unlocked: true };
+  const pack = { code: 'dm-2500', darkMatter: 2500, prices: [{ currency: 'USD', amount: '9.99' }] };
+  const offer = { providers: [{ provider: 'stripe' }], packs: [pack], allowedCountries: ['US'], seller: {} };
+  const items = { resourcePacks: [], balance: 6000 };
+  for (const [item, html, open] of [
+    [officer, shop.itemCard(officer, items), () => shop.openPurchase(officer, { shop: items })],
+    [cosmetic, shop.cosmeticCard(cosmetic), () => shop.openCosmetic(cosmetic, items.balance)],
+    [pack, shop.packList(offer), () => shop.openCheckout(offer, pack)]
+  ]) {
+    const tile = shop.shopArt(item.code);
+    assert.ok(html.includes(tile));
+    assert.match(html, /order-card shop-card has-art/);
+    open();
+    assert.ok(dialog.includes(tile));
+  }
+  const gift = { kind: 'cosmetic', reward: cosmetic.code };
+  const track = shop.matrixPanel({ level: 1, points: 10, sources: [], levels: [
+    { level: 1, reward: shop.promoReward(gift), reached: true, points: 10 },
+    { level: 2, reward: { type: 'booster', code: 'booster-research' }, points: 20 }
+  ] });
+  assert.ok(track.includes(shop.shopArt(cosmetic.code)));
+  assert.ok(track.includes(shop.shopArt('booster-research')));
+  assert.ok(track.includes(shop.discountText(gift)));
+});

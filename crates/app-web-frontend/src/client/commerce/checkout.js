@@ -9,7 +9,7 @@
     }
     const price = (item) => `<li><strong>${escapeHtml(money(item))}</strong>${item.regular ? saleNote({ regular: escapeHtml(money(item.regular)), endsAt: item.saleEndsAt, stockLeft: item.stockLeft }) : ''}</li>`;
     return `<section class="order-section"><h2>${escapeHtml(t('commerce.tab.buy'))}</h2>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}<p>${escapeHtml(t('commerce.buy.about'))}</p><ul class="order-grid">${offer.packs.map((pack) => orderCard({
-      symbol: 'darkMatter', title: darkMatterText(pack.darkMatter), about: t('commerce.buy.once'), key: pack.code,
+      symbol: 'darkMatter', portrait: shopArt(pack.code, 'pack'), title: darkMatterText(pack.darkMatter), about: t('commerce.buy.once'), key: pack.code,
       body: `<ul class="money-list">${pack.prices.map(price).join('')}</ul>`,
       action: `<button type="button" data-pack="${escapeHtml(pack.code)}" aria-label="${escapeHtml(t('commerce.buy.choose_named', { name: darkMatterText(pack.darkMatter) }))}">${escapeHtml(t('commerce.buy.choose'))}</button>`
     })).join('')}</ul></section>`;
@@ -30,7 +30,7 @@
     formDialog({
       title: t('commerce.checkout.title'), submit: t('commerce.checkout.pay_plain'),
       fields: `<div data-test-mark>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}</div>
-        <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${darkMatterNamed(pack.darkMatter)}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.total'))}</dt><dd data-total aria-live="polite">${manyCurrencies ? escapeHtml(t('commerce.checkout.choose_currency')) : escapeHtml(money(pack.prices[0]))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.seller'))}</dt><dd>${seller.length ? seller.map((line) => `<span dir="auto">${escapeHtml(line)}</span>`).join('') : escapeHtml(t('commerce.checkout.no_seller'))}</dd></div></dl><p class="field-hint">${escapeHtml(t('commerce.checkout.tax'))}</p>
+        <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(pack.code, 'pack'), darkMatterNamed(pack.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.total'))}</dt><dd data-total aria-live="polite">${manyCurrencies ? escapeHtml(t('commerce.checkout.choose_currency')) : escapeHtml(money(pack.prices[0]))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.seller'))}</dt><dd>${seller.length ? seller.map((line) => `<span dir="auto">${escapeHtml(line)}</span>`).join('') : escapeHtml(t('commerce.checkout.no_seller'))}</dd></div></dl><p class="field-hint">${escapeHtml(t('commerce.checkout.tax'))}</p>
         ${manyCurrencies ? choiceHtml({ fieldId: 'buy-currency', name: 'currency', label: t('commerce.checkout.currency'), empty: t('social.choose'), options: pack.prices.map((price) => [price.currency, `${price.currency} – ${money(price)}`]) }) : `<input type="hidden" name="currency" value="${escapeHtml(pack.prices[0].currency)}">`}
         ${choiceHtml({ fieldId: 'buy-provider', name: 'provider', label: t('commerce.checkout.provider'), empty: t('social.choose'), options: offer.providers.map((provider) => [provider.provider, provider.isTest ? t('commerce.checkout.provider_test', { name: providerName(provider.provider) }) : providerName(provider.provider)]) })}
         ${choiceHtml({ fieldId: 'buy-country', name: 'country', label: t('commerce.checkout.country'), empty: t('social.choose'), options: countries(offer.allowedCountries) })}
@@ -109,7 +109,7 @@
   function orderTable(orders) {
     return dataTable({
       caption: t('commerce.orders_caption'), rows: orders, empty: t('commerce.orders_empty'), columns: [
-        { label: t('commerce.checkout.what'), html: (order) => `<a href="/shop?order=${id(order.id)}">${escapeHtml(darkMatterText(order.darkMatter))}</a>${order.isTest ? ` <span class="status-chip">${escapeHtml(t('commerce.test'))}</span>` : ''}` },
+        { label: t('commerce.checkout.what'), html: (order) => `<a href="/shop?order=${id(order.id)}">${shopLine(shopArt(order.pack, 'pack'), escapeHtml(darkMatterText(order.darkMatter)))}</a>${order.isTest ? ` <span class="status-chip">${escapeHtml(t('commerce.test'))}</span>` : ''}` },
         { label: t('commerce.price'), number: true, value: (order) => money(order.price) },
         { label: t('commerce.order.date'), html: (order) => momentOf(order.createdAt) },
         { label: t('commerce.order.state'), html: (order) => statusChip(orderStatus(order), orderTone(order)) }
@@ -150,7 +150,7 @@
       const canPay = !order.review || ['none', 'approved'].includes(order.review);
       root.innerHTML = `<p class="back-link"><a href="/shop?tab=history">${escapeHtml(t('commerce.order.back'))}</a></p>
         <section class="panel order-page" data-state="${escapeHtml(state)}">${order.isTest ? testMark() : ''}<div role="status"><h2>${escapeHtml(orderStatus(order))}</h2><p>${escapeHtml(texts[about] ? t(about, { amount: darkMatterText(order.darkMatter) }) : '')}</p></div>${isWaiting && !back ? `<p class="loading-line"><span class="spinner" aria-hidden="true"></span>${escapeHtml(t('commerce.order.checking'))}</p>` : ''}
-        <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${darkMatterNamed(order.darkMatter)}</dd></div><div><dt>${escapeHtml(t('commerce.price'))}</dt><dd>${escapeHtml(money(order.price))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.provider'))}</dt><dd>${escapeHtml(providerName(order.provider))}</dd></div><div><dt>${escapeHtml(t('commerce.order.date'))}</dt><dd>${momentOf(order.createdAt)}</dd></div><div><dt>${escapeHtml(t('commerce.order.number'))}</dt><dd><code>${escapeHtml(order.reference)}</code></dd></div></dl>
+        <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(order.pack, 'pack'), darkMatterNamed(order.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.price'))}</dt><dd>${escapeHtml(money(order.price))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.provider'))}</dt><dd>${escapeHtml(providerName(order.provider))}</dd></div><div><dt>${escapeHtml(t('commerce.order.date'))}</dt><dd>${momentOf(order.createdAt)}</dd></div><div><dt>${escapeHtml(t('commerce.order.number'))}</dt><dd><code>${escapeHtml(order.reference)}</code></dd></div></dl>
         <div class="button-row">${['created', 'pending'].includes(state) && canPay ? `<button type="button" data-pay>${escapeHtml(t('commerce.order.pay'))}</button><button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${state === 'review' ? `<button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${ORDER_OVER.includes(order.status) ? `<a class="button" href="/shop">${escapeHtml(t('commerce.order.to_shop'))}</a>` : ''}</div></section>`;
       const pay = $('[data-pay]', root);
       pay?.addEventListener('click', () => withButtonLock(pay, async () => {

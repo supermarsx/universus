@@ -32,12 +32,13 @@
     const symbol = button.dataset.thing;
     const source = button.closest('.order-card, li, tr');
     const { level, planetType, moon } = source?.dataset ?? {};
+    const portrait = symbol.startsWith('o-') && source ? $('.shop-art', source)?.outerHTML : '';
     const facts = source ? $$(THING_FACTS, source).map((node) => node.outerHTML).join('') : '';
     const about = THING_TEXTS[symbol[0]](symbol.slice(2)) || $('.order-about', source ?? document.createElement('p'))?.textContent || '';
     const dialog = document.createElement('dialog');
     dialog.className = 'thing-window';
     dialog.setAttribute('aria-labelledby', 'thing-title');
-    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${portrait || thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
     document.body.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     openDialog(dialog);

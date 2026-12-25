@@ -1,6 +1,37 @@
   // --- Shop: names and prices -----------------------------------------------------------
 
   const premiumKey = (code) => String(code).replaceAll('-', '_');
+  // Four columns per sheet. Codes stay fixed even when the shop is filtered,
+  // translated, reordered or a product is no longer sold.
+  const shopArt = (() => {
+    const sheets = {
+      premium: [
+        'booster-production-bronze', 'booster-production-silver', 'booster-production-gold', 'booster-research',
+        'booster-research-elite', 'booster-building', 'booster-fleet-speed', 'booster-protection',
+        'officer-commander', 'officer-admiral', 'officer-engineer', 'officer-geologist',
+        'officer-technocrat', 'pack-starter', 'pack-advanced', 'pack-elite'
+      ],
+      matrix: [
+        'comet-avatar', 'matrix-badge', 'neon-fleet-trail', 'matrix-cruiser',
+        'matrix-battleship', 'solar-foundry', 'matrix-decoration', 'matrix-complete',
+        'signal-badge', 'signal-avatar', 'signal-beacon', 'signal-hull',
+        'signal-facade', 'architect-avatar', 'architect-theme', ':matrix'
+      ],
+      matter: [
+        'ad-free', 'dm-500', 'dm-2500', 'dm-6500',
+        'dm-15000', ':pack', ':booster', ':officer',
+        ':resource_pack', ':gift', ':code', ':cosmetic'
+      ]
+    };
+    const tiles = new Map();
+    for (const [sheet, codes] of Object.entries(sheets)) {
+      codes.forEach((code, index) => tiles.set(code,
+        `<span aria-hidden="true" class="art shop-art shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}"></span>`));
+    }
+    return (code, category = 'booster') => tiles.get(code) || tiles.get(`:${category}`) || tiles.get(':booster');
+  })();
+
+  const shopLine = (picture, content) => `<span class="shop-line">${picture}<span>${content}</span></span>`;
   const premiumName = (item) => named(`commerce.item.${premiumKey(item.code)}`, item.code);
   const cosmeticName = (item) => named(`commerce.cosmetic.${premiumKey(item.code)}.name`, item.name ?? item.code);
   const cosmeticAbout = (item) => (texts[`commerce.cosmetic.${premiumKey(item.code)}.about`] ? t(`commerce.cosmetic.${premiumKey(item.code)}.about`) : item.description ?? '');
