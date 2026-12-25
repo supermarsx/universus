@@ -1,4 +1,5 @@
 {
+  "admin.live.changed": "Die Daten haben sich geändert. Aktualisiere die Ansicht.",
   "admin.site": "Universus-Verwaltung",
   "admin.area": "Verwaltung",
   "name.superadmin": "Superadmin",
@@ -165,6 +166,7 @@
   "admin.gone.title": "Diese Adresse funktioniert nicht mehr",
   "admin.gone.text": "Die Admin-Seite hat eine neue Adresse, und alle wurden abgemeldet. Der Betreiber kann sie auf dem Server nachsehen.",
   "shell.nav.main": "Verwaltung",
+  "admin.session.remaining": "Sitzung endet in",
   "shell.session.continue": "Angemeldet bleiben",
   "shell.error.gateway_timeout": "Der Server hat zu lange nicht geantwortet. Versuche es erneut.",
   "shell.error.gateway_unavailable": "Der Server ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
@@ -193,7 +195,7 @@
   "shell.error.grant_expired": "Das hat mehr als eine Woche gewartet. Es muss neu beantragt werden.",
   "shell.error.requester_lost_access": "Wer das beantragt hat, darf es nicht mehr geben.",
   "shell.error.grant_limit_elsewhere": "Das liegt über deiner Tagesgrenze, und dein Konto ist auf einem anderen Server. Bitte jemanden, dessen Konto auf dem Server dieses Spielers liegt.",
-  "shell.grant_waiting": "Das liegt über deiner Tagesgrenze für Dunkle Materie. Es geschieht erst, wenn jemand anderes es unter Zahlungen freigibt.",
+  "shell.grant_waiting": "Das liegt über deiner Tagesgrenze für Dunkle Materie. Der Antrag wartet unter Zahlungen auf Freigabe.",
   "shell.error.code_for_payments":"Dieser Code senkt Preise in echtem Geld, und das bleibt so. Wähle einen anderen Code.",
   "shell.error.target_outranks": "Diese Person hat die gleiche oder eine höhere Teamrolle.",
   "shell.error.busy": "Jemand anderes ändert das gerade. Versuche es erneut.",

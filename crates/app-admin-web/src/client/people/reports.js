@@ -126,7 +126,7 @@
       let row;
       try { [row] = await Promise.all([rowApi(`/api/admin/cases/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
-      if (row.subjectKind === 'anticheat') return window.location.replace(`${apiPrefix}/anticheat?case=${id}`);
+      if (row.subjectKind === 'anticheat' && root.isConnected) return visitStaffPage(new URL(`${apiPrefix}/anticheat?case=${id}`, location.href), 'replace');
       const isMessage = ['private_message', 'alliance_circular'].includes(row.subjectKind);
       const isChat = row.subjectKind === 'chat_line';
       root.innerHTML = `${back('/reports', t('safety.back'))}

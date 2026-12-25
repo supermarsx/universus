@@ -1,4 +1,5 @@
 {
+  "admin.live.changed": "Los datos han cambiado. Actualiza para ver la última versión.",
   "admin.site": "Administración de Universus",
   "admin.area": "Administración",
   "name.superadmin": "Superadmin",
@@ -165,6 +166,7 @@
   "admin.gone.title": "Esta dirección ya no funciona",
   "admin.gone.text": "El sitio de administración tiene una dirección nueva y se han cerrado todas las sesiones. El operador puede consultarla en el servidor.",
   "shell.nav.main": "Administración",
+  "admin.session.remaining": "La sesión caduca en",
   "shell.session.continue": "Mantener la sesión",
   "shell.error.gateway_timeout": "El servidor ha tardado demasiado en responder. Inténtalo de nuevo.",
   "shell.error.gateway_unavailable": "Ahora mismo no se puede acceder al servidor. Inténtalo de nuevo en un momento.",
@@ -193,7 +195,7 @@
   "shell.error.grant_expired": "Esto ha esperado más de una semana. Hay que volver a pedirlo.",
   "shell.error.requester_lost_access": "Quien lo pidió ya no tiene permiso para darlo.",
   "shell.error.grant_limit_elsewhere": "Esto supera tu límite diario y tu cuenta está en otro servidor. Pídeselo a alguien con cuenta en el servidor de este jugador.",
-  "shell.grant_waiting": "Esto supera tu límite diario de Materia Oscura. Se hará cuando otra persona lo apruebe en Pagos.",
+  "shell.grant_waiting": "Esto supera tu límite diario de Materia Oscura. La solicitud está pendiente de aprobación en Pagos.",
   "shell.error.code_for_payments":"Este código baja precios en dinero real y seguirá siendo así. Elige otro código.",
   "shell.error.target_outranks": "Esta persona tiene un rol del equipo igual o superior.",
   "shell.error.busy": "Otra persona está cambiando esto ahora mismo. Inténtalo de nuevo.",

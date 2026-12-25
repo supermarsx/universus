@@ -1,4 +1,5 @@
 {
+  "admin.live.changed": "Houve alterações na administração. Atualize para ver os dados mais recentes.",
   "admin.site": "Administração do Universus",
   "admin.area": "Administração",
   "name.superadmin": "Superadmin",
@@ -165,6 +166,7 @@
   "admin.gone.title": "Este endereço já não funciona",
   "admin.gone.text": "O site de administração tem um novo endereço e todas as sessões foram terminadas. O operador pode consultá-lo no servidor.",
   "shell.nav.main": "Administração",
+  "admin.session.remaining": "A sessão expira em",
   "shell.session.continue": "Manter a sessão",
   "shell.error.gateway_timeout": "O servidor demorou demasiado a responder. Tenta novamente.",
   "shell.error.gateway_unavailable": "Não é possível contactar agora o servidor. Tenta novamente dentro de momentos.",
@@ -193,7 +195,7 @@
   "shell.error.grant_expired": "Isto esperou mais de uma semana. É preciso pedir de novo.",
   "shell.error.requester_lost_access": "Quem pediu isto já não tem autorização para o dar.",
   "shell.error.grant_limit_elsewhere": "Isto ultrapassa o teu limite diário e a tua conta está noutro servidor. Pede a alguém com conta no servidor deste jogador.",
-  "shell.grant_waiting": "Isto ultrapassa o teu limite diário de Matéria Negra. Só acontece quando outra pessoa o aprovar em Pagamentos.",
+  "shell.grant_waiting": "Isto ultrapassa o teu limite diário de Matéria Negra. O pedido aguarda aprovação em Pagamentos.",
   "shell.error.code_for_payments":"Este código baixa preços em dinheiro real e continua assim. Escolhe outro código.",
   "shell.error.target_outranks": "Esta pessoa tem uma função igual ou superior na equipa.",
   "shell.error.busy": "Outra pessoa está a alterar isto neste momento. Tenta novamente.",

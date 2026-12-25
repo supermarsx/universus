@@ -34,6 +34,7 @@ mod assets;
 mod client;
 mod guard;
 mod layout;
+mod live;
 mod locale;
 mod packed;
 pub mod pages;

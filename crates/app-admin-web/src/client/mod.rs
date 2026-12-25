@@ -26,11 +26,15 @@ pub(crate) fn script() -> String {
         challenge_solver(),
         include_str!("session.js"),
         include_str!("steps.js"),
+        "  function registerStaffViews(page) {\n",
         include_str!("overview.js"),
         include_str!("security.js"),
         include_str!("rewards.js"),
         people::SCRIPT,
         configuration::SCRIPT,
+        "  }\n",
+        include_str!("live.js"),
+        include_str!("navigation.js"),
         include_str!("start.js"),
     ]
     .concat()

@@ -96,6 +96,39 @@ test('the admin session counts from its last use, but not past its fixed end', (
   assert.equal(session.end(), state.now + 885_000);
 });
 
+test('the admin footer counts down locally, handles activity and stops at sign-out', () => {
+  const { state, scope, wait } = page();
+  const source = part('app-admin-web/src/client/session.js', /const USE_NOTED[\s\S]*?\n {2}startSessionClock\(\);/);
+  const bottom = { offsetHeight: 103 };
+  const clock = { hidden: true, closest: () => bottom, classList: { toggle: (_, value) => { clock.ending = value; } } };
+  const time = { closest: () => clock };
+  const meta = (name) => ({ 'session-idle': '900', 'session-ends': '1500' })[name];
+  scope.document.documentElement = { style: { setProperty: (name, value) => { state[name] = value; } } };
+  scope.document.removeEventListener = () => {};
+  class ResizeObserver { observe() {} disconnect() { state.disconnected = true; } }
+  const session = run({ ...scope, meta, $: () => time, ResizeObserver, SESSION_WARNING: 120_000 }, source, 'sessionTimes');
+  assert.equal(clock.hidden, false);
+  assert.equal(state['--admin-bottom'], '103px');
+  assert.equal(time.textContent, '00:14:45');
+  assert.equal(time.dateTime, 'PT885S');
+  wait(770);
+  assert.equal(time.textContent, '00:01:55');
+  assert.ok(clock.ending);
+  session.used();
+  wait(5);
+  assert.equal(time.textContent, '00:12:05', 'the absolute end wins after activity');
+  assert.equal(clock.ending, false);
+  wait(730);
+  assert.equal(time.textContent, '00:00:00');
+  session.learn(9000, 3606);
+  wait(5);
+  assert.equal(time.textContent, '01:00:01', 'a renewed session');
+  scope.signedOutHandlers.forEach((handler) => handler());
+  wait(5);
+  assert.equal(time.textContent, '01:00:01');
+  assert.ok(clock.hidden && state.disconnected);
+});
+
 test('an attack is announced at once and once, whatever the preferences say', async () => {
   const source = part('app-web-frontend/src/client/social/notifications.js', /const noticeAlerts = [\s\S]*?\n {2}\}\)\(\);/);
   const said = [];

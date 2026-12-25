@@ -69,6 +69,40 @@
     };
   })();
 
+  /** Show the same conservative deadline as the session warning. Reading the
+   * local clock never counts as activity and never extends a session. */
+  function startSessionClock() {
+    const time = $('[data-session-time]');
+    if (!time || !sessionTimes.end()) return;
+    const clock = time.closest('.session-clock');
+    const update = () => {
+      if (document.hidden) return;
+      const left = Math.max(0, sessionTimes.end() - serverNow());
+      const seconds = Math.ceil(left / 1000);
+      const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+      time.textContent = parts.map((n) => String(n).padStart(2, '0')).join(':');
+      time.dateTime = `PT${seconds}S`;
+      clock.classList.toggle('is-ending', left <= SESSION_WARNING);
+    };
+    update();
+    clock.hidden = false;
+    // Include the phone navigation and any extra lines of enlarged text.
+    const bottom = clock.closest('.admin-bottom');
+    const reserve = () => document.documentElement.style.setProperty('--admin-bottom', `${bottom.offsetHeight}px`);
+    const observer = new ResizeObserver(reserve);
+    observer.observe(bottom);
+    reserve();
+    const timer = window.setInterval(update, 1000);
+    document.addEventListener('visibilitychange', update);
+    signedOutHandlers.add(() => {
+      window.clearInterval(timer);
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', update);
+      clock.hidden = true;
+    });
+  }
+  startSessionClock();
+
   /** Goes on with the admin session. At its fixed end that takes password and code. */
   async function continueSession() {
     try {

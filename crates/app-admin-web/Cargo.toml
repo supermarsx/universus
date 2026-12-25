@@ -5,7 +5,8 @@ edition = "2021"
 
 [dependencies]
 platform-observability = { path = "../platform-observability" }
-axum = { workspace = true }
+axum = { workspace = true, features = ["ws"] }
+hyper = "0.14"
 flate2 = "1"
 game-guide = { path = "../game-guide" }
 platform-auth = { path = "../platform-auth" }

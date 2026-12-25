@@ -103,7 +103,8 @@ fn setting(name: &str) -> Option<String> {
 pub(crate) struct Inner {
     pub(crate) config: AdminSiteConfig,
     pub(crate) client: reqwest::Client,
-    address: SiteAddress,
+    pub(crate) address: SiteAddress,
+    pub(crate) updates: tokio::sync::broadcast::Sender<String>,
 }
 
 #[derive(Clone)]
@@ -134,6 +135,7 @@ impl AdminSite {
             .build()
             .expect("HTTP client");
         Self(Arc::new(Inner {
+            updates: tokio::sync::broadcast::channel(64).0,
             address: SiteAddress::new(client.clone(), &config.admin_api_url),
             config,
             client,
@@ -168,7 +170,7 @@ impl AdminSite {
     /// Answers a request for the admin site. Any other comes back unchanged,
     /// and so does one that names the address but was sent by another site.
     pub async fn handle(&self, request: Request<Body>) -> Result<Response, Request<Body>> {
-        let site = &*self.0;
+        let site = &self.0;
         let path = request.uri().path();
         let after = path.strip_prefix('/').unwrap_or(path);
         let segment = after.split('/').next().unwrap_or_default();
@@ -207,7 +209,12 @@ impl AdminSite {
 }
 
 impl Inner {
-    async fn answer(&self, base: String, path: String, request: Request<Body>) -> Response {
+    async fn answer(
+        self: &Arc<Self>,
+        base: String,
+        path: String,
+        request: Request<Body>,
+    ) -> Response {
         let visit = Visit {
             base,
             path,
@@ -217,9 +224,25 @@ impl Inner {
             game_url: self.config.game_url.clone(),
             locale: locale::of_request(request.headers()),
         };
+        if visit.path == "/live" {
+            return crate::live::upgrade(self.clone(), visit, request).await;
+        }
         if let Some(path) = visit.path.strip_prefix("/api/") {
             let path = format!("/api/{path}");
-            return proxy::forward(self, &visit, &path, request).await;
+            let response = proxy::forward(self, &visit, &path, request).await;
+            if response.status().is_success()
+                && path.starts_with("/api/admin/")
+                && !path.starts_with("/api/admin/session")
+                && !matches!(visit.method, Method::GET | Method::HEAD)
+            {
+                let origin = visit
+                    .headers
+                    .get("x-admin-tab")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                let _ = self.updates.send(origin.chars().take(64).collect());
+            }
+            return response;
         }
         if let (&Method::POST, Some(tag)) = (&visit.method, visit.path.strip_prefix("/language/")) {
             return self.choose_language(tag);

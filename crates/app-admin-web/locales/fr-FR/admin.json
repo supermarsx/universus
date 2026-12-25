@@ -1,4 +1,5 @@
 {
+  "admin.live.changed": "Les données ont changé. Actualisez pour voir la dernière version.",
   "admin.site": "Administration d’Universus",
   "admin.area": "Administration",
   "name.superadmin": "Superadmin",
@@ -165,6 +166,7 @@
   "admin.gone.title": "Cette adresse ne fonctionne plus",
   "admin.gone.text": "Le site d’administration a une nouvelle adresse et tout le monde a été déconnecté. L’exploitant peut la consulter sur le serveur.",
   "shell.nav.main": "Administration",
+  "admin.session.remaining": "Fin de session dans",
   "shell.session.continue": "Rester connecté",
   "shell.error.gateway_timeout": "Le serveur a mis trop de temps à répondre. Réessayez.",
   "shell.error.gateway_unavailable": "Le serveur est injoignable pour le moment. Réessayez dans un instant.",
@@ -193,7 +195,7 @@
   "shell.error.grant_expired": "Cette demande a attendu plus d’une semaine. Il faut la refaire.",
   "shell.error.requester_lost_access": "La personne qui l’a demandé n’a plus le droit de le donner.",
   "shell.error.grant_limit_elsewhere": "Cela dépasse votre limite quotidienne, et votre compte se trouve sur un autre serveur. Demandez à quelqu’un dont le compte est sur le serveur de ce joueur.",
-  "shell.grant_waiting": "Cela dépasse votre limite quotidienne de matière noire. Ce sera fait dès qu’une autre personne l’aura approuvé dans Paiements.",
+  "shell.grant_waiting": "Cela dépasse votre limite quotidienne de matière noire. La demande attend une approbation dans Paiements.",
   "shell.error.code_for_payments":"Ce code baisse des prix en argent réel et le restera. Choisissez un autre code.",
   "shell.error.target_outranks": "Cette personne a un rôle égal ou supérieur au vôtre dans l’équipe.",
   "shell.error.busy": "Une autre personne est en train de modifier cela. Réessayez.",

@@ -1,4 +1,5 @@
 {
+  "admin.live.changed": "Another admin view changed. Refresh to see the latest data.",
   "admin.site": "Universus administration",
   "admin.area": "Administration",
   "name.superadmin": "Superadmin",
@@ -165,6 +166,7 @@
   "admin.gone.title": "This address no longer works",
   "admin.gone.text": "The admin site has a new address, and everybody was logged out. The operator can look it up on the server.",
   "shell.nav.main": "Administration",
+  "admin.session.remaining": "Session expires in",
   "shell.session.continue": "Stay logged in",
   "shell.error.gateway_timeout": "The server took too long to answer. Try again.",
   "shell.error.gateway_unavailable": "The server cannot be reached right now. Try again in a moment.",
@@ -193,7 +195,7 @@
   "shell.error.grant_expired": "This waited for more than a week. It has to be requested again.",
   "shell.error.requester_lost_access": "Whoever asked for this is no longer allowed to give it.",
   "shell.error.grant_limit_elsewhere": "This is above your daily limit, and your account is on another server. Ask somebody whose account is on the server of this player.",
-  "shell.grant_waiting": "This is above your daily limit for Dark Matter. It happens once somebody else approves it under Payments.",
+  "shell.grant_waiting": "This is above your daily limit for Dark Matter. The request is waiting for approval under Payments.",
   "shell.error.code_for_payments":"This code lowers prices in real money and stays that way. Choose another code.",
   "shell.error.target_outranks": "This person has the same or a higher staff role.",
   "shell.error.busy": "Somebody else is changing this right now. Try again.",

@@ -238,6 +238,7 @@ pub(crate) fn shell(
     let after = locale
         .render(after)
         .replace("@languages", &language_menu(base, locale))
+        .replace("@icon-clock", &icon("clock"))
         .replace("@icon-close", &icon("close"))
         .replace("@icon-menu", &icon("menu"))
         .replace("@tabs", &tabs)
@@ -286,6 +287,13 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
     </div>
   </main>
 </div>
-<footer class="site-footer">@languages</footer>
+<div class="admin-bottom">
+<footer class="site-footer">@languages
+  <div class="session-clock" role="timer" aria-live="off" aria-labelledby="session-label" hidden>
+    @icon-clock<span id="session-label">{{admin.session.remaining}}</span>
+    <time data-session-time dir="ltr"></time>
+  </div>
+</footer>
 <nav class="tab-bar" aria-label="{{shell.nav.quick}}"><ul>@tabs<li><button type="button" class="nav-link" id="menu-button" aria-haspopup="dialog">@icon-menu<span>{{shell.menu}}</span></button></li></ul></nav>
+</div>
 <dialog id="menu-dialog" class="sheet" aria-labelledby="menu-title"><div class="dialog-heading"><h2 id="menu-title">{{shell.menu}}</h2><button type="button" class="tool" data-close aria-label="{{shell.close}}">@icon-close</button></div><nav aria-label="{{shell.nav.main}}">@nav</nav></dialog>"##;
