@@ -3781,3 +3781,25 @@ async fn a_cancel_that_waits_behind_the_start_of_a_building_is_refunded() {
     }
     assert!(free > 0 && refunded > 0, "{free} free, {refunded} refunded");
 }
+
+#[tokio::test]
+async fn specialist_ships_are_delivered_once_to_the_planet() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    database.gameplay_repository_ready().await.unwrap();
+    let player = rich_player(&db, &client, "Specialist").await;
+    for unit in [Unit::Excavator, Unit::Salvager, Unit::Surveyor] {
+        player.order(&database, unit, 2, 60).await.unwrap();
+        pass_time(&client, "shipyard_queue", 75.0).await;
+        let done = database.process_due_gameplay_queues(5).await.unwrap();
+        assert_eq!(done.completions.len(), 1);
+        assert_eq!(player.planet(&database).await.ships[unit.key()], 2);
+    }
+    assert!(database
+        .process_due_gameplay_queues(5)
+        .await
+        .unwrap()
+        .completions
+        .is_empty());
+}

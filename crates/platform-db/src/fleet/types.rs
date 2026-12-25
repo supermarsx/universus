@@ -11,7 +11,7 @@ use tokio_postgres::error::SqlState;
 
 use crate::{DbResult, MergeAnnouncement, UniversePlayAccess};
 
-pub(crate) const SHIP_TYPES: [&str; 13] = [
+pub(crate) const SHIP_TYPES: [&str; 15] = [
     "small_cargo",
     "large_cargo",
     "light_fighter",
@@ -25,6 +25,8 @@ pub(crate) const SHIP_TYPES: [&str; 13] = [
     "recycler",
     "espionage_probe",
     "colony_ship",
+    "salvager",
+    "surveyor",
 ];
 /// Stands on a planet or moon and fights, but cannot fly.
 pub(crate) const SOLAR_SATELLITE: &str = "solar_satellite";
@@ -274,6 +276,7 @@ pub(crate) struct LocationState {
     pub(crate) deuterium: i64,
     pub(crate) ships: BTreeMap<String, i64>,
     pub(crate) solar_satellites: i64,
+    pub(crate) excavators: i64,
     pub(crate) defenses: BTreeMap<String, i64>,
     pub(crate) moon_diameter: Option<i32>,
     pub(crate) owner_score: i64,
@@ -458,6 +461,7 @@ pub(crate) fn map_location_row(kind: FleetSourceKind, row: &tokio_postgres::Row)
             .map(|ship_type| (ship_type.to_string(), row.get::<_, i64>(*ship_type)))
             .collect(),
         solar_satellites: row.get(SOLAR_SATELLITE),
+        excavators: row.get("excavator"),
         defenses: DEFENSE_TYPES
             .iter()
             .map(|defense_type| (defense_type.to_string(), row.get::<_, i64>(*defense_type)))

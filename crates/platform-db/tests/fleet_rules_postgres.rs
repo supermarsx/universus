@@ -609,7 +609,7 @@ async fn two_players_cannot_settle_the_same_position() {
 
 /// DEB-003 and DEB-004.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn only_recyclers_collect_and_never_more_than_there_is() {
+async fn recyclers_collect_without_escort_holds_and_never_more_than_there_is() {
     let world = World::create().await;
     world
         .stock(world.attacker.planet_id, "recycler = 4, large_cargo = 40")
@@ -1431,4 +1431,118 @@ async fn the_fleet_steps_upgrade_a_database_in_use() {
     world.make_due().await;
     let tick = world.tick().await;
     assert_eq!((tick.arrivals, tick.failed), (1, 0), "{tick:?}");
+}
+
+#[tokio::test]
+async fn specialist_salvagers_take_only_new_wreckage_and_can_harvest_again() {
+    let world = World::create().await;
+    world
+        .stock(
+            world.attacker.planet_id,
+            "salvager = 2, deathstar = 100, excavator = 1",
+        )
+        .await;
+    world
+        .stock(world.defender.planet_id, "excavator = 100")
+        .await;
+    world.setting("combat.loot_percentage", "0").await;
+    world.setting("combat.debris_field_percentage", "0.3").await;
+    world.setting("moon.chance_cap_percent", "0").await;
+    military_score(&world, &world.defender, 10_000).await;
+    let (galaxy, system, position) = world.defender.coordinates;
+    world
+        .client
+        .batch_execute(&format!(
+            "INSERT INTO debris_fields (universe_id,galaxy,system,position,metal,crystal)
+         VALUES ({},{galaxy},{system},{position},2000000,1000000)",
+            world.universe_id
+        ))
+        .await
+        .unwrap();
+    assert!(world
+        .launch(world.mission("fixed", "attack", "planet", &[("excavator", 1)]))
+        .await
+        .is_err());
+    let raid = world
+        .launch(world.mission(
+            "raid",
+            "attack",
+            "planet",
+            &[("salvager", 1), ("deathstar", 100)],
+        ))
+        .await
+        .unwrap();
+    world.make_due().await;
+    let tick = world.tick().await;
+    assert_eq!(tick.failed, 0, "{tick:?}");
+    let returned = world.fleet(&raid.id).await;
+    assert_eq!(returned.ships["salvager"], 1);
+    let remaining = world
+        .number(&format!(
+            "SELECT excavator FROM planets WHERE id = {}",
+            world.defender.planet_id
+        ))
+        .await;
+    let lost = 100 - remaining;
+    assert!(lost > 0);
+    let metal = lost * 1050;
+    let crystal = lost * 450;
+    let recovered = [metal / 10, (crystal / 10).min(12000 - metal / 10)];
+    assert_eq!([returned.cargo_metal, returned.cargo_crystal], recovered);
+    assert_eq!(returned.result["salvaged"]["metal"], recovered[0]);
+    assert_eq!(
+        world.number("SELECT metal FROM debris_fields").await,
+        2000000 + metal - recovered[0]
+    );
+    assert_eq!(
+        world.number("SELECT crystal FROM debris_fields").await,
+        1000000 + crystal - recovered[1]
+    );
+    let collected = world
+        .launch(world.mission("recover", "harvest", "debris", &[("salvager", 1)]))
+        .await
+        .unwrap();
+    world.make_due().await;
+    assert_eq!(world.tick().await.failed, 0);
+    assert_eq!(world.fleet(&collected.id).await.cargo_metal, 12000);
+}
+
+#[tokio::test]
+async fn specialist_surveyors_can_explore_and_bring_metal_home() {
+    let world = World::create().await;
+    world.stock(world.attacker.planet_id, "surveyor = 1").await;
+    world.research(&world.attacker, "astrophysics = 3").await;
+    world
+        .setting("fleet.expedition_outcomes", ALL_ONE[1].1)
+        .await;
+    let (galaxy, system, _) = world.attacker.coordinates;
+    let mut order = towards(
+        world.mission(
+            "explore",
+            "expedition",
+            "expedition_slot",
+            &[("surveyor", 1)],
+        ),
+        (galaxy, system, 16),
+    );
+    order.hold_seconds = 7200;
+    let fleet = world.launch(order).await.unwrap();
+    for _ in 0..2 {
+        world.make_due().await;
+        assert_eq!(world.tick().await.failed, 0);
+    }
+    let returning = world.fleet(&fleet.id).await;
+    assert!((1..=6500).contains(&returning.cargo_metal));
+    assert_eq!(returning.result["metal"], returning.cargo_metal);
+    world.make_due().await;
+    assert_eq!(world.tick().await.returns, 1);
+    assert_eq!(
+        world
+            .number(&format!(
+                "SELECT surveyor FROM planets WHERE id = {}",
+                world.attacker.planet_id
+            ))
+            .await,
+        1
+    );
 }

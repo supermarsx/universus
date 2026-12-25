@@ -109,8 +109,7 @@ pub(crate) async fn resolve_combat_arrival(
         }
         _ => Vec::new(),
     };
-    let debris = report.debris_without(&saved, &rules);
-    add_debris(transaction, lead, &debris).await?;
+    let mut debris = report.debris_without(&saved, &rules);
 
     // Units rebuilt for free were not lost for good.
     let mut attacker_losses = report
@@ -188,6 +187,11 @@ pub(crate) async fn resolve_combat_arrival(
 
     // Cargo goes down with the ships that carried it, first in the battle and
     // then with deathstars lost at the moon.
+    // The entire attacking side shares one tenth of the fresh debris. Never
+    // collect old fields, dock repairs or more than fits after loot. ACS fleets
+    // use their stable combat order, starting with the leader.
+    let mut available = [debris.metal / 10, debris.crystal / 10];
+    let mut recovered = BTreeMap::new();
     for ((mission, fleet), left) in attackers.iter().zip(&report.attackers).zip(&survivors) {
         let [metal, crystal, deuterium] = cargo_that_fits(loaded(mission), fleet.cargo_capacity);
         let cargo = [
@@ -195,8 +199,21 @@ pub(crate) async fn resolve_combat_arrival(
             crystal + fleet.loot.crystal,
             deuterium + fleet.loot.deuterium,
         ];
-        mission.leaves_with(cargo_that_fits(cargo, hold_of(mission, left)?))?;
+        let capacity = hold_of(mission, left)?;
+        let mut cargo = cargo_that_fits(cargo, capacity);
+        if left.get("salvager").is_some_and(|count| *count > 0) {
+            let holds = hold_of(mission, left.iter().filter(|(ship, _)| *ship == "salvager"))?;
+            let free = holds.min(capacity - cargo.iter().sum::<i64>());
+            let [metal, crystal] = salvage(&mut available, free);
+            cargo[0] += metal;
+            cargo[1] += crystal;
+            debris.metal -= metal;
+            debris.crystal -= crystal;
+            recovered.insert(mission.id, Debris { metal, crystal });
+        }
+        mission.leaves_with(cargo)?;
     }
+    add_debris(transaction, lead, &debris).await?;
     for (mission, fleet) in holders.iter().zip(guests) {
         // They go on holding, except those that are destroyed.
         let cargo = cargo_that_fits(loaded(mission), fleet.cargo_capacity);
@@ -345,7 +362,7 @@ pub(crate) async fn resolve_combat_arrival(
         })
         .collect::<Vec<_>>();
     for ((mission, fleet), left) in attackers.into_iter().zip(&report.attackers).zip(&survivors) {
-        let result = serde_json::json!({
+        let mut result = serde_json::json!({
             "mission": mission.mission_type.as_str(),
             "combatReportId": report_id,
             "winner": winner,
@@ -353,6 +370,9 @@ pub(crate) async fn resolve_combat_arrival(
             "moonCreation": moon_creation,
             "moonDestruction": moon_destruction
         });
+        if let Some(taken) = recovered.get(&mission.id) {
+            result["salvaged"] = serde_json::json!(taken);
+        }
         let end = if left.values().all(|count| *count == 0) {
             ArrivalDisposition::Destroyed(result)
         } else {
@@ -362,6 +382,14 @@ pub(crate) async fn resolve_combat_arrival(
     }
     ends.extend(destroyed_guests);
     Ok(ends)
+}
+
+fn salvage(available: &mut [i64; 2], free: i64) -> [i64; 2] {
+    let metal = available[0].min(free);
+    let crystal = available[1].min(free - metal);
+    available[0] -= metal;
+    available[1] -= crystal;
+    [metal, crystal]
 }
 
 fn surviving_ships(fleet: &CombatantReport) -> BTreeMap<String, i64> {
@@ -512,12 +540,15 @@ async fn fleet_in_battle(
 
 /// Ships at rest, satellites and defences of the target.
 async fn garrison(transaction: &Transaction<'_>, target: &LocationState) -> DbResult<Combatant> {
-    let satellites = BTreeMap::from([(SOLAR_SATELLITE.to_string(), target.solar_satellites)]);
+    let stationary = BTreeMap::from([
+        (SOLAR_SATELLITE.to_string(), target.solar_satellites),
+        (Unit::Excavator.key().to_string(), target.excavators),
+    ]);
     let mut garrison = Combatant::from_names(
         combat_technology(transaction, target.owner_id).await?,
         present(&target.ships)
             .chain(present(&target.defenses))
-            .chain(present(&satellites)),
+            .chain(present(&stationary)),
         0,
     )
     .map_err(|error| error.to_string())?;

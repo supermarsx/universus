@@ -480,6 +480,7 @@ async fn a_moon_shipyard_builds_ships_and_defences_on_the_moon() {
     let database = &world.database;
     for unit in [
         Unit::SolarSatellite,
+        Unit::Excavator,
         Unit::InterplanetaryMissile,
         Unit::AntiBallisticMissile,
     ] {
@@ -524,6 +525,17 @@ async fn a_moon_shipyard_builds_ships_and_defences_on_the_moon() {
     finish_orders(&world).await;
     let built = own_moon(&world, player, moon_id).await;
     assert_eq!(built.ships["cruiser"], 2);
+    assert!(!built.ships.contains_key("excavator"));
+    for unit in [Unit::Surveyor, Unit::Salvager] {
+        database
+            .moon_enqueue_units(&moon, &units(player, unit, 1))
+            .await
+            .unwrap();
+    }
+    finish_orders(&world).await;
+    let specialists = own_moon(&world, player, moon_id).await;
+    assert_eq!(specialists.ships["surveyor"], 1);
+    assert_eq!(specialists.ships["salvager"], 1);
     assert_eq!(built.defences["rocket_launcher"], 10);
     assert_eq!(built.defences["small_shield_dome"], 1);
     assert_eq!(

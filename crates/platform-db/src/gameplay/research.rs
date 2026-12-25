@@ -357,7 +357,7 @@ mod tests {
         }
         assert_eq!(building_columns().len(), 16);
         assert_eq!(research_columns().len(), 16);
-        assert_eq!(unit_columns().len(), 24);
+        assert_eq!(unit_columns().len(), 27);
     }
 
     #[test]

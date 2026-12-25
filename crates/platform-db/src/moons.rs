@@ -161,7 +161,7 @@ fn stored_units() -> impl Iterator<Item = Unit> {
     Unit::ALL
         .iter()
         .copied()
-        .filter(|unit| unit.class() != UnitClass::Missile)
+        .filter(|unit| unit.class() != UnitClass::Missile && *unit != Unit::Excavator)
 }
 
 fn map_moon(row: &Row, rules: &MoonRules) -> MoonRow {

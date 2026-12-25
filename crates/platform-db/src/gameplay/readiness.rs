@@ -41,7 +41,7 @@ impl Database {
                           AND is_nullable = 'NO'
                     )
                     AND (
-                        SELECT COUNT(*) = 30
+                        SELECT COUNT(*) = 33
                         FROM information_schema.columns
                         WHERE table_schema = 'public' AND table_name = 'planets'
                           AND column_name IN (
@@ -53,7 +53,7 @@ impl Database {
                             'small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter',
                             'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer',
                             'deathstar', 'recycler', 'espionage_probe', 'solar_satellite',
-                            'colony_ship'
+                            'colony_ship', 'salvager', 'surveyor', 'excavator'
                           )
                     )
                     AND (
@@ -82,7 +82,7 @@ impl Database {
                           )
                     )
                     AND (
-                        SELECT COUNT(*) = 15
+                        SELECT COUNT(*) = 20
                         FROM information_schema.columns
                         WHERE table_schema = 'public'
                           AND data_type = 'bigint'
@@ -91,8 +91,9 @@ impl Database {
                               'small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter',
                               'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer',
                               'deathstar', 'recycler', 'espionage_probe', 'solar_satellite',
-                              'colony_ship'
-                            )) OR (table_name = 'shipyard_queue' AND column_name = 'quantity')
+                              'colony_ship', 'salvager', 'surveyor', 'excavator'
+                            )) OR (table_name = 'moons' AND column_name IN ('salvager', 'surveyor'))
+                              OR (table_name = 'shipyard_queue' AND column_name = 'quantity')
                           )
                     )
                     AND (

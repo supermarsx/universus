@@ -115,6 +115,9 @@ async fn store_report(
     let ships = if detail >= ReportDetail::Fleet {
         let mut ships = target.ships.clone();
         ships.insert(SOLAR_SATELLITE.to_string(), target.solar_satellites);
+        if target.moon_id.is_none() {
+            ships.insert("excavator".to_string(), target.excavators);
+        }
         Some(ships)
     } else {
         None

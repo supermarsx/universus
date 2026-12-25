@@ -5,8 +5,6 @@ use super::types::{db_error_text, hold_of, ArrivalDisposition, ClaimedMission};
 use crate::cached::{Cached, Transaction};
 use crate::DbResult;
 
-const RECYCLER: &str = "recycler";
-
 pub(crate) async fn resolve_harvest(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
@@ -33,11 +31,14 @@ pub(crate) async fn resolve_harvest(
         mission.cargo_crystal,
         mission.cargo_deuterium,
     ];
-    // DEB-003: only recyclers collect, and only into space that is free. What
+    // DEB-003: only recyclers and salvagers collect, and only into space that is free. What
     // the fleet brought along lies in the holds of the escort first.
-    let recyclers = hold_of(
+    let collectors = hold_of(
         mission,
-        mission.ships.iter().filter(|(ship, _)| *ship == RECYCLER),
+        mission
+            .ships
+            .iter()
+            .filter(|(ship, _)| matches!(ship.as_str(), "recycler" | "salvager")),
     )?;
     let loaded = cargo
         .iter()
@@ -45,7 +46,7 @@ pub(crate) async fn resolve_harvest(
         .ok_or_else(|| "fleet cargo overflow".to_string())?;
     let mut free = hold_of(mission, &mission.ships)?
         .saturating_sub(loaded)
-        .clamp(0, recyclers);
+        .clamp(0, collectors);
     let taken = field.map(|amount: i64| {
         let part = amount.clamp(0, free);
         free -= part;

@@ -91,6 +91,11 @@ fn roll(mission: &ClaimedMission, domain: &[u8], below: u64) -> u64 {
     short_phase_seed(mission, domain) % below.max(1)
 }
 
+fn metal_find(base: u64, largest: u64, surveyors: i64) -> u64 {
+    let bonus = if surveyors > 0 { base / 4 } else { 0 };
+    (base + bonus).min(largest)
+}
+
 pub(crate) async fn resolve_expedition(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
@@ -112,7 +117,13 @@ pub(crate) async fn resolve_expedition(
         Outcome::Nothing => (serde_json::json!({"outcome": "empty"}), false),
         Outcome::Metal => {
             let largest = u64::try_from(rules.expedition_max_metal).unwrap_or(0);
-            let size = roll(mission, b"expedition-size", largest) + 1;
+            let base = roll(mission, b"expedition-size", largest) + 1;
+            // One or more Surveyors improve the find once, within the universe limit.
+            let size = metal_find(
+                base,
+                largest,
+                mission.ships.get("surveyor").copied().unwrap_or(0),
+            );
             let free = hold_of(mission, &mission.ships)?
                 .saturating_sub(cargo.iter().sum())
                 .max(0);
@@ -177,7 +188,15 @@ pub(crate) async fn resolve_expedition(
 
 #[cfg(test)]
 mod tests {
-    use super::{ExpeditionWeights, Outcome};
+    use super::{metal_find, ExpeditionWeights, Outcome};
+
+    #[test]
+    fn specialist_surveyor_bonus_applies_once_and_respects_the_configured_limit() {
+        assert_eq!(metal_find(400, 1000, 0), 400);
+        assert_eq!(metal_find(400, 1000, 1), 500);
+        assert_eq!(metal_find(400, 1000, 12), 500);
+        assert_eq!(metal_find(900, 1000, 3), 1000);
+    }
 
     #[test]
     fn the_shipped_table_gives_the_documented_shares() {

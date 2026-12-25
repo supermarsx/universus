@@ -858,6 +858,7 @@ pub(crate) async fn lock_source_location(
                                 COALESCE(score.total_score, 0)::BIGINT AS owner_score,
                                 FALSE AS owner_restricted, FALSE AS owner_vacation,
                                 COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellite,
+                                p.excavator,
                                 {}, {}
                          FROM planets AS p
                          JOIN users AS u ON u.id = p.user_id AND u.universe_id = p.universe_id
@@ -885,6 +886,7 @@ pub(crate) async fn lock_source_location(
                                 COALESCE(score.total_score, 0)::BIGINT AS owner_score,
                                 FALSE AS owner_restricted, FALSE AS owner_vacation,
                                 COALESCE(m.solar_satellite, 0)::BIGINT AS solar_satellite,
+                                0::BIGINT AS excavator,
                                 {}, {}
                          FROM moons AS m
                          JOIN planets AS p
@@ -1127,6 +1129,7 @@ pub(crate) async fn lock_target_planet(
                          OR COALESCE(u.account_status, 'active') <> 'active') AS owner_restricted,
                         u.vacation_mode AS owner_vacation,
                         COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellite,
+                        p.excavator,
                         {}, {}
                  FROM planets AS p
                  JOIN users AS u ON u.id = p.user_id AND u.universe_id = p.universe_id
@@ -1167,6 +1170,7 @@ pub(crate) async fn lock_target_moon(
                          OR COALESCE(u.account_status, 'active') <> 'active') AS owner_restricted,
                         u.vacation_mode AS owner_vacation,
                         COALESCE(m.solar_satellite, 0)::BIGINT AS solar_satellite,
+                        0::BIGINT AS excavator,
                         {}, {}
                  FROM moons AS m
                  JOIN planets AS p

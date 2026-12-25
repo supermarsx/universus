@@ -39,7 +39,7 @@ pub struct Holdings {
 
 const HELD_SHIPS: &str = "small_cargo + large_cargo + light_fighter + heavy_fighter + cruiser
     + battleship + battlecruiser + bomber + destroyer + deathstar + recycler
-    + espionage_probe + colony_ship";
+    + espionage_probe + colony_ship + salvager + surveyor";
 
 impl World {
     pub async fn create() -> Self {

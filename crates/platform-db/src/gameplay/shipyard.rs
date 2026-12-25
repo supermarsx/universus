@@ -289,7 +289,7 @@ async fn held_units(
 }
 
 /// Add finished units to the site, which is locked and up to date, so new
-/// solar satellites count only from now on.
+/// solar satellites and excavators count only from now on.
 pub(crate) async fn deliver_units(
     transaction: &Transaction<'_>,
     order: &Order,

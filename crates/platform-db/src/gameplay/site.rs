@@ -93,14 +93,13 @@ impl Site {
     /// Units this site has a column for.
     pub(crate) fn stored_units(self) -> impl Iterator<Item = Unit> {
         let moon = self.moon_id().is_some();
-        Unit::ALL
-            .iter()
-            .copied()
-            .filter(move |unit| !(moon && unit.class() == UnitClass::Missile))
+        Unit::ALL.iter().copied().filter(move |unit| {
+            !(moon && (unit.class() == UnitClass::Missile || *unit == Unit::Excavator))
+        })
     }
 
     /// Whether the shipyard here can build `unit`. A moon has no silo, and a
-    /// satellite would do nothing there (MOO-015).
+    /// satellite or excavator would do nothing there (MOO-015).
     pub(crate) fn can_build(self, unit: Unit) -> bool {
         match self {
             Self::Planet(_) => true,
@@ -111,7 +110,7 @@ impl Site {
 
 /// MOO-015.
 pub fn buildable_on_moon(unit: Unit) -> bool {
-    unit.class() != UnitClass::Missile && unit != Unit::SolarSatellite
+    unit.class() != UnitClass::Missile && !matches!(unit, Unit::SolarSatellite | Unit::Excavator)
 }
 
 /// Lock a site of this player with its stock up to date. A destroyed moon is
