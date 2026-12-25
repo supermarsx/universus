@@ -56,6 +56,18 @@
 .scene-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--pad); }
 .scene-controls fieldset { border: 0; padding: 0; margin: 0; }
 .scene-controls [data-pause] { margin-inline-start: auto; }
+.scene-times {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--gap);
+  margin-inline: var(--pad); padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line); color: var(--muted);
+  font-size: var(--text-s); font-variant-numeric: tabular-nums;
+}
+.scene-times:empty { display: none; }
+.scene-times > div { display: grid; flex: 1 1 16rem; gap: .15rem; }
+.scene-times strong { color: var(--text); }
+.scene-times time { white-space: nowrap; }
+.scene-times strong time { color: var(--sun); }
+.globe[data-light="night"] img { filter: brightness(.68) contrast(1.09); }
 
 /* `is-moving` is only there while the script may move something. */
 :root[data-motion="full"] .scene-picture { transition: opacity .8s ease; }

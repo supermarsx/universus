@@ -105,6 +105,11 @@ export async function walk(world) {
   for (const address of ['/overview', '/fleet']) {
     await start.size(...SIZES.desktop);
     await start.go(GAME + address);
+    if (address === '/overview') {
+      check('overview stays in orbit and shows both twilight windows', await start.until(
+        "document.querySelector('.homeworld')?.dataset.view==='orbit' && !document.querySelector('[name=scene-view]') && document.querySelectorAll('[data-sun-times] time[datetime]').length===6"
+      ));
+    }
     const wide = await start.js("getComputedStyle(document.querySelector('.resource strong')).fontSize");
     await start.size(...SIZES.tablet);
     const [small, running] = await start.js("[getComputedStyle(document.querySelector('.resource strong')).fontSize,document.getAnimations().filter(a=>a instanceof CSSTransition).length]");

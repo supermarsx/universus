@@ -33,7 +33,8 @@
 
   /** The picture of a planet or moon, or an icon if there is none. The name stands beside it. */
   function globe(place) {
-    return `<span class="globe" data-globe>${pictures.html(place, 'iconUrl', { width: 40, height: 40, small: 'globe64Url' }) || icon('overview')}</span>`;
+    const clock = typeof daytime === 'undefined' ? '' : daytime.globeClock(place);
+    return `<span class="globe" data-globe${clock}>${pictures.html(place, 'iconUrl', { width: 40, height: 40, small: 'globe64Url' }) || icon('overview')}</span>`;
   }
   /** What kind of world a place is. The server says it, from the archetype that also makes the picture (IMG-037). */
   const worldName = (place) => (place?.worldKind ? t(`gameplay.world.${place.worldKind}`) : '');

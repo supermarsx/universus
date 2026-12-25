@@ -128,6 +128,7 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
         keys,
         [
             "allianceTag",
+            "day",
             "debrisCrystal",
             "debrisDeuterium",
             "debrisMetal",
@@ -164,6 +165,8 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
     assert_eq!(foreign["worldKind"], kind, "{archetype}");
     assert_eq!(slot["worldKind"], kind);
     assert_eq!(own["data"][0]["worldKind"], kind);
+    assert_eq!(foreign["day"], own["data"][0]["day"]);
+    assert_eq!(foreign["day"].as_object().unwrap().len(), 2);
 
     let (_, seen_by_clara) = call(&app, "GET", system, &clara, None).await;
     assert_eq!(names(&seen_by_clara), ["Clara"]);

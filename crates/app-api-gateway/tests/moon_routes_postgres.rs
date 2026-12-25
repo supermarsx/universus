@@ -126,6 +126,7 @@ async fn a_moon_is_shown_to_its_owner_and_not_found_for_others() {
     assert_eq!(
         keys,
         [
+            "day",
             "diameter",
             "galaxy",
             "globeUrl",
@@ -140,6 +141,7 @@ async fn a_moon_is_shown_to_its_owner_and_not_found_for_others() {
         ]
     );
     assert_eq!(shown["data"]["worldKind"], "moon");
+    assert_eq!(shown["data"]["day"], list["data"][0]["day"]);
     assert_eq!(list["data"][0]["worldKind"], "moon");
 }
 

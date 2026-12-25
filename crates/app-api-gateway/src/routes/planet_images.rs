@@ -280,6 +280,9 @@ fn world_kind(spec: &PictureSpec) -> &'static str {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PublicPictures {
+    /// Local time is the same on the map and in orbit. Neither the seed nor
+    /// the development of a colony belongs in a public picture.
+    day: DayPayload,
     /// What a player calls it, told by the picture alone (IMG-037).
     world_kind: &'static str,
     /// 128 pixels, transparent.
@@ -491,7 +494,12 @@ impl Pictures {
             .zip(drawn.chunks(PUBLIC_FIELDS.len()))
             .map(|(specs, drawn)| {
                 let [icon_url, globe_url] = specs.each_ref().map(address);
+                let day = specs[0].day_cycle();
                 PublicPictures {
+                    day: DayPayload {
+                        length_seconds: day.length_seconds,
+                        offset_seconds: day.offset_seconds,
+                    },
                     world_kind: world_kind(&specs[0]),
                     icon_url,
                     globe_url,

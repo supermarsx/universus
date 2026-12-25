@@ -51,6 +51,40 @@ test('the hour follows from the clock of the server, the same on every device', 
   assert.equal(at(1).changesAt, 2 * HOUR * 1000);
 });
 
+test('the two twilight windows follow the server offset even during manual previews', () => {
+  const { daytime, clock } = page();
+  const place = { day: { ...world.day, offsetSeconds: 100 } };
+  const expected = {
+    dawn: { begins: -100000, middle: 332000, ends: 764000 },
+    dusk: { begins: 7100000, middle: 7532000, ends: 7964000 }
+  };
+  assert.equal(daytime.events({}), null);
+  assert.deepEqual(daytime.events(place), expected);
+  daytime.choose('night');
+  assert.deepEqual(daytime.events(place), expected);
+  clock.now = expected.dawn.ends;
+  assert.equal(daytime.events(place).dawn.begins, 14300000);
+  assert.deepEqual(daytime.events(place).dusk, expected.dusk);
+});
+
+test('pictures with two variants switch at sunrise and sunset inside twilight', () => {
+  const { daytime, clock } = page();
+  const seen = [];
+  const stop = daytime.watch(world, ({ part }) => seen.push([part, daytime.look(world)]));
+  const { dawn, dusk } = daytime.events(world);
+  for (const boundary of [dawn.middle, dawn.ends, dusk.begins, dusk.middle, dusk.ends]) {
+    while (clock.now + clock.timers.at(-1).wait < boundary) {
+      clock.now += clock.timers.at(-1).wait;
+      clock.timers.at(-1).run();
+    }
+    assert.ok(Math.abs(clock.now + clock.timers.at(-1).wait - boundary) < 50);
+    clock.now = boundary + 1;
+    clock.timers.at(-1).run();
+  }
+  assert.deepEqual(seen, [['dawn', 'day'], ['day', 'day'], ['dusk', 'day'], ['dusk', 'night'], ['night', 'night']]);
+  stop();
+});
+
 test('dusk and dawn are soft: no step in the light of the whole day', () => {
   let last = page({ now: 0 }).daytime.at(world).night;
   assert.equal(last, 1);

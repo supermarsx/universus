@@ -95,6 +95,8 @@
   "gameplay.home.day": "Tag",
   "gameplay.home.dusk": "Abenddämmerung",
   "gameplay.home.night": "Nacht",
+  "gameplay.home.sunrise": "Sonnenaufgang",
+  "gameplay.home.sunset": "Sonnenuntergang",
   "gameplay.home.dawn": "Morgendämmerung",
   "gameplay.home.pause": "Animation anhalten",
   "gameplay.home.play": "Animation abspielen",

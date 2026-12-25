@@ -96,6 +96,8 @@
   "gameplay.home.day": "Día",
   "gameplay.home.dusk": "Anochecer",
   "gameplay.home.night": "Noche",
+  "gameplay.home.sunrise": "Salida del sol",
+  "gameplay.home.sunset": "Puesta del sol",
   "gameplay.home.dawn": "Amanecer",
   "gameplay.home.pause": "Pausar animación",
   "gameplay.home.play": "Reanudar animación",

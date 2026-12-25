@@ -25,7 +25,12 @@
       heard(date, asked) {
         const told = Date.parse(date ?? '');
         if (!Number.isFinite(told)) return;
+        const previous = ahead;
         ahead = Math.min(Math.max(ahead, told - performance.now()), told + 1000 - asked);
+        // A sleeping device can wake several daylight phases later.
+        if (Math.abs(ahead - previous) > 1000 && typeof document !== 'undefined') {
+          document.dispatchEvent(new Event('universus:clock'));
+        }
       }
     };
   })();

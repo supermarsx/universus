@@ -265,6 +265,11 @@
   /** The planets of one system on their orbits, the sun at one side. */
   function systemCanvas(canvas, onPick) {
     let view = null;
+    let stopClocks = [];
+    function release() {
+      stopClocks.forEach((stop) => stop());
+      stopClocks = [];
+    }
     let selected = 0;
     let begun = 0;
     const images = new Map();
@@ -356,6 +361,7 @@
           context.clip();
           context.fillStyle = colour('hover');
           context.fillRect(spot.x - r, spot.y - r, r * 2, r * 2);
+          if (daytime.look(slot) === 'night') context.filter = 'brightness(.68) contrast(1.09)';
           if (image) context.drawImage(image, spot.x - r, spot.y - r, r * 2, r * 2);
           context.restore();
           if (slot.moon) {
@@ -368,6 +374,7 @@
             context.clip();
             context.fillStyle = colour('metal');
             context.fillRect(x - small, y - small, small * 2, small * 2);
+            if (daytime.look(slot.moon) === 'night') context.filter = 'brightness(.68) contrast(1.09)';
             if (moon) context.drawImage(moon, x - small, y - small, small * 2, small * 2);
             context.restore();
           }
@@ -410,7 +417,16 @@
     const map = mapCanvas(canvas, (width) => (isTall(width) ? 760 : Math.max(300, Math.min(400, width * .36))), paint, onPick);
     return {
       ...map,
-      draw(next, moved) { view = next; if (moved) begun = performance.now(); map.resize(); },
+      draw(next, moved) {
+        release();
+        view = next;
+        for (const body of next.slots.flatMap((slot) => [slot, slot.moon])) {
+          if (body?.day) stopClocks.push(daytime.watch(body, map.redraw));
+        }
+        if (moved) begun = performance.now();
+        map.resize();
+      },
+      stop() { release(); map.stop(); },
       select(position) { selected = position; map.redraw(); }
     };
   }

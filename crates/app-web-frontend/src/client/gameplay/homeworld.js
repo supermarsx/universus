@@ -212,6 +212,7 @@
     const RATE = 12;
     const kept = (() => { try { return JSON.parse(window.sessionStorage.getItem(KEY)) || {}; } catch (_) { return {}; } })();
     const choice = { view: kept.view === 'ground' ? 'ground' : 'orbit', paused: kept.paused === true };
+    const viewFor = (state) => state.kind === 'moon' ? choice.view : 'orbit';
     /** The one picture of this tab. Its element outlives a page that draws itself anew. */
     let scene = null;
 
@@ -222,19 +223,22 @@
       ground: { day: ['surfaceUrl', 'surfaceLargeUrl'], night: ['surfaceNightUrl', 'surfaceNightLargeUrl'] }
     }[view][look]);
     const partName = (part) => ({ day: () => t('gameplay.home.day'), dusk: () => t('gameplay.home.dusk'), night: () => t('gameplay.home.night'), dawn: () => t('gameplay.home.dawn') }[part]());
-    function sentence(at, part) {
+    function sentence(state, part) {
+      const { at } = state;
       const values = { name: at.name, time: partName(part) };
-      if (choice.view === 'orbit') return t('gameplay.home.from_orbit', { ...values });
+      if (viewFor(state) === 'orbit') return t('gameplay.home.from_orbit', { ...values });
       return at.scenery?.solid === false ? t('gameplay.home.from_clouds', { ...values }) : t('gameplay.home.from_ground', { ...values });
     }
 
     /** The place of the picture in a page. `start` fills it. */
     const html = () => '<div class="homeworld" data-homeworld></div>';
 
-    function controls(at) {
+    function controls(state) {
+      const { at } = state;
       const radio = (group, value, text, checked) => `<label><input type="radio" name="scene-${group}" value="${value}"${checked ? ' checked' : ''}><span>${escapeHtml(text)}</span></label>`;
       const ground = at.scenery?.solid === false ? t('gameplay.home.clouds') : t('gameplay.home.ground');
-      return `<fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('gameplay.home.view'))}</legend>${radio('view', 'orbit', t('gameplay.home.orbit'), choice.view === 'orbit')}${radio('view', 'ground', ground, choice.view === 'ground')}</fieldset>
+      const views = state.kind === 'moon' ? `<fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('gameplay.home.view'))}</legend>${radio('view', 'orbit', t('gameplay.home.orbit'), choice.view === 'orbit')}${radio('view', 'ground', ground, choice.view === 'ground')}</fieldset>` : '';
+      return `${views}
         <fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('gameplay.home.time'))}</legend>${radio('time', 'auto', t('gameplay.home.auto'), daytime.choice() === 'auto')}${radio('time', 'day', t('gameplay.home.day'), daytime.choice() === 'day')}${radio('time', 'night', t('gameplay.home.night'), daytime.choice() === 'night')}</fieldset>
         <button type="button" class="secondary compact-button" data-pause>${escapeHtml(choice.paused ? t('gameplay.home.play') : t('gameplay.home.pause'))}</button>`;
     }
@@ -243,13 +247,13 @@
       const element = document.createElement('div');
       element.className = 'homeworld';
       element.dataset.homeworld = '';
-      element.innerHTML = `<div class="scene-frame"><div class="scene-stage"><div class="scene-pictures"></div><ul class="scene-things is-far"></ul><div class="scene-clouds" hidden></div><canvas class="scene-lights" aria-hidden="true"></canvas><ul class="scene-things is-near"></ul></div><ul class="scene-things is-ground"></ul></div><div class="scene-controls">${controls(state.at)}</div><p class="sr-only" role="status" data-said></p>`;
+      element.innerHTML = `<div class="scene-frame"><div class="scene-stage"><div class="scene-pictures"></div><ul class="scene-things is-far"></ul><div class="scene-clouds" hidden></div><canvas class="scene-lights" aria-hidden="true"></canvas><ul class="scene-things is-near"></ul></div><ul class="scene-things is-ground"></ul></div><div class="scene-controls">${controls(state)}</div><div class="scene-times" data-sun-times></div><p class="sr-only" role="status" data-said></p>`;
       const own = { element, state, stops: [], points: null, frame: 0, timer: 0, inView: true, drawn: '' };
       element.querySelector('.scene-controls').addEventListener('change', (event) => {
         const { name, value } = event.target;
-        if (name === 'scene-view') { choice.view = value; remember(); show(own); }
+        if (name === 'scene-view' && state.kind === 'moon') { choice.view = value; remember(); show(own); }
         if (name === 'scene-time') { daytime.choose(value); show(own); }
-        $('[data-said]', element).textContent = sentence(own.state.at, daytime.at(own.state.at).part);
+        $('[data-said]', element).textContent = sentence(own.state, daytime.at(own.state.at).part);
       });
       // How the picture is shown is no order in a form: the page goes on renewing itself.
       element.querySelector('.scene-controls').addEventListener('input', (event) => event.stopPropagation());
@@ -268,12 +272,12 @@
      */
     function showPictures(own, looks, alt) {
       const holder = $('.scene-pictures', own.element);
-      const keys = looks.map((look) => `${look} ${own.state.at[fieldsOf(choice.view, look)[0]]}`);
+      const keys = looks.map((look) => `${look} ${own.state.at[fieldsOf(viewFor(own.state), look)[0]]}`);
       const wanted = keys.join();
       looks.forEach((look, index) => {
         let item = $$('.scene-picture', holder).find(({ dataset }) => dataset.key === keys[index]);
         if (!item) {
-          const [field, wide] = fieldsOf(choice.view, look);
+          const [field, wide] = fieldsOf(viewFor(own.state), look);
           item = document.createElement('div');
           item.className = 'scene-picture is-new';
           item.dataset.key = keys[index];
@@ -305,16 +309,41 @@
       });
     }
 
+    const utcTime = new Intl.DateTimeFormat(language, {
+      timeZone: 'UTC', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    const utcDate = new Intl.DateTimeFormat(language, { timeZone: 'UTC', day: 'numeric', month: 'short' });
+
+    function sunTimes(events, now) {
+      const time = (ms) => {
+        const iso = new Date(ms).toISOString();
+        const date = Math.floor(ms / 86400000) === Math.floor(now / 86400000) ? '' : utcDate.format(ms) + ' ';
+        return `<time datetime="${iso}">${escapeHtml(date + utcTime.format(ms))}</time>`;
+      };
+      const row = (title, twilight, { begins, middle, ends }) => `<div><strong>${escapeHtml(title)} ${time(middle)}</strong>
+        <span>${escapeHtml(twilight)} ${time(begins)} – ${time(ends)}</span></div>`;
+      return `<span>${escapeHtml(t('shell.server_time'))} · ${utcTime.resolvedOptions().timeZone}</span>
+        ${row(t('gameplay.home.sunrise'), t('gameplay.home.dawn'), events.dawn)}
+        ${row(t('gameplay.home.sunset'), t('gameplay.home.dusk'), events.dusk)}`;
+    }
+
     function show(own) {
       const { at } = own.state;
       const { part, night } = daytime.at(at);
+      const events = daytime.events(at);
+      const now = serverNow();
+      const schedule = events && `${events.dawn.begins} ${events.dusk.begins} ${Math.floor(now / 86400000)}`;
+      if (own.schedule !== schedule) {
+        own.schedule = schedule;
+        $('[data-sun-times]', own.element).innerHTML = events ? sunTimes(events, now) : '';
+      }
       const looks = night > 0 && night < 1 ? ['day', 'night'] : [night ? 'night' : 'day'];
-      showPictures(own, looks, sentence(at, part));
+      showPictures(own, looks, sentence(own.state, part));
       own.element.style.setProperty('--night', night.toFixed(3));
-      own.element.dataset.view = choice.view;
+      own.element.dataset.view = viewFor(own.state);
       own.element.dataset.time = looks.length > 1 ? 'between' : looks[0];
       const clouds = $('.scene-clouds', own.element);
-      clouds.hidden = choice.view !== 'ground' || !(numeric(at.scenery?.clouds) > 0.05);
+      clouds.hidden = viewFor(own.state) !== 'ground' || !(numeric(at.scenery?.clouds) > 0.05);
       own.element.style.setProperty('--clouds', Math.min(0.55, numeric(at.scenery?.clouds)).toFixed(2));
       arrange(own);
       move(own);
@@ -324,8 +353,8 @@
     function thingHtml(own, thing, look) {
       const other = { moon: own.state.moon, parent: own.state.parent }[thing.name];
       const globeOf = () => {
-        // From the ground the other body is lit by the sun; from orbit it shares the night.
-        const dark = choice.view === 'orbit' && look === 'night';
+        // Each body follows its own rotation, including when seen in another sky.
+        const dark = daytime.look(other) === 'night' && other?.globeNightUrl;
         const field = dark ? 'globeNightUrl' : thing.name === 'parent' ? 'globeUrl' : 'globe256Url';
         const large = !dark && thing.name === 'parent' ? 'globe1024Url' : '';
         const image = pictures.html(other, field, { width: 256, height: 256, lazy: true });
@@ -352,8 +381,8 @@
       const share = name === 'moon' ? numeric(moon.diameter) / Math.max(1, numeric(at.diameter)) : numeric(parent.diameter) / Math.max(1, numeric(at.diameter));
       const radius = numeric(at.scenery?.discRadius) || 0.7;
       // Farther away than the planet below, so smaller than side by side.
-      if (name === 'moon') return choice.view === 'orbit' ? Math.min(0.30, Math.max(0.07, radius * share * 0.55)) : Math.min(0.20, Math.max(0.08, share * 0.24));
-      return choice.view === 'orbit' ? Math.min(0.46, Math.max(0.26, share * 0.12)) : Math.min(0.40, Math.max(0.24, share * 0.10));
+      if (name === 'moon') return viewFor(own.state) === 'orbit' ? Math.min(0.30, Math.max(0.07, radius * share * 0.55)) : Math.min(0.20, Math.max(0.08, share * 0.24));
+      return viewFor(own.state) === 'orbit' ? Math.min(0.46, Math.max(0.26, share * 0.12)) : Math.min(0.40, Math.max(0.24, share * 0.10));
     }
 
     /** Puts every thing where it belongs, and leaves out what is not there. */
@@ -362,11 +391,11 @@
       const now = serverNow() / 1000;
       const look = daytime.look(at);
       const things = thingsInPicture(own.state, now);
-      const orbit = choice.view === 'orbit';
+      const orbit = viewFor(own.state) === 'orbit';
       const view = at.scenery || { discX: 0.73, discY: 0.66, discRadius: 0.75, horizon: 0.47 };
-      const shown = things.filter(({ spot }) => spot === 'both' || spot === choice.view);
+      const shown = things.filter(({ spot }) => spot === 'both' || spot === viewFor(own.state));
       const layerOf = ({ name, spot }) => (spot === 'ground' ? 'is-ground' : ['moon', 'parent'].includes(name) ? 'is-far' : 'is-near');
-      const mark = JSON.stringify([choice.view, look, shown.map(({ name, text, sprites }) => [name, text, sprites.length]), own.state.moon?.globe256Url, own.state.parent?.globeUrl]);
+      const mark = JSON.stringify([viewFor(own.state), look, daytime.look(own.state.moon || own.state.parent), shown.map(({ name, text, sprites }) => [name, text, sprites.length]), own.state.moon?.globe256Url, own.state.parent?.globeUrl]);
       if (mark !== own.mark) {
         own.mark = mark;
         const focused = document.activeElement?.closest?.('[data-key]')?.dataset.key;
@@ -467,7 +496,7 @@
         [small.width, small.height] = [640, 240];
         const context = small.getContext('2d', { willReadFrequently: true });
         context.drawImage(image, 0, 0, small.width, small.height);
-        own.points = livingPoints(context.getImageData(0, 0, small.width, small.height), { horizon: numeric(own.state.at.scenery?.horizon) || 0.47, orbit: choice.view === 'orbit' });
+        own.points = livingPoints(context.getImageData(0, 0, small.width, small.height), { horizon: numeric(own.state.at.scenery?.horizon) || 0.47, orbit: viewFor(own.state) === 'orbit' });
         move(own);
       });
     }
@@ -514,7 +543,7 @@
       const age = (time % 7000) / 2000;
       if (age >= 1) return;
       const roll = (salt) => { const value = Math.sin(round * 91.7 + salt * 17.3) * 43758.5453; return value - Math.floor(value); };
-      const [x, y] = choice.view === 'orbit' ? around(view, roll(1) * 360, 0.15 + roll(2) * 0.6) : [roll(1), numeric(view.horizon) + (view.solid === false ? roll(2) * 0.3 : -roll(2) * 0.2)];
+      const [x, y] = viewFor(own.state) === 'orbit' ? around(view, roll(1) * 360, 0.15 + roll(2) * 0.6) : [roll(1), numeric(view.horizon) + (view.solid === false ? roll(2) * 0.3 : -roll(2) * 0.2)];
       const radius = height * (0.05 + roll(3) * 0.06);
       const glow = context.createRadialGradient(x * width, y * height, 0, x * width, y * height, radius);
       glow.addColorStop(0, `rgba(205,214,255,${(Math.sin(age * Math.PI) ** 2 * 0.30).toFixed(3)})`);
