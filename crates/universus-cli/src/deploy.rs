@@ -187,6 +187,8 @@ impl Deploy<'_> {
             "ps",
             "--all",
             "--filter",
+            reach::STARTED,
+            "--filter",
             &filter,
             "--format",
             "{{.Label \"com.docker.compose.project.working_dir\"}}",
@@ -227,7 +229,8 @@ impl Deploy<'_> {
         let ids = c.look(&["ps", "--quiet", "--filter", &on_network])?.text;
         let mut arguments = vec![
             "inspect", "--format",
-            "{{index .Config.Labels \"com.docker.compose.project\"}} {{.Name}}{{range .NetworkSettings.Networks}}{{range .Aliases}} {{.}}{{end}}{{end}}",
+            // A container of somebody else may have the project as well: from an image.
+            "{{if index .Config.Labels \"com.docker.compose.container-number\"}}{{index .Config.Labels \"com.docker.compose.project\"}}{{else}}-{{end}} {{.Name}}{{range .NetworkSettings.Networks}}{{range .Aliases}} {{.}}{{end}}{{end}}",
         ];
         arguments.extend(ids.split_whitespace());
         let closed = self.closed_name();
@@ -545,6 +548,8 @@ impl Deploy<'_> {
                     "ps",
                     "--all",
                     "--quiet",
+                    "--filter",
+                    reach::STARTED,
                     "--filter",
                     &project,
                     "--filter",
@@ -1312,6 +1317,8 @@ impl Deploy<'_> {
                 "ps",
                 "--all",
                 "--filter",
+                reach::STARTED,
+                "--filter",
                 &format!("label=com.docker.compose.project={}", c.project()),
                 "--filter",
                 &format!("label=com.docker.compose.service={DOOR}"),
@@ -1743,9 +1750,12 @@ impl Deploy<'_> {
                 .map(str::to_string)
                 .collect())
         };
+        // What somebody else started from an image of the game is not ours to delete.
         let mut containers = list(&[
             "ps",
             "--all",
+            "--filter",
+            reach::STARTED,
             "--filter",
             &project_label,
             "--format",
