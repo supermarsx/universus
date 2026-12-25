@@ -526,15 +526,19 @@ td .storage-line { min-width: 6.5rem; }
 .order-card.facility > .order-action { align-self: stretch; margin-block-start: 0; }
 .order-card.facility .order-action > button { width: 100%; }
 /* Independent controls share an edge. Price hints belong only to Build. */
-.building-actions { display: grid; grid-template-columns: minmax(0, 1fr) 2.875rem; }
+.building-actions { display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; }
 .building-actions > :first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
 .building-actions [data-demolish] {
   border-start-start-radius: 0; border-end-start-radius: 0; padding-inline: 0;
 }
-.building-actions [data-demolish]:not([aria-disabled="true"]) { background: var(--danger-tint); }
-.building-actions [data-demolish]:not([aria-disabled="true"]):hover { background: var(--raised); }
+.building-actions [data-demolish]:not([aria-disabled="true"]) {
+  color: var(--muted); background: var(--raised); border-color: var(--line); box-shadow: none;
+}
+.building-actions [data-demolish]:not([aria-disabled="true"]):is(:hover, :focus-visible) {
+  color: var(--danger); background: var(--danger-tint); border-color: var(--danger);
+}
 .building-actions button:focus-visible { z-index: 1; }
-.building-actions [data-demolish] .icon { width: 1.3rem; height: 1.3rem; }
+.building-actions [data-demolish] .icon { width: 1rem; height: 1rem; }
 .building-actions [data-pending="true"] .icon { display: none; }
 .order-card.facility.is-locked > .order-action { margin-block-start: auto; }
 .order-card.facility .unit-form { container-type: inline-size; }
