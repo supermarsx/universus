@@ -33,7 +33,19 @@
 .art[data-art="light_laser"] { --light-at: 58% 26%; }
 .art[data-art="heavy_laser"] { --light-at: 65% 26%; }
 .art[data-art="ion_cannon"] { --light-at: 85% 22%; }
-.art[data-art="plasma_turret"] { --light-at: 68% 28%; }
+.art[data-art="plasma_turret"] {
+  --light-at: 69% 25%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 20% 27% at var(--light-at), white, var(--fx-plasma-green) 44%, transparent),
+    radial-gradient(ellipse 29% 14% at 79% 14%, var(--fx-plasma-green), transparent),
+    radial-gradient(ellipse 22% 10% at 75% 94%, var(--fx-plasma-green), transparent);
+  --effect: plasma-burst; --cycle: 4.2s; --trace-direction: normal;
+}
+@keyframes plasma-burst {
+  0%, 40%, 68%, 100% { opacity: .03; }
+  46% { opacity: .22; }
+  49% { opacity: .92; }
+  55% { opacity: .44; }
+}
 .art[data-art="deathstar"] { --light-at: 49% 49%; --lamp: var(--danger); }
 .art[data-art="espionage_probe"] { --light-at: 50% 49%; }
 .art[data-art="colony_ship"] { --light-at: 65% 47%; }
@@ -195,10 +207,15 @@
   --trace-edge: inset(20% 49% 64% 40%); --effect: lens; --cycle: 5.7s;
 }
 .art[data-art="computer_technology"] {
-  --light-at: 51% 57%;
-  --trace: linear-gradient(90deg, var(--fx-fire-1), var(--fx-core-6), var(--fx-arc-2));
-  --trace-edge: polygon(29% 63%, 71% 75%, 71% 76%, 29% 64%);
-  --effect: reflection; --cycle: 3.9s;
+  --light-at: 50% 50.5%; --trace-inset: var(--square-inset, 0);
+  --trace: linear-gradient(114deg, transparent 38%, var(--fx-arc-2) 45%, var(--fx-core-6) 49%, var(--fx-fire-1) 54%, transparent 61%) 100% 50% / 230% 100% no-repeat;
+  --trace-edge: ellipse(49.5% 35.2% at var(--light-at));
+  --effect: wafer-light; --cycle: 5.2s;
+}
+@keyframes wafer-light {
+  0%, 12% { background-position: 100% 50%; opacity: 0; }
+  47% { opacity: .58; }
+  85%, 100% { background-position: 0% 50%; opacity: 0; }
 }
 .art[data-art="astrophysics"] {
   --light-at: 52% 22%;
@@ -217,9 +234,10 @@
 }
 .art[data-art="graviton_technology"] {
   --light-at: 50.4% 44.4%; --trace-inset: var(--square-inset, 0); --trace-origin: var(--light-at);
-  --trace: radial-gradient(ellipse 6.4% 5.7% at var(--light-at), transparent 66%, var(--fx-fire-8) 78%, var(--fx-core-7) 87%, transparent 97%);
-  --trace-edge: polygon(40% 40%, 54% 35%, 58% 41%, 50% 44%);
-  --effect: lens; --cycle: 4.4s;
+  --trace: radial-gradient(ellipse 10% 3% at 50% 45.7%, white, var(--fx-fire-8) 38%, transparent) 0% 50% / 50% 100% no-repeat,
+    radial-gradient(ellipse 10% 10% at var(--light-at), transparent 47%, var(--fx-core-7) 51%, var(--fx-fire-8) 60%, transparent 96%),
+    radial-gradient(ellipse 32% 1.4% at 50% 45.7%, var(--fx-core-7), var(--fx-fire-8) 41%, transparent);
+  --effect: graviton-flare; --cycle: 3.1s; --trace-direction: normal;
 }
 @keyframes exhaust-flow {
   0%, 100% { opacity: .16; transform: scale(1, .95); }
@@ -256,6 +274,12 @@
 @keyframes lens {
   from { transform: rotate(-17deg); opacity: .11; }
   to { transform: rotate(19deg); opacity: .47; }
+}
+@keyframes graviton-flare {
+  0%, 100% { background-position: 20% 50%, center, center; opacity: .12; }
+  38% { background-position: 43% 50%, center, center; opacity: .88; }
+  68% { background-position: 75% 50%, center, center; opacity: .38; }
+  85% { background-position: 80% 50%, center, center; opacity: .08; }
 }
 @keyframes reflection {
   0%, 100% { opacity: .04; }
