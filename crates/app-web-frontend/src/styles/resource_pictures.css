@@ -1,3 +1,9 @@
+:root {
+  --shop-premium: url(static:shop-premium.webp);
+  --shop-matrix: url(static:shop-matrix.webp);
+  --shop-matter: url(static:shop-matter.webp);
+}
+
 /* The picture covers a line symbol. If loading fails or forced colours are
    active, the symbol is still there at exactly the same size. */
 .resource-picture {
