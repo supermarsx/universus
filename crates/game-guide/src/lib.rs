@@ -30,7 +30,7 @@ use std::cell::RefCell;
 pub use facts::{Fact, Show, Source, EXPEDITIONS, FACTS, POSITIONS, TEMPERATURE_RANGE};
 pub use markup::{escape, Table, Target, Text};
 pub use plan::{play, Done, Step, FIRST_DAY};
-pub use tables::{expeditions, planets, TABLES};
+pub use tables::{expeditions, planets, TABLES, WORLDS};
 
 use numbers::Numbers;
 use texts::TEXTS;
@@ -517,6 +517,16 @@ mod tests {
                 "no table uses {word}"
             );
         }
+    }
+
+    /// The kinds that the server tells the pages (IMG-037). Another test finds
+    /// that each has a name and a description in every language.
+    #[test]
+    fn the_guide_describes_every_type_of_planet() {
+        assert_eq!(
+            WORLDS,
+            game_planet_visuals::WorldKind::ALL.map(|kind| kind.key())
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub mod modifiers;
 pub mod profile;
 
 mod globe;
+mod kind;
 mod math;
 mod noise;
 mod options;
@@ -23,6 +24,7 @@ mod scenery;
 mod tiles;
 mod vista;
 
+pub use kind::WorldKind;
 use math::*;
 use noise::*;
 pub use options::*;

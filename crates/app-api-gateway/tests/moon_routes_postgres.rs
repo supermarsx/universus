@@ -135,9 +135,12 @@ async fn a_moon_is_shown_to_its_owner_and_not_found_for_others() {
             "owner",
             "picturesPending",
             "position",
-            "system"
+            "system",
+            "worldKind"
         ]
     );
+    assert_eq!(shown["data"]["worldKind"], "moon");
+    assert_eq!(list["data"][0]["worldKind"], "moon");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

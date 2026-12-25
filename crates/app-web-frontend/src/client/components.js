@@ -28,6 +28,13 @@
   function globe(place) {
     return `<span class="globe" data-globe>${pictures.html(place, 'iconUrl', { width: 40, height: 40, small: 'globe64Url' }) || icon('overview')}</span>`;
   }
+  /** What kind of world a place is. The server says it, from the archetype that also makes the picture (IMG-037). */
+  const worldName = (place) => (place?.worldKind ? t(`gameplay.world.${place.worldKind}`) : '');
+  const worldTip = (place) => tipText(worldName(place));
+  const worldCard = (place) => ({
+    icon: 'overview', title: worldName(place), text: t(`gameplay.world_about.${place.worldKind}`),
+    note: place.worldKind === 'moon' ? '' : t('gameplay.overview.type_note')
+  });
   // `error` events of images do not bubble, but they can be captured.
   document.addEventListener('error', (event) => {
     if (event.target.matches?.('[data-globe] img')) event.target.parentElement.innerHTML = icon('overview');

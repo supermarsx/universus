@@ -26,6 +26,11 @@ Ein Universum hat {galaxies} Galaxien mit je {systems} Systemen und {positions} 
 
 Die Temperatur in der Tabelle ist die höchste des Planeten. Welchen Wert aus der Spanne du bekommst, bestimmt die Position selbst und nicht der Zeitpunkt, zu dem du kommst. Die [Baufelder](buildings#fields) entscheiden, wie viel du bauen kannst.
 
+## #types Planetentypen
+Der Typ ändert nur das Aussehen. Er sagt, was du auf dem Bild siehst, und hat keinen Einfluss auf Baufelder und Temperatur. Lava und Fels gibt es nahe an der Sonne, Riesen und Eis weit draußen.
+
+@worlds
+
 ## #new Die ersten Tage einer Kolonie
 Eine neue Kolonie braucht dasselbe wie damals dein Heimatplanet: erst Energie, dann Minen. Bring mit der Mission <mission.transport> Metall und Kristall hin, damit sie nicht warten muss. Eine <robotics_factory> lohnt sich bald.
 

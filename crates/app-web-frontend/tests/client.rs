@@ -37,6 +37,7 @@ fn browser_script_tests_pass() {
             "page_head.test.mjs",
             "motion.test.mjs",
             "homeworld.test.mjs",
+            "world_kind.test.mjs",
         ])
         .current_dir(folder)
         .output()

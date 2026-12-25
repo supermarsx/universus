@@ -23,7 +23,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use game_planet_visuals::{
     known_archetype, known_planet_archetype_keys, moon_archetype, GlobePhase, PictureKind,
-    PictureSpec, Scenery, GLOBE_RENDERER_VERSION, MAX_DEVELOPMENT, MOON_ARCHETYPES,
+    PictureSpec, Scenery, WorldKind, GLOBE_RENDERER_VERSION, MAX_DEVELOPMENT, MOON_ARCHETYPES,
 };
 use hmac::{Hmac, Mac};
 use platform_db::{Database, PictureKey};
@@ -262,11 +262,20 @@ impl Subject {
     }
 }
 
+/// The key of the name that belongs to a picture.
+fn world_kind(spec: &PictureSpec) -> &'static str {
+    WorldKind::of(spec.archetype)
+        .expect("pictures are only made of known archetypes")
+        .key()
+}
+
 /// What everybody may see. It never depends on construction, which players
 /// must find out by espionage.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PublicPictures {
+    /// What a player calls it, told by the picture alone (IMG-037).
+    world_kind: &'static str,
     /// 128 pixels, transparent.
     icon_url: String,
     /// 512 pixels, transparent.
@@ -280,6 +289,7 @@ pub(super) struct PublicPictures {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct OwnPictures {
+    world_kind: &'static str,
     icon_url: String,
     globe_url: String,
     globe_night_url: String,
@@ -433,6 +443,7 @@ impl Pictures {
                 let [icon_url, globe_url, globe_night_url, banner_url, banner_large_url, banner_night_url, banner_night_large_url, surface_url, surface_large_url, surface_night_url, surface_night_large_url, globe_64_url, globe_256_url, globe_1024_url] =
                     specs.each_ref().map(address);
                 OwnPictures {
+                    world_kind: world_kind(&specs[0]),
                     icon_url,
                     globe_url,
                     globe_night_url,
@@ -475,6 +486,7 @@ impl Pictures {
             .map(|(specs, drawn)| {
                 let [icon_url, globe_url] = specs.each_ref().map(address);
                 PublicPictures {
+                    world_kind: world_kind(&specs[0]),
                     icon_url,
                     globe_url,
                     pictures_pending: pending(&PUBLIC_FIELDS, drawn),

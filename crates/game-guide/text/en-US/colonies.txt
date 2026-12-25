@@ -26,6 +26,11 @@ A universe has {galaxies} galaxies with {systems} systems each, and {positions} 
 
 The temperature in the table is the highest of the planet. Which value in the range you get is decided by the position itself, not by when you come. The [fields](buildings#fields) decide how much you can build.
 
+## #types Types of planets
+The type is only for looks. It says what you see on the picture, and changes neither fields nor temperature. Lava and rock are found near the sun, giants and ice far out.
+
+@worlds
+
 ## #new The first days of a colony
 A new colony needs the same as your home planet did: energy, then mines. Bring metal and crystal with <mission.transport>, so it does not have to wait. A <robotics_factory> soon pays off.
 

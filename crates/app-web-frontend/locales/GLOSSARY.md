@@ -123,6 +123,24 @@ Do not guess the player's gender. pt "Sessão iniciada", not "Estás ligado"; es
 | gameplay.mission.acs_defend | Defend ally | Defesa de aliado | Defensa de aliado | Défense d’allié | Verteidigungshilfe | Difesa di alleato |
 | gameplay.mission.trade | Trade | Comércio | Comercio | Commerce | Handel | Commercio |
 | gameplay.mission.treasury | Alliance treasury | Tesouro da aliança | Tesoro de la alianza | Trésor de l’alliance | Allianzkasse | Tesoreria dell’alleanza |
+| gameplay.world.rocky | Rocky world | Mundo rochoso | Mundo rocoso | Monde rocheux | Felsenwelt | Mondo roccioso |
+| gameplay.world.moon | Moon | Lua | Luna | Lune | Mond | Luna |
+| gameplay.world.temperate | Temperate world | Mundo temperado | Mundo templado | Monde tempéré | Gemäßigte Welt | Mondo temperato |
+| gameplay.world.jungle | Jungle world | Mundo de selva | Mundo selvático | Monde de jungle | Dschungelwelt | Mondo di giungla |
+| gameplay.world.steppe | Steppe world | Mundo de estepe | Mundo de estepa | Monde de steppe | Steppenwelt | Mondo di steppa |
+| gameplay.world.tundra | Tundra world | Mundo de tundra | Mundo de tundra | Monde de toundra | Tundrawelt | Mondo di tundra |
+| gameplay.world.ocean | Ocean world | Mundo oceânico | Mundo oceánico | Monde océanique | Ozeanwelt | Mondo oceanico |
+| gameplay.world.desert | Desert world | Mundo desértico | Mundo desértico | Monde désertique | Wüstenwelt | Mondo desertico |
+| gameplay.world.ice | Ice world | Mundo de gelo | Mundo helado | Monde glacé | Eiswelt | Mondo ghiacciato |
+| gameplay.world.gas_giant | Gas giant | Gigante gasoso | Gigante gaseoso | Géante gazeuse | Gasriese | Gigante gassoso |
+| gameplay.world.ice_giant | Ice giant | Gigante de gelo | Gigante helado | Géante de glace | Eisriese | Gigante ghiacciato |
+| gameplay.world.lava | Lava world | Mundo de lava | Mundo de lava | Monde de lave | Lavawelt | Mondo di lava |
+| gameplay.world.sulfur | Sulfur world | Mundo de enxofre | Mundo de azufre | Monde de soufre | Schwefelwelt | Mondo di zolfo |
+| gameplay.world.clouded | Cloud world | Mundo de nuvens | Mundo de nubes | Monde nuageux | Wolkenwelt | Mondo di nubi |
+| gameplay.world.carbon | Carbon world | Mundo de carbono | Mundo de carbono | Monde de carbone | Kohlenstoffwelt | Mondo di carbonio |
+| gameplay.world.haze | Haze world | Mundo de bruma | Mundo de bruma | Monde de brume | Dunstwelt | Mondo di foschia |
+| gameplay.world.twilight | Twilight world | Mundo de penumbra | Mundo crepuscular | Monde crépusculaire | Zwielichtwelt | Mondo crepuscolare |
+| gameplay.world.city | City world | Mundo-cidade | Mundo ciudad | Monde-cité | Stadtwelt | Mondo città |
 | social.rank_name.founder | Founder | Fundador | Fundador | Fondateur | Gründer | Fondatore |
 | social.rank_name.leader | Leader | Líder | Líder | Chef | Anführer | Leader |
 | social.rank_name.officer | Officer | Oficial | Oficial | Officier | Offizier | Ufficiale |

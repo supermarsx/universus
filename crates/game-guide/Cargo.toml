@@ -15,4 +15,5 @@ game-messaging = { path = "../game-messaging" }
 game-moon = { path = "../game-moon" }
 
 [dev-dependencies]
+game-planet-visuals = { path = "../game-planet-visuals" }
 serde_json = "1"

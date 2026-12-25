@@ -26,6 +26,11 @@ Un univers a {galaxies} galaxies de {systems} systèmes chacune, et {positions} 
 
 La température du tableau est la plus élevée de la planète. La valeur que vous obtenez dans la fourchette dépend de la position elle-même, pas du moment où vous arrivez. Les [cases](buildings#fields) déterminent combien vous pouvez construire.
 
+## #types Types de planètes
+Le type ne change que l’apparence. Il dit ce que vous voyez sur l’image, et ne change ni les cases ni la température. La lave et la roche se trouvent près du soleil, les géantes et la glace loin de lui.
+
+@worlds
+
 ## #new Les premiers jours d’une colonie
 Une nouvelle colonie a besoin des mêmes choses que votre planète d’origine à ses débuts : de l’énergie, puis des mines. Apportez-lui du métal et du cristal avec la mission <mission.transport>, pour qu’elle n’ait pas à attendre. Une <robotics_factory> est vite rentable.
 

@@ -140,10 +140,30 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
             "picturesPending",
             "planetName",
             "position",
-            "status"
+            "status",
+            "worldKind"
         ],
         "a stranger learns only what the map shows; the pictures say nothing of buildings"
     );
+    // The type follows from the picture that he sees anyway, and is the same
+    // for the owner, on the map and on his own pages.
+    let archetype = db
+        .client()
+        .await
+        .query_one(
+            "SELECT visual_archetype FROM planets WHERE universe_id = 1 AND position = 2",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get::<_, String>(0);
+    let kind = game_planet_visuals::WorldKind::of(&archetype)
+        .unwrap()
+        .key();
+    let (_, own) = call(&app, "GET", "/api/planets", &ada, None).await;
+    assert_eq!(foreign["worldKind"], kind, "{archetype}");
+    assert_eq!(slot["worldKind"], kind);
+    assert_eq!(own["data"][0]["worldKind"], kind);
 
     let (_, seen_by_clara) = call(&app, "GET", system, &clara, None).await;
     assert_eq!(names(&seen_by_clara), ["Clara"]);

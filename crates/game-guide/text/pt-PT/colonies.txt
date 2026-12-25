@@ -26,6 +26,11 @@ Um universo tem {galaxies} galáxias com {systems} sistemas cada uma, e {positio
 
 A temperatura na tabela é a mais alta do planeta. O valor que te calha dentro do intervalo é decidido pela própria posição, não pelo momento em que chegas. Os [campos](buildings#fields) decidem quanto podes construir.
 
+## #types Tipos de planetas
+O tipo só muda o aspeto. Diz o que vês na imagem, e não altera nem os campos nem a temperatura. Perto do sol há lava e rocha, longe dele há gigantes e gelo.
+
+@worlds
+
 ## #new Os primeiros dias de uma colónia
 Uma colónia nova precisa do mesmo que o teu planeta natal precisou: energia, depois minas. Leva-lhe metal e cristal com a missão <mission.transport>, para não ter de esperar. Uma <robotics_factory> compensa depressa.
 

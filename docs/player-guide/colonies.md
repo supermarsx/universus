@@ -59,6 +59,33 @@ A universe has 9\* galaxies with 499\* systems each, and 15\* positions in a sys
 
 The temperature in the table is the highest of the planet. Which value in the range you get is decided by the position itself, not by when you come. The [fields](buildings.md#fields) decide how much you can build.
 
+## Types of planets
+
+The type is only for looks. It says what you see on the picture, and changes neither fields nor temperature. Lava and rock are found near the sun, giants and ice far out.
+
+*Types of planets and moons*
+
+| Type | What it looks like |
+| --- | --- |
+| Rocky world | Bare rock with craters and old lava plains, and hardly any air. |
+| Moon | Gray rock and dust, full of craters and without air. |
+| Temperate world | Seas, green land and white clouds. |
+| Jungle world | Dense forests and swamps under warm, damp air. |
+| Steppe world | Wide, dry plains with only a few seas. |
+| Tundra world | Cold plains between great sheets of ice. |
+| Ocean world | Water almost everywhere, with a few islands at most. |
+| Desert world | Sand, dunes and dry rock, with dust in the wind. |
+| Ice world | A crust of ice, crossed by deep cracks. |
+| Gas giant | Bands of clouds and huge storms, with no solid ground below. |
+| Ice giant | A blue ball of cold gas, with no solid ground below. |
+| Lava world | Dark rock with glowing cracks and lakes of lava. |
+| Sulfur world | Yellow and orange ground, colored by the sulfur of its volcanoes. |
+| Cloud world | Thick clouds cover all of it. The ground is hardly ever seen from orbit. |
+| Carbon world | Plains of graphite, black seas of tar and pale mountains. |
+| Haze world | Cold land and dark lakes of liquid gas under colored haze. |
+| Twilight world | The side that faces the sun has thawed or dried out, the other lies under ice. |
+| City world | One city covers all the land. Those who built it are long gone. |
+
 ## The first days of a colony
 
 A new colony needs the same as your home planet did: energy, then mines. Bring metal and crystal with Transport, so it does not have to wait. A Robotics factory soon pays off.

@@ -39,7 +39,10 @@ table.phalanx = Alcance da falange
 table.expeditions = Resultados com as probabilidades habituais
 table.colonies = Planetas e expedições por nível de astrofísica
 table.alliance_rights = Direitos numa aliança nova
+table.worlds = Tipos de planetas e luas
 
+column.type = Tipo
+column.look = Aspeto
 column.level = Nível
 column.capacity = Espaço
 column.building = Edifício

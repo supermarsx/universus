@@ -121,13 +121,23 @@ export async function walk(world) {
 
   async function rich(page) {
     await comeIn(page, RICH);
-    for (const address of player) await look(page, 'rich', nameOf(address), GAME + address);
+    for (const address of player) await look(page, 'rich', nameOf(address), GAME + address, address === '/overview' ? (label) => facts(page, label) : undefined);
     const own = world.ids[RICH];
     for (const [name, table, address] of [['battle', `combat_reports WHERE ${own} IN (attacker_id, defender_id)`, '/reports?battle='], ['message', `messages WHERE ${own} IN (from_user_id, to_user_id)`, '/messages?id=']]) {
       const [[newest]] = await sql(`SELECT MAX(id) FROM ${table}`);
       if (check(`there is a ${name} to look at`, newest !== null)) await look(page, 'rich', name, `${GAME}${address}${newest}`);
     }
     await look(page, 'rich', 'player', `${GAME}/players?id=${world.ids[EMPTY]}`);
+  }
+  /** The four facts of the planet, its type first (IMG-037), each whole and on one line. */
+  async function facts(page, label) {
+    for (const size of ['desktop', 'narrow']) {
+      await page.size(...SIZES[size]);
+      await sleep(120);
+      const said =await page.js("[...document.querySelectorAll('.hero-facts > div')].map(n=>{const w=n.querySelector('dd'),r=document.createRange();r.selectNodeContents(w.querySelector('.tip-word')||w);const b=n.getBoundingClientRect();return{text:n.innerText.replace(/\\s+/g,' '),fits:b.left>=0&&b.right<=document.documentElement.clientWidth&&w.scrollWidth<=w.clientWidth+1,lines:new Set([...r.getClientRects()].map(x=>Math.round(x.top/6))).size}})");
+      check(`${label} ${size}: the facts of the planet fit`, said.length === 4 && /^Type /.test(said[0].text) && said.every(({ fits, lines }) => fits && lines === 1), said);
+    }
+    await page.size(...SIZES.desktop);
   }
   async function empty(page) {
     await comeIn(page, EMPTY);

@@ -1922,6 +1922,7 @@ dependencies = [
  "game-leaderboard",
  "game-messaging",
  "game-moon",
+ "game-planet-visuals",
  "serde_json",
 ]
 
