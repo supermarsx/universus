@@ -39,7 +39,10 @@ table.phalanx = Reach of the phalanx
 table.expeditions = Outcomes with their usual chances
 table.colonies = Planets and expeditions by astrophysics level
 table.alliance_rights = Rights in a new alliance
+table.worlds = Types of planets and moons
 
+column.type = Type
+column.look = What it looks like
 column.level = Level
 column.capacity = Room
 column.building = Building

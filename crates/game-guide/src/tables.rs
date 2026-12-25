@@ -50,6 +50,29 @@ pub const TABLES: &[&str] = &[
     "expeditions",
     "colonies",
     "alliance_rights",
+    "worlds",
+];
+
+/// The types of planets and moons, the keys of `game_planet_visuals::WorldKind`.
+pub const WORLDS: [&str; 18] = [
+    "rocky",
+    "moon",
+    "temperate",
+    "jungle",
+    "steppe",
+    "tundra",
+    "ocean",
+    "desert",
+    "ice",
+    "gas_giant",
+    "ice_giant",
+    "lava",
+    "sulfur",
+    "clouded",
+    "carbon",
+    "haze",
+    "twilight",
+    "city",
 ];
 
 /// Alliance rights that nothing in the game uses yet, so no page offers them.
@@ -83,6 +106,16 @@ impl Maker<'_> {
                     .collect(),
             ),
             "positions" => self.positions(),
+            "worlds" => (
+                self.head(&["type", "look"]),
+                WORLDS
+                    .map(|kind| {
+                        ["world", "world_about"]
+                            .map(|part| self.text(&format!("gameplay.{part}.{kind}")))
+                            .to_vec()
+                    })
+                    .to_vec(),
+            ),
             "buildings" => self.about("building", Building::ALL.iter().map(|it| it.key())),
             "technologies" => self.about("technology", Technology::ALL.iter().map(|it| it.key())),
             "ships" => self.about("ship", units(&[UnitClass::Ship]).map(Unit::key)),

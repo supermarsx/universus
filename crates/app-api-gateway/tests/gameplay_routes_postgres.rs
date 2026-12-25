@@ -1163,7 +1163,7 @@ async fn ships_are_claimed_from_the_space_dock() {
 /// family that is stored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stored_planet_types_are_those_of_the_renderer() {
-    use game_planet_visuals::{GlobeFamily, PlanetVisualProfile, ProfileSeedInput};
+    use game_planet_visuals::{GlobeFamily, PlanetVisualProfile, ProfileSeedInput, WorldKind};
 
     let db = TestDatabase::create().await;
     let rows = db
@@ -1190,10 +1190,18 @@ async fn stored_planet_types_are_those_of_the_renderer() {
         let profile = PlanetVisualProfile::from_seed_input(
             ProfileSeedInput::new(seed).with_archetype_key(archetype.clone()),
         );
-        assert_eq!(
-            GlobeFamily::of(&profile).key(),
-            row.get::<_, String>("family"),
-            "{archetype}"
-        );
+        let family = GlobeFamily::of(&profile);
+        assert_eq!(family.key(), row.get::<_, String>("family"), "{archetype}");
+        // The name that a player reads fits the picture (IMG-037).
+        let kind = WorldKind::of(&archetype).unwrap();
+        let named_apart = match archetype.as_str() {
+            "catalog.archetype.swamp-jungle" => Some(WorldKind::Jungle),
+            "catalog.archetype.low-water" => Some(WorldKind::Steppe),
+            "catalog.archetype.ice-age" => Some(WorldKind::Tundra),
+            _ => None,
+        };
+        let wanted = named_apart.unwrap_or(WorldKind::of_family(family));
+        assert_eq!(kind, wanted, "{archetype}");
+        assert_ne!(kind, WorldKind::Moon, "{archetype}: no planet is a moon");
     }
 }

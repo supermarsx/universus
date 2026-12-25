@@ -30,7 +30,7 @@ function page({ now = 0, kept = {} } = {}) {
   };
   const files = ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/daytime.js', 'src/client/gameplay/homeworld.js'];
   const parts = new Function(...Object.keys(known), `${files.map(read).join('\n')}
-    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
+    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, clearOf, anchorage, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
   return { ...parts, clock, kept };
 }
 
@@ -213,6 +213,36 @@ test('the link of a group is the box around its pieces, which stay where they ar
       }
     });
   }
+});
+
+test('ships do not lie over the moon or the planet in the sky, wherever it stands', () => {
+  const { groupBox, clearOf } = page();
+  const ships = [{ x: 0.24, y: 0.42, size: 0.06 }, { x: 0.31, y: 0.55, size: 0.06 }, { x: 0.27, y: 0.48, size: 0.05 }];
+  for (let turn = 0; turn <= 40; turn += 1) {
+    const body = { x: 0.08 + turn * 0.01, y: 0.2 + (turn % 9) * 0.04, size: 0.28 };
+    const moved = clearOf(ships, body, 0.99);
+    const box = groupBox(moved);
+    const over = box.left < body.x + body.size * 0.1875 && box.left + box.width > body.x - body.size * 0.1875 && box.top < body.y + body.size / 2 && box.top + box.height > body.y - body.size / 2;
+    assert.ok(!over, `the planet at ${body.x}, ${body.y} can be reached`);
+    assert.ok(box.top + box.height <= 0.99 + 1e-9, 'within the part that is seen');
+    const down = moved[0].y - ships[0].y;
+    moved.forEach((ship, index) => assert.ok(Math.abs(ship.y - ships[index].y - down) < 1e-9 && ship.x === ships[index].x, 'the ships stay together'));
+  }
+  assert.deepEqual(clearOf(ships, { x: 0.8, y: 0.5, size: 0.28 }, 0.99), ships, 'nothing moves without a reason');
+  assert.deepEqual(clearOf(ships, null, 0.99), ships);
+  assert.ok(groupBox(clearOf(ships, { x: 0.27, y: 0.8, size: 0.4 }, 0.9)).top <= 0.9, 'too little room: as far as it goes');
+});
+
+test('ships at anchor stand loosely, none on another, even when there are as many as fit', () => {
+  const { anchorage } = page();
+  const ships = Array.from({ length: 24 }, (_, index) => anchorage(index, 0.02));
+  const at = ({ degrees, away }) => [Math.cos(degrees * Math.PI / 180) * (1.12 + away) * 0.75, Math.sin(degrees * Math.PI / 180) * (1.12 + away) * 0.75];
+  ships.forEach((ship, index) => ships.slice(0, index).forEach((other) => {
+    const [[x, y], [u, v]] = [at(ship), at(other)];
+    assert.ok(Math.hypot(x - u, y - v) >= 0.02, `ship ${index} has room`);
+  }));
+  assert.ok(ships.every(({ size }) => size < 0.05), 'small beside a planet');
+  assert.equal(anchorage(3, 0.058).size, 0.058, 'on a small picture still to be seen');
 });
 
 test('fleets that left together stand side by side, within the part that is seen', () => {

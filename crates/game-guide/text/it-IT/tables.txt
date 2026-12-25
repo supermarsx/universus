@@ -39,7 +39,10 @@ table.phalanx = Portata della falange
 table.expeditions = Esiti con le probabilità abituali
 table.colonies = Pianeti e spedizioni per livello di Astrofisica
 table.alliance_rights = Diritti in una nuova alleanza
+table.worlds = Tipi di pianeti e lune
 
+column.type = Tipo
+column.look = Aspetto
 column.level = Livello
 column.capacity = Spazio
 column.building = Edificio

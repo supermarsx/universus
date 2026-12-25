@@ -39,7 +39,10 @@ table.phalanx = Portée de la phalange
 table.expeditions = Résultats et leur probabilité habituelle
 table.colonies = Planètes et expéditions selon le niveau d’astrophysique
 table.alliance_rights = Droits dans une nouvelle alliance
+table.worlds = Types de planètes et de lunes
 
+column.type = Type
+column.look = Apparence
 column.level = Niveau
 column.capacity = Place
 column.building = Bâtiment

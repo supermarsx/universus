@@ -26,6 +26,11 @@ In un universo ci sono {galaxies} galassie con {systems} sistemi ciascuna, e {po
 
 La temperatura nella tabella è la massima del pianeta. Quale valore ottieni all’interno dell’intervallo dipende solo dalla posizione, non da quando arrivi. I [campi](buildings#fields) decidono quanto puoi costruire.
 
+## #types Tipi di pianeti
+Il tipo cambia solo l’aspetto. Dice che cosa vedi nell’immagine, e non cambia né i campi né la temperatura. Lava e roccia si trovano vicino al sole, giganti e ghiaccio lontano.
+
+@worlds
+
 ## #new I primi giorni di una colonia
 A una nuova colonia serve ciò che è servito al tuo pianeta natale: prima energia, poi miniere. Porta metallo e cristallo con la missione «<mission.transport>», così non deve aspettare. Una <robotics_factory> ripaga presto la spesa.
 

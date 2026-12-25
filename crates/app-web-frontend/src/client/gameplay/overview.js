@@ -30,7 +30,7 @@
           </div>
           <div class="play-side">
             ${productionPanel(projection)}
-            <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.colonies'))}</h2><span class="count-badge">${formatNumber(planets.length)}</span></div><ul class="colony-list">${planets.map((item) => `<li><button type="button" class="colony-choice" data-pick="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small>${energyMark(item)}</span></button></li>`).join('')}</ul></section>
+            <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.colonies'))}</h2><span class="count-badge">${formatNumber(planets.length)}</span></div><ul class="colony-list">${planets.map((item) => `<li><button type="button" class="colony-choice" data-pick="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}${worldTip(item)}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small>${energyMark(item)}</span></button></li>`).join('')}</ul></section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
         </div>`;
@@ -68,6 +68,7 @@
 
   function planetHero(planet, moon) {
     const facts = [
+      ...(worldName(planet) ? [['overview', t('gameplay.overview.type'), worldName(planet), worldCard(planet)]] : []),
       ['fields', t('gameplay.overview.fields'), t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }), { text: t('gameplay.buildings.fields_text'), rows: [[t('tooltips.free_fields'), formatNumber(Math.max(0, numeric(planet.fieldsMax) - numeric(planet.fieldsUsed)))]] }],
       ['temperature', t('gameplay.overview.temperature'), t('gameplay.overview.temperature_range', { min: numeric(planet.temperatureMin), max: numeric(planet.temperatureMax) }), { text: t('tooltips.temperature') }],
       ['planet', t('gameplay.overview.diameter'), t('gameplay.kilometres', { amount: numeric(planet.diameter) })]

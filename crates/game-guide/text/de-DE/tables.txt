@@ -39,7 +39,10 @@ table.phalanx = Reichweite der Phalanx
 table.expeditions = Mögliche Ergebnisse mit ihren üblichen Chancen
 table.colonies = Planeten und Expeditionen nach Stufe der Astrophysik
 table.alliance_rights = Rechte in einer neuen Allianz
+table.worlds = Typen von Planeten und Monden
 
+column.type = Typ
+column.look = Aussehen
 column.level = Stufe
 column.capacity = Platz
 column.building = Gebäude
