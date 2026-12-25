@@ -22,6 +22,11 @@ pub struct GameplayVacationRow {
     pub started_at: Option<i64>,
     /// Unix time from which the player can end it.
     pub earliest_end_at: Option<i64>,
+    /// Future start, or the original start while waiting for a fleet.
+    pub scheduled_start_at: Option<i64>,
+    pub scheduled_end_at: Option<i64>,
+    /// A blocked start without a remaining date means the window was missed.
+    pub schedule_blocked: bool,
 }
 
 /// A fleet that keeps its owner from starting a vacation.
@@ -38,6 +43,7 @@ pub enum GameplayVacationError {
     NotFound,
     AlreadyActive,
     NotActive,
+    InvalidSchedule,
     FleetsInFlight(Vec<GameplayBlockingFleet>),
     /// The vacation cannot end before this Unix time.
     TooEarly {
@@ -121,6 +127,14 @@ impl Database {
         &self,
         user_id: &str,
     ) -> Result<GameplayVacationRow, GameplayVacationError> {
+        self.gameplay_start_vacation_until(user_id, None).await
+    }
+
+    pub async fn gameplay_start_vacation_until(
+        &self,
+        user_id: &str,
+        end_at: Option<i64>,
+    ) -> Result<GameplayVacationRow, GameplayVacationError> {
         let user_id = parse_id(user_id)?;
         let mut client = self
             .pool
@@ -128,17 +142,83 @@ impl Database {
             .await
             .map_err(|error| GameplayVacationError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
-        if read_state(&transaction, user_id, true).await?.row.active {
+        let state = read_state(&transaction, user_id, true).await?;
+        if state.row.active {
             return Err(GameplayVacationError::AlreadyActive);
         }
+        state.check_schedule(None, end_at, true)?;
         let fleets = fleets_in_flight(&transaction, user_id).await?;
         if !fleets.is_empty() {
             return Err(GameplayVacationError::FleetsInFlight(fleets));
         }
         pause_play(&transaction, user_id).await?;
+        if let Some(end) = end_at {
+            let state = read_state(&transaction, user_id, false).await?;
+            state.check_schedule(None, Some(end), false)?;
+            set_schedule(&transaction, user_id, None, Some(end), false).await?;
+        }
         let state = read_state(&transaction, user_id, false).await?;
         transaction.commit().await.map_err(map_write_db_error)?;
         Ok(state.row)
+    }
+
+    /// Replace the plan without changing current protection. Both dates absent
+    /// cancels a pending start or removes the automatic end of an active stay.
+    pub async fn gameplay_schedule_vacation(
+        &self,
+        user_id: &str,
+        start_at: Option<i64>,
+        end_at: Option<i64>,
+    ) -> Result<GameplayVacationRow, GameplayVacationError> {
+        let user_id = parse_id(user_id)?;
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| GameplayVacationError::Database(error.to_string()))?;
+        let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        let state = read_state(&transaction, user_id, true).await?;
+        state.check_schedule(start_at, end_at, false)?;
+        set_schedule(&transaction, user_id, start_at, end_at, false).await?;
+        let state = read_state(&transaction, user_id, false).await?;
+        transaction.commit().await.map_err(map_write_db_error)?;
+        Ok(state.row)
+    }
+
+    /// Claim one due plan at a time. Other workers can take the next player
+    /// while this one settles planets. Deferred starts do not count as changes.
+    pub async fn process_due_vacations(&self, limit: i64) -> Result<u64, GameplayVacationError> {
+        if limit <= 0 {
+            return Ok(0);
+        }
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| GameplayVacationError::Database(error.to_string()))?;
+        let mut changed = 0;
+        for _ in 0..limit {
+            let mut transaction = client.transaction().await.map_err(map_write_db_error)?;
+            let Some(due) = transaction.query_opt(
+                "SELECT id FROM users
+                 WHERE (vacation_scheduled_start_at IS NOT NULL OR vacation_scheduled_end_at IS NOT NULL)
+                   AND COALESCE(vacation_schedule_retry_at, vacation_scheduled_start_at,
+                                vacation_scheduled_end_at) <= now()
+                   AND NOT is_banned AND NOT privacy_restriction_active AND NOT privacy_erasure_pending
+                   AND privacy_erased_at IS NULL AND NOT COALESCE(is_locked, FALSE)
+                   AND COALESCE(account_status, 'active') = 'active'
+                 ORDER BY COALESCE(vacation_schedule_retry_at, vacation_scheduled_start_at,
+                                   vacation_scheduled_end_at), id
+                 LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED", &[]
+            ).await.map_err(map_write_db_error)? else { break };
+            let user_id = due.get("id");
+            let state = read_state(&transaction, user_id, false).await?;
+            if apply_due(&mut transaction, user_id, state).await? {
+                changed += 1;
+            }
+            transaction.commit().await.map_err(map_write_db_error)?;
+        }
+        Ok(changed)
     }
 
     /// End a vacation that has lasted long enough. Orders go on with the time
@@ -157,6 +237,9 @@ impl Database {
         let state = read_state(&transaction, user_id, true).await?;
         if !state.row.active {
             return Err(GameplayVacationError::NotActive);
+        }
+        if state.restricted {
+            return Err(GameplayVacationError::InvalidSchedule);
         }
         if let (false, Some(earliest_end_at)) = (state.may_end, state.row.earliest_end_at) {
             return Err(GameplayVacationError::TooEarly { earliest_end_at });
@@ -184,7 +267,9 @@ pub(crate) async fn pause_play(
     }
     transaction
         .execute(
-            "UPDATE users SET vacation_mode = TRUE, vacation_started_at = clock_timestamp()
+            "UPDATE users SET vacation_mode = TRUE, vacation_started_at = clock_timestamp(),
+                    vacation_scheduled_start_at = NULL, vacation_scheduled_end_at = NULL,
+                    vacation_schedule_blocked = FALSE, vacation_schedule_retry_at = NULL
              WHERE id = $1",
             &[&user_id],
         )
@@ -236,7 +321,9 @@ pub(crate) async fn resume_play(
         .map_err(map_write_db_error)?;
     transaction
         .execute(
-            "UPDATE users SET vacation_mode = FALSE, vacation_started_at = NULL
+            "UPDATE users SET vacation_mode = FALSE, vacation_started_at = NULL,
+                    vacation_scheduled_start_at = NULL, vacation_scheduled_end_at = NULL,
+                    vacation_schedule_blocked = FALSE, vacation_schedule_retry_at = NULL
              WHERE id = $1",
             &[&user_id],
         )
@@ -248,6 +335,132 @@ pub(crate) async fn resume_play(
 struct VacationState {
     row: GameplayVacationRow,
     may_end: bool,
+    now: i64,
+    restricted: bool,
+}
+
+impl VacationState {
+    fn check_schedule(
+        &self,
+        start: Option<i64>,
+        end: Option<i64>,
+        immediate: bool,
+    ) -> Result<(), GameplayVacationError> {
+        // The last Unix second with a four-digit year, also safely within
+        // PostgreSQL's timestamp range. Check it before doing any arithmetic.
+        const LAST: i64 = 253_402_300_799;
+        let invalid = GameplayVacationError::InvalidSchedule;
+        if self.restricted
+            || [start, end]
+                .into_iter()
+                .flatten()
+                .any(|at| at <= self.now || at > LAST)
+        {
+            return Err(invalid);
+        }
+        if start.is_none() && end.is_none() {
+            return Ok(());
+        }
+        let earliest = match (self.row.active, start, immediate) {
+            (false, Some(at), false) => at + MIN_VACATION_SECONDS,
+            (false, None, true) => self.now + MIN_VACATION_SECONDS,
+            (true, None, false) => self.row.earliest_end_at.ok_or(invalid.clone())?,
+            _ => return Err(invalid),
+        };
+        if end.is_some_and(|at| at < earliest) {
+            return Err(invalid);
+        }
+        Ok(())
+    }
+}
+
+async fn set_schedule(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    start: Option<i64>,
+    end: Option<i64>,
+    blocked: bool,
+) -> Result<(), GameplayWriteError> {
+    transaction
+        .execute(
+            "UPDATE users SET vacation_scheduled_start_at = to_timestamp($2::BIGINT),
+                vacation_scheduled_end_at = to_timestamp($3::BIGINT),
+                vacation_schedule_blocked = $4,
+                vacation_schedule_retry_at = CASE WHEN $4 AND $2::BIGINT IS NOT NULL
+                    THEN clock_timestamp() + INTERVAL '15 seconds' END
+         WHERE id = $1",
+            &[&user_id, &start, &end, &blocked],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    Ok(())
+}
+
+async fn apply_due(
+    transaction: &mut Transaction<'_>,
+    user_id: i32,
+    state: VacationState,
+) -> Result<bool, GameplayVacationError> {
+    let plan = state.row;
+    if plan.active {
+        if state.may_end && plan.scheduled_end_at.is_some_and(|end| end <= state.now) {
+            // Use the effective end of protection. A suspended account may
+            // have remained frozen longer than the planned return.
+            resume_play(transaction, user_id, None).await?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    let Some(start) = plan.scheduled_start_at else {
+        return Ok(false);
+    };
+    let fleets = fleets_in_flight(transaction, user_id).await?;
+    // Allow normal scheduler jitter for a first, unobstructed start. A fleet
+    // delay or an outage must never commit a player to a later return.
+    let grace = !plan.schedule_blocked && fleets.is_empty() && state.now - start <= 60;
+    if !grace
+        && plan
+            .scheduled_end_at
+            .is_some_and(|end| end <= state.now + MIN_VACATION_SECONDS)
+    {
+        set_schedule(transaction, user_id, None, None, true).await?;
+        return Ok(true);
+    }
+    if !fleets.is_empty() {
+        set_schedule(
+            transaction,
+            user_id,
+            Some(start),
+            plan.scheduled_end_at,
+            true,
+        )
+        .await?;
+        return Ok(false);
+    }
+    if let Some(end) = plan.scheduled_end_at {
+        // Settling a planet may wait on another transaction. Keep the player
+        // lock but undo all pauses if that wait consumes the last available time.
+        let attempt = transaction
+            .transaction()
+            .await
+            .map_err(map_write_db_error)?;
+        pause_play(&attempt, user_id).await?;
+        let paused = read_state(&attempt, user_id, false).await?;
+        let earliest = paused
+            .row
+            .earliest_end_at
+            .ok_or(GameplayVacationError::InvalidSchedule)?;
+        if end < earliest && (!grace || paused.now - start > 60) {
+            attempt.rollback().await.map_err(map_write_db_error)?;
+            set_schedule(transaction, user_id, None, None, true).await?;
+        } else {
+            set_schedule(&attempt, user_id, None, Some(end.max(earliest)), false).await?;
+            attempt.commit().await.map_err(map_write_db_error)?;
+        }
+    } else {
+        pause_play(transaction, user_id).await?;
+    }
+    Ok(true)
 }
 
 /// `lock` keeps the state until the transaction ends. The weaker lock lets
@@ -270,6 +483,13 @@ async fn read_state(
     let row = transaction
         .query_opt(
             "SELECT vacation_mode,
+                    FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::BIGINT AS now_sec,
+                    EXTRACT(EPOCH FROM vacation_scheduled_start_at)::BIGINT AS scheduled_start,
+                    EXTRACT(EPOCH FROM vacation_scheduled_end_at)::BIGINT AS scheduled_end,
+                    vacation_schedule_blocked,
+                    (is_banned OR privacy_restriction_active OR privacy_erasure_pending
+                     OR privacy_erased_at IS NOT NULL OR COALESCE(is_locked, FALSE)
+                     OR COALESCE(account_status, 'active') <> 'active') AS restricted,
                     FLOOR(EXTRACT(EPOCH FROM vacation_started_at))::BIGINT AS started_at,
                     CEIL(EXTRACT(EPOCH FROM vacation_started_at) + $2::DOUBLE PRECISION)::BIGINT
                       AS earliest_end_at,
@@ -286,8 +506,13 @@ async fn read_state(
             active: row.get("vacation_mode"),
             started_at: row.get("started_at"),
             earliest_end_at: row.get("earliest_end_at"),
+            scheduled_start_at: row.get("scheduled_start"),
+            scheduled_end_at: row.get("scheduled_end"),
+            schedule_blocked: row.get("vacation_schedule_blocked"),
         },
         may_end: row.get("may_end"),
+        now: row.get("now_sec"),
+        restricted: row.get("restricted"),
     })
 }
 
