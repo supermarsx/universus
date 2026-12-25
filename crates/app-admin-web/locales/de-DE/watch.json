@@ -113,7 +113,7 @@
   "watch.tokens.effect": { "one": "{count} Assistent verliert sofort seinen Zugang. Der Spieler kann ihn wieder erlauben.", "other": "{count} Assistenten verlieren sofort ihren Zugang. Der Spieler kann ihn wieder erlauben." },
   "watch.tokens.revoked": { "one": "Zugang von {count} Assistenten beendet.", "other": "Zugang von {count} Assistenten beendet." },
   "watch.removals.title": "Entfernung von Bots",
-  "watch.removals.text": "Bots, deren Entfernung auf Freigabe wartet. Deine eigenen Anträge siehst du nicht: Darüber entscheidet jemand anderes.",
+  "watch.removals.text": "Für die Entfernung eines Bots genügt eine Freigabe. Du kannst auch deine eigenen Anträge auf Entfernung von Bots freigeben.",
   "watch.removals.count": { "one": "{count} Bot wartet auf seine Entfernung", "other": "{count} Bots warten auf ihre Entfernung" },
   "watch.removals.some": "Die Liste zeigt die ersten {shown} von {total}. Nur was zu sehen ist, kann freigegeben werden.",
   "watch.removals.none": "Keine Entfernung wartet.",

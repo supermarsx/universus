@@ -563,7 +563,7 @@
   "approvals.preview": "O que mudaria",
   "approvals.hits": "Isto afeta",
   "approvals.own": "Foste tu que pediste isto, por isso outra pessoa decide.",
-  "approvals.alone": "És a única pessoa que pode aprovar, e ninguém aprova o seu próprio pedido. O que o teu assistente pede expira, a não ser que dês a uma segunda pessoa a permissão mcp:approve.",
+  "approvals.alone": "Um administrador único pode aprovar os pedidos do próprio assistente depois de confirmar a identidade. Cada decisão fica registada.",
   "approvals.would_fail": "Isto seria recusado agora:",
   "approvals.approve": "Aprovar",
   "approvals.approve_title": "Aprovar alteração",

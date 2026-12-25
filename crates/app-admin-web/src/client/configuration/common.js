@@ -443,8 +443,8 @@
 
   /** `openEditor`, then a message and the page anew. */
   async function changeSomething(options, saved = t('configuration.saved')) {
-    if (options.shard && Object.keys(options.shard).length) {
-      // The page knows the revision of the first shard only.
+    if (options.shard && Object.keys(options.shard).length && !options.seenOnShard) {
+      // Unless the panel read this shard, it knows the revision of the first shard only.
       try { options.seen = await readRevision(options.shard); }
       catch (error) { return notify({ tone: 'danger', text: error.message }); }
     }
@@ -463,7 +463,7 @@
   }
 
   /** Tabs that load their panel when it is first opened. `?tab=` names one. */
-  function tabbedView(root, label, entries) {
+  function tabbedView(root, label, entries, query = {}) {
     const allowed = entries.filter(({ needs = [] }) => !needs.length || needs.some(can));
     const wanted = new URLSearchParams(window.location.search).get('tab');
     const first = Math.max(0, allowed.findIndex(({ name }) => name === wanted));
@@ -479,9 +479,9 @@
     wireTabs($('[role="tablist"]', root), (tab) => {
       const name = tab.id.slice(4);
       const address = new URL(window.location.href);
-      address.search = '';
+      address.search = new URLSearchParams(query);
       address.searchParams.set('tab', name);
-      history.replaceState(null, '', address);
+      history.replaceState(history.state, '', address);
       open(name);
     });
     if (allowed.length) open(allowed[first].name);
@@ -492,15 +492,15 @@
    * Loads a panel: what it reads, then what it shows. Every load starts with
    * the revision, so changes made from it can be told from later ones.
    */
-  async function loadPanel(target, read, show) {
-    const again = () => loadPanel(target, read, show);
+  async function loadPanel(target, read, show, headers = {}) {
+    const again = () => loadPanel(target, read, show, headers);
     // `loading` keeps what forms say as a notice. "Saving" is over by then.
     $$('form:has([data-pending="true"]) .form-feedback', target).forEach((node) => { node.textContent = ''; });
     loading(target, t('configuration.loading'));
     let data;
     let seen;
     try {
-      seen = await readRevision();
+      seen = await readRevision(headers);
       data = await read();
     } catch (error) { return failure(target, error, again); }
     target.onclick = null;

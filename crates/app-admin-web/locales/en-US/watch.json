@@ -113,7 +113,7 @@
   "watch.tokens.effect": { "one": "{count} assistant loses its access at once. The player can allow it again.", "other": "{count} assistants lose their access at once. The player can allow them again." },
   "watch.tokens.revoked": { "one": "Access of {count} assistant ended.", "other": "Access of {count} assistants ended." },
   "watch.removals.title": "Removal of bots",
-  "watch.removals.text": "Bots whose removal waits for approval. You do not see your own requests: somebody else decides on them.",
+  "watch.removals.text": "One approval is enough to remove a bot. You can approve your own bot removal requests.",
   "watch.removals.count": { "one": "{count} bot is waiting for its removal", "other": "{count} bots are waiting for their removal" },
   "watch.removals.some": "The list shows the first {shown} of {total}. Only what is shown can be approved.",
   "watch.removals.none": "No removal is waiting.",

@@ -179,6 +179,40 @@ await part('settings', async () => {
   check('settings: the default is stored', await one(`SELECT current_value FROM config_parameters WHERE parameter_key = '${key}'`) === '1');
 });
 
+await part('universe-settings', async () => {
+  const key = 'resources.metal_multiplier';
+  const global = () => one(`SELECT current_value FROM config_parameters WHERE parameter_key = '${key}'`);
+  const before = await global();
+  const local = Number(before) === 2 ? '3' : '2';
+  const universe = await one(`SELECT universe_id FROM users WHERE id = ${buyerId}`);
+  const row = `document.querySelector('#panel-resources [data-act="edit"][data-id="${key}"]')?.closest('tr')`;
+  const visible = (source, value) => page.until(`${row}?.querySelector('.status-chip')?.innerText==='${source}' && ${row}.querySelector('strong').innerText==='${Number(value)}'`);
+  await show('settings', 'resources');
+  await page.set('#settings-scope', universe);
+  check('universe settings: inherit from the global value', await visible('Inherited', before));
+  check('universe settings: no global history or restore in local mode', await page.js("!document.querySelector('#tab-recent,[data-act=history],[data-act=reset]')"));
+  await act('edit', key);
+  await fill({ value: local });
+  check('universe settings: the confirmation names the universe', await page.js(`document.querySelector('#editor-title').textContent.includes('(#${universe})')`));
+  check('universe settings: save an override', await save() === '' && await visible('Override', local));
+  check('universe settings: global value stays put', await global() === before);
+  await page.click('#tab-buildings');
+  check('universe settings: tab keeps scope', await page.js(`new URLSearchParams(location.search).get('universe')==='${universe}'`));
+  await page.click('#tab-resources');
+  await page.go(await page.js('location.href'));
+  check('universe settings: link opens on the saved override', await visible('Override', local));
+  await change('reset', key);
+  check('universe settings: removing the override resumes inheritance', await visible('Inherited', before));
+  await change('edit', key, { value: before });
+  check('universe settings: may pin the current global value', await visible('Override', before));
+  await change('reset-all');
+  check('universe settings: category reset removes a pin', await visible('Inherited', before) && await global() === before);
+  await page.set('#settings-scope', '');
+  check('universe settings: back to global history', await page.until("!!document.querySelector('#tab-recent') && !new URLSearchParams(location.search).has('universe')"));
+  await page.go(`${base}/settings?universe=missing&tab=resources`);
+  check('universe settings: a missing universe never opens global controls', await page.until("document.querySelector('#settings-scope option:checked')?.disabled && !document.querySelector('[data-act=edit]')"));
+});
+
 await part('universes', async () => {
   await show('universes', 'list');
   await change('registration', 1);
@@ -457,7 +491,7 @@ await part('shop', async () => {
   // Without an end to its uses it could give any amount (ACT-021).
   await fill({ code: `ANY-${RUN.toUpperCase()}`, amount: '77', active: true });
   await save();
-  check('shop: a code for any number of players waits for a second person', await page.has('It happens once somebody else approves it') && await one(`SELECT COUNT(*) FROM promotion_codes WHERE code = 'ANY-${RUN.toUpperCase()}'`) === '0', await page.text());
+  check('shop: a code for any number of players waits for a second person', await page.has('The request is waiting for approval under Payments') && await one(`SELECT COUNT(*) FROM promotion_codes WHERE code = 'ANY-${RUN.toUpperCase()}'`) === '0', await page.text());
   await show('shop', 'codes');
   await act('create');
   await page.until("!!document.querySelector('#choose-key')");

@@ -113,7 +113,7 @@
   "watch.tokens.effect": { "one": "{count} asistente pierde su acceso al instante. El jugador puede volver a permitirlo.", "many": "{count} de asistentes pierden su acceso al instante. El jugador puede volver a permitirlos.", "other": "{count} asistentes pierden su acceso al instante. El jugador puede volver a permitirlos." },
   "watch.tokens.revoked": { "one": "Se ha quitado el acceso a {count} asistente.", "many": "Se ha quitado el acceso a {count} de asistentes.", "other": "Se ha quitado el acceso a {count} asistentes." },
   "watch.removals.title": "Eliminación de bots",
-  "watch.removals.text": "Bots cuya eliminación espera aprobación. No ves tus propias solicitudes: decide otra persona.",
+  "watch.removals.text": "Basta una aprobación para eliminar un bot. Puedes aprobar tus propias solicitudes de eliminación de bots.",
   "watch.removals.count": { "one": "{count} bot espera su eliminación", "many": "{count} de bots esperan su eliminación", "other": "{count} bots esperan su eliminación" },
   "watch.removals.some": "La lista muestra las primeras {shown} de {total}. Solo se puede aprobar lo que se ve.",
   "watch.removals.none": "No hay eliminaciones en espera.",

@@ -563,7 +563,7 @@
   "approvals.preview": "Ce qui changerait",
   "approvals.hits": "Concerne",
   "approvals.own": "Vous avez vous-même fait cette demande\u00a0: c’est donc une autre personne qui tranche.",
-  "approvals.alone": "Vous êtes la seule personne habilitée à approuver, et personne n’approuve ses propres demandes. Ce que votre assistant demande expire, sauf si vous donnez à une seconde personne le droit mcp:approve.",
+  "approvals.alone": "Un administrateur unique peut approuver les demandes de son assistant après confirmation de son identité. Chaque décision est enregistrée.",
   "approvals.would_fail": "Actuellement, ce serait refusé\u00a0:",
   "approvals.approve": "Approuver",
   "approvals.approve_title": "Approuver la modification",

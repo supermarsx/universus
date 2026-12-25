@@ -234,20 +234,20 @@
     return loadPanel(target, () => staffApi('/api/admin/grants'), ({ grants, unavailableShards = [] }, seen, reload) => {
       const person = (one) => one ? `<bdi>${escapeHtml(one.name || `#${one.id}`)}</bdi>` : '–';
       const id = (grant) => `${grant.shardId ?? ''}/${grant.id}`;
-      const decidable = (grant) => grant.state === 'waiting' && !grant.own && can('payments:refund') && can(grant.permission);
+      const decidable = (grant) => grant.state === 'waiting' && (!grant.own || grant.soleAdminMayApprove) && can('payments:refund') && can(grant.permission);
       target.innerHTML = `${missingShards(unavailableShards)}${section(t('configuration.given'), dataTable({ caption: t('configuration.given.caption'), rows: grants, empty: t('configuration.given.none'), columns: [
         { label: t('configuration.given.what'), html: (grant) => `${escapeHtml(darkMatter(grant.darkMatter))}<span class="row-note">${escapeHtml(grantKind(grant))}${grant.openEnded ? `, ${escapeHtml(t('configuration.given.each'))}` : ''}</span>` },
         { label: t('configuration.given.for'), html: (grant) => `<bdi>${escapeHtml(grantFor(grant))}</bdi>` },
         { label: t('configuration.given.by'), html: (grant) => `${person(grant.requestedBy)}<span class="row-note">${escapeHtml(when(grant.createdAtUnix))}</span>` },
         { label: t('admin.field.reason'), html: (grant) => `<span class="long-text">${escapeHtml(grant.reason)}</span>` },
-        { label: t('configuration.payments.state'), html: (grant) => `${statusChip(wordFor('configuration.given.state', grant.state), GRANT_TONES[grant.state] || '')}${grant.decidedBy ? `<span class="row-note">${person(grant.decidedBy)}, ${escapeHtml(when(grant.decidedAtUnix))}: ${escapeHtml(grant.decisionReason)}</span>` : ''}${grant.state === 'waiting' && grant.own ? `<span class="row-note">${escapeHtml(t('configuration.given.own'))}</span>` : ''}` },
-        { label: t('configuration.actions'), html: (grant) => decidable(grant) ? actions(actButton('approve', id(grant), t('configuration.given.approve'), grantFor(grant)), actButton('refuse', id(grant), t('configuration.given.refuse'), grantFor(grant), 'danger')) : '–' }
+        { label: t('configuration.payments.state'), html: (grant) => `${statusChip(wordFor('configuration.given.state', grant.state), GRANT_TONES[grant.state] || '')}${grant.decidedBy ? `<span class="row-note">${person(grant.decidedBy)}, ${escapeHtml(when(grant.decidedAtUnix))}: ${escapeHtml(grant.decisionReason)}</span>` : ''}${grant.state === 'waiting' && grant.own ? `<span class="row-note">${escapeHtml(t(grant.soleAdminMayApprove ? 'configuration.given.sole_admin' : 'configuration.given.own'))}</span>` : ''}` },
+        { label: t('configuration.actions'), html: (grant) => decidable(grant) ? actions(actButton('approve', id(grant), t('configuration.given.approve'), grantFor(grant)), grant.own ? '' : actButton('refuse', id(grant), t('configuration.given.refuse'), grantFor(grant), 'danger')) : '–' }
       ] }), { text: t('configuration.given.text') })}`;
       const decide = (approve) => (wanted) => {
         const grant = grants.find((one) => id(one) === wanted);
         const verdict = t(approve ? 'configuration.given.approve' : 'configuration.given.refuse');
         return changeSomething({
-          title: `${verdict}: ${darkMatter(grant.darkMatter)}`, text: `${grantFor(grant)}. ${grant.reason}`, shard: shardOf(grant), seen, command: true, reload, confirm: verdict, danger: !approve,
+          title: `${verdict}: ${darkMatter(grant.darkMatter)}`, text: `${grantFor(grant)}. ${grant.reason}${grant.soleAdminMayApprove ? ' ' + t('configuration.given.sole_admin') : ''}`, shard: shardOf(grant), seen, command: true, reload, confirm: verdict, danger: !approve,
           rows: [[grantKind(grant), t('configuration.given.state.waiting'), t(approve ? 'configuration.given.state.approved' : 'configuration.given.state.refused')]],
           request: () => ({ path: `/api/admin/grants/${grant.id}/decision`, body: { approve } })
         });

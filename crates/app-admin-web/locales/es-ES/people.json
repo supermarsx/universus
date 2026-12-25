@@ -563,7 +563,7 @@
   "approvals.preview": "Qué cambiaría",
   "approvals.hits": "Esto afecta a",
   "approvals.own": "Lo has pedido tú, así que decide otra persona.",
-  "approvals.alone": "Eres la única persona que puede aprobar, y nadie aprueba sus propias solicitudes. Lo que pida tu asistente caducará si no das a otra persona el permiso mcp:approve.",
+  "approvals.alone": "Un administrador único puede aprobar las solicitudes de su asistente tras confirmar su identidad. Cada decisión queda registrada.",
   "approvals.would_fail": "Ahora mismo se rechazaría:",
   "approvals.approve": "Aprobar",
   "approvals.approve_title": "Aprobar cambio",

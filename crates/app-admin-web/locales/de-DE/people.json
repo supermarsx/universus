@@ -551,7 +551,7 @@
   "approvals.preview": "Was sich ändern würde",
   "approvals.hits": "Betroffen:",
   "approvals.own": "Du hast selbst darum gebeten. Deshalb entscheidet jemand anderes.",
-  "approvals.alone": "Nur du darfst freigeben, und niemand gibt seine eigene Anfrage frei. Worum dein Assistent bittet, läuft ab, es sei denn, du gibst einer zweiten Person das Recht mcp:approve.",
+  "approvals.alone": "Ein alleiniger Administrator kann Anfragen des eigenen Assistenten nach Bestätigung der Identität genehmigen. Jede Entscheidung wird protokolliert.",
   "approvals.would_fail": "Das würde jetzt abgelehnt:",
   "approvals.approve": "Freigeben",
   "approvals.approve_title": "Änderung freigeben",

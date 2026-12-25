@@ -599,7 +599,7 @@ scene('dark matter from staff', async () => {
   await give(400);
   check('a small amount is given at once', await balance() === before + 400, [await balance(), await boss.text()]);
   await give(15000);
-  check('a large one says that it waits', await boss.says('It happens once somebody else approves it'), await boss.text());
+  check('a large one says that it waits', await boss.says('The request is waiting for approval under Payments'), await boss.text());
   check('and nothing is given yet', await balance() === before + 400);
   await boss.open('/payments?tab=given');
   check('who asked sees it and cannot approve it', await boss.says('Somebody else has to decide on your request.') && !await boss.has('[data-act="approve"]'), await boss.text());
@@ -675,7 +675,7 @@ scene('achievements catalogue', async () => {
   check('Dark Matter for everybody is compared too', await review(gm), await gm.dialog());
   await gm.write('reason', 'A generous start');
   await gm.send();
-  check('and waits for somebody else', await gm.says('It happens once somebody else approves it') && await now() === 'true 12 booster 10', [await now(), await gm.text()]);
+  check('and waits for somebody else', await gm.says('The request is waiting for approval under Payments') && await now() === 'true 12 booster 10', [await now(), await gm.text()]);
 
   // The second person needs both rights.
   const finance = await as('Fiona');
@@ -765,7 +765,7 @@ scene('seasons', async () => {
   await review(gm);
   await gm.write('reason', 'A grand prize');
   await gm.send();
-  check('above the limit a season waits', await gm.says('It happens once somebody else approves it') && await seasons("= 'Grand Prize'") === 0, await gm.text());
+  check('above the limit a season waits', await gm.says('The request is waiting for approval under Payments') && await seasons("= 'Grand Prize'") === 0, await gm.text());
   const finance = await as('Fiona');
   await finance.open('/payments?tab=given');
   check('finance sees the season but cannot approve it', await finance.says('Season: Grand Prize') && !await finance.has('[data-act="approve"]'), await finance.text());
@@ -858,7 +858,7 @@ scene('achievements and rewards for a player', async () => {
   await give(finance, 'Gina', 'achievements', admiral);
   check('an achievement says what comes with it', /Fleet Admiral, \d+ points, badge “Admiral”, [\d,]+ Dark Matter/.test(await finance.dialog()), await finance.dialog());
   await send(finance);
-  check('above the limit it waits', await finance.says('It happens once somebody else approves it') && await has('achievement', admiral) === 0, await finance.text());
+  check('above the limit it waits', await finance.says('The request is waiting for approval under Payments') && await has('achievement', admiral) === 0, await finance.text());
   await finance.open('/payments?tab=given');
   check('who asked cannot approve it', await finance.says('Achievement unlocked by hand: Fleet Admiral') && !await finance.has('[data-act="approve"]'), await finance.text());
   const boss = await as('Boss');

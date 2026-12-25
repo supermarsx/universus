@@ -28,7 +28,7 @@
       ? t('configuration.settings.range', { min: settingValue(setting, setting.minValue), max: settingValue(setting, setting.maxValue) })
       : setting.minValue !== null ? t('configuration.settings.from', { min: settingValue(setting, setting.minValue) })
         : setting.maxValue !== null ? t('configuration.settings.up_to', { max: settingValue(setting, setting.maxValue) }) : '';
-    const hint = [range, t('configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
+    const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
     if (setting.dataType === 'boolean') return { ...base, type: 'choice', hint, options: [['true', t('configuration.on')], ['false', t('configuration.off')]] };
     if (setting.dataType !== 'number') return { ...base, type: 'area', max: 20000, rows: setting.value.length > 200 ? 10 : 3, optional: true, hint };
     return {
@@ -45,10 +45,28 @@
     };
   }
 
-  const readSetting = async (key, category) => (await staffApi(`/api/admin/settings?category=${encodeURIComponent(category)}`)).settings.find((setting) => setting.key === key);
+  /** Scope travels with the data, including retries, never with the current tab. */
+  async function readSettings(scope, category) {
+    const query = new URLSearchParams(scope);
+    if (category) query.set('category', category);
+    const answer = await staffApi(`/api/admin/settings${query.size ? '?' + query : ''}`, { headers: universeOf(scope) });
+    if (scope.universeId && answer.settings.some((setting) => Number(setting.universeId) !== scope.universeId)) {
+      throw new Error(t('configuration.settings.unavailable'));
+    }
+    return answer;
+  }
+  const readSetting = async (key, category, scope = {}) => (await readSettings(scope, category)).settings.find((setting) => setting.key === key);
 
-  function showSettings(target, category) {
-    return loadPanel(target, () => staffApi(`/api/admin/settings?category=${encodeURIComponent(category.category)}`), ({ settings }, seen, reload) => {
+  function showSettings(target, category, universe, scope) {
+    const shard = universeOf(scope);
+    const reset = t(universe ? 'configuration.settings.use_global' : 'configuration.settings.use_default');
+    const resetAll = t(universe ? 'configuration.settings.clear_category' : 'configuration.settings.reset_all');
+    const named = (label) => universe ? `${label} · ${universe.name} (#${universe.id})` : label;
+    const source = (setting) => universe
+      ? statusChip(t(setting.inherited ? 'configuration.settings.inherited' : 'configuration.settings.override'), setting.inherited ? '' : 'warn')
+      : setting.modified ? statusChip(t('configuration.settings.changed'), 'warn') : '';
+    return loadPanel(target, () => readSettings(scope, category.category), ({ settings }, seen, reload) => {
+      const options = { seen, command: true, reload, shard, seenOnShard: true };
       const find = (key) => settings.find((setting) => setting.key === key);
       const modified = settings.filter((setting) => setting.modified && !setting.secret);
       target.innerHTML = section(category.displayName, dataTable({
@@ -57,50 +75,56 @@
         empty: t('configuration.settings.none'),
         columns: [
           { label: t('configuration.settings.setting'), html: (setting) => `<span class="row-title">${escapeHtml(setting.name)}</span><span class="row-note">${escapeHtml(setting.description)}</span><code>${escapeHtml(setting.key)}</code>` },
-          { label: t('configuration.settings.value'), html: (setting) => `<strong class="long-text">${escapeHtml(setting.secret ? t('configuration.settings.hidden_value') : settingValue(setting, setting.value))}</strong>${setting.modified ? ` ${statusChip(t('configuration.settings.changed'), 'warn')}` : ''}` },
-          { label: t('configuration.settings.default'), html: (setting) => `<span class="long-text">${escapeHtml(setting.secret ? '–' : settingValue(setting, setting.defaultValue))}</span>` },
+          { label: t('configuration.settings.value'), html: (setting) => `<strong class="long-text">${escapeHtml(setting.secret ? t('configuration.settings.hidden_value') : settingValue(setting, setting.value))}</strong> ${source(setting)}` },
+          { label: t(universe ? 'configuration.settings.global' : 'configuration.settings.default'), html: (setting) => `<span class="long-text">${escapeHtml(setting.secret ? '–' : settingValue(setting, setting.defaultValue))}</span>` },
           { label: t('configuration.settings.limits'), value: (setting) => setting.minValue === null && setting.maxValue === null ? '–' : `${setting.minValue === null ? '' : settingValue(setting, setting.minValue)} – ${setting.maxValue === null ? '' : settingValue(setting, setting.maxValue)}` },
           { label: t('configuration.actions'), html: (setting) => actions(
             mayChangeSetting(setting) && actButton('edit', setting.key, t('configuration.change'), setting.name),
-            mayChangeSetting(setting) && setting.modified && actButton('reset', setting.key, t('configuration.settings.use_default'), setting.name),
-            actButton('history', setting.key, t('configuration.history'), setting.name)
+            mayChangeSetting(setting) && setting.modified && actButton('reset', setting.key, reset, setting.name),
+            !universe && actButton('history', setting.key, t('configuration.history'), setting.name)
           ) }
         ]
       }), {
         text: category.description,
-        action: modified.length && mayChangeCategory(category.category) ? `<button type="button" class="secondary compact-button" data-act="reset-all">${escapeHtml(t('configuration.settings.reset_all'))}</button>` : ''
+        action: modified.length && mayChangeCategory(category.category) ? `<button type="button" class="secondary compact-button" data-act="reset-all">${escapeHtml(resetAll)}</button>` : ''
       });
       wireActions(target, {
         edit: (key) => {
           const setting = find(key);
           return changeSomething({
-            title: setting.name, text: setting.description, seen, command: true, reload,
+            ...options, title: named(setting.name), text: setting.description,
             fields: [settingField(setting)],
+            // Pinning today's global value is a change even when no digit changes.
+            rows: universe && setting.inherited ? [[t('configuration.settings.source'), t('configuration.settings.inherited'), t('configuration.settings.override')]] : null,
             values: { value: setting.secret ? '' : setting.value },
-            request: ({ value }) => ({ path: '/api/admin/settings', method: 'PATCH', body: { key, value: value ?? '' } }),
-            current: async () => ({ value: (await readSetting(key, setting.category)).value ?? '' }),
+            request: ({ value }) => ({ path: '/api/admin/settings', method: 'PATCH', body: { ...scope, key, value: value ?? '' } }),
+            current: async () => {
+              const now = await readSetting(key, setting.category, scope);
+              return { value: now.value ?? '', [t('configuration.settings.source')]: t(now.inherited ? 'configuration.settings.inherited' : 'configuration.settings.override') };
+            },
             wrong: (error) => error.code === 'value_not_accepted' ? 'value' : null
           });
         },
         reset: (key) => {
           const setting = find(key);
           return changeSomething({
-            title: t('configuration.settings.use_default'), text: setting.name, seen, command: true, reload,
-            confirm: t('configuration.settings.use_default'),
+            ...options, title: named(reset), text: setting.name,
+            confirm: reset,
             rows: [[setting.name, settingValue(setting, setting.value), settingValue(setting, setting.defaultValue)]],
-            request: () => ({ path: '/api/admin/settings/reset', body: { key } }),
-            current: async () => ({ [setting.name]: settingValue(setting, (await readSetting(key, setting.category)).value) })
+            request: () => ({ path: '/api/admin/settings/reset', body: { ...scope, key } }),
+            // A new global value changes the reset target as well. Reload before confirming it.
+            current: universe ? null : async () => ({ [setting.name]: settingValue(setting, (await readSetting(key, setting.category)).value) })
           });
         },
         'reset-all': () => changeSomething({
-          title: t('configuration.settings.reset_all'), text: t('configuration.settings.reset_all_text', { count: modified.length }), seen, command: true, reload,
-          confirm: t('configuration.settings.reset_all'), danger: true,
+          ...options, title: named(resetAll), text: universe ? category.displayName : t('configuration.settings.reset_all_text', { count: modified.length }),
+          confirm: resetAll, danger: true,
           rows: modified.map((setting) => [setting.name, settingValue(setting, setting.value), settingValue(setting, setting.defaultValue)]),
-          request: () => ({ path: '/api/admin/settings/reset', body: { category: category.category } })
+          request: () => ({ path: '/api/admin/settings/reset', body: { ...scope, category: category.category } })
         }),
-        history: (key) => showSettingHistory(find(key), seen, reload)
+        history: (key) => !universe && showSettingHistory(find(key), seen, reload)
       });
-    });
+    }, shard);
   }
 
   async function showSettingHistory(setting, seen, reload) {
@@ -142,15 +166,58 @@
 
   registerView('settings', async (root) => {
     loading(root, t('configuration.loading'));
-    let categories;
-    try { ({ categories } = await staffApi('/api/admin/settings')); }
+    let universes;
+    try { ({ universes } = await readPlaces()); }
     catch (error) { return failure(root, error); }
-    const shown = categories.filter((category) => category.settings > 0);
-    tabbedView(root, t('configuration.settings.categories'), shown.map((category) => ({
-      name: category.category,
-      title: category.displayName,
-      load: (panel) => showSettings(panel, category)
-    })).concat({ name: 'recent', title: t('configuration.settings.recent'), load: showRecentChanges }));
+    const choices = universes.filter(({ mergedInto }) => !mergedInto);
+    const wanted = new URLSearchParams(location.search).get('universe');
+    const unknown = wanted !== null && !choices.some(({ id }) => String(id) === wanted);
+    root.innerHTML = `<div class="toolbar"><label for="settings-scope">${escapeHtml(t('configuration.settings.scope'))}
+      <select id="settings-scope" aria-describedby="settings-hint">
+        ${unknown ? `<option value="missing" selected disabled>${escapeHtml(t('configuration.settings.unavailable'))}</option>` : ''}
+        <option value="">${escapeHtml(t('configuration.settings.global'))}</option>
+        ${choices.map(({ id, name }) => `<option value="${escapeHtml(id)}"${String(id) === wanted ? ' selected' : ''}>${escapeHtml(name)} (#${escapeHtml(id)})</option>`).join('')}
+      </select></label><p class="field-hint" id="settings-hint"></p></div><div data-settings></div>`;
+    const select = $('#settings-scope', root);
+    async function show() {
+      // Remove the previous scope's controls immediately. A slower response
+      // can never put them back under a different universe's name.
+      const target = document.createElement('div');
+      $('[data-settings]', root).replaceChildren(target);
+      const universe = choices.find(({ id }) => String(id) === select.value);
+      const hint = $('#settings-hint', root);
+      if (select.value && !universe) {
+        hint.textContent = t('configuration.settings.unavailable');
+        return;
+      }
+      const scope = universe ? { universeId: Number(universe.id) } : {};
+      hint.textContent = universe ? t('configuration.settings.universe_hint', { name: universe.name }) : t('configuration.settings.global_hint');
+      loading(target, t('configuration.loading'));
+      let categories;
+      try { ({ categories } = await readSettings(scope)); }
+      catch (error) { if (root.contains(target)) failure(target, error, show); return; }
+      if (!root.contains(target)) return;
+      const tabs = categories.filter((category) => category.settings > 0).map((category) => ({
+        name: category.category,
+        title: category.displayName,
+        load: (panel) => showSettings(panel, category, universe, scope)
+      }));
+      if (!universe) tabs.push({ name: 'recent', title: t('configuration.settings.recent'), load: showRecentChanges });
+      if (!tabs.length) {
+        target.textContent = t('configuration.settings.none');
+        return finish(target);
+      }
+      tabbedView(target, t('configuration.settings.categories'), tabs, universe ? { universe: universe.id } : {});
+    }
+    select.addEventListener('change', () => {
+      const address = new URL(location.href);
+      if (select.value) address.searchParams.set('universe', select.value);
+      else address.searchParams.delete('universe');
+      history.replaceState(history.state, '', address);
+      show();
+    });
+    await show();
+    finish(root);
   });
 
   function showRecentChanges(target) {

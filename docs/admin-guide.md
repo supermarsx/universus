@@ -28,7 +28,7 @@ You see only the pages that your roles allow.
 | Anti-cheat | Cases with evidence and history; confirm or dismiss findings |
 | Appeals | Appeals against bans. Whoever banned does not decide |
 | Chat log | Public chat; alliance chat only through a case |
-| Approvals | What assistants of staff want to do and a second person must allow |
+| Approvals | Review and confirm requests from staff assistants |
 | Privacy | Requests for data, corrections, restrictions and erasure; legal holds |
 | Audit log | Who did what and when; export as CSV |
 | **Game** | |
@@ -69,7 +69,11 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Maintenance.** Universes, choose one, write the notice in English at least, start. Nothing is lost: what became due follows when you end it.
 
-**Change a value.** Game settings. The page shows the bounds and what other settings forbid. It counts within seconds, for new orders and flights only. "Use default" goes back.
+**Change a value.** In Game settings, choose Global defaults or a universe. An inherited value follows changes to the global default on that database server. Set an override to keep a value fixed, even if it matches the current default. Reset an override to resume inheritance. Changes affect new orders and flights. Production changes apply from the time of the change, including while players are offline.
+
+**Check the session timer.** The bottom bar shows the time remaining before the earlier of the idle timeout and the fixed session limit. Other admin tabs can send updates over a live connection. If an editor is open, finish the edit before refreshing the view.
+
+**Review your own request.** On a single database server, a sole administrator with no other approver can confirm their own assistant requests and pending grants. Open the request, review its effects and confirm your identity when asked. The decision is logged. A second administrator or approver ends this exception. Player erasure still requires independent approval.
 
 **Merge two universes.** Announce it, put both into maintenance, and read the dry run, which lists every planet that moves and every name that changes. It cannot be undone once it has begun to switch. Two universes on different database servers cannot merge: the page says so and offers to move one first.
 
@@ -89,11 +93,11 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Refund a purchase.** Payments, the order, "Refund". The Dark Matter goes back; if it was spent, the account owes it. Change a balance by hand only when the payment page shows no order for it.
 
-**Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for a colleague with the same right: Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Nobody can give anything to themselves or their household.
+**Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for approval under Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Nobody can give anything to themselves or their household.
 
 **Give an achievement, badge or reward.** On the page of the player, "Achievement or reward", with a reason. Finance and superadmin can. The rules are those for Dark Matter; besides, some accounts cannot receive gifts at the moment, for example banned ones. Only staff who may read about privacy requests are told the cause. A correction or refund of Dark Matter stays possible.
 
-**Change an achievement.** Achievements, "Change". It counts for everybody who earns it from then on. More Dark Matter as a reward waits for a second person who may both manage achievements and give Dark Matter; by default only a superadmin may.
+**Change an achievement.** Achievements, "Change". It counts for everybody who earns it from then on. More Dark Matter as a reward requires approval by someone who may both manage achievements and give Dark Matter.
 
 **Create a season.** Seasons, choose the universe, "New season". It cannot be changed afterwards, only cancelled; then nobody gets a reward. The rewards of all places together count towards your limit for 24 hours; above it the season waits like an achievement does. Whoever created it gets no reward from it.
 

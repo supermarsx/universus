@@ -12,7 +12,7 @@
   /** Codes of a refused change have a text or are shown as words. */
   const codeText = (code) => texts[`shell.error.${code}`] ? t(`shell.error.${code}`) : pretty(code);
 
-  /** Nobody approves their own request, so one person alone cannot approve what they ask for. */
+  /** The decision itself uses the current permissions returned with the request. */
   const aloneNote = async () => (await whatWaits()).otherApprovers === 0 ? `<p class="callout warn" data-alone>${say('approvals.alone')}</p>` : '';
 
   async function showApprovals(root) {
@@ -83,9 +83,9 @@
       const { preview } = row;
       const hits = preview?.target ? (preview.target.playerId ? person(shardId, preview.target.playerId, preview.target.playerName) : `${escapeHtml(pretty(preview.target.kind))} ${escapeHtml(String(preview.target.id ?? ''))}`) : nothing;
       root.innerHTML = `${back('/approvals', t('approvals.back'))}
-        <section class="panel"><div class="panel-heading"><h2>${escapeHtml(pretty(row.tool))} ${escapeHtml(String(row.id))} ${approvalChip(row)}</h2>${waits ? `<div class="button-row">${row.mayApprove && !row.previewError ? button('approve', t('approvals.approve'), { tone: 'danger' }) : ''}${row.mayApprove ? button('refuse', t('approvals.refuse')) : ''}</div>` : ''}</div>
+        <section class="panel"><div class="panel-heading"><h2>${escapeHtml(pretty(row.tool))} ${escapeHtml(String(row.id))} ${approvalChip(row)}</h2>${waits ? `<div class="button-row">${row.mayApprove && !row.previewError ? button('approve', t('approvals.approve'), { tone: 'danger' }) : ''}${row.mayApprove && !row.own ? button('refuse', t('approvals.refuse')) : ''}</div>` : ''}</div>
           ${row.description ? `<p>${escapeHtml(row.description)}</p>` : ''}
-          ${waits && row.own ? alone || `<p class="callout">${say('approvals.own')}</p>` : ''}
+          ${waits && row.own ? row.mayApprove ? alone : `<p class="callout">${say('approvals.own')}</p>` : ''}
           ${row.status === 'running' ? `<p class="callout warn" data-running>${say('approvals.running')}</p>` : ''}
           ${row.previewError ? `<p class="callout warn">${say(['shard_unavailable', 'universe_moving'].includes(row.previewError) ? 'approvals.not_now' : 'approvals.would_fail')} ${escapeHtml(codeText(row.previewError))}</p>` : ''}
           ${facts([shardId && [t('approvals.server'), escapeHtml(shardId)], shardId && [t('approvals.target_server'), targetServer(row)], [t('approvals.asked_by'), person(shardId, row.requestedBy, row.requestedByName)], [t('approvals.client'), row.client ? written(row.client) : nothing], [t('approvals.permission'), `<code>${escapeHtml(row.permission)}</code>`], [t('people.universe'), row.universeId ? escapeHtml(String(row.universeId)) : nothing], [t('people.when'), time(row.requestedAtUnix)], [t('approvals.expires'), time(row.expiresAtUnix)], row.decidedAtUnix && [t('approvals.decided_by'), `${person(shardId, row.decidedBy, row.decidedByName)} ${time(row.decidedAtUnix)}`], row.finishedAtUnix && [t('approvals.finished'), time(row.finishedAtUnix)], row.outcome && [t('approvals.outcome'), escapeHtml(codeText(row.outcome))]])}
