@@ -56,6 +56,7 @@ pub(super) async fn start(work: &Work<'_>, user_id: i32) -> Result<Done, StaffEr
                  staff_home_shard_id)
              SELECT $1, universe_id, id, $3, $4, $5, now() + make_interval(secs => $6), $7
              FROM users WHERE id = $2 AND universe_id IS NOT NULL
+               AND staff_can($3, universe_id, 'user:impersonate')
              RETURNING id, EXTRACT(EPOCH FROM ends_at)::BIGINT AS ends_at",
             &[
                 &view_id,
@@ -123,9 +124,10 @@ async fn tell(
 const RUNNING: &str =
     "SELECT staff_view.view_id, users.id AS user_id, users.username, users.universe_id,
         users.auth_epoch, EXTRACT(EPOCH FROM staff_view.ends_at)::BIGINT AS ends_at,
-        staff_view.staff_id, staff_view.staff_session_id, staff_view.staff_home_shard_id
+        staff_view.staff_id, staff_view.staff_session_id, staff_view.staff_home_shard_id,
+        universe_with_merged(users.universe_id) AS universe_family
      FROM staff_views AS staff_view
-     JOIN users ON users.id = staff_view.user_id
+     JOIN users ON users.id = staff_view.user_id AND users.universe_id = staff_view.universe_id
      WHERE staff_view.ended_at IS NULL AND staff_view.ends_at > now()
        AND users.privacy_erased_at IS NULL
        AND staff_view.view_id = $1";
@@ -136,7 +138,10 @@ const MAY_LOOK: &str = "SELECT EXISTS (
         WHERE session.session_id = $1 AND session.user_id = $2
           AND session.revoked_at IS NULL AND session.expires_at > now()
           AND staff_session_is_open(session.session_id)
-    ) AND staff_can($2, $3, 'user:impersonate')";
+    ) AND EXISTS (
+        SELECT 1 FROM unnest($3::BIGINT[]) AS scope(universe_id)
+        WHERE staff_can($2, scope.universe_id, 'user:impersonate')
+    )";
 
 /// The view, if whoever looks still may. `shards` are given if there are
 /// several. A shard that does not answer is an error and never a yes.
@@ -151,13 +156,19 @@ async fn live(
     let session: String = row.get("staff_session_id");
     let staff_id: i32 = row.get("staff_id");
     let universe_id: i64 = row.get("universe_id");
-    let question: [&(dyn tokio_postgres::types::ToSql + Sync); 3] =
-        [&session, &staff_id, &universe_id];
+    // Visiting grants include universes merged on the player's shard. Resolve
+    // them here, then check live grants and session on the staff member's home.
     let may = match home_of(&row, shards)? {
-        None => client.query_one(MAY_LOOK, &question).await?,
+        None => {
+            client
+                .query_one(MAY_LOOK, &[&session, &staff_id, &vec![universe_id]])
+                .await?
+        }
         Some((_, home)) => {
+            let family: Vec<i64> = row.get("universe_family");
             let home = home.pool.get().await?;
-            home.query_one(MAY_LOOK, &question).await?
+            home.query_one(MAY_LOOK, &[&session, &staff_id, &family])
+                .await?
         }
     };
     Ok(may
