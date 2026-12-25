@@ -1,5 +1,5 @@
 //! What staff let an assistant do. A tool that changes something waits for
-//! another member of staff, acts once, and does what the route of the admin
+//! approval on the admin site, acts once, and does what the route of the admin
 //! site does (MCP-011).
 
 mod support;
@@ -34,8 +34,12 @@ struct Office {
 impl Office {
     async fn open() -> Self {
         let db = TestDatabase::create().await;
-        let asker = sign_in(&db, "Asker", "superadmin").await;
-        let boss = sign_in(&db, "Boss", "superadmin").await;
+        Self::with_roles(db, "superadmin", "superadmin").await
+    }
+
+    async fn with_roles(db: TestDatabase, requester: &str, colleague: &str) -> Self {
+        let asker = sign_in(&db, "Asker", requester).await;
+        let boss = sign_in(&db, "Boss", colleague).await;
         let player = sign_in(&db, "Subject", "player").await;
         set_policy(&db, &everything()).await;
         Self {
@@ -108,6 +112,125 @@ impl Office {
             .unwrap()
             .to_string()
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sole_admin_can_approve_once_with_recent_browser_proof() {
+    let office = Office::open().await;
+    let clear_boss = format!(
+        "DELETE FROM staff_role_grants WHERE user_id = {}",
+        office.boss.id
+    );
+    office.run(&clear_boss).await;
+    let owner = &office.asker;
+    let client = office.client(owner).await;
+    let id = office.ask(&client, "ban-00001").await;
+    let (status, seen) = office.look(owner, id).await;
+    assert_eq!(status, 200, "{seen}");
+    assert_eq!(seen["own"], true);
+    assert_eq!(seen["mayApprove"], true);
+    assert_eq!(seen["preview"]["target"]["playerId"], office.player.id);
+
+    // Staff may change between opening the preview and pressing Approve.
+    office
+        .run(
+            "INSERT INTO roles (name) VALUES ('admin'), ('approver') ON CONFLICT DO NOTHING;
+         INSERT INTO role_permissions (role_id, permission_id)
+         SELECT roles.id, permissions.id FROM roles, permissions
+         WHERE roles.name = 'approver' AND permissions.name = 'mcp:approve'",
+        )
+        .await;
+    for role in ["admin", "approver"] {
+        office.db.grant_staff_role(office.boss.id, role).await;
+        assert_eq!(
+            office.approve(owner, id).await,
+            (409, json!("own_request")),
+            "{role}"
+        );
+        assert_eq!(office.look(owner, id).await.1["mayApprove"], false);
+        office.run(&clear_boss).await;
+    }
+
+    office
+        .run(&format!(
+            "UPDATE auth_sessions SET authenticated_at = now() - INTERVAL '3 hours',
+         second_factor_at = now() - INTERVAL '3 hours' WHERE user_id = {}",
+            owner.id
+        ))
+        .await;
+    assert_eq!(
+        office.approve(owner, id).await,
+        (403, json!("step_up_required"))
+    );
+    assert!(!office.banned().await);
+    office
+        .run(&format!(
+            "UPDATE auth_sessions SET authenticated_at = now(), second_factor_at = now()
+         WHERE user_id = {}",
+            owner.id
+        ))
+        .await;
+    assert_eq!(office.look(owner, id).await.1["status"], "waiting");
+    let (status, answer) = office.approve(owner, id).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(office.banned().await);
+    assert_eq!(
+        office.approve(owner, id).await,
+        (409, json!("approval_done"))
+    );
+    assert_eq!(
+        office
+            .count("SELECT COUNT(*) FROM account_suspensions")
+            .await,
+        1
+    );
+    assert_eq!(
+        office
+            .count(&format!(
+                "SELECT COUNT(*) FROM staff_audit_log WHERE action = 'mcp.approval_approved'
+         AND result = 'done' AND actor_user_id = {}",
+                owner.id
+            ))
+            .await,
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sole_admin_still_needs_the_tool_permission() {
+    let db = TestDatabase::create().await;
+    db.client()
+        .await
+        .batch_execute(
+            "INSERT INTO roles (name) VALUES ('admin') ON CONFLICT DO NOTHING;
+         INSERT INTO role_permissions (role_id, permission_id)
+         SELECT roles.id, permissions.id FROM roles, permissions
+         WHERE roles.name = 'admin' AND permissions.name IN ('mcp:approve', 'user:ban')
+         ON CONFLICT DO NOTHING",
+        )
+        .await
+        .unwrap();
+    let office = Office::with_roles(db, "admin", "player").await;
+    let owner = &office.asker;
+    let client = office.client(owner).await;
+    let id = office.ask(&client, "ban-00001").await;
+    assert_eq!(office.look(owner, id).await.1["mayApprove"], true);
+    office
+        .run(
+            "DELETE FROM role_permissions WHERE role_id = (SELECT id FROM roles WHERE name = 'admin')
+             AND permission_id = (SELECT id FROM permissions WHERE name = 'user:ban')"
+        )
+        .await;
+    let (status, seen) = office.look(owner, id).await;
+    assert_eq!(status, 200, "{seen}");
+    assert_eq!(seen["mayApprove"], false);
+    assert_eq!(seen["previewError"], "permission_denied");
+    assert_eq!(
+        office.approve(owner, id).await,
+        (409, json!("requester_lost_access"))
+    );
+    assert_eq!(office.look(owner, id).await.1["status"], "stopped");
+    assert!(!office.banned().await);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

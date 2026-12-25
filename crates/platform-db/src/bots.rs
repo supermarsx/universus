@@ -19,8 +19,8 @@ use crate::fleet::config::load_fleet_server_config;
 use crate::fleet::launch::planet_limit;
 use crate::fleet::types::map_fleet_db_error;
 use crate::{
-    load_balance_settings, Database, DbResult, FleetWriteError, MarketError, PrivacyError,
-    PrivacyRequestCreateInput, PrivacyRequestType,
+    Database, DbResult, FleetWriteError, MarketError, PrivacyError, PrivacyRequestCreateInput,
+    PrivacyRequestType,
 };
 
 /// Ends the name of every bot. No name of a person can contain a space.
@@ -562,7 +562,8 @@ impl Database {
         let (rules, grounded) = match load_fleet_server_config(&transaction, universe_id).await {
             Ok(config) => (config.rules, false),
             Err(FleetWriteError::UniverseMerging(_)) => {
-                let settings = load_balance_settings(&*transaction).await;
+                let settings =
+                    crate::config::load_balance_for(&*transaction, Some(universe_id)).await;
                 (settings.map_err(text)?.fleet, true)
             }
             Err(error) => return Err(text(error)),
@@ -790,8 +791,8 @@ impl Database {
 impl Database {
     /// One step out of the game (BOT-010): fleets are called back, listings are
     /// withdrawn, and once nothing is under way the deletion of the account is
-    /// asked for. As for a person, two admins approve it and the privacy worker
-    /// does it. `true` when it has been asked for.
+    /// requested. One admin must approve the request before the privacy worker
+    /// erases the bot. `true` when the request has been made.
     pub async fn remove_bot_step(&self, turn: &BotTurn) -> DbResult<bool> {
         let account = turn.user_id.to_string();
         let mut under_way = false;

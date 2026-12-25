@@ -8,6 +8,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Row;
 
 use crate::cached::{Cached, Transaction};
+use crate::config::load_balance_for;
 
 use super::rules::{flight_seconds, range_in_systems};
 use super::{
@@ -19,7 +20,7 @@ use crate::fleet::{
     admit_attack, fingerprint_field, lock_players, map_fleet_db_error, parse_i32,
     player_is_elsewhere, position_json,
 };
-use crate::{load_balance_settings, Database, FleetWriteError};
+use crate::{Database, FleetWriteError};
 
 const MAX_COMMAND_ID_BYTES: usize = 128;
 
@@ -274,7 +275,7 @@ async fn prepare(
     if origin.galaxy != order.target.galaxy {
         return invalid("missiles cannot leave their galaxy".to_string());
     }
-    let settings = load_balance_settings(&**transaction)
+    let settings = load_balance_for(&**transaction, Some(input.universe_id))
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .missiles;

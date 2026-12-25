@@ -1,0 +1,116 @@
+//! Universe defaults are live references. A key is present even when explicitly
+//! pinned to the current global value, and disappears on reset.
+use serde_json::{json, Value};
+
+use super::{
+    change_database_error, load_balance_for, read_effective_settings, Database, SettingChange,
+    SettingChangeError, SettingRow, SettingRule, Transaction,
+};
+use crate::StaffError;
+
+// Geometry defines which coordinates exist across the shard. All other
+// balance rules are resolved for the universe that owns the action.
+fn keys() -> Vec<&'static str> {
+    super::BALANCE_KEYS
+        .iter()
+        .copied()
+        .filter(|key| !key.starts_with("universe."))
+        .collect()
+}
+
+impl Database {
+    /// As in the platform editor, except the default is the live platform value.
+    pub async fn universe_settings(&self, id: i64) -> Result<Vec<SettingRow>, SettingChangeError> {
+        let client = self.pool.get().await.map_err(change_database_error)?;
+        let (_, mut rows) = read_effective_settings(&**client, None, None, Some(id)).await?;
+        let allowed = keys();
+        rows.retain(|row| row.is_editable && !row.is_secret && allowed.contains(&row.key.as_str()));
+        Ok(rows)
+    }
+
+    /// The player's public values including the rules of their own universe.
+    pub async fn public_settings_for(
+        &self,
+        id: i64,
+    ) -> Result<(i64, Vec<SettingRow>), SettingChangeError> {
+        let client = self.pool.get().await.map_err(change_database_error)?;
+        let (revision, mut rows) = read_effective_settings(&**client, None, None, Some(id)).await?;
+        rows.retain(|row| row.is_public && !row.is_secret);
+        Ok((revision, rows))
+    }
+}
+
+/// Keep scoped saves in the same writer order as global saves. Audit only the
+/// affected overrides. A null before/after value means the key is inherited.
+pub(crate) async fn apply_universe_setting(
+    transaction: &Transaction<'_>,
+    id: i64,
+    category: Option<&str>,
+    key: Option<&str>,
+    change: SettingChange<'_>,
+) -> Result<(Value, Value), StaffError> {
+    transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended('universus:settings', 0))",
+            &[],
+        )
+        .await?;
+    let mut local: Value = transaction
+        .query_opt(
+            "SELECT game_settings FROM universes WHERE id = $1 FOR UPDATE",
+            &[&id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?
+        .get(0);
+    let rows = transaction.query(
+        "SELECT parameter_key, data_type, min_value::TEXT AS min_value, max_value::TEXT AS max_value,
+                COALESCE((validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer
+         FROM config_parameters AS setting JOIN config_categories AS category USING (category_id)
+         WHERE setting.parameter_key = ANY($1) AND NOT setting.is_secret
+           AND COALESCE(setting.is_editable, TRUE) AND setting.retired_at IS NULL
+           AND ($2::TEXT IS NULL OR category.category_name = $2)
+           AND ($3::TEXT IS NULL OR setting.parameter_key = $3)",
+        &[&keys(),&category,&key]).await?;
+    if rows.is_empty() {
+        return Err(StaffError::Invalid("setting_not_scoped"));
+    }
+    let mut before = json!({});
+    let mut after = json!({});
+    for row in &rows {
+        let name: &str = row.get("parameter_key");
+        let previous = local[name].clone();
+        match change {
+            SettingChange::Set(value) => {
+                let normalized = SettingRule::from_row(row)
+                    .and_then(|rule| rule.accept(value))
+                    .map_err(SettingChangeError::Invalid)?;
+                local[name] = Value::String(normalized);
+            }
+            SettingChange::Reset => {
+                local
+                    .as_object_mut()
+                    .ok_or(StaffError::Invalid("invalid_settings"))?
+                    .remove(name);
+            }
+        }
+        if previous != local[name] {
+            before[name] = previous;
+            after[name] = local[name].clone();
+        }
+    }
+    if before == after {
+        return Err(StaffError::Conflict("no_change"));
+    }
+    transaction.execute(
+        "UPDATE universes SET game_settings = $2, game_settings_revision = game_settings_revision + 1
+         WHERE id = $1", &[&id, &local],
+    ).await?;
+    load_balance_for(transaction, Some(id))
+        .await
+        .map_err(|error| match error {
+            super::SettingsError::Database(cause) => StaffError::Database(cause),
+            super::SettingsError::Invalid(_) => StaffError::Invalid("value_not_accepted"),
+        })?;
+    Ok((before, after))
+}

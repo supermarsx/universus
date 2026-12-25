@@ -134,7 +134,7 @@ pub(crate) async fn lock_site(
     let row = transaction
         .query_opt(
             &format!(
-                "SELECT {level} metal, crystal, deuterium FROM moons
+                "SELECT {level} metal, crystal, deuterium, universe_id FROM moons
                  WHERE id = $1 AND user_id = $2 AND destroyed_at IS NULL
                  FOR UPDATE"
             ),
@@ -159,7 +159,7 @@ pub(crate) async fn lock_site(
             .await
             .map_err(map_write_db_error)?
             .get("vacation_mode"),
-        economy: load_economy_settings(transaction).await?,
+        economy: load_economy_settings(transaction, row.get("universe_id")).await?,
         loot_fraction: None,
     })
 }

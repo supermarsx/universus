@@ -1,6 +1,7 @@
 //! Settings and maintenance (ACT-013, ACT-014).
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -43,8 +44,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/maintenance/stop", post(stop_maintenance))
 }
 
-fn setting_json(setting: &SettingRow) -> Value {
-    json!({
+fn setting_json(setting: &SettingRow, scope: Option<i64>) -> Value {
+    let mut result = json!({
         "key": setting.key,
         "category": setting.category,
         "name": setting.name,
@@ -60,19 +61,71 @@ fn setting_json(setting: &SettingRow) -> Value {
         "editable": setting.is_editable,
         "public": setting.is_public,
         "secret": setting.is_secret,
-    })
+    });
+    if let Some(id) = scope {
+        result["universeId"] = json!(id);
+        result["globalValue"] = json!(setting.default_value);
+        result["inherited"] = json!(!setting.is_modified);
+    }
+    result
+}
+
+// Omission requests the platform. Explicit null must never silently select it.
+fn universe_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
+}
+
+fn check_scope(headers: &HeaderMap, scope: Option<i64>) -> Result<(), StaffError> {
+    if let Some(header) = headers.get(crate::routing::UNIVERSE_HEADER) {
+        let id = header
+            .to_str()
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok());
+        if id.is_none() || id != scope {
+            return Err(StaffError::Invalid("universe_id"));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsQuery {
+    #[serde(default, rename = "universeId", deserialize_with = "universe_id")]
+    universe_id: Option<i64>,
     category: Option<String>,
 }
 
-async fn settings(State(state): State<AppState>, Query(query): Query<SettingsQuery>) -> Response {
+async fn settings(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    headers: HeaderMap,
+    Query(query): Query<SettingsQuery>,
+) -> Response {
     let read = async {
-        let categories = state.database.setting_categories().await?;
-        let settings = state.database.settings(query.category.as_deref()).await?;
+        check_scope(&headers, query.universe_id)?;
+        if query
+            .universe_id
+            .is_some_and(|id| !staff.access.allows_in(Permission::GameConfigRead, id))
+        {
+            return Err(StaffError::PermissionDenied);
+        }
+        let mut categories = state.database.setting_categories().await?;
+        let settings = if let Some(id) = query.universe_id {
+            let mut rows = state.database.universe_settings(id).await?;
+            categories.retain_mut(|category| {
+                let matching = rows.iter().filter(|row| row.category == category.category);
+                category.setting_count = matching.clone().count() as i64;
+                category.modified_count = matching.filter(|row| row.is_modified).count() as i64;
+                category.setting_count > 0
+            });
+            if let Some(category) = &query.category {
+                rows.retain(|row| &row.category == category);
+            }
+            rows
+        } else {
+            state.database.settings(query.category.as_deref()).await?
+        };
         Ok::<_, StaffError>((categories, settings))
     };
     match read.await {
@@ -84,7 +137,7 @@ async fn settings(State(state): State<AppState>, Query(query): Query<SettingsQue
                 "settings": category.setting_count,
                 "modified": category.modified_count,
             })).collect::<Vec<_>>(),
-            "settings": settings.iter().map(setting_json).collect::<Vec<_>>(),
+            "settings": settings.iter().map(|row| setting_json(row,query.universe_id)).collect::<Vec<_>>(),
         })),
         Err(refused) => staff_error(refused),
     }
@@ -93,23 +146,33 @@ async fn settings(State(state): State<AppState>, Query(query): Query<SettingsQue
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetBody {
+    #[serde(default, rename = "universeId", deserialize_with = "universe_id")]
+    universe_id: Option<i64>,
     key: String,
     value: Value,
 }
 
 async fn set(
+    headers: HeaderMap,
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Json(body): Json<Value>,
 ) -> Response {
     run(&state.database, &staff.actor, body, |body: SetBody| {
-        Ok(StaffChange::SetSetting {
-            key: body.key,
-            value: match body.value {
-                Value::Null => return Err(StaffError::Invalid("value_not_accepted")),
-                Value::String(text) => text,
-                other => other.to_string(),
+        check_scope(&headers, body.universe_id)?;
+        let value = match body.value {
+            Value::Null => return Err(StaffError::Invalid("value_not_accepted")),
+            Value::String(text) => text,
+            other => other.to_string(),
+        };
+        let key = body.key;
+        Ok(match body.universe_id {
+            Some(universe_id) => StaffChange::SetUniverseSetting {
+                universe_id,
+                key,
+                value,
             },
+            None => StaffChange::SetSetting { key, value },
         })
     })
     .await
@@ -119,25 +182,35 @@ async fn set(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResetBody {
+    #[serde(default, rename = "universeId", deserialize_with = "universe_id")]
+    universe_id: Option<i64>,
     key: Option<String>,
     category: Option<String>,
 }
 
 async fn reset(
+    headers: HeaderMap,
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Json(body): Json<Value>,
 ) -> Response {
-    run(
-        &state.database,
-        &staff.actor,
-        body,
-        |body: ResetBody| match (body.key, body.category) {
-            (Some(key), None) => Ok(StaffChange::ResetSetting { key }),
-            (None, Some(category)) => Ok(StaffChange::ResetSettingCategory { category }),
+    run(&state.database, &staff.actor, body, |body: ResetBody| {
+        check_scope(&headers, body.universe_id)?;
+        match (body.universe_id, body.key, body.category) {
+            (Some(universe_id), Some(key), None) => {
+                Ok(StaffChange::ResetUniverseSetting { universe_id, key })
+            }
+            (Some(universe_id), None, Some(category)) => {
+                Ok(StaffChange::ResetUniverseSettingCategory {
+                    universe_id,
+                    category,
+                })
+            }
+            (None, Some(key), None) => Ok(StaffChange::ResetSetting { key }),
+            (None, None, Some(category)) => Ok(StaffChange::ResetSettingCategory { category }),
             _ => Err(StaffError::Invalid("key_or_category")),
-        },
-    )
+        }
+    })
     .await
 }
 

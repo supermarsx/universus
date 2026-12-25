@@ -173,6 +173,17 @@ pub enum McpTarget {
 }
 
 impl Database {
+    /// Display eligibility only. The deciding transaction rechecks the roster.
+    pub async fn sole_staff_admin(&self, user_id: i32) -> Result<bool, StaffError> {
+        Ok(self
+            .pool
+            .get()
+            .await?
+            .query_one("SELECT sole_staff_admin($1)", &[&user_id])
+            .await?
+            .get(0))
+    }
+
     /// Whether this database has the target with that number. The entry that
     /// stands for a person of another shard is not one.
     pub async fn has_mcp_target(&self, target: McpTarget, id: i64) -> Result<bool, StaffError> {

@@ -38,11 +38,12 @@ use super::types::{
 };
 use super::vacation::GameplayBlockingFleet;
 use crate::cached::{Cached, Transaction};
+use crate::config::load_balance_for;
 use crate::fleet::launch::lock_launch_account;
 use crate::fleet::trade::delivery_site;
 use crate::fleet::types::FleetWriteError;
 use crate::moons::{read_moons, MoonFilter};
-use crate::{load_balance_settings, planet_has_open_trade, Database, MoonRow};
+use crate::{planet_has_open_trade, Database, MoonRow};
 
 /// A deadlock undoes everything, so the same request can simply run again.
 const ATTEMPTS: usize = 3;
@@ -287,7 +288,7 @@ async fn survey(
             )
             .await?,
     );
-    let rules = load_balance_settings(&**transaction)
+    let rules = load_balance_for(&**transaction, Some(universe_id))
         .await
         .map_err(|error| AbandonError::Database(error.to_string()))?
         .moon;

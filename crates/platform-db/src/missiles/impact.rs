@@ -15,6 +15,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Row;
 
 use crate::cached::{Cached, Transaction};
+use crate::config::load_balance_for;
 
 use super::rules::{destroyed_defences, Strike};
 use super::{place, tell_player, MissileNotice};
@@ -22,8 +23,7 @@ use crate::fleet::{
     db_error_text, is_transient, lock_players, lock_target_planet, position_json, LocationState,
 };
 use crate::{
-    load_balance_settings, lower_score_for_units, record_alliance_war_missiles, Database, DbResult,
-    FleetWriteError,
+    lower_score_for_units, record_alliance_war_missiles, Database, DbResult, FleetWriteError,
 };
 
 const MAX_BATCH: usize = 1_000;
@@ -347,7 +347,7 @@ async fn hit_planet(
         .map_err(db_error_text)?
         .get::<_, i64>("anti_ballistic_missile");
     let intercepted = interceptors.min(flight.missiles);
-    let settings = load_balance_settings(&**transaction)
+    let settings = load_balance_for(&**transaction, Some(flight.universe_id))
         .await
         .map_err(|error| error.to_string())?
         .combat;

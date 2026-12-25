@@ -14,9 +14,9 @@ use game_moon::mechanics::{
 };
 use tokio_postgres::{GenericClient, Row};
 
+use crate::config::load_balance_for_user;
 use crate::{
-    describe_db_error, load_balance_settings, moon_buildings, Database, DbResult, FleetWriteError,
-    GameplayWriteError,
+    describe_db_error, moon_buildings, Database, DbResult, FleetWriteError, GameplayWriteError,
 };
 
 mod jump_gate;
@@ -247,7 +247,7 @@ impl Database {
             return Ok(Vec::new());
         };
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let rules = load_balance_settings(&**client)
+        let rules = load_balance_for_user(&**client, user_id)
             .await
             .map_err(|error| error.to_string())?
             .moon;

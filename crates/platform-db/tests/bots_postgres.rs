@@ -571,6 +571,47 @@ async fn what_passes_between_people_and_bots_is_on_record() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sole_admin_can_request_and_explicitly_approve_bot_removal() {
+    let yard = Yard::create().await;
+    let bot = yard.bots(1, None, 5).await[0];
+    assert_eq!(
+        yard.number("SELECT COUNT(DISTINCT user_id) FROM staff_role_grants")
+            .await,
+        1
+    );
+    yard.change(StaffChange::RemoveBots {
+        scope: BotScope::One(bot),
+    })
+    .await
+    .unwrap();
+    let turn = claim(&yard.database).await;
+    assert!(yard.database.remove_bot_step(&turn).await.unwrap());
+    turn.finish(None).await.unwrap();
+
+    let jobs = || yard.database.claim_privacy_jobs("remover", None, 10, 60);
+    assert!(jobs().await.unwrap().is_empty());
+    let (shown, total) = yard
+        .database
+        .waiting_bot_removals(Some(&[1]), yard.staff_id)
+        .await
+        .unwrap();
+    assert_eq!((shown.len(), total), (1, 1));
+    let request = &shown[0];
+    let decisions = yard
+        .database
+        .approve_bot_removals(
+            Some(&[1]),
+            yard.staff_id,
+            "bots_not_needed",
+            &[(request.request_id, request.version)],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(decisions.as_slice(), [(id, Ok(()))] if *id == request.request_id));
+    assert_eq!(jobs().await.unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn staff_make_change_and_remove_bots() {
     let yard = Yard::create().await;
     let settings = |personality: Option<&str>, difficulty| NewBots {

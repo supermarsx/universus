@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use game_economy::{Building, Location};
 
 use crate::cached::{Cached, Transaction};
+use crate::config::load_balance_for;
 
 use super::commands::{keep_answer, take_key, Remember};
 use super::defenses::rules_display_name;
@@ -24,7 +25,7 @@ use super::types::{
     building_fits, map_write_db_error, parse_id, parse_optional_id, GameplayCompletionKind,
     GameplayQueueInput, GameplayQueueRow, GameplayWriteError,
 };
-use crate::{load_balance_settings, premium_bonuses, Database, DbResult};
+use crate::{premium_bonuses, Database, DbResult};
 
 /// Open orders of one player on planets, and on one moon. The time of a waiting
 /// order includes everything before it.
@@ -275,11 +276,11 @@ pub(crate) async fn no_room_for(
     let planet_id = match site {
         Site::Planet(planet_id) => planet_id,
         Site::Moon(moon_id) => {
-            let rules = load_balance_settings(&**transaction)
+            let (universe_id, levels) = moon_building_levels(transaction, moon_id).await?;
+            let rules = load_balance_for(&**transaction, Some(universe_id))
                 .await
                 .map_err(|error| GameplayWriteError::Database(error.to_string()))?
                 .moon;
-            let levels = moon_building_levels(transaction, moon_id).await?;
             return Ok(
                 moon_building_refusal(building, &levels, open_levels, &rules)
                     .map(|refusal| refusal.to_string()),

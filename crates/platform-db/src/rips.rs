@@ -5,7 +5,8 @@
 
 use game_moon::mechanics::{deathstar_loss_percent, destroy_chance_percent};
 
-use crate::{load_balance_settings, Database, DbResult};
+use crate::config::load_balance_for_user;
+use crate::{Database, DbResult};
 
 /// What a destroy mission would face, before the battle (MOO-045).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,7 +30,7 @@ impl Database {
             return Ok(None);
         };
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let rules = load_balance_settings(&**client)
+        let rules = load_balance_for_user(&**client, viewer_id)
             .await
             .map_err(|error| error.to_string())?
             .moon;

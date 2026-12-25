@@ -10,6 +10,7 @@ use game_economy::{Building, Location};
 use game_moon::mechanics::{moon_fields, MoonRules};
 
 use crate::cached::{Cached, Transaction};
+use crate::config::load_balance_for_user;
 
 use super::buildings::open_building_levels;
 use super::effects::load_work_speeds;
@@ -18,7 +19,7 @@ use super::settings::GameplayOrderContext;
 use super::settle::{read_materialization_error, ON_VACATION};
 use super::site::Site;
 use super::types::{map_write_db_error, parse_optional_id, GameplayPlanetRow, GameplayWriteError};
-use crate::{load_balance_settings, read_moons, Database, DbResult, MoonFilter, MoonRow};
+use crate::{read_moons, Database, DbResult, MoonFilter, MoonRow};
 
 /// Everything that decides price, time and admissibility of an order on one
 /// moon.
@@ -127,11 +128,11 @@ pub(crate) fn moon_building_refusal(
     })
 }
 
-/// Levels of all buildings on a moon.
+/// The universe and the levels of all buildings on a moon.
 pub(crate) async fn moon_building_levels(
     transaction: &Transaction<'_>,
     moon_id: i32,
-) -> Result<BTreeMap<String, i32>, GameplayWriteError> {
+) -> Result<(i64, BTreeMap<String, i32>), GameplayWriteError> {
     let columns = moon_buildings()
         .filter_map(|building| building.column(Location::Moon))
         .map(|column| format!("COALESCE({column}, 0) AS {column}"))
@@ -139,17 +140,20 @@ pub(crate) async fn moon_building_levels(
         .join(", ");
     let row = transaction
         .query_one(
-            &format!("SELECT {columns} FROM moons WHERE id = $1"),
+            &format!("SELECT universe_id, {columns} FROM moons WHERE id = $1"),
             &[&moon_id],
         )
         .await
         .map_err(map_write_db_error)?;
-    Ok(moon_buildings()
-        .filter_map(|building| {
-            let column = building.column(Location::Moon)?;
-            Some((building.key().to_string(), row.get(column)))
-        })
-        .collect())
+    Ok((
+        row.get("universe_id"),
+        moon_buildings()
+            .filter_map(|building| {
+                let column = building.column(Location::Moon)?;
+                Some((building.key().to_string(), row.get(column)))
+            })
+            .collect(),
+    ))
 }
 
 impl Database {
@@ -180,7 +184,7 @@ async fn read_context(
     user_id: i32,
     moon_id: i32,
 ) -> Result<Option<MoonOrderContext>, GameplayWriteError> {
-    let settings = load_balance_settings(&**transaction)
+    let settings = load_balance_for_user(&**transaction, user_id)
         .await
         .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
     let Some(moon) = read_moons(

@@ -501,6 +501,25 @@ async fn technology_and_settings_change_the_damage() {
     assert_eq!(fallen("armour").await, plain);
     world.setting("combat.damage_multiplier", "2").await;
     assert_eq!(fallen("setting").await, plain * 2);
+
+    // Both the preview and an actual strike must see this universe's rules.
+    world
+        .client
+        .execute(
+            r#"UPDATE universes SET game_settings =
+                '{"missiles.flight_base_seconds":"45","combat.damage_multiplier":"3"}'
+               WHERE id = $1"#,
+            &[&world.universe_id],
+        )
+        .await
+        .unwrap();
+    let preview = world
+        .database
+        .preview_missiles(order(&world, "", 1))
+        .await
+        .unwrap();
+    assert_eq!(preview.duration_seconds, 45);
+    assert_eq!(fallen("local").await, plain * 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

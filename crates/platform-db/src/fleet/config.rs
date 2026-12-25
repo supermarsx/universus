@@ -35,7 +35,7 @@ pub(crate) async fn load_fleet_server_config(
             UniverseFlightError::Merging(merge) => FleetWriteError::UniverseMerging(merge),
             UniverseFlightError::Database(error) => FleetWriteError::Database(error),
         })?;
-    let mut rules = kept_balance_settings(transaction)
+    let mut rules = kept_balance_settings(transaction, universe_id)
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .fleet;

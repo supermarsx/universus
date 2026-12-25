@@ -284,10 +284,19 @@ async fn config_history_handler(
 }
 
 /// The values in force that players may see, typed, for tooltips.
-async fn public_balance_handler(Extension(database): Extension<Option<Database>>) -> Handled {
+async fn public_balance_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Handled {
     let database = connected(database)?;
-    let revision = database.settings_revision().await.map_err(refusal)?;
-    let settings = database.public_settings().await.map_err(refusal)?;
+    let (revision, settings) = if let Some(id) = user.universe_id {
+        database.public_settings_for(id).await.map_err(refusal)?
+    } else {
+        (
+            database.settings_revision().await.map_err(refusal)?,
+            database.public_settings().await.map_err(refusal)?,
+        )
+    };
     let values = settings
         .into_iter()
         .map(|setting| {

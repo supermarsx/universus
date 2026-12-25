@@ -6,7 +6,8 @@ use game_economy::Unit;
 use game_moon::mechanics::{check_jump, Gate, JumpError};
 
 use super::{db_error, last_use, MoonActionError};
-use crate::{load_balance_settings, lock_players, Database};
+use crate::config::load_balance_for_user;
+use crate::{lock_players, Database};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateJump {
@@ -68,7 +69,7 @@ impl Database {
                 "A jump is not possible in vacation mode".to_string(),
             ));
         }
-        let rules = load_balance_settings(&*transaction)
+        let rules = load_balance_for_user(&*transaction, user_id)
             .await
             .map_err(|error| MoonActionError::Database(error.to_string()))?
             .moon;

@@ -101,7 +101,14 @@ fn may_use(staff: &Staff, approval: &McpApproval) -> bool {
         )
 }
 
-fn approval_json(state: &AppState, approval: &McpApproval, staff: &Staff) -> Value {
+async fn sole(state: &AppState, staff: &Staff) -> Result<bool, StaffError> {
+    if state.router.only_shard().is_none() || staff.actor.is_mcp() {
+        return Ok(false);
+    }
+    state.database.sole_staff_admin(staff.access.user_id).await
+}
+
+fn approval_json(state: &AppState, approval: &McpApproval, staff: &Staff, solo: bool) -> Value {
     let own = approval.user_id == staff.access.user_id;
     let (target, answers) =
         named_place(&state.router, &state.shard_id, tool_of(approval), approval);
@@ -133,7 +140,7 @@ fn approval_json(state: &AppState, approval: &McpApproval, staff: &Staff) -> Val
         "decisionReason": approval.decision_reason,
         "outcome": approval.outcome,
         "own": own,
-        "mayApprove": !own && approval.status == "waiting" && may_use(staff, approval),
+        "mayApprove": (!own || solo) && approval.status == "waiting" && may_use(staff, approval),
     })
 }
 
@@ -159,10 +166,14 @@ async fn list(
         before_id: query.before_id,
         limit: query.limit.unwrap_or(50),
     };
+    let solo = match sole(&state, &staff).await {
+        Ok(value) => value,
+        Err(error) => return staff_error(error),
+    };
     match state.database.mcp_approvals(&scope, &filter).await {
         Ok(approvals) => ok(json!({"approvals": approvals
             .iter()
-            .map(|approval| approval_json(&state, approval, &staff))
+            .map(|approval| approval_json(&state, approval, &staff, solo))
             .collect::<Vec<_>>()})),
         Err(refused) => staff_error(refused),
     }
@@ -215,7 +226,7 @@ async fn detail(
                 }
             }
         }
-        let mut shown = approval_json(&state, &approval, &staff);
+        let mut shown = approval_json(&state, &approval, &staff, sole(&state, &staff).await?);
         shown["preview"] = preview;
         shown["previewError"] = json!(refusal);
         Ok(shown)
@@ -324,7 +335,7 @@ async fn approve(
         Ok(Ok((approval, answer))) => {
             let running = approval.status == "running";
             let mut response = ok(json!({
-                "approval": approval_json(&state, &approval, &staff),
+                "approval": approval_json(&state, &approval, &staff, false),
                 "answer": answer,
             }));
             if running {
@@ -359,7 +370,7 @@ async fn carry_out(
         _ => return Err(StaffError::Conflict("approval_done")),
     }
     let approver = staff.access.user_id;
-    if approver == approval.user_id {
+    if approver == approval.user_id && !sole(state, staff).await? {
         return Err(StaffError::Conflict("own_request"));
     }
     let end = |end, outcome: String| async move {
@@ -491,7 +502,7 @@ async fn refuse(
         found(&state, &staff, id).await
     };
     match refused.await {
-        Ok(approval) => ok(json!({"approval": approval_json(&state, &approval, &staff)})),
+        Ok(approval) => ok(json!({"approval": approval_json(&state, &approval, &staff, false)})),
         Err(refused) => staff_error(refused),
     }
 }

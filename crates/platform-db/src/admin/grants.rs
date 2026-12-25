@@ -122,7 +122,10 @@ impl StaffChange {
                 | PromotionChange::Matrix { .. } => Worth::Price,
                 PromotionChange::AttemptLimit { .. } => Worth::Nothing,
             },
-            Self::SetSetting { .. }
+            Self::SetUniverseSetting { .. }
+            | Self::ResetUniverseSetting { .. }
+            | Self::ResetUniverseSettingCategory { .. }
+            | Self::SetSetting { .. }
             | Self::ResetSetting { .. }
             | Self::ResetSettingCategory { .. }
             | Self::RestoreSetting { .. }
@@ -385,6 +388,7 @@ pub(super) async fn decide(
     grant_id: i64,
     asked: &AskedGrant,
     approve: bool,
+    single_shard: bool,
 ) -> Result<Done, StaffError> {
     let row = work
         .transaction
@@ -402,16 +406,32 @@ pub(super) async fn decide(
     if row.get("is_late") {
         return Err(StaffError::Conflict("grant_expired"));
     }
-    if asked.requested_by == work.staff_id {
-        return Err(StaffError::Conflict("grant_second_person"));
-    }
-    if same_household(&**work.transaction, work.staff_id, asked.requested_by).await? {
+    // The list is advisory. Recheck at decision time with the grant locked.
+    // StaffAction already requires recent browser proof and checks the target.
+    let own = asked.requested_by == work.staff_id;
+    if own {
+        if !approve
+            || !single_shard
+            || work.actor.session_id().is_none()
+            || work.actor.home_shard_id().is_some()
+            || !work
+                .transaction
+                .query_one("SELECT sole_staff_admin($1)", &[&work.staff_id])
+                .await?
+                .get::<_, bool>(0)
+        {
+            return Err(StaffError::Conflict("grant_second_person"));
+        }
+    } else if same_household(&**work.transaction, work.staff_id, asked.requested_by).await? {
         return Err(StaffError::Conflict("grant_second_person"));
     }
     let mut done = Done::new(
         json!({ "status": "waiting" }),
         json!({ "grantId": grant_id, "approved": approve }),
     );
+    if own {
+        done.after["soleAdmin"] = json!(true);
+    }
     if approve {
         let player: Option<i32> = row.get("player_id");
         let state = work
@@ -442,7 +462,7 @@ pub(super) async fn decide(
             transaction: work.transaction,
             actor: work.actor,
             staff_id: asked.requested_by,
-            approved_by: Some(work.staff_id),
+            approved_by: (!own).then_some(work.staff_id),
             reason: &asked.reason,
         };
         let result = Box::pin(asked.change.apply(&given)).await?;

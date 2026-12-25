@@ -638,6 +638,17 @@ async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Respons
         Reach::Figures if named.is_none() => site.all(request, true).await,
         Reach::Directory if site.router.directory_is_embedded() => site.ask(&first, request).await,
         Reach::Directory => site.ask(DIRECTORY, request).await,
+        Reach::Platform
+            if matches!(
+                path.as_str(),
+                "/api/admin/settings" | "/api/admin/settings/reset"
+            ) && request.headers().contains_key(UNIVERSE_HEADER) =>
+        {
+            match named {
+                Some(shard) => site.ask(shard.shard_id(), request).await,
+                None => error(StatusCode::CONFLICT, "shard_required"),
+            }
+        }
         Reach::Platform => {
             if named.is_some_and(|shard| !site.router.is_first(&shard)) {
                 return error(StatusCode::CONFLICT, "platform_wide");

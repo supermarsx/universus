@@ -15,7 +15,7 @@ use super::types::{
     GameplayResourceProjectionRow, GameplayResourcesRow, GameplayWriteError, ResourceForecast,
 };
 use crate::cached::{Cached, Transaction};
-use crate::config::{balance_settings_of, kept_balance_settings, BALANCE_KEYS, BALANCE_SETTINGS};
+use crate::config::{balance_settings_of, BALANCE_KEYS, BALANCE_SETTINGS};
 use crate::{Database, DbResult, EconomySettings, SettingsError};
 
 /// Longest name a player can give a planet (PLN-008).
@@ -906,7 +906,7 @@ pub(crate) async fn materialize_planet(
              WHERE u.id = $1",
                 &[&user_id, &planet_id],
             ),
-            (BALANCE_SETTINGS, &[&BALANCE_KEYS]),
+            (BALANCE_SETTINGS, &[&BALANCE_KEYS, &None::<i64>, &user_id]),
             // Read last: a change that the present rates miss must be in the history.
             (RATE_CHANGES, &[&planet_id, &HISTORY_LIMIT]),
             (TIMED_BONUSES, &[&planet_id, &HISTORY_LIMIT]),
@@ -1019,10 +1019,10 @@ pub(crate) async fn hourly_income(
         return Ok(income);
     }
     let bonuses = active_production_bonuses(transaction, user_ids).await?;
-    let settings = ProductionSettings::from(&load_economy_settings(transaction).await?);
+    let mut by_universe = BTreeMap::new();
     let rows = transaction
         .query(
-            "SELECT planet.id, planet.user_id, owner.vacation_mode,
+            "SELECT planet.id, planet.user_id, planet.universe_id, owner.vacation_mode,
                     COALESCE(planet.deuterium, 0)::BIGINT AS deuterium,
                     COALESCE(planet.metal_mine, 0) AS metal_mine,
                     COALESCE(planet.crystal_mine, 0) AS crystal_mine,
@@ -1048,6 +1048,13 @@ pub(crate) async fn hourly_income(
             income.insert(user_id, None);
             continue;
         }
+        let universe_id = row.get("universe_id");
+        let settings = match by_universe.entry(universe_id) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(
+                ProductionSettings::from(&load_economy_settings(transaction, universe_id).await?),
+            ),
+        };
         let rates = calculate_resource_materialization(ResourceAccrualSnapshot {
             elapsed_seconds: 0.0,
             metal: 0,
@@ -1104,8 +1111,9 @@ pub(crate) async fn lock_planet(
 /// is not the fault of the order at hand, so that must not count as a failed try.
 pub(crate) async fn load_economy_settings(
     transaction: &Transaction<'_>,
+    universe_id: i64,
 ) -> Result<EconomySettings, GameplayWriteError> {
-    kept_balance_settings(transaction)
+    crate::config::load_balance_for(&**transaction, Some(universe_id))
         .await
         .map(|settings| settings.economy)
         .map_err(|error: SettingsError| GameplayWriteError::Retryable(error.to_string()))

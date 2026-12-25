@@ -149,7 +149,7 @@ impl Database {
         )
         .await
         .map_err(AccountCreateError::Database)?;
-        let stock = load_starting_stock(transaction)
+        let stock = load_starting_stock(transaction, universe_id)
             .await
             .map_err(AccountCreateError::Database)?;
         create_home_planet(transaction, universe_id, account_id, &stock).await?;

@@ -1143,7 +1143,16 @@ impl<'a> StaffAction<'a> {
         by: &StaffActor,
     ) -> Result<(), StaffError> {
         let approver = by.user_id().ok_or(StaffError::SessionRequired)?;
-        if approver == user_id {
+        if approver == user_id
+            && (!matches!(by.identity, Identity::Session { .. })
+                || self.actor.approval().is_none()
+                || self.actor.elsewhere().is_some()
+                || !self
+                    .transaction
+                    .query_one("SELECT sole_staff_admin($1)", &[&user_id])
+                    .await?
+                    .get::<_, bool>(0))
+        {
             return Err(StaffError::Conflict("own_request"));
         }
         let (proof, before) = match by.home() {
@@ -1294,7 +1303,13 @@ impl<'a> StaffAction<'a> {
                     WHERE result = 'done' AND occurred_at > now() - INTERVAL '25 hours'
                       AND transaction_id IS NOT NULL
                       AND NOT pg_visible_in_snapshot(transaction_id, $3::TEXT::pg_snapshot)
+                      AND ($1::TEXT NOT IN ('setting', 'setting_category') OR universe_id IS NULL OR universe_id = $4)
                       AND ((target_type, target_id) = ($1::TEXT, $2::TEXT)
+                           OR $1::TEXT = 'setting_category' AND target_type = 'setting'
+                              AND target_id IN (SELECT setting.parameter_key
+                                               FROM config_parameters AS setting
+                                               JOIN config_categories AS category USING (category_id)
+                                               WHERE category.category_name = $2::TEXT)
                            OR $1::TEXT = 'setting' AND target_type = 'setting_category'
                               AND target_id = (SELECT category.category_name
                                                FROM config_parameters AS setting
@@ -1302,7 +1317,7 @@ impl<'a> StaffAction<'a> {
                                                  USING (category_id)
                                                WHERE setting.parameter_key = $2::TEXT))
                  ) AS changed",
-                &[&self.spec.target.kind, &self.spec.target.id, seen],
+                &[&self.spec.target.kind, &self.spec.target.id, seen, &self.spec.target.universe_id],
             )
             .await?
             .get("changed"))
@@ -1336,6 +1351,7 @@ impl<'a> StaffAction<'a> {
                 after: Some(json!({
                     "action": self.spec.name,
                     "requestedBy": self.actor.user_id(),
+                    "soleAdmin": self.actor.user_id() == Some(approver),
                 })),
                 refusal: None,
             },

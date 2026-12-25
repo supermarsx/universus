@@ -105,7 +105,7 @@ fn failed(error: SimulationError) -> Response {
 }
 
 async fn simulate_handler(
-    AuthUser(_): AuthUser,
+    AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
     body: Result<Json<Wanted>, JsonRejection>,
 ) -> Response {
@@ -129,7 +129,10 @@ async fn simulate_handler(
     let Some(database) = database else {
         return service_unavailable("The simulator is temporarily unavailable");
     };
-    let prepared = match database.prepare_simulation(&wanted).await {
+    let prepared = match database
+        .prepare_simulation_in(&wanted, user.universe_id)
+        .await
+    {
         Ok(prepared) => prepared,
         Err(error) => return failed(error),
     };

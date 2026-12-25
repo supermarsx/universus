@@ -628,6 +628,57 @@ async fn nobody_gives_anything_to_themselves_or_their_household() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sole_admin_can_explicitly_approve_a_grant_until_another_admin_is_added() {
+    let office = Office::open().await;
+    let boss = office.staff("Boss", "superadmin").await;
+    let ada = office.player("Ada").await;
+    let start = office.dark_matter(&ada).await;
+    let give = format!("POST /api/admin/users/{}/dark-matter", ada.id);
+    let list = || async {
+        let response = office.done("GET /api/admin/grants", &boss, json!({})).await;
+        response["grants"][0].clone()
+    };
+    let ask = || async {
+        let waiting = office.done(&give, &boss, json!({"amount":11_000})).await;
+        assert_eq!(waiting["waiting"], true);
+        format!("POST /api/admin/grants/{}/decision", waiting["grantId"])
+    };
+    let decision = ask().await;
+    assert_eq!(office.dark_matter(&ada).await, start);
+    let row = list().await;
+    assert_eq!(row["own"], true);
+    assert_eq!(row["soleAdminMayApprove"], true);
+    assert_eq!(
+        office
+            .change(&decision, &boss, json!({"approve":false}))
+            .await,
+        (409, json!("grant_second_person"))
+    );
+    office.done(&decision, &boss, json!({"approve":true})).await;
+    assert_eq!(office.dark_matter(&ada).await, start + 11_000);
+    let row = list().await;
+    assert_eq!(row["state"], "approved");
+    assert_eq!(row["decidedBy"]["id"], boss.id);
+    assert_eq!(row["soleAdminMayApprove"], false);
+
+    let decision = ask().await;
+    assert_eq!(list().await["soleAdminMayApprove"], true);
+    let second = office.staff("Second", "superadmin").await;
+    assert_eq!(list().await["soleAdminMayApprove"], false);
+    assert_eq!(
+        office
+            .change(&decision, &boss, json!({"approve":true}))
+            .await,
+        (409, json!("grant_second_person"))
+    );
+    assert_eq!(office.dark_matter(&ada).await, start + 11_000);
+    office
+        .done(&decision, &second, json!({"approve":true}))
+        .await;
+    assert_eq!(office.dark_matter(&ada).await, start + 22_000);
+}
+
 /// ACT-022.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dark_matter_above_the_limit_waits_for_somebody_else() {

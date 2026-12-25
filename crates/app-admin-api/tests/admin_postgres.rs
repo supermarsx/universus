@@ -1165,6 +1165,100 @@ async fn act_019_several_players_need_a_second_confirmation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn scoped_settings_follow_live_defaults_unless_pinned() {
+    let site = Site::open().await;
+    let master = site.staff("Master", "game_master").await;
+    let set = "PATCH /api/admin/settings";
+    let reset = "POST /api/admin/settings/reset";
+    let scoped = "/api/admin/settings?universeId=1";
+    let key = "buildings.time_multiplier";
+    let find = |response: Value| {
+        let rows = response["settings"].as_array().unwrap();
+        assert!(rows
+            .iter()
+            .all(|v| v["secret"] == false && v["universeId"] == 1));
+        assert!(rows
+            .iter()
+            .all(|v| v["key"] != "gameplay.auth_rate_limit_max_attempts"));
+        rows.iter().find(|row| row["key"] == key).unwrap().clone()
+    };
+    let initial = find(site.read(scoped, &master).await);
+    assert_eq!(initial["inherited"], true);
+    assert_eq!(initial["defaultValue"], initial["value"]);
+    let pin = json!({"universeId":1,"key":key,"value":initial["value"]});
+    site.change(set, &master, pin.clone()).await;
+    assert_eq!(site.refused(set, &master, pin).await, "409 no_change");
+    assert_eq!(
+        site.refused(set, &master, json!({"universeId":1,"key":key,"value":-1}))
+            .await,
+        "400 value_not_accepted"
+    );
+    assert_eq!(
+        site.refused(set, &master, json!({"universeId":null,"key":key,"value":2}))
+            .await,
+        "400 input"
+    );
+    site.change(set, &master, json!({"key":key,"value":2}))
+        .await;
+    let pinned = find(site.read(scoped, &master).await);
+    assert_eq!(pinned["inherited"], false);
+    assert_eq!(pinned["modified"], true);
+    assert_eq!(pinned["value"], initial["value"]);
+    assert_eq!(pinned["globalValue"], "2");
+    site.change(
+        reset,
+        &master,
+        json!({"universeId":1,"category":pinned["category"]}),
+    )
+    .await;
+    let inherited = find(site.read(scoped, &master).await);
+    assert_eq!(inherited["value"], "2");
+    assert_eq!(inherited["inherited"], true);
+    site.change(set, &master, json!({"universeId":1,"key":key,"value":3}))
+        .await;
+    site.change(reset, &master, json!({"universeId":1,"key":key}))
+        .await;
+    assert_eq!(find(site.read(scoped, &master).await), inherited);
+
+    // Player requests take the universe from the session, not a query parameter.
+    let player = site.player("ScopedBalance").await;
+    let balance = || async {
+        let (status, _, bytes) = Site::request(
+            &site.game,
+            "GET /api/meta/balance?universeId=99",
+            &player.token,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        let data = &body["data"];
+        (
+            data["revision"].as_i64().unwrap(),
+            data["settings"]["resources.starting_metal"]
+                .as_i64()
+                .unwrap(),
+        )
+    };
+    let (original, stock) = balance().await;
+    let resource = "resources.starting_metal";
+    site.change(
+        set,
+        &master,
+        json!({"universeId":1,"key":resource,"value":stock+1}),
+    )
+    .await;
+    let (pinned, amount) = balance().await;
+    assert!(pinned > original);
+    assert_eq!(amount, stock + 1);
+    site.change(reset, &master, json!({"universeId":1,"key":resource}))
+        .await;
+    let (reset_revision, amount) = balance().await;
+    assert!(reset_revision > pinned);
+    assert_eq!(amount, stock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn act_013_settings_have_bounds_a_history_and_a_way_back() {
     let site = Site::open().await;
     let master = site.staff("Master", "game_master").await;

@@ -135,7 +135,7 @@ async fn give_reward(
     give(state, staff, user_id, Gift::Reward(id), body).await
 }
 
-fn grant_json(row: &StaffGrantRow, staff: &Staff) -> Value {
+fn grant_json(row: &StaffGrantRow, staff: &Staff, sole_admin: bool) -> Value {
     let named = |id: i32, name: &Option<String>| json!({ "id": id, "name": name });
     json!({
         "id": row.id,
@@ -154,12 +154,22 @@ fn grant_json(row: &StaffGrantRow, staff: &Staff) -> Value {
         "decidedBy": row.decided_by.map(|id| named(id, &row.decided_by_name)),
         "decidedAtUnix": row.decided_at_unix,
         "decisionReason": row.decision_reason,
+        "soleAdminMayApprove": sole_admin && row.state == "waiting" && staff.actor.user_id() == Some(row.requested_by),
         "own": staff.actor.user_id() == Some(row.requested_by),
     })
 }
 
 /// What waits first, then what was given and decided in the last 30 days.
 async fn grants(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
+    let sole_admin = match staff.actor.user_id() {
+        Some(id) if state.router.shards().len() == 1 && !staff.actor.is_mcp() => {
+            match state.database.sole_staff_admin(id).await {
+                Ok(eligible) => eligible,
+                Err(refused) => return staff_error(refused),
+            }
+        }
+        _ => false,
+    };
     match state.database.staff_grants().await {
         Ok(rows) => ok(json!({ "grants": rows
             .iter()
@@ -170,7 +180,7 @@ async fn grants(State(state): State<AppState>, Extension(staff): Extension<Staff
                     Some(StaffScope::Everywhere)
                 ),
             })
-            .map(|row| grant_json(row, &staff))
+            .map(|row| grant_json(row, &staff, sole_admin))
             .collect::<Vec<_>>() })),
         Err(refused) => staff_error(refused),
     }
@@ -195,6 +205,7 @@ async fn decide(
         Ok(StaffChange::DecideGrant {
             grant_id,
             approve: body.approve,
+            single_shard: state.router.shards().len() == 1,
         })
     })
     .await

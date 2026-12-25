@@ -186,6 +186,19 @@ pub enum StaffChange {
         case_id: i64,
         decision: CaseDecision,
     },
+    SetUniverseSetting {
+        universe_id: i64,
+        key: String,
+        value: String,
+    },
+    ResetUniverseSetting {
+        universe_id: i64,
+        key: String,
+    },
+    ResetUniverseSettingCategory {
+        universe_id: i64,
+        category: String,
+    },
     SetSetting {
         key: String,
         value: String,
@@ -259,10 +272,12 @@ pub enum StaffChange {
     Promotion(PromotionChange),
     /// Achievements, their rewards, and seasons.
     Reward(GameRewardChange),
-    /// Says yes or no to Dark Matter that somebody else asked to give (ACT-022).
+    /// Review a pending grant (ACT-022).
     DecideGrant {
         grant_id: i64,
         approve: bool,
+        /// Supplied by the server router, never by the client.
+        single_shard: bool,
     },
     /// Advertising.
     Ads(AdChange),
@@ -346,6 +361,9 @@ impl StaffChange {
             Self::AssignCase { .. } => "case.assign",
             Self::NoteCase { .. } => "case.note",
             Self::DecideCase { .. } => "case.decide",
+            Self::SetUniverseSetting { .. } => "setting.set",
+            Self::ResetUniverseSetting { .. } => "setting.reset",
+            Self::ResetUniverseSettingCategory { .. } => "setting.reset_category",
             Self::SetSetting { .. } => "setting.set",
             Self::ResetSetting { .. } => "setting.reset",
             Self::ResetSettingCategory { .. } => "setting.reset_category",
@@ -410,7 +428,10 @@ impl StaffChange {
             | Self::NoteCase { .. }
             | Self::DecideCase { .. }
             | Self::JudgeFinding { .. } => Permission::ReportsWrite,
-            Self::SetSetting { .. }
+            Self::SetUniverseSetting { .. }
+            | Self::ResetUniverseSetting { .. }
+            | Self::ResetUniverseSettingCategory { .. }
+            | Self::SetSetting { .. }
             | Self::ResetSetting { .. }
             | Self::ResetSettingCategory { .. }
             | Self::RestoreSetting { .. } => Permission::GameConfig,
@@ -434,10 +455,12 @@ impl StaffChange {
 
     fn setting(&self) -> Option<settings::SettingOf<'_>> {
         match self {
-            Self::SetSetting { key, .. } | Self::ResetSetting { key } => {
-                Some(settings::SettingOf::Key(key))
-            }
-            Self::ResetSettingCategory { category } => {
+            Self::SetUniverseSetting { key, .. }
+            | Self::ResetUniverseSetting { key, .. }
+            | Self::SetSetting { key, .. }
+            | Self::ResetSetting { key } => Some(settings::SettingOf::Key(key)),
+            Self::ResetUniverseSettingCategory { category, .. }
+            | Self::ResetSettingCategory { category } => {
                 Some(settings::SettingOf::Category(category))
             }
             Self::RestoreSetting { change_id } => Some(settings::SettingOf::Change(*change_id)),
@@ -627,6 +650,21 @@ impl StaffChange {
                     .await?;
                 owned("case", case_id.to_string(), row)
             }
+            Self::SetUniverseSetting {
+                universe_id, key, ..
+            }
+            | Self::ResetUniverseSetting { universe_id, key } => {
+                Ok(StaffTarget::in_universe(*universe_id, "setting", key, None))
+            }
+            Self::ResetUniverseSettingCategory {
+                universe_id,
+                category,
+            } => Ok(StaffTarget::in_universe(
+                *universe_id,
+                "setting_category",
+                category,
+                None,
+            )),
             Self::SetSetting { key, .. } | Self::ResetSetting { key } => {
                 Ok(StaffTarget::platform("setting", key))
             }
@@ -755,6 +793,43 @@ impl StaffChange {
             Self::DecideCase { case_id, decision } => {
                 cases::decide(work, *case_id, *decision).await
             }
+            Self::SetUniverseSetting {
+                universe_id,
+                key,
+                value,
+            } => {
+                settings::scoped(
+                    work,
+                    *universe_id,
+                    None,
+                    Some(key),
+                    crate::config::SettingChange::Set(value),
+                )
+                .await
+            }
+            Self::ResetUniverseSetting { universe_id, key } => {
+                settings::scoped(
+                    work,
+                    *universe_id,
+                    None,
+                    Some(key),
+                    crate::config::SettingChange::Reset,
+                )
+                .await
+            }
+            Self::ResetUniverseSettingCategory {
+                universe_id,
+                category,
+            } => {
+                settings::scoped(
+                    work,
+                    *universe_id,
+                    Some(category),
+                    None,
+                    crate::config::SettingChange::Reset,
+                )
+                .await
+            }
             Self::SetSetting { key, value } => settings::set(work, key, value).await,
             Self::ResetSetting { key } => settings::reset(work, key).await,
             Self::ResetSettingCategory { category } => {
@@ -856,13 +931,22 @@ impl Database {
         let change = &request.change;
         let reason = request.reason.as_deref().unwrap_or_default().trim();
         let asked = match change {
-            StaffChange::DecideGrant { grant_id, approve } => {
-                Some((*grant_id, *approve, self.asked_grant(*grant_id).await?))
-            }
+            StaffChange::DecideGrant {
+                grant_id,
+                approve,
+                single_shard,
+            } => Some((
+                *grant_id,
+                *approve,
+                *single_shard,
+                self.asked_grant(*grant_id).await?,
+            )),
             _ => None,
         };
         // The second person must be allowed to do what they approve.
-        let about = asked.as_ref().map_or(change, |(_, _, asked)| &asked.change);
+        let about = asked
+            .as_ref()
+            .map_or(change, |(_, _, _, asked)| &asked.change);
         let mut target = about.target(self).await?;
         if about.worth() == Worth::Player {
             target = target.giving();
@@ -913,8 +997,8 @@ impl Database {
                 reason,
             };
             let done = match &asked {
-                Some((grant_id, approve, asked)) => {
-                    grants::decide(&work, *grant_id, asked, *approve).await?
+                Some((grant_id, approve, single_shard, asked)) => {
+                    grants::decide(&work, *grant_id, asked, *approve, *single_shard).await?
                 }
                 None => match grants::admit(&work, change, &target).await? {
                     Some(waiting) => waiting,

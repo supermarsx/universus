@@ -16,7 +16,7 @@ use super::types::{
     FleetMissionClaim, FleetWriteError,
 };
 use crate::cached::{Cached, Transaction};
-use crate::{alliance_may_fight_together, email_is_verified, load_balance_settings, DbResult};
+use crate::{alliance_may_fight_together, email_is_verified, DbResult};
 
 /// Fleets of others and of the owner that may hold at one planet and its moon at
 /// a time. With the garrison they make 16 on one side.
@@ -148,7 +148,7 @@ pub(crate) async fn join_schedule(
             latest_departure: None,
         });
     };
-    let percent = load_balance_settings(&**transaction)
+    let percent = crate::config::load_balance_for(&**transaction, Some(input.universe_id))
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .fleet

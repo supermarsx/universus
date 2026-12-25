@@ -14,7 +14,7 @@ use game_combat::{
 use game_moon::mechanics::{moon_chance_percent, MoonRules};
 
 use super::combat::{apply_bonuses, battle_rules, present};
-use crate::{load_balance_settings, Database, PremiumBonuses};
+use crate::{Database, PremiumBonuses};
 
 /// Fleets on one side, with the garrison of the target.
 pub const SIMULATED_FLEETS_PER_SIDE: usize = 10;
@@ -148,9 +148,20 @@ impl Database {
         &self,
         wanted: &SimulatedBattle,
     ) -> Result<PreparedBattle, SimulationError> {
+        self.prepare_simulation_in(wanted, None).await
+    }
+
+    /// The simulator and the battle resolver apply the same universe rules.
+    pub async fn prepare_simulation_in(
+        &self,
+        wanted: &SimulatedBattle,
+        universe_id: Option<i64>,
+    ) -> Result<PreparedBattle, SimulationError> {
         let mut battle = wanted.check()?;
         let client = self.pool.get().await.map_err(failed)?;
-        let settings = load_balance_settings(&**client).await.map_err(failed)?;
+        let settings = crate::config::load_balance_for(&**client, universe_id)
+            .await
+            .map_err(failed)?;
         let bought = client
             .query_one(
                 "SELECT COALESCE(MAX((effects->>'ship_losses')::DOUBLE PRECISION)

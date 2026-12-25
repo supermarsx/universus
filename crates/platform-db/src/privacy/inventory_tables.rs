@@ -2189,7 +2189,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("resource_distribution_patterns", NOT_IN_USE)
         .codes(&["pattern_name", "pattern_type", "resource_type", "configuration"]),
     table("universes", "Universes.")
-        .codes(&["name", "state", "announcement", "maintenance_notice", "landing_notice"]),
+        .codes(&["name", "state", "announcement", "maintenance_notice", "landing_notice", "game_settings"]),
     table("universe_changes", "Changes of a universe by staff.")
         .staff(&["actor_user_id"])
         .months(Category::StaffAudit, "changed_at")

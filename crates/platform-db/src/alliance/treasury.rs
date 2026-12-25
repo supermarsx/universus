@@ -33,7 +33,7 @@ use crate::fleet::notices::notify_fleet_owner;
 use crate::fleet::trade::{delivery_site, launch_delivery, plan_delivery, NewDelivery};
 use crate::fleet::types::{db_error_text, ArrivalDisposition, ClaimedMission, FleetWriteError};
 use crate::gameplay::lock_planet;
-use crate::{load_balance_settings, CargoShips, Database, DbResult, FleetSettings};
+use crate::{CargoShips, Database, DbResult, FleetSettings};
 
 const ENTRIES_MAX: i64 = 100;
 
@@ -339,7 +339,7 @@ impl Database {
             .map(map_delivery)
             .collect();
         let connection: &Transaction<'_> = &transaction;
-        let rules = load_balance_settings(&**connection)
+        let rules = crate::config::load_balance_for_user(&**connection, user_id)
             .await
             .map_err(|error| AllianceError::Database(error.to_string()))?
             .fleet;

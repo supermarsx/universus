@@ -10,8 +10,8 @@ use crate::fleet::launch::{alliance_rule_error, lock_account, lock_players};
 use crate::fleet::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use crate::fleet::types::{map_fleet_db_error, parse_i32};
 use crate::{
-    alliance_attack_rule, alliance_may_fight_together, load_balance_settings, player_has_blocked,
-    AttackRule, BlockArea, Database, DbResult, FleetWriteError,
+    alliance_attack_rule, alliance_may_fight_together, player_has_blocked, AttackRule, BlockArea,
+    Database, DbResult, FleetWriteError,
 };
 
 /// Invitations one group can send in all, so that nobody floods others.
@@ -139,7 +139,8 @@ const LEADER: &str = "SELECT member.user_id FROM acs_group_members AS member
     WHERE member.group_id = $1 ORDER BY member.joined_at, member.id LIMIT 1";
 
 /// Groups a player belongs to or has an open invitation for, and nobody else's.
-const VISIBLE_GROUPS: &str = "SELECT acs.id, acs.status, acs.target_kind, acs.target_galaxy,
+const VISIBLE_GROUPS: &str =
+    "SELECT acs.id, acs.universe_id, acs.status, acs.target_kind, acs.target_galaxy,
         acs.target_system, acs.target_position, acs.max_participants,
         unix_seconds(acs.rendezvous_at) AS arrives_at,
         unix_seconds(clock_timestamp()) AS now,
@@ -190,7 +191,7 @@ impl Database {
         if mission != "attack" {
             return refuse("only an attack can become a joint attack");
         }
-        let max_participants = load_balance_settings(&*transaction)
+        let max_participants = crate::config::load_balance_for(&*transaction, Some(universe_id))
             .await
             .map_err(|error| FleetWriteError::Database(error.to_string()))?
             .fleet
@@ -544,7 +545,7 @@ async fn view_group(
 ) -> Result<AcsGroupView, FleetWriteError> {
     let id = row.get::<_, i32>("id");
     let (now, arrives_at) = (row.get::<_, i64>("now"), row.get::<_, i64>("arrives_at"));
-    let percent = load_balance_settings(&***client)
+    let percent = crate::config::load_balance_for(&***client, Some(row.get("universe_id")))
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .fleet

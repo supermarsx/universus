@@ -1,0 +1,230 @@
+//! Settings written through the staff session and read by a separate game instance.
+
+mod bot_support;
+
+use bot_support::Yard;
+use game_economy::Building;
+use platform_db::{
+    AccountCreateInput, Database, GameplayPlanetRow, GameplayQueueInput, GameplayWriteError,
+    StaffChange,
+};
+
+const METAL: &str = "resources.starting_metal";
+const TIME: &str = "buildings.time_multiplier";
+const RATE: &str = "resources.production_multiplier";
+
+async fn setup() -> (Yard, Database) {
+    let office = Yard::create().await;
+    office
+        .run(
+            "INSERT INTO universes (id, name, speed, registration_open)
+                VALUES (2, 'Sibling', 1, TRUE)",
+        )
+        .await;
+    let game = office.db.database();
+    (office, game)
+}
+
+async fn home(game: &Database, name: &str, universe_id: i64) -> GameplayPlanetRow {
+    let account = game
+        .register_account_in_universe(
+            AccountCreateInput {
+                username: name.into(),
+                email: format!("{name}@example.test"),
+                password_hash: "!test!".into(),
+            },
+            Some(universe_id),
+        )
+        .await
+        .unwrap();
+    let planet = game
+        .gameplay_planets_for_user(&account.id)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(planet.universe_id, universe_id);
+    planet
+}
+
+async fn local(office: &Yard, key: &str, value: &str) {
+    office
+        .change(StaffChange::SetUniverseSetting {
+            universe_id: 1,
+            key: key.into(),
+            value: value.into(),
+        })
+        .await
+        .unwrap();
+}
+
+async fn global(office: &Yard, key: &str, value: &str) {
+    office
+        .change(StaffChange::SetSetting {
+            key: key.into(),
+            value: value.into(),
+        })
+        .await
+        .unwrap();
+}
+
+async fn seconds(game: &Database, planet: &GameplayPlanetRow) -> f64 {
+    game.gameplay_order_context(&planet.user_id, &planet.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .building_seconds(100.0)
+}
+
+#[tokio::test]
+async fn starting_stock_and_build_times_follow_their_own_universe() {
+    let (office, game) = setup().await;
+    let first = home(&game, "First", 1).await;
+    let sibling = home(&game, "Sibling", 2).await;
+    assert_eq!(seconds(&game, &first).await, 100.0);
+    local(&office, METAL, "900").await;
+    local(&office, TIME, "2").await;
+    assert_eq!(home(&game, "Local", 1).await.metal, 900);
+    assert_eq!(home(&game, "Elsewhere", 2).await.metal, 500);
+    assert_eq!(seconds(&game, &first).await, 200.0);
+    assert_eq!(seconds(&game, &sibling).await, 100.0);
+
+    global(&office, METAL, "700").await;
+    global(&office, TIME, "3").await;
+    assert_eq!(home(&game, "Pinned", 1).await.metal, 900);
+    assert_eq!(home(&game, "Inherited", 2).await.metal, 700);
+    assert_eq!(seconds(&game, &first).await, 200.0);
+    assert_eq!(seconds(&game, &sibling).await, 300.0);
+
+    office
+        .change(StaffChange::ResetUniverseSetting {
+            universe_id: 1,
+            key: METAL.into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(home(&game, "Reset", 1).await.metal, 700);
+    assert_eq!(seconds(&game, &first).await, 200.0);
+    office
+        .change(StaffChange::ResetUniverseSettingCategory {
+            universe_id: 1,
+            category: "buildings".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(seconds(&game, &first).await, 300.0);
+    global(&office, TIME, "4").await;
+    assert_eq!(seconds(&game, &first).await, 400.0);
+    assert_eq!(seconds(&game, &sibling).await, 400.0);
+}
+
+#[tokio::test]
+async fn moon_capacity_and_the_actual_order_use_the_same_local_limit() {
+    let (office, game) = setup().await;
+    let first = home(&game, "First", 1).await;
+    let sibling = home(&game, "Sibling", 2).await;
+    office
+        .run(
+            "INSERT INTO moons (planet_id, user_id, universe_id, name, diameter,
+                        total_fields, lunar_base, metal, crystal, deuterium)
+                SELECT id, user_id, universe_id, 'Moon', 5000, 4, 1, 900000, 900000, 900000
+                FROM planets",
+        )
+        .await;
+    local(&office, "moon.fields_per_lunar_base", "7").await;
+    local(&office, "moon.max_lunar_base", "1").await;
+    for (planet, total, full) in [(first, 8, true), (sibling, 4, false)] {
+        let moon = game
+            .moons_for_user(&planet.user_id)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(moon.fields.total, total);
+        let id = moon.id.to_string();
+        let context = game
+            .moon_order_context(&planet.user_id, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            context.building_refusal(Building::LunarBase).is_some(),
+            full
+        );
+        let cost = Building::LunarBase.cost(2).unwrap();
+        let result = game
+            .moon_enqueue_building(
+                &id,
+                &GameplayQueueInput {
+                    user_id: planet.user_id,
+                    planet_id: planet.id,
+                    item_type: Building::LunarBase.key().into(),
+                    target_level: Some(2),
+                    quantity: None,
+                    metal_cost: cost.metal,
+                    crystal_cost: cost.crystal,
+                    deuterium_cost: cost.deuterium,
+                    energy_required: 0,
+                    duration_seconds: 30,
+                },
+            )
+            .await;
+        if full {
+            assert!(
+                matches!(result, Err(GameplayWriteError::Conflict(reason)) if reason.contains("at most level 1"))
+            );
+        } else {
+            result.expect("the sibling still permits level two");
+        }
+    }
+}
+
+/// Move both the last reading and every rate boundary back by the same hour.
+async fn hour(office: &Yard) {
+    office
+        .run(
+            "UPDATE planets SET last_resource_update = last_resource_update - INTERVAL '1 hour';
+                UPDATE production_rate_changes SET changed_at = changed_at - INTERVAL '1 hour'",
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn offline_planets_earn_each_hour_at_the_rate_then_in_force() {
+    let (office, game) = setup().await;
+    let first = home(&game, "First", 1).await;
+    let sibling = home(&game, "Sibling", 2).await;
+    hour(&office).await;
+    local(&office, RATE, "4").await;
+    hour(&office).await;
+    global(&office, RATE, "2").await;
+    hour(&office).await;
+    office
+        .change(StaffChange::ResetUniverseSettingCategory {
+            universe_id: 1,
+            category: "resources".into(),
+        })
+        .await
+        .unwrap();
+    hour(&office).await;
+    global(&office, RATE, "3").await;
+    hour(&office).await;
+
+    for (planet, hours) in [(first, 1 + 4 + 4 + 2 + 3), (sibling, 1 + 1 + 2 + 2 + 3)] {
+        let current = game
+            .gameplay_planet_for_user(&planet.user_id, &planet.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let earned = current.metal - planet.metal;
+        assert!(
+            (earned - 30 * hours).abs() <= 1,
+            "universe {} earned {earned}",
+            planet.universe_id
+        );
+        let projection = game
+            .gameplay_resource_projection_for_user(&planet.user_id, &planet.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(projection.metal_per_hour, 90);
+    }
+}

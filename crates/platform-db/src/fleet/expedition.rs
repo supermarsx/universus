@@ -96,7 +96,7 @@ pub(crate) async fn resolve_expedition(
     mission: &ClaimedMission,
 ) -> DbResult<ArrivalDisposition> {
     // Whatever keeps new fleets from leaving, this one has left.
-    let rules = kept_balance_settings(transaction)
+    let rules = kept_balance_settings(transaction, mission.universe_id)
         .await
         .map_err(|error| error.to_string())?
         .fleet;

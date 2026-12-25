@@ -5,7 +5,8 @@ use game_moon::mechanics::{phalanx_covers, phalanx_sees, scan_wait_seconds, LegE
 use rand::Rng;
 
 use super::{db_error, last_use, MoonActionError};
-use crate::{load_balance_settings, lock_site, Database, DbResult, Site};
+use crate::config::load_balance_for_user;
+use crate::{lock_site, Database, DbResult, Site};
 
 /// Scans the owner can look back at (MOO-027).
 const LISTED_SCANS: i64 = 20;
@@ -79,7 +80,7 @@ impl Database {
         if level < 1 {
             return Err(conflict("This moon has no sensor phalanx"));
         }
-        let settings = load_balance_settings(&*transaction)
+        let settings = load_balance_for_user(&*transaction, user_id)
             .await
             .map_err(|error| MoonActionError::Database(error.to_string()))?;
         let state = transaction

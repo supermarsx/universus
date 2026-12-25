@@ -49,7 +49,7 @@ pub(crate) async fn resolve_combat_arrival(
         return Err("a battle needs an attacker".to_string());
     };
     // One snapshot for the whole battle, and stored with it.
-    let settings = kept_balance_settings(transaction)
+    let settings = kept_balance_settings(transaction, lead.universe_id)
         .await
         .map_err(|error| error.to_string())?;
     // PRM-004: what the owner of the target has, and only once. Guests lose nothing

@@ -74,6 +74,18 @@ fn values(settings: &[SettingRow]) -> Value {
         .into()
 }
 
+pub(super) async fn scoped(
+    work: &Work<'_>,
+    id: i64,
+    category: Option<&str>,
+    key: Option<&str>,
+    change: SettingChange<'_>,
+) -> Result<Done, StaffError> {
+    let (before, after) =
+        crate::config::apply_universe_setting(work.transaction, id, category, key, change).await?;
+    Ok(Done::new(before, after))
+}
+
 async fn change(
     work: &Work<'_>,
     category: Option<&str>,

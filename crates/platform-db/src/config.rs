@@ -11,6 +11,9 @@ use game_fleet::{FleetPlanningConfig, MovementSettings};
 use game_moon::mechanics::MoonRules;
 use tokio_postgres::{error::SqlState, GenericClient, Row, Transaction};
 
+mod universe;
+pub(crate) use universe::apply_universe_setting;
+
 use crate::cached::Cached;
 use crate::{Database, ExpeditionWeights};
 
@@ -232,8 +235,30 @@ pub async fn load_balance_settings<C>(client: &C) -> Result<BalanceSettings, Set
 where
     C: GenericClient + Sync,
 {
+    load_balance_for(client, None).await
+}
+
+pub(crate) async fn load_balance_for<C: GenericClient + Sync>(
+    client: &C,
+    universe_id: Option<i64>,
+) -> Result<BalanceSettings, SettingsError> {
     let rows = client
-        .query(BALANCE_SETTINGS, &[&BALANCE_KEYS])
+        .query(
+            BALANCE_SETTINGS,
+            &[&BALANCE_KEYS, &universe_id, &None::<i32>],
+        )
+        .await
+        .map_err(|error| SettingsError::Database(error.to_string()))?;
+    balance_settings_of(&rows)
+}
+
+/// Resolve the universe in the same statement as the rules.
+pub(crate) async fn load_balance_for_user<C: GenericClient + Sync>(
+    client: &C,
+    user_id: i32,
+) -> Result<BalanceSettings, SettingsError> {
+    let rows = client
+        .query(BALANCE_SETTINGS, &[&BALANCE_KEYS, &None::<i64>, &user_id])
         .await
         .map_err(|error| SettingsError::Database(error.to_string()))?;
     balance_settings_of(&rows)
@@ -242,20 +267,29 @@ where
 /// [`load_balance_settings`] with a statement that the connection keeps.
 pub(crate) async fn kept_balance_settings(
     transaction: &crate::cached::Transaction<'_>,
+    universe_id: i64,
 ) -> Result<BalanceSettings, SettingsError> {
-    let rows = Cached::query(transaction, BALANCE_SETTINGS, &[&BALANCE_KEYS])
-        .await
-        .map_err(|error| SettingsError::Database(error.to_string()))?;
+    let rows = Cached::query(
+        transaction,
+        BALANCE_SETTINGS,
+        &[&BALANCE_KEYS, &universe_id, &None::<i32>],
+    )
+    .await
+    .map_err(|error| SettingsError::Database(error.to_string()))?;
     balance_settings_of(&rows)
 }
 
 /// The question of [`load_balance_settings`], for [`BALANCE_KEYS`]. Whoever asks it
 /// together with others gives the rows to [`balance_settings_of`].
-pub(crate) const BALANCE_SETTINGS: &str = "SELECT parameter_key, data_type, current_value,
+pub(crate) const BALANCE_SETTINGS: &str = "SELECT parameter_key, data_type,
+            COALESCE(scope.game_settings ->> parameter_key, current_value) AS current_value,
             min_value::TEXT AS min_value, max_value::TEXT AS max_value,
             COALESCE((validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer,
-            (SELECT COALESCE(MAX(change_id), 0)::BIGINT FROM config_change_history) AS revision
+            (SELECT COALESCE(MAX(change_id), 0)::BIGINT FROM config_change_history)
+                + COALESCE(scope.game_settings_revision, 0) AS revision
      FROM config_parameters
+     LEFT JOIN universes scope ON scope.id = COALESCE($2::BIGINT,
+        (SELECT universe_id FROM users WHERE id = $3))
      WHERE parameter_key = ANY($1)";
 
 pub(crate) fn balance_settings_of(rows: &[Row]) -> Result<BalanceSettings, SettingsError> {
@@ -820,6 +854,23 @@ pub(crate) async fn apply_setting_change(
             }
         }
     }
+    // A valid global diameter range can conflict with one pinned endpoint.
+    if rows.iter().any(|row| {
+        matches!(
+            row.get::<_, &str>("parameter_key"),
+            "moon.min_diameter" | "moon.max_diameter"
+        )
+    }) {
+        let scoped = transaction.query("SELECT id FROM universes WHERE game_settings ?| ARRAY['moon.min_diameter', 'moon.max_diameter']", &[]).await.map_err(change_database_error)?;
+        for universe in scoped {
+            load_balance_for(transaction, Some(universe.get("id")))
+                .await
+                .map_err(|error| match error {
+                    SettingsError::Invalid(message) => SettingChangeError::Invalid(message),
+                    SettingsError::Database(message) => SettingChangeError::Database(message),
+                })?;
+        }
+    }
     read_settings(transaction, category, key).await
 }
 
@@ -885,27 +936,49 @@ pub(crate) async fn read_settings<C>(
 where
     C: GenericClient + Sync,
 {
+    Ok(read_effective_settings(client, category, key, None)
+        .await?
+        .1)
+}
+
+/// Read the revision and the effective settings from one snapshot.
+async fn read_effective_settings<C: GenericClient + Sync>(
+    client: &C,
+    category: Option<&str>,
+    key: Option<&str>,
+    scope: Option<i64>,
+) -> Result<(i64, Vec<SettingRow>), SettingChangeError> {
     let rows = client
         .query(
             "SELECT setting.parameter_key, category.category_name, setting.parameter_name,
                     COALESCE(setting.description, '') AS description, setting.data_type,
-                    setting.current_value, setting.default_value,
+                    COALESCE(u.game_settings ->> setting.parameter_key, setting.current_value) AS current_value,
+                    CASE WHEN u.id IS NULL THEN setting.default_value ELSE setting.current_value END AS default_value,
+                    u.game_settings ? setting.parameter_key AS pinned,
+                    CASE WHEN u.id IS NOT NULL THEN u.game_settings_revision +
+                        (SELECT COALESCE(MAX(change_id), 0)::BIGINT FROM config_change_history) ELSE 0 END AS revision,
                     setting.min_value::TEXT AS min_value, setting.max_value::TEXT AS max_value,
                     COALESCE((setting.validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer,
                     COALESCE(setting.is_editable, TRUE) AS is_editable,
                     setting.is_public, setting.is_secret
              FROM config_parameters AS setting
              JOIN config_categories AS category USING (category_id)
-             WHERE ($1::TEXT IS NULL OR category.category_name = $1)
+             LEFT JOIN universes AS u ON u.id = $3
+             WHERE ($3::BIGINT IS NULL OR u.id IS NOT NULL)
+               AND ($1::TEXT IS NULL OR category.category_name = $1)
                AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
                AND setting.retired_at IS NULL
              ORDER BY category.sort_order, category.category_name,
                       setting.sort_order, setting.parameter_key",
-            &[&category, &key],
+            &[&category, &key,&scope],
         )
         .await
         .map_err(change_database_error)?;
-    Ok(rows.iter().map(map_setting_row).collect())
+    if scope.is_some() && rows.is_empty() {
+        return Err(SettingChangeError::NotFound);
+    }
+    let revision = rows.first().map_or(0, |row| row.get("revision"));
+    Ok((revision, rows.iter().map(map_setting_row).collect()))
 }
 
 fn map_setting_row(row: &Row) -> SettingRow {
@@ -926,7 +999,9 @@ fn map_setting_row(row: &Row) -> SettingRow {
         name: row.get("parameter_name"),
         description: row.get("description"),
         data_type: row.get("data_type"),
-        is_modified: value != default_value,
+        is_modified: row
+            .get::<_, Option<bool>>("pinned")
+            .unwrap_or(value != default_value),
         value: (!is_secret).then_some(value),
         default_value: (!is_secret).then_some(default_value),
         min_value: row.get("min_value"),

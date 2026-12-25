@@ -15,9 +15,7 @@ use super::launch::{alliance_rule_error, lock_account, lock_players};
 use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use super::types::{map_fleet_db_error, parse_i32, FleetWriteError};
 use crate::gameplay::settle::lock_planet;
-use crate::{
-    alliance_may_fight_together, load_balance_settings, Database, FleetSettings, GameplayWriteError,
-};
+use crate::{alliance_may_fight_together, Database, FleetSettings, GameplayWriteError};
 
 /// A stay shorter than this is not worth an order (FLT-011).
 const MIN_EXTENSION_SECONDS: i64 = 60;
@@ -91,7 +89,7 @@ impl Database {
         else {
             return Ok(None);
         };
-        let settings = load_balance_settings(&**client)
+        let settings = crate::config::load_balance_for(&**client, Some(universe_id))
             .await
             .map_err(|error| FleetWriteError::Database(error.to_string()))?
             .fleet;

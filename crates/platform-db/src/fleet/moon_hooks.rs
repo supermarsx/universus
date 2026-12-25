@@ -4,12 +4,11 @@
 use game_fleet::FleetMissionType;
 
 use crate::cached::{Cached, Transaction};
+use crate::config::load_balance_for_user;
 
 use super::types::{db_error_text, map_fleet_db_error, FleetWriteError, LocationState, SHIP_TYPES};
 use super::types::{DEFENSE_TYPES, SOLAR_SATELLITE};
-use crate::{
-    drop_site_orders, load_balance_settings, moon_buildings, spent_on_buildings, DbResult, Site,
-};
+use crate::{drop_site_orders, moon_buildings, spent_on_buildings, DbResult, Site};
 
 /// MOO-038: one destroy mission of a player at the same moon in the pause. The
 /// launch counts, so a recall does not end the wait. A refused launch leaves no
@@ -28,7 +27,7 @@ pub(crate) async fn ensure_destroy_pause(
     else {
         return Ok(());
     };
-    let pause = load_balance_settings(&**transaction)
+    let pause = load_balance_for_user(&**transaction, user_id)
         .await
         .map_err(|error| FleetWriteError::Database(error.to_string()))?
         .moon_limits

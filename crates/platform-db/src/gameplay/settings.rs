@@ -22,7 +22,7 @@ use super::types::{
     building_fits, map_write_db_error, parse_optional_id, GameplayPlanetRow, GameplayResearchRow,
     GameplayWriteError,
 };
-use crate::{load_balance_settings, Database, DbResult, EconomySettings};
+use crate::{Database, DbResult, EconomySettings};
 
 /// Resources of a new home planet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +35,9 @@ pub struct GameplayStartingStock {
 /// A missing or malformed setting is an error, never a silent default.
 pub(crate) async fn load_starting_stock<C: GenericClient + Sync>(
     client: &C,
+    universe_id: i64,
 ) -> DbResult<GameplayStartingStock> {
-    let economy = load_balance_settings(client)
+    let economy = crate::config::load_balance_for(client, Some(universe_id))
         .await
         .map_err(|error| error.to_string())?
         .economy;
