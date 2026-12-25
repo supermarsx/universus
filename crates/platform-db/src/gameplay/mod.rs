@@ -12,6 +12,7 @@ mod abandon;
 pub(crate) mod buildings;
 mod commands;
 mod defenses;
+mod demolition;
 mod effects;
 mod moon;
 mod outlook;

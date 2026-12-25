@@ -208,6 +208,37 @@ fn count(entries: &[(&str, i64)]) -> BTreeMap<String, i64> {
         .collect()
 }
 
+#[tokio::test]
+async fn abandonment_counts_rebuilt_levels_only_once() {
+    let scene = Scene::create().await;
+    let (world, owner, colony) = (&scene.world, scene.owner(), scene.colony);
+    let db = &world.database;
+    db.gameplay_enqueue_building(&building(owner, owner.planet_id, Building::MetalStorage, 1))
+        .await
+        .unwrap();
+    finish_orders(world).await;
+    let home = score(world, owner).await[1];
+    let order = building(owner, colony, Building::AllianceDepot, 1);
+    db.gameplay_enqueue_building(&order).await.unwrap();
+    finish_orders(world).await;
+    assert!(score(world, owner).await[1] > home);
+    db.gameplay_demolish_building(
+        &owner.id,
+        &colony.to_string(),
+        None,
+        "alliance_depot",
+        1,
+        "down",
+    )
+    .await
+    .unwrap();
+    assert_eq!(score(world, owner).await[1], home);
+    db.gameplay_enqueue_building(&order).await.unwrap();
+    finish_orders(world).await;
+    scene.abandon().await.unwrap();
+    assert_eq!(score(world, owner).await[1], home);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_colony_goes_with_its_moon_stock_orders_and_points() {
     let scene = Scene::create().await;
@@ -980,7 +1011,8 @@ async fn an_existing_database_keeps_its_history() {
     // Step 222 was released before 220 and 221. Registering reads the settings
     // of step 224, which adds rows only, and a launch calls the functions of 255
     // and 283. An arrival calls those of 294, which look at the missiles of 223.
-    // Registration and fleet orders read the universe's settings from step 326.
+    // Registration and fleet orders read the universe's settings from step 326,
+    // including the demolition switch added in step 331.
     for step in [
         "222_production_history_and_payment_at_start.sql",
         "223_missile_attacks.sql",
@@ -989,6 +1021,7 @@ async fn an_existing_database_keeps_its_history() {
         "283_exact_moments_and_outcomes.sql",
         "294_order_at_one_place.sql",
         "326_universe_game_settings.sql",
+        "331_building_demolition.sql",
     ] {
         let path = format!(
             "{}/../../database/sql/steps/{step}",

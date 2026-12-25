@@ -376,18 +376,34 @@ pub(crate) async fn complete_building(
 }
 
 /// What the finished buildings of a site cost, which is what they gave to the
-/// score. A level that was never ordered gave nothing.
+/// score. A level that was never ordered gave nothing. After demolition only
+/// the latest completion of each level still standing counts towards a loss.
 pub(crate) async fn spent_on_buildings(
     transaction: &Transaction<'_>,
     site: Site,
 ) -> Result<i128, GameplayWriteError> {
+    let columns = Building::ALL
+        .iter()
+        .filter_map(|building| {
+            let column = building.column(site.location())?;
+            Some(format!("WHEN '{}' THEN s.{column}", building.key()))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     let row = transaction
         .query_one(
             &format!(
                 "SELECT COALESCE(SUM(metal_cost), 0)::BIGINT AS metal,
                         COALESCE(SUM(crystal_cost), 0)::BIGINT AS crystal,
                         COALESCE(SUM(deuterium_cost), 0)::BIGINT AS deuterium
-                 FROM construction_queue WHERE {here} AND status = 'completed'",
+                 FROM (SELECT DISTINCT ON (building_type, level)
+                              metal_cost, crystal_cost, deuterium_cost
+                       FROM construction_queue
+                       WHERE {here} AND status = 'completed'
+                         AND level <= (SELECT CASE building_type {columns} END
+                                       FROM {table} s WHERE s.id = $1)
+                       ORDER BY building_type, level, id DESC) standing",
+                table = site.table(),
                 here = site.orders()
             ),
             &[&site.id()],
