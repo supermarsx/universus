@@ -21,7 +21,7 @@ export async function notices() {
     // Some scenes change these. The next one must not find what a failed one left.
     await page.js(`(document.cookie='universus_session_ends=${sessionEnd}; path=/',1)`);
     await page.size(...SIZES.desktop);
-    check(`notices: ${what}`, !problem && !page.errors.length, problem || page.errors);
+    check(`notices: ${what}`, !problem && !page.errors.length, problem ? [problem, ...page.errors] : page.errors);
   };
   const must = (what, holds, detail = '') => { if (!holds) throw Error(`${what} ${JSON.stringify(detail)}`); };
   const shot = async (name) => {
@@ -36,6 +36,25 @@ export async function notices() {
     await page.js("(document.dispatchEvent(new Event('universus:version')),1)");
     const isThere = await page.until("!!document.querySelector('[data-notice=version]')", 3000);
     must('a message is there', isThere, isThere || await page.js("[location.pathname,document.readyState,document.body.innerText.slice(0,300)]"));
+  };
+  // Measure in the tab so a delayed DevTools response does not count against the warning.
+  const sessionIsTold = async (where) => {
+    const elapsed = await page.js(`new Promise(resolve => {
+      const start = performance.now();
+      window.oldEnd = /universus_session_ends=([0-9]+)/.exec(document.cookie)[1];
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('[data-notice=session]')) finish(performance.now() - start);
+      });
+      const timeout = setTimeout(() => finish(null), 8000);
+      function finish(result) {
+        clearTimeout(timeout);
+        observer.disconnect();
+        resolve(result);
+      }
+      observer.observe(document.body, { childList: true, subtree: true });
+      document.cookie = 'universus_session_ends=' + (Math.floor(Date.now() / 1000) + 100) + '; path=/';
+    })`);
+    must(`${where}: the end of the session is told`, elapsed !== null && elapsed <= 8000, elapsed);
   };
   const fresh = async (where = '/buildings') => {
     await away();
@@ -149,8 +168,8 @@ export async function notices() {
         // another window changed the language, and the session is about to end.
         await page.js("(document.querySelector('#menu-dialog').showModal(),new BroadcastChannel('universus.language').postMessage('de-DE'),1)");
         must('the language is told', await page.until("!!document.querySelector('[data-notice=language]')", 3000));
-        await page.js("(document.querySelector('#menu-dialog').close(),window.oldEnd=/universus_session_ends=(\\d+)/.exec(document.cookie)[1],document.cookie=`universus_session_ends=${Math.floor(Date.now()/1000)+100}; path=/`,1)");
-        must('the end of the session is told', await page.until("!!document.querySelector('[data-notice=session]')", 8000));
+        await page.js("(document.querySelector('#menu-dialog').close(),1)");
+        await sessionIsTold(size);
         await build(0);
         const count = await page.js(`[document.querySelectorAll('#notices .notice').length,${shown}.length,document.querySelector('.notices-more')?.textContent]`);
         must(`${size}: ${most} at once`, count[1] === Math.min(most, count[0]) && (count[0] <= most ? !count[2] : count[2]?.includes(String(count[0] - most))), count);
@@ -175,8 +194,7 @@ export async function notices() {
       await page.size(...SIZES.narrow);
       await room();
       await fresh();
-      await page.js("(window.oldEnd=/universus_session_ends=(\\d+)/.exec(document.cookie)[1],document.cookie=`universus_session_ends=${Math.floor(Date.now()/1000)+100}; path=/`,1)");
-      must('the end of the session is told', await page.until("!!document.querySelector('[data-notice=session]')", 8000));
+      await sessionIsTold('narrow');
       await build(0);
       const found = await page.js(`[${shown}.map(n=>n.dataset.notice),document.querySelectorAll('#notices .notice').length]`);
       must('the newer good news is folded, not the warning', JSON.stringify(found) === '[["session"],2]', found);
