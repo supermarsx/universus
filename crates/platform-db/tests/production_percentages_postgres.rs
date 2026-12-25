@@ -1,0 +1,178 @@
+//! Production changes must not rewrite earlier income or apply twice.
+mod fleet_support;
+
+use fleet_support::World;
+use platform_db::GameplayWriteError as Error;
+use tokio_postgres::error::SqlState;
+
+#[tokio::test]
+async fn settle_then_adjust_mines_power_and_fuel_together() {
+    let world = World::create().await;
+    let db = &world.database;
+    let user = &world.attacker.id;
+    let planet = world.attacker.planet_id.to_string();
+    let sql = &world.client;
+    sql.batch_execute(&format!(
+        "UPDATE planets SET metal = 0, crystal = 0, deuterium = 5000,
+            metal_mine = 6, crystal_mine = 6, deuterium_synthesizer = 6,
+            solar_plant = 20, solar_satellite = 5, fusion_reactor = 4,
+            last_resource_update = clock_timestamp() WHERE id = {planet}"
+    ))
+    .await
+    .unwrap();
+    let projection = || async {
+        db.gameplay_resource_projection_for_user(user, &planet)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let full = projection().await;
+    assert_eq!(full.percentages.len(), 6);
+    assert!(full.percentages.values().all(|n| *n == 100));
+    let mut rates = full.percentages.clone();
+    for (name, percentage) in [
+        ("metal_mine", 0),
+        ("crystal_mine", 20),
+        ("deuterium_synthesizer", 40),
+        ("solar_plant", 60),
+        ("fusion_reactor", 80),
+        ("solar_satellite", 10),
+    ] {
+        *rates.get_mut(name).unwrap() = percentage;
+    }
+    sql.batch_execute(&format!(
+        "UPDATE planets SET last_resource_update = clock_timestamp() - interval '1 hour' WHERE id = {planet}"
+    )).await.unwrap();
+    let save = || db.gameplay_set_production_percentages(user, &planet, &rates, "first");
+    let (a, b) = tokio::join!(save(), save());
+    a.unwrap();
+    b.unwrap();
+    let partial = projection().await;
+    assert_eq!(partial.percentages, rates);
+    assert!((partial.forecast.stock.metal - full.forecast.per_hour.metal).abs() < 2.0);
+    assert_eq!(partial.metal_per_hour, full.base_metal_per_hour);
+    assert_eq!(partial.production_factor, 1.0);
+    let context = db
+        .gameplay_order_context(user, &planet)
+        .await
+        .unwrap()
+        .unwrap();
+    let outlook = db
+        .gameplay_energy_outlook(user, &context)
+        .await
+        .unwrap()
+        .unwrap();
+    let mine = |name| outlook.mines.iter().find(|m| m.building == name).unwrap();
+    assert_eq!(mine("metal_mine").energy, 0);
+    let crystal = game_economy::crystal_mine_energy_consumption(6) * 0.2;
+    let deuterium = game_economy::deuterium_synthesizer_energy_consumption(6) * 0.4;
+    assert_eq!(mine("crystal_mine").energy, crystal as i64);
+    assert_eq!(mine("deuterium_synthesizer").energy, deuterium as i64);
+    assert_eq!(partial.energy_demand, (crystal + deuterium) as i64);
+    let supply = game_economy::solar_plant_energy(20) * 0.6
+        + game_economy::solar_satellite_energy_for_count(5, context.planet.temperature) * 0.1
+        + game_economy::fusion_reactor_energy(4, 0) * 0.8;
+    assert_eq!(partial.energy_supply, supply as i64);
+    let fuel = game_economy::fusion_reactor_deuterium_consumption(4);
+    assert_eq!(partial.fusion_fuel_per_hour, (fuel * 0.8) as i64);
+    let crystal_base = full.base_crystal_per_hour as f64;
+    let expected = crystal_base + (full.forecast.per_hour.crystal - crystal_base) * 0.2;
+    assert!((partial.forecast.per_hour.crystal - expected).abs() < 1e-6);
+    let expected = (full.forecast.per_hour.deuterium + fuel) * 0.4 - fuel * 0.8;
+    assert!((partial.forecast.per_hour.deuterium - expected).abs() < 1e-6);
+
+    let mut off = rates.clone();
+    off.values_mut().for_each(|n| *n = 0);
+    db.gameplay_set_production_percentages(user, &planet, &off, "stop")
+        .await
+        .unwrap();
+    save().await.unwrap();
+    let stopped = projection().await;
+    assert_eq!(stopped.percentages, off);
+    assert_eq!(
+        (
+            stopped.energy_supply,
+            stopped.energy_demand,
+            stopped.fusion_fuel_per_hour
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(stopped.metal_per_hour, full.base_metal_per_hour);
+    assert_eq!(stopped.crystal_per_hour, full.base_crystal_per_hour);
+    assert_eq!(stopped.deuterium_per_hour, 0);
+    assert!(matches!(
+        db.gameplay_set_production_percentages(user, &planet, &off, "first")
+            .await,
+        Err(Error::Conflict(_))
+    ));
+    let count = sql.query_one("SELECT COUNT(*) FROM live_events WHERE event_type = 'production.changed' AND user_id = $1 AND payload->>'planetId' = $2", &[&world.attacker.user_id, &planet]).await.unwrap();
+    assert_eq!(count.get::<_, i64>(0), 2);
+}
+
+#[tokio::test]
+async fn percentages_require_a_valid_complete_set_and_an_active_owner() {
+    let world = World::create().await;
+    let db = &world.database;
+    let user = &world.attacker.id;
+    let planet = world.attacker.planet_id.to_string();
+    let full = db
+        .gameplay_resource_projection_for_user(user, &planet)
+        .await
+        .unwrap()
+        .unwrap()
+        .percentages;
+    let mut rates = full.clone();
+    for n in [-10, 5, 99, 110] {
+        rates.insert("solar_plant".into(), n);
+        assert!(matches!(
+            db.gameplay_set_production_percentages(user, &planet, &rates, "invalid")
+                .await,
+            Err(Error::Invalid(_))
+        ));
+    }
+    rates.remove("solar_plant");
+    assert!(matches!(
+        db.gameplay_set_production_percentages(user, &planet, &rates, "missing")
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    rates.insert("unknown".into(), 50);
+    assert!(matches!(
+        db.gameplay_set_production_percentages(user, &planet, &rates, "unknown")
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    for bad in [
+        "ARRAY[]::INT[]",
+        "ARRAY[0]",
+        "ARRAY[10,20,30,40,50,51]",
+        "ARRAY[10,20,30,40,50,NULL]",
+    ] {
+        let error = world
+            .client
+            .batch_execute(&format!(
+                "UPDATE planets SET production_percentages = {bad} WHERE id = {planet}"
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), Some(&SqlState::CHECK_VIOLATION));
+    }
+    assert_eq!(
+        db.gameplay_set_production_percentages(&world.defender.id, &planet, &full, "other")
+            .await,
+        Err(Error::NotFound)
+    );
+    world
+        .client
+        .execute(
+            "UPDATE users SET vacation_mode = TRUE WHERE id = $1",
+            &[&world.attacker.user_id],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        db.gameplay_set_production_percentages(user, &planet, &full, "away")
+            .await,
+        Err(Error::Conflict(_))
+    ));
+}

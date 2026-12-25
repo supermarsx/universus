@@ -10,6 +10,7 @@ use super::effects::{
     ProductionBonuses, ProductionHistory, ProductionRate, TimedBonus, HISTORY_LIMIT, RATE_CHANGES,
     TIMED_BONUSES,
 };
+use super::production::Percentages;
 use super::types::{
     map_write_db_error, parse_id, parse_optional_id, ExactResources, GameplayPlanetRow,
     GameplayResourceProjectionRow, GameplayResourcesRow, GameplayWriteError, ResourceForecast,
@@ -303,6 +304,7 @@ impl From<&EconomySettings> for ProductionSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ResourceAccrualSnapshot {
+    pub(super) percentages: Percentages,
     elapsed_seconds: f64,
     metal: i64,
     crystal: i64,
@@ -363,6 +365,16 @@ pub(crate) struct ResourceMaterialization {
 }
 
 impl ResourceAccrualSnapshot {
+    pub(super) fn mine_demand(self) -> [f64; 3] {
+        let [metal, crystal, deuterium, ..] = self.percentages.factors();
+        [
+            game_economy::metal_mine_energy_consumption(self.metal_mine) * metal,
+            game_economy::crystal_mine_energy_consumption(self.crystal_mine) * crystal,
+            game_economy::deuterium_synthesizer_energy_consumption(self.deuterium_synthesizer)
+                * deuterium,
+        ]
+    }
+
     fn set_rate(&mut self, rate: ProductionRate, value: f64) {
         match rate {
             ProductionRate::UniverseSpeed => self.universe_speed = value as i32,
@@ -495,9 +507,11 @@ pub(super) fn calculate_resource_materialization(
         "base crystal income",
         BASE_CRYSTAL_PER_HOUR * base_multiplier,
     )?;
+    let [metal, crystal, deuterium, solar, fusion, satellites] = snapshot.percentages.factors();
     let metal_rate = finite_nonnegative(
         "metal production",
         game_economy::metal_production(snapshot.metal_mine, snapshot.universe_speed)
+            * metal
             * settings.all
             * settings.metal
             * bonuses.metal,
@@ -505,6 +519,7 @@ pub(super) fn calculate_resource_materialization(
     let crystal_rate = finite_nonnegative(
         "crystal production",
         game_economy::crystal_production(snapshot.crystal_mine, snapshot.universe_speed)
+            * crystal
             * settings.all
             * settings.crystal
             * bonuses.crystal,
@@ -517,6 +532,7 @@ pub(super) fn calculate_resource_materialization(
             snapshot.universe_speed,
         )
         .max(0.0)
+            * deuterium
             * settings.all
             * settings.deuterium
             * bonuses.deuterium,
@@ -524,30 +540,27 @@ pub(super) fn calculate_resource_materialization(
 
     let solar_energy = finite_nonnegative(
         "solar energy",
-        (game_economy::solar_plant_energy(snapshot.solar_plant)
+        (game_economy::solar_plant_energy(snapshot.solar_plant) * solar
             + game_economy::solar_satellite_energy_for_count(
                 snapshot.solar_satellites,
                 snapshot.max_temperature,
-            ))
-        .max(0.0)
+            ) * satellites)
+            .max(0.0)
             * bonuses.energy,
     )?;
     let fusion_energy = finite_nonnegative(
         "fusion energy",
         game_economy::fusion_reactor_energy(snapshot.fusion_reactor, snapshot.energy_technology)
+            * fusion
             * bonuses.energy,
     )?;
     let fusion_fuel_rate = finite_nonnegative(
         "fusion deuterium consumption",
-        game_economy::fusion_reactor_deuterium_consumption(snapshot.fusion_reactor),
+        game_economy::fusion_reactor_deuterium_consumption(snapshot.fusion_reactor) * fusion,
     )?;
     let energy_demand = finite_nonnegative(
         "mine energy demand",
-        game_economy::metal_mine_energy_consumption(snapshot.metal_mine)
-            + game_economy::crystal_mine_energy_consumption(snapshot.crystal_mine)
-            + game_economy::deuterium_synthesizer_energy_consumption(
-                snapshot.deuterium_synthesizer,
-            ),
+        snapshot.mine_demand().into_iter().sum(),
     )?;
     let solar_factor = production_factor(solar_energy, energy_demand);
     let fusion_factor = production_factor(solar_energy + fusion_energy, energy_demand);
@@ -820,6 +833,7 @@ fn resource_projection_row(
     on_vacation: bool,
 ) -> Result<GameplayResourceProjectionRow, String> {
     Ok(GameplayResourceProjectionRow {
+        percentages: materialized.settled.percentages.named(),
         base_metal_per_hour: finite_floor_to_i64(materialized.base_metal_per_hour)?,
         base_crystal_per_hour: finite_floor_to_i64(materialized.base_crystal_per_hour)?,
         metal_per_hour: finite_floor_to_i64(materialized.metal_per_hour)?,
@@ -861,7 +875,7 @@ pub(crate) async fn materialize_planet(
         .query_together([
             (
                 &format!(
-                    "SELECT {level}
+                    "SELECT {level} p.production_percentages,
                         COALESCE(p.metal, 0)::BIGINT AS metal,
                         COALESCE(p.crystal, 0)::BIGINT AS crystal,
                         COALESCE(p.deuterium, 0)::BIGINT AS deuterium,
@@ -926,6 +940,7 @@ pub(crate) async fn materialize_planet(
     let history = production_history_of(&changes, &bonuses)?;
     let mut materialized = accrue(
         ResourceAccrualSnapshot {
+            percentages: Percentages::read(row)?,
             // Time in vacation passes without production (VAC-002).
             elapsed_seconds: if on_vacation {
                 0.0
@@ -1023,6 +1038,7 @@ pub(crate) async fn hourly_income(
     let rows = transaction
         .query(
             "SELECT planet.id, planet.user_id, planet.universe_id, owner.vacation_mode,
+                    planet.production_percentages,
                     COALESCE(planet.deuterium, 0)::BIGINT AS deuterium,
                     COALESCE(planet.metal_mine, 0) AS metal_mine,
                     COALESCE(planet.crystal_mine, 0) AS crystal_mine,
@@ -1056,6 +1072,7 @@ pub(crate) async fn hourly_income(
             ),
         };
         let rates = calculate_resource_materialization(ResourceAccrualSnapshot {
+            percentages: Percentages::read(&row)?,
             elapsed_seconds: 0.0,
             metal: 0,
             crystal: 0,
@@ -1229,6 +1246,7 @@ pub(super) mod tests {
 
     pub(in super::super) fn accrual_snapshot() -> ResourceAccrualSnapshot {
         ResourceAccrualSnapshot {
+            percentages: Percentages::FULL,
             elapsed_seconds: 3600.0,
             metal: 1_000,
             crystal: 1_000,

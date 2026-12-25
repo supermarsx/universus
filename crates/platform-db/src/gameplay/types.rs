@@ -15,6 +15,8 @@ pub struct GameplayResourcesRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameplayResourceProjectionRow {
+    /// Operating percentages for each mine and energy source on this planet.
+    pub percentages: BTreeMap<String, i32>,
     /// Includes the base income.
     pub metal_per_hour: i64,
     /// Includes the base income.

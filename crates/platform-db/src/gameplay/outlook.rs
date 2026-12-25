@@ -105,24 +105,20 @@ fn output(planet: &ResourceMaterialization) -> [f64; 3] {
 fn mines(planet: &ResourceMaterialization) -> Result<Vec<MineOutput>, String> {
     let snapshot = planet.settled;
     let full = planet.full_per_hour;
+    let [metal, crystal, deuterium] = snapshot.mine_demand();
     [
-        (
-            Building::MetalMine,
-            snapshot.metal_mine,
-            full.metal,
-            game_economy::metal_mine_energy_consumption(snapshot.metal_mine),
-        ),
+        (Building::MetalMine, snapshot.metal_mine, full.metal, metal),
         (
             Building::CrystalMine,
             snapshot.crystal_mine,
             full.crystal,
-            game_economy::crystal_mine_energy_consumption(snapshot.crystal_mine),
+            crystal,
         ),
         (
             Building::DeuteriumSynthesizer,
             snapshot.deuterium_synthesizer,
             full.deuterium,
-            game_economy::deuterium_synthesizer_energy_consumption(snapshot.deuterium_synthesizer),
+            deuterium,
         ),
     ]
     .into_iter()

@@ -16,6 +16,7 @@ mod demolition;
 mod effects;
 mod moon;
 mod outlook;
+mod production;
 pub(crate) mod queue;
 pub mod quotes;
 mod readiness;
