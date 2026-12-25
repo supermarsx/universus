@@ -100,7 +100,9 @@ pub const OLD_VOLUMES: [&str; 2] = ["redis_data", "rabbitmq_data"];
 /// Answers one request. The language is chosen as on the site: first the cookie, then
 /// what the browser asks for.
 const CLOSED_PAGE: &str = r#"set -f
-end=$(printf '\r') chosen='' asked=''
+end=$(printf '\r') chosen='' asked='' resume='location.replace(location.pathname+location.search)'
+read -r request || exit 0
+case "$request" in "GET "*) resume='location.reload()' ;; esac
 while read -r line; do
     line=${line%"$end"}
     [ -n "$line" ] || break
@@ -112,19 +114,77 @@ done
 words() {
     lang=${1%%[-;]*}
     case "$lang" in
-        en) title='Universus is being updated' text='The game is back in a few minutes. This page looks again by itself.' ;;
-        de) title='Universus wird aktualisiert' text='Das Spiel ist in ein paar Minuten wieder da. Diese Seite sieht von selbst nach.' ;;
-        es) title='Universus se está actualizando' text='El juego vuelve en unos minutos. Esta página lo comprueba sola.' ;;
-        fr) title='Universus est en cours de mise à jour' text='Le jeu revient dans quelques minutes. Cette page vérifie toute seule.' ;;
-        it) title='Universus è in aggiornamento' text='Il gioco torna tra qualche minuto. Questa pagina ricontrolla da sola.' ;;
-        pt) title='O Universus está a ser atualizado' text='O jogo volta dentro de alguns minutos. Esta página verifica sozinha.' ;;
+        en) title='Updating Universus' text='Keep this tab open. The game will reopen automatically as soon as the update is complete.' next='Next check in' checking='Checking connection…' ;;
+        de) title='Universus wird aktualisiert' text='Lass diesen Tab geöffnet. Das Spiel öffnet sich automatisch, sobald das Update abgeschlossen ist.' next='Nächste Prüfung in' checking='Verbindung wird geprüft…' ;;
+        es) title='Actualizando Universus' text='Deja esta pestaña abierta. El juego volverá a abrirse automáticamente cuando termine la actualización.' next='Próxima comprobación en' checking='Comprobando la conexión…' ;;
+        fr) title='Mise à jour d’Universus' text='Gardez cet onglet ouvert. Le jeu se rouvrira automatiquement dès la fin de la mise à jour.' next='Prochaine vérification dans' checking='Vérification de la connexion…' ;;
+        it) title='Aggiornamento di Universus' text='Lascia aperta questa scheda. Il gioco si riaprirà automaticamente al termine dell’aggiornamento.' next='Prossimo controllo tra' checking='Verifica della connessione…' ;;
+        pt) title='A atualizar o Universus' text='Mantém este separador aberto. O jogo volta a abrir automaticamente assim que a atualização terminar.' next='Nova verificação em' checking='A verificar a ligação…' ;;
         *) return 1 ;;
     esac
 }
 IFS=', '
 for each in $chosen $asked en; do ! words "$each" || break; done
-page="<!doctype html><html lang=\"$lang\"><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"30\"><meta name=\"viewport\" content=\"width=device-width\"><title>Universus</title><body style=\"font-family:sans-serif;background:#0b1020;color:#dfe6ff;text-align:center;padding:20vh 1rem 0\"><h1>$title</h1><p>$text</p></body></html>"
-printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nRetry-After: 60\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "$(printf %s "$page" | wc -c)" "$page""#;
+page=$(cat <<HTML
+<!doctype html>
+<html lang="$lang">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<noscript><meta http-equiv="refresh" content="15"></noscript>
+<title>$title</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;position:relative;overflow-x:hidden;
+background:radial-gradient(ellipse at 50% 120%,#263d5e,transparent 58%),linear-gradient(#070910,#0e1321);
+color:#f6f7fb;text-align:center;font:1rem/1.6 system-ui,sans-serif}
+body:before,body:after{content:"";position:absolute;inset:0;pointer-events:none}
+body:before{background:radial-gradient(1px 1px at 26% 38%,#fff9,transparent) 0 0/193px 137px,
+radial-gradient(1px 1px at 80% 73%,#b5d6ff99,transparent) 0 0/97px 113px,
+radial-gradient(1.5px 1.5px at 45% 21%,#fff9,transparent) 0 0/307px 223px}
+body:after{top:80%;background:radial-gradient(ellipse 75% 160% at 50% 182%,#080d17 96%,#192e48 99%,#90c5ee 99.7%,#4786b620 100.5%,transparent 109%)}
+main{width:min(100%,32rem);padding:3rem 1.5rem 12vh;position:relative;z-index:1}
+.orbit{display:grid;place-items:center;margin:auto;width:4.25rem;aspect-ratio:1;border:1px solid #ffffff25;border-radius:50%;position:relative}
+.orbit:before{content:"";width:57%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 75% 75%,#080d18 35%,#1a3551 62%,#9edbff 77%,#ffdcac 81%);box-shadow:-4px -3px 20px #81bfff33}
+.orbit:after{content:"";position:absolute;inset:-1px;border-radius:50%;background:radial-gradient(circle at 50% 5%,#ffe8cd 3px,transparent 4px);animation:orbit 2.8s linear infinite}
+@keyframes orbit{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.orbit:after{animation:none}}
+h1{font-size:clamp(1.6rem,4vw,2.1rem);letter-spacing:-.03em;line-height:1.2;margin:1.7rem 0 .85rem}
+p{margin:0 auto;max-width:38ch;color:#bac6db;text-wrap:balance}
+small{display:block;color:#ffdbb0;margin-top:1.6rem;font-weight:550;font-variant-numeric:tabular-nums}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<div class="orbit" aria-hidden="true"></div>
+<h1>$title</h1>
+<p>$text</p>
+<small id="status" hidden data-checking="$checking"><span>$next </span><span id="seconds">10 s</span></small>
+</main>
+<script>
+const line=document.getElementById('status'), seconds=document.getElementById('seconds');
+const label=line.firstElementChild, next=label.textContent;
+let deadline=Date.now()+10000;
+line.hidden=false;
+async function tick(){
+  const left=Math.ceil((deadline-Date.now())/1000);
+  if(left>0){seconds.textContent=left+' s';setTimeout(tick,500);return}
+  label.textContent=line.dataset.checking;seconds.textContent='';
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),5000);
+  try{
+    const reply=await fetch('/ready',{cache:'no-store',signal:controller.signal});
+    if(reply.ok && (await reply.json()).status==='ok'){$resume;return}
+  }catch{}finally{clearTimeout(timeout)}
+  label.textContent=next;deadline=Date.now()+10000;tick();
+}
+tick();
+</script>
+</body></html>
+HTML
+)
+printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nRetry-After: 10\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "$(printf %s "$page" | wc -c)" "$page""#;
 
 pub struct Deploy<'a> {
     pub compose: &'a Compose,
@@ -2044,6 +2104,36 @@ mod tests {
             }
         }
         assert!(count >= 6);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn closed_page_retries_without_reposting_orders() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        for (method, action) in [("GET", "location.reload()"), ("POST", "location.replace(")] {
+            let mut child = Command::new("sh")
+                .args(["-c", CLOSED_PAGE])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            write!(
+                child.stdin.take().unwrap(),
+                "{method} /fleet HTTP/1.1\r\nAccept-Language: en\r\nCookie: universus_lang=es-ES\r\n\r\n"
+            ).unwrap();
+            let result = child.wait_with_output().unwrap();
+            assert!(result.status.success());
+            let response = String::from_utf8(result.stdout).unwrap();
+            let (headers, page) = response.split_once("\r\n\r\n").unwrap();
+            assert!(headers.starts_with("HTTP/1.1 503"));
+            assert!(headers.contains(&format!("Content-Length: {}", page.len())));
+            assert!(headers.contains("Cache-Control: no-store"));
+            assert!(page.contains(r#"<html lang="es">"#));
+            assert!(page.contains("fetch('/ready'") && page.contains(action));
+            assert_eq!(page.contains("location.reload()"), method == "GET");
+            assert!(page.contains("<noscript>") && page.contains("prefers-reduced-motion"));
+        }
     }
 
     #[test]
