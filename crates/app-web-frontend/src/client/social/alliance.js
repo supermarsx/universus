@@ -70,7 +70,7 @@
     try {
       const alliance = await ownAlliance();
       if (alliance) await show(root, alliance, reload);
-      else root.innerHTML = `<section class="panel empty-page">${icon('alliance')}<h2>${escapeHtml(t('social.alliance.none'))}</h2><p>${escapeHtml(t('social.alliance.none_text'))}</p><a class="button" href="/alliance">${escapeHtml(t('social.alliance.find'))}</a></section>`;
+      else root.innerHTML = `<section class="panel empty-page">${icon('alliance')}<h2>${escapeHtml(t('social.alliance.none'))}</h2><p>${escapeHtml(t('social.alliance.none_text'))}</p><a class="button" href="/alliance/find">${escapeHtml(t('social.alliance.find'))}</a></section>`;
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
@@ -83,7 +83,7 @@
       const own = await ownAlliance();
       if (wanted && String(own?.id) !== wanted) await showOtherAlliance(root, wanted, own, reload);
       else if (own) await showOwnAlliance(root, own, reload);
-      else await showAllianceSearch(root, own, reload);
+      else await showAllianceDashboard(root, reload);
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
@@ -165,13 +165,38 @@
     });
   }
 
-  /** Finding an alliance; without one also the invitations, the own applications and founding. */
-  async function showAllianceSearch(root, own, reload) {
-    const [invitations, applications, home] = own ? [[], [], null] : await Promise.all([api('/api/alliance/my-invitations'), api('/api/alliance/my-applications'), chosenPlanet(root)]);
-    root.innerHTML = `${invitations.length ? `<section class="panel">${panelHead(t('social.alliance.invitations'), invitations.length)}<ul class="plain-list">${invitations.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}${item.message ? `<small dir="auto">${escapeHtml(item.message)}</small>` : ''}<small>${escapeHtml(t('social.alliance.until'))} ${momentOf(item.expiresAt)}</small></span><span class="button-row"><button type="button" class="compact-button" data-accept="${escapeHtml(item.id)}" data-name="${escapeHtml(item.allianceName)}">${escapeHtml(t('social.accept'))}</button><button type="button" class="secondary compact-button" data-decline="${escapeHtml(item.id)}">${escapeHtml(t('social.decline'))}</button></span></li>`).join('')}</ul></section>` : ''}
+  /** Personal actions for a player who has not joined an alliance. */
+  async function showAllianceDashboard(root, reload) {
+    const [invitations, applications, home] = await Promise.all([
+      api('/api/alliance/my-invitations'), api('/api/alliance/my-applications'), chosenPlanet(root)
+    ]);
+    pageHead.fill({ facts: [
+      ['messages', t('social.alliance.invitations'), formatNumber(invitations.length)],
+      ['alliance', t('social.alliance.my_applications'), formatNumber(applications.length)]
+    ] });
+    root.innerHTML = `<section class="panel alliance-head"><span class="alliance-logo">${icon('alliance')}</span>
+      <h2>${escapeHtml(t('social.alliance.none'))}</h2>
+      <a class="button" href="/alliance/find">${escapeHtml(t('social.alliance.find'))}</a></section>
+      ${invitations.length ? `<section class="panel">${panelHead(t('social.alliance.invitations'), invitations.length)}<ul class="plain-list">${invitations.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}${item.message ? `<small dir="auto">${escapeHtml(item.message)}</small>` : ''}<small>${escapeHtml(t('social.alliance.until'))} ${momentOf(item.expiresAt)}</small></span><span class="button-row"><button type="button" class="compact-button" data-accept="${escapeHtml(item.id)}" data-name="${escapeHtml(item.allianceName)}">${escapeHtml(t('social.accept'))}</button><button type="button" class="secondary compact-button" data-decline="${escapeHtml(item.id)}">${escapeHtml(t('social.decline'))}</button></span></li>`).join('')}</ul></section>` : ''}
       ${applications.length ? `<section class="panel">${panelHead(t('social.alliance.my_applications'), applications.length)}<ul class="plain-list">${applications.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}<small>${momentOf(item.createdAt)}</small></span><button type="button" class="secondary compact-button" data-retract="${escapeHtml(item.id)}">${escapeHtml(t('social.alliance.retract'))}</button></li>`).join('')}</ul></section>` : ''}
-      <div class="${own ? '' : 'play-columns'}"><section class="panel">${panelHead(t('social.alliance.find'))}<form method="post" id="alliance-search" class="rename-form" role="search" novalidate>${fieldHtml({ fieldId: 'search-text', name: 'search', label: t('social.alliance.search'), required: false, max: 50 })}<button type="submit" class="secondary">${escapeHtml(t('social.alliance.search_go'))}</button></form><div id="alliance-results"></div></section>
-      ${own ? '' : `<section class="panel"><h2>${escapeHtml(t('social.alliance.found_title'))}</h2><p>${escapeHtml(t('social.alliance.found_text'))}</p><form method="post" id="found-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'found-name', name: 'name', label: t('social.alliance.name'), min: 3, max: 50 })}${fieldHtml({ fieldId: 'found-tag', name: 'tag', label: t('social.alliance.tag'), min: 2, max: 8, hint: t('social.alliance.tag_hint'), more: 'pattern="[A-Za-z0-9]+" autocapitalize="characters" spellcheck="false"' })}${fieldHtml({ fieldId: 'found-text', name: 'description', label: t('social.alliance.description'), kind: 'textarea', rows: 4, max: 5000, required: false, hint: t('social.alliance.markup') })}${choiceHtml({ fieldId: 'found-from', name: 'from', label: t('social.alliance.paid_from'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })}<p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.alliance.found'))}</button></form></section>`}</div>`;
+      <section class="panel"><h2>${escapeHtml(t('social.alliance.found_title'))}</h2><p>${escapeHtml(t('social.alliance.found_text'))}</p><form method="post" id="found-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'found-name', name: 'name', label: t('social.alliance.name'), min: 3, max: 50 })}${fieldHtml({ fieldId: 'found-tag', name: 'tag', label: t('social.alliance.tag'), min: 2, max: 8, hint: t('social.alliance.tag_hint'), more: 'pattern="[A-Za-z0-9]+" autocapitalize="characters" spellcheck="false"' })}${fieldHtml({ fieldId: 'found-text', name: 'description', label: t('social.alliance.description'), kind: 'textarea', rows: 4, max: 5000, required: false, hint: t('social.alliance.markup') })}${choiceHtml({ fieldId: 'found-from', name: 'from', label: t('social.alliance.paid_from'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })}<p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.alliance.found'))}</button></form></section>`;
+    wireDeeds(root, '[data-accept]', async (button) => { await send(`/api/alliance/my-invitations/${id(button.dataset.accept)}/accept`); return t('social.alliance.welcome', { name: button.dataset.name }); }, reload);
+    wireDeeds(root, '[data-decline]', async (button) => { await send(`/api/alliance/my-invitations/${id(button.dataset.decline)}/decline`); return t('social.alliance.declined'); }, reload);
+    wireDeeds(root, '[data-retract]', async (button) => { await api(`/api/alliance/my-applications/${id(button.dataset.retract)}`, { method: 'DELETE' }); return t('social.alliance.retracted'); }, reload);
+    const found = $('#found-form', root);
+    whenSent(found, async (fields) => {
+      await send('/api/alliances', { name: fields.name.value.trim(), tag: fields.tag.value.trim(), description: fields.description.value.trim(), planetId: numeric(fields.from.value) });
+      notify({ tone: 'good', id: 'order', text: t('social.alliance.welcome', { name: fields.name.value.trim() }) });
+      page.edited = false;
+      shell.refresh();
+      reload();
+    });
+  }
+
+  /** The public directory has no dependency on membership or a selected planet. */
+  async function showAllianceSearch(root) {
+    root.innerHTML = `<p class="back-link"><a href="/alliance">${escapeHtml(t('page.alliance.dashboard'))}</a></p>
+      <section class="panel">${panelHead(t('social.alliance.find'))}<form method="post" id="alliance-search" class="rename-form" role="search" novalidate>${fieldHtml({ fieldId: 'search-text', name: 'search', label: t('social.alliance.search'), required: false, max: 50 })}<button type="submit" class="secondary">${escapeHtml(t('social.alliance.search_go'))}</button></form><div id="alliance-results"></div></section>`;
     const results = $('#alliance-results', root);
     const search = $('#alliance-search', root);
     const state = { text: '', page: 1 };
@@ -188,19 +213,6 @@
       } catch (error) { failure(results, error, draw); }
     };
     whenSent(search, async (fields) => { state.text = fields.search.value.trim(); state.page = 1; await draw(); });
-    wireDeeds(root, '[data-accept]', async (button) => { await send(`/api/alliance/my-invitations/${id(button.dataset.accept)}/accept`); return t('social.alliance.welcome', { name: button.dataset.name }); }, reload);
-    wireDeeds(root, '[data-decline]', async (button) => { await send(`/api/alliance/my-invitations/${id(button.dataset.decline)}/decline`); return t('social.alliance.declined'); }, reload);
-    wireDeeds(root, '[data-retract]', async (button) => { await api(`/api/alliance/my-applications/${id(button.dataset.retract)}`, { method: 'DELETE' }); return t('social.alliance.retracted'); }, reload);
-    const found = $('#found-form', root);
-    if (found) {
-      whenSent(found, async (fields) => {
-        await send('/api/alliances', { name: fields.name.value.trim(), tag: fields.tag.value.trim(), description: fields.description.value.trim(), planetId: numeric(fields.from.value) });
-        notify({ tone: 'good', id: 'order', text: t('social.alliance.welcome', { name: fields.name.value.trim() }) });
-        page.edited = false;
-        shell.refresh();
-        reload();
-      });
-    }
     await draw();
   }
 
@@ -208,7 +220,7 @@
     const reload = () => loadAllianceSearch(root);
     loading(root, t('gameplay.loading'));
     try {
-      await showAllianceSearch(root, await ownAlliance(), reload);
+      await showAllianceSearch(root);
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }

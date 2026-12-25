@@ -178,7 +178,7 @@ export default [
     async run(world) {
       const ada = await world.player('Ada');
       const cleo = await world.player('Cleo');
-      await ada.open('/alliance/find');
+      await ada.open('/alliance');
       if (await ada.has('#found-form')) await ada.fill({ '#found-name': 'Lantern Pact', '#found-tag': 'LAMP', '#found-text': 'Light for all' });
       if (await ada.has('#found-form')) await ada.submit('#found-form');
       await ada.expect("!document.querySelector('#found-form')&&document.body.innerText.includes('Lantern Pact')", 'no alliance');

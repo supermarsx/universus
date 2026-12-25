@@ -230,7 +230,7 @@ export default [
         ['resources', home.id, 'planet', { metal: 500_000, crystal: 500_000, deuterium: 500_000 }],
         ['units', home.id, 'planet', { unit: 'large_cargo', count: 10 }]
       ]);
-      await mira.open('/alliance/find');
+      await mira.open('/alliance');
       await mira.fill({ '#found-name': 'Far Lanterns', '#found-tag': 'FARL', '#found-text': 'Far away' });
       await mira.submit('#found-form');
       await mira.expect("!document.querySelector('#found-form')&&document.body.innerText.includes('Far Lanterns')", 'no alliance');

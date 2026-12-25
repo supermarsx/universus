@@ -289,3 +289,65 @@ test('cards, purchase dialogs, gifts and Matrix rewards show the same product ar
   assert.ok(track.includes(shop.shopArt('booster-research')));
   assert.ok(track.includes(shop.discountText(gift)));
 });
+
+test('alliance dashboard owns invitations, applications and founding while the directory only searches', async () => {
+  const calls = [];
+  const results = {};
+  const root = {};
+  const forms = {};
+  const facts = [];
+  const planet = { id: 8, name: 'Terra', galaxy: 1, system: 2, position: 3 };
+  const entry = { id: 7, name: 'North Star', tag: 'STAR', applicationsOpen: true };
+  const item = { id: 12, allianceId: 7, allianceName: entry.name, allianceTag: entry.tag };
+  let member = false;
+  let profile = '';
+  const { loadAlliance, loadAllianceSearch } = functions(['social/shared.js', 'social/alliance.js'], ['loadAlliance', 'loadAllianceSearch'], {
+    query: () => new URLSearchParams(profile),
+    api: async (path) => {
+      calls.push(path);
+      if (path === '/api/alliance') {
+        if (member) return { ...entry, myRank: 'founder', myRights: [] };
+        throw Object.assign(new Error(), { status: 404 });
+      }
+      if (path === '/api/alliance/my-invitations' || path === '/api/alliance/my-applications') return [item];
+      if (path === '/api/alliances/7') return entry;
+      if (path === '/api/users/me') return { id: 2 };
+      if (path.endsWith('/members')) return [];
+      if (path.startsWith('/api/alliances?')) return { alliances: [entry], pageSize: 10, total: 1 };
+      assert.fail(path);
+    },
+    chosenPlanet: async () => ({ planet, planets: [planet] }),
+    pageHead: { fill: (summary) => facts.push(summary.facts) },
+    loading() {}, finish() {}, failure: (_, error) => { throw error; },
+    $$: () => [], $: (selector) => selector === '#alliance-results' ? results : {
+      addEventListener(event, callback) { if (event === 'submit') forms[selector] = callback; }
+    },
+    dataTable: () => '', statusChip: String, emptyState: String
+  });
+  await loadAlliance(root);
+  assert.match(root.innerHTML, /href="\/alliance\/find"/);
+  assert.match(root.innerHTML, /id="found-form"/);
+  assert.match(root.innerHTML, /id="found-from".*value="8" selected/);
+  assert.match(root.innerHTML, /data-accept="12".*data-decline="12"/);
+  assert.match(root.innerHTML, /data-retract="12"/);
+  assert.ok(forms['#found-form']);
+  assert.deepEqual(facts[0].map(([, , count]) => count), ['1', '1']);
+  assert.doesNotMatch(root.innerHTML, /alliance-search|alliance-results/);
+  assert.deepEqual(calls.splice(0), ['/api/alliance', '/api/alliance/my-invitations', '/api/alliance/my-applications']);
+
+  await loadAllianceSearch(root);
+  assert.deepEqual(calls.splice(0), ['/api/alliances?search=&page=1']);
+  assert.ok(forms['#alliance-search']);
+  assert.match(root.innerHTML, /id="alliance-results"/);
+  assert.doesNotMatch(root.innerHTML, /found-form|data-accept|data-retract/);
+  assert.match(results.innerHTML, /href="\/alliance\?id=7"/);
+
+  profile = 'id=7';
+  await loadAlliance(root);
+  assert.match(root.innerHTML, /You have applied/);
+  assert.doesNotMatch(root.innerHTML, /found-form|alliance-search/);
+  member = true;
+  await loadAlliance(root);
+  assert.match(root.innerHTML, /href="\/chat\?channel=alliance"/);
+  assert.doesNotMatch(root.innerHTML, /found-form|alliance-search/);
+});
