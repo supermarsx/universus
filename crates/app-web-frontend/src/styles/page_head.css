@@ -34,6 +34,12 @@
    a phone and a band from its middle on a wide window, so what matters lies
    between 68 and 95% of its width and 33 and 67% of its height; the left half
    is calm, for the words. */
+.page-head[data-head="research"] { --scene: url(static:research-day-960.webp); --scene-large: url(static:research-day-1920.webp); }
+.page-head[data-head="research"][data-light="night"] { --scene: url(static:research-night-960.webp); --scene-large: url(static:research-night-1920.webp); }
+.page-head[data-head="shipyard"] { --scene: url(static:shipyard-day-960.webp); --scene-large: url(static:shipyard-day-1920.webp); }
+.page-head[data-head="shipyard"][data-light="night"] { --scene: url(static:shipyard-night-960.webp); --scene-large: url(static:shipyard-night-1920.webp); }
+.page-head[data-head="defences"] { --scene: url(static:defences-day-960.webp); --scene-large: url(static:defences-day-1920.webp); }
+.page-head[data-head="defences"][data-light="night"] { --scene: url(static:defences-night-960.webp); --scene-large: url(static:defences-night-1920.webp); }
 .page-picture::before { content: ""; position: absolute; inset: 0; background: var(--scene, none) 50% 50% / cover no-repeat; }
 @media (min-width: 60rem), (min-resolution: 1.5dppx) { .page-picture::before { background-image: var(--scene-large, var(--scene, none)); } }
 /* The words have a dark ground of their own on every picture, day and night. It

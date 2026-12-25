@@ -19,6 +19,7 @@ function page(head, current = null) {
   const look = { picture: ' block' };
   const known = {
     $: (selector, root) => (root ? parts[selector] : node), t: (key, values = {}) => [key, ...Object.values(values)].join(' '), escapeHtml, colony,
+    daytime: { look: () => 'night', watch: () => () => {} },
     numeric: (value) => Number(value) || 0, icon: () => '', formatDuration: (seconds) => `${seconds}s`, serverNow: () => 0, startCountdowns() {},
     galaxyLink: (place) => `[${place.id}]`, pictures: { html: (place, field) => `<img src="${place[field]}">` },
     document: { addEventListener: (type, run) => { listeners[type] = run; }, createElement: () => ({ content: {}, dataset: {}, remove() {} }), body: { append() {} } },
@@ -56,12 +57,14 @@ test('the planet appears as soon as it is known, from the ground or from orbit (
 });
 
 test('a scene of a page stands in the place of the planet, whose name and figures stay (UIX-025)', () => {
-  const { pageHead, text } = page('shipyard', planet(1));
+  const { pageHead, text, node } = page('shipyard', planet(1));
+  assert.equal(node.dataset.light, 'night');
   assert.equal(text('.page-picture'), '');
   assert.match(text('.page-facts'), /-20 20/);
   assert.match(text('.page-place'), /Planet 1/);
   assert.equal(pageHead.picturesFor('shipyard'), null);
   pageHead.show('fleet');
+  assert.equal(node.dataset.light, undefined);
   assert.match(text('.page-picture'), /orbit-1/);
 });
 

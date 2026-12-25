@@ -73,9 +73,13 @@ export async function looks() {
           await open(address);
           const head = await box('.page-head');
           must(`${address}: height`, head.height >= height[0] && head.height <= height[1], head);
-          const said = await page.js("(()=>{const n=document.querySelector('.page-head');return{h1:document.querySelectorAll('h1').length,title:n.querySelector('h1').innerText,place:n.querySelector('.page-place').innerText,facts:n.querySelectorAll('.page-facts>div').length,picture:!!n.querySelector('img')}})()");
+          const said = await page.js("(()=>{const n=document.querySelector('.page-head');return{h1:document.querySelectorAll('h1').length,title:n.querySelector('h1').innerText,place:n.querySelector('.page-place').innerText,facts:n.querySelectorAll('.page-facts>div').length,picture:!!n.querySelector('img')||getComputedStyle(n.querySelector('.page-picture'),'::before').backgroundImage!=='none'}})()");
           must(`${address}: contents`, said.h1 === 1 && said.title && /\[\d+:\d+:\d+\]/.test(said.place) && said.facts >= 2 && said.facts <= 4 && said.picture, said);
-          const view = await page.js("(()=>{const i=document.querySelector('.page-picture img'),a=i.getBoundingClientRect(),h=document.querySelector('.page-head').getBoundingClientRect(),s=getComputedStyle(i);return{at:s.transform+s.transformOrigin,right:a.right-h.right,left:(a.left-h.left)/h.width,top:a.top-h.top,bottom:a.bottom-h.bottom}})()");
+          const view = await page.js("(()=>{const i=document.querySelector('.page-picture img')||document.querySelector('.page-picture'),a=i.getBoundingClientRect(),h=document.querySelector('.page-head').getBoundingClientRect(),s=getComputedStyle(i);return{at:i.tagName==='IMG'?s.transform+s.transformOrigin:getComputedStyle(i,'::before').backgroundImage,right:a.right-h.right,left:(a.left-h.left)/h.width,top:a.top-h.top,bottom:a.bottom-h.bottom}})()");
+          if (['/research', '/shipyard', '/defences'].includes(address)) {
+            must(`${address}: its own day or night scene`, view.at.includes(address.slice(1) + '-'), view.at);
+            await page.js("(()=>{const img=new Image();img.src=JSON.parse(getComputedStyle(document.querySelector('.page-picture'),'::before').backgroundImage.slice(4,-1));return img.decode()})()");
+          }
           must(`${address}: no edge of the picture shows`, view.right >= -1.5 && view.left < .3 && view.top <= 1.5 && view.bottom >= -1.5, view);
           if (address !== '/matrix-shop') views.set(address, view.at);
           const cut = await page.js("[...document.querySelectorAll('.page-facts dt,.page-facts dd')].filter(n=>n.getClientRects().length&&n.scrollWidth>n.clientWidth+1).map(n=>n.innerText)");

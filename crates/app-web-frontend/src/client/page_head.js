@@ -16,6 +16,7 @@
     const SIZES = '(min-width: 900px) calc(170vw - 30rem), 100vw';
     let filled = null;
     let drawn = '';
+    let stopClock;
 
     const head = () => $('.page-head');
     const isQuiet = (node) => !node || node.dataset.head === 'quiet';
@@ -58,8 +59,17 @@
 
     function draw() {
       const node = head();
+      stopClock?.();
+      stopClock = null;
       if (isQuiet(node)) return;
       const place = filled?.place || colony.current;
+      if (place && hasScene(node.dataset.head) && hasPicture()) {
+        const refresh = () => { node.dataset.light = daytime.look(place); };
+        refresh();
+        stopClock = daytime.watch(place, refresh);
+      } else {
+        delete node.dataset.light;
+      }
       const picture = pictureHtml(node.dataset.head, place);
       if (picture !== drawn) {
         drawn = picture;
