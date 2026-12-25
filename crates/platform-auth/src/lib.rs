@@ -1116,13 +1116,14 @@ thread_local! {
 
 /// The same Argon2 with the same defaults, in memory that is used again.
 #[derive(Default)]
-struct Hasher {
+struct Hasher<'key> {
+    secret: Option<&'key [u8]>,
     algorithm: Algorithm,
     version: Version,
     params: Params,
 }
 
-impl PasswordHasher for Hasher {
+impl PasswordHasher for Hasher<'_> {
     type Params = Params;
 
     fn hash_password_customized<'a>(
@@ -1136,6 +1137,7 @@ impl PasswordHasher for Hasher {
         let algorithm = algorithm.map(Algorithm::try_from).transpose()?;
         let version = version.map(Version::try_from).transpose()?;
         Self {
+            secret: self.secret,
             algorithm: algorithm.unwrap_or_default(),
             version: version.unwrap_or_default(),
             params,
@@ -1155,7 +1157,13 @@ impl PasswordHasher for Hasher {
             .params
             .output_len()
             .unwrap_or(Params::DEFAULT_OUTPUT_LEN);
-        let argon2 = Argon2::new(self.algorithm, self.version, self.params.clone());
+        let argon2 = match self.secret {
+            Some(key) => {
+                Argon2::new_with_secret(key, self.algorithm, self.version, self.params.clone())
+                    .map_err(|_| password_hash::Error::Crypto)?
+            }
+            None => Argon2::new(self.algorithm, self.version, self.params.clone()),
+        };
         let output = Output::init_with(length, |output| {
             MEMORY.with_borrow_mut(|memory| {
                 let blocks = self.params.block_count();
@@ -1181,28 +1189,10 @@ impl PasswordHasher for Hasher {
     }
 }
 
-/// Hash a password with Argon2id and a cryptographically random salt.
-///
-/// The Argon2 crate's reviewed defaults define the memory and time parameters.
-/// Callers must run this CPU- and memory-intensive operation outside async
-/// executor worker threads.
-pub fn hash_password(password: &str) -> Result<String, AuthError> {
-    let salt = SaltString::generate(&mut OsRng);
-    Hasher::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|hash| hash.to_string())
-        .map_err(|_| AuthError::PasswordHashFailed)
-}
-
-/// Verify a password against its hash produced by [`hash_password`].
-pub fn verify_password(password: &str, stored: &str) -> bool {
-    let Ok(parsed) = PasswordHash::new(stored) else {
-        return false;
-    };
-    Hasher::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok()
-}
+mod passwords;
+pub use passwords::{
+    configure_password_pepper, hash_password, needs_password_pepper, verify_password,
+};
 
 /// Validate that a password meets minimum complexity requirements.
 ///

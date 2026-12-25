@@ -56,6 +56,7 @@ fn listen(addr: SocketAddr) -> std::io::Result<std::net::TcpListener> {
 
 #[tokio::main]
 async fn main() {
+    platform_auth::configure_password_pepper().expect("Invalid password pepper configuration");
     let command: Vec<String> = std::env::args().skip(1).collect();
     if !command.is_empty() {
         std::process::exit(app_api_gateway::host::run(&command).await);

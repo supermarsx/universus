@@ -428,6 +428,20 @@ async fn login_handler(
         None
     };
 
+    // Rehash legacy credentials only after all required factors have passed.
+    // Reuse the bounded worker pool and retry on the next login if it is busy.
+    if platform_auth::needs_password_pepper(&account.password_hash) {
+        if let Ok(db) = on_shard.durable() {
+            if let Ok(hash) =
+                hash_password_off_thread(Asker::account(&account.id), input.password).await
+            {
+                if db.upgrade_password_hash(&account, &hash).await.is_err() {
+                    tracing::warn!("Password hash upgrade deferred");
+                }
+            }
+        }
+    }
+
     create_session_payload(
         &on_shard,
         &account,

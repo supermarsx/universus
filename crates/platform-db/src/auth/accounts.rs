@@ -143,6 +143,28 @@ impl Database {
         }
     }
 
+    /// Upgrade after successful authentication. Never overwrite a password
+    /// changed concurrently by an account recovery or another login.
+    pub async fn upgrade_password_hash(
+        &self,
+        account: &AccountRow,
+        replacement: &str,
+    ) -> DbResult<()> {
+        let id = account
+            .id
+            .parse::<i32>()
+            .map_err(|error| error.to_string())?;
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        client
+            .execute(
+                "UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2",
+                &[&id, &account.password_hash, &replacement],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub async fn update_account_last_login(&self, account_id: &str) -> DbResult<()> {
         let account_id = account_id
             .parse::<i32>()

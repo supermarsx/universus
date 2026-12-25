@@ -328,6 +328,7 @@ services:
       # Sessions of the admin site. A player's token is worth nothing there, and
       # a token of the admin site nothing in the game.
       AUTH_STAFF_TOKEN_AUDIENCES: app-api-gateway,app-admin-api,app-admin-web,app-bot-api
+      AUTH_PASSWORD_PEPPER_BASE64: ${AUTH_PASSWORD_PEPPER_BASE64:-}
       AUTH_JWT_SIGNING_KEY_ID: ${AUTH_JWT_SIGNING_KEY_ID:?AUTH_JWT_SIGNING_KEY_ID must select the active signing key}
       AUTH_JWT_PRIVATE_KEY_BASE64: ${AUTH_JWT_PRIVATE_KEY_BASE64:?AUTH_JWT_PRIVATE_KEY_BASE64 must be provisioned only to rust-api-gateway}
       AUTH_SESSION_DIGEST_KEY: ${AUTH_SESSION_DIGEST_KEY:?AUTH_SESSION_DIGEST_KEY must contain at least 32 random bytes}
