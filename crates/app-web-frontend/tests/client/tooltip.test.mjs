@@ -24,6 +24,7 @@ function scripts(given = {}) {
     window: { ...deaf }, document: { ...deaf, documentElement: deaf }, MutationObserver: class {}, signedOutHandlers: new Set(),
     t, texts, language: 'en-US', escapeHtml, icon: (name) => `<i ${escapeHtml(name)}></i>`, numeric: (value) => Number(value) || 0,
     formatNumber: (value) => String(Math.floor(value)), formatCompact: (value) => (value >= 1000 ? `${Math.floor(value / 1000)}K` : String(value)), formatDuration: (seconds) => `${Math.round(seconds)}s`,
+    sum: (values) => Object.values(values).reduce((total, value) => total + value, 0),
     signed: (value) => (value < 0 ? `−${-value}` : `+${value}`), serverNow: () => 0, shortMoment: (unix) => `@${Math.round(unix)}`, place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`,
     buildingName: (key) => t(`gameplay.building.${key}`), resourceName: (name) => name, amountsText: JSON.stringify, listFormat: new Intl.ListFormat('en-US'),
     RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given
@@ -107,6 +108,16 @@ test('the tooltip of a resource says what missing energy costs (ECO-013)', () =>
   assert.equal(rowsOf(resourceCard('metal', { projection: projection(short), stock: stock() }))[row], '−67');
   assert.ok(!(row in rowsOf(resourceCard('crystal', { projection: projection(short), stock: stock() }))));
   assert.ok(!(row in rowsOf(resourceCard('metal', { projection: projection(), stock: stock() }))));
+});
+
+test('one energy too few is told without a warning, and a list of thoughts has a line for each', () => {
+  const { resourceCard, tipHtml } = scripts();
+  const barely = projection({ energy: { supply: 99, demand: 100, net: -1 }, productionFactor: 0.998, lostToEnergy: { metal: 0, crystal: 0, deuterium: 0 } });
+  const energy = resourceCard('energy', { projection: barely });
+  assert.equal(energy.text, t('forecast.short.slight', { amount: 1 }));
+  assert.ok(!energy.rows.some(([, , tone = '']) => /warn|danger/.test(tone)));
+  assert.ok(!resourceCard('metal', { projection: barely, stock: stock() }).text);
+  assert.equal(tipHtml({ text: ['One', '', '<b>'] }), '<p dir="auto">One</p><p dir="auto">&lt;b&gt;</p>');
 });
 
 test('nothing is guessed: what the server does not say is not there', () => {

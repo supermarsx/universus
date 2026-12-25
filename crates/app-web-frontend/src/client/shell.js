@@ -123,9 +123,10 @@
       const energy = snapshot.projection.energy || {};
       const energyCell = $('[data-resource="energy"]', bar);
       const short = shortageOf(snapshot.projection);
-      write(energyCell, numeric(energy.net), short ? null : numeric(energy.net) < 0 ? t('shell.resource.energy_short') : t('shell.resource.energy_of', { supply: formatCompact(energy.supply) }));
+      const isShort = numeric(energy.net) < 0 && !hardlyShort(snapshot.projection);
+      write(energyCell, numeric(energy.net), short ? null : isShort ? t('shell.resource.energy_short') : t('shell.resource.energy_of', { supply: formatCompact(energy.supply) }));
       drawShortage(energyCell, short);
-      energyCell.classList.toggle('is-short', numeric(energy.net) < 0);
+      energyCell.classList.toggle('is-short', isShort);
       if (snapshot.darkMatter !== null) write($('[data-resource="darkMatter"]', bar), snapshot.darkMatter, '');
     }
 

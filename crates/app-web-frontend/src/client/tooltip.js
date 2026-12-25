@@ -5,6 +5,7 @@
   //
   //   tipText('Text')                 a name or a sentence
   //   tipCard({ title, icon, text, rows: [[label, value, tone]], note })
+  //                                   `text` may be a list, one thought a line
   //   tipLive('name', key)            the card of `registerTip('name', (key, element) => card)`,
   //                                   made when it opens and again every second
   //   refusal('Reason')               instead of `disabled`: the button can be reached and says why
@@ -45,7 +46,8 @@
   function tipHtml({ title = '', icon: symbol = '', text = '', rows = [], note = '' }) {
     const head = title ? `<p class="tip-title">${symbol ? icon(symbol) : ''}<strong dir="auto">${escapeHtml(title)}</strong></p>` : '';
     const list = rows.length ? `<dl>${rows.map(([label, value, tone = '']) => `<div class="${escapeHtml(tone)}"><dt dir="auto">${escapeHtml(label)}</dt><dd dir="auto">${escapeHtml(value)}</dd></div>`).join('')}</dl>` : '';
-    return `${head}${text ? `<p dir="auto">${escapeHtml(text)}</p>` : ''}${list}${note ? `<p class="tip-note" dir="auto">${escapeHtml(note)}</p>` : ''}`;
+    const words = [text].flat().filter(Boolean).map((line) => `<p dir="auto">${escapeHtml(line)}</p>`).join('');
+    return `${head}${words}${list}${note ? `<p class="tip-note" dir="auto">${escapeHtml(note)}</p>` : ''}`;
   }
 
   /**

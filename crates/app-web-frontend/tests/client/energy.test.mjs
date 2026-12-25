@@ -23,10 +23,12 @@ function script(given = {}) {
     t, STOCKS, escapeHtml, icon: (name) => `<i ${name}></i>`, numeric: (value) => Number(value) || 0, formatDuration: (seconds) => `${seconds}s`,
     amountsText: (amounts) => Object.entries(amounts).map(([name, amount]) => `${amount} ${name}`).join(' and '),
     signed: (value) => `${value >= 0 ? '+' : '−'}${Math.abs(value)}`, id: encodeURIComponent, ruleKey: (key) => key,
-    RESOURCE_LABELS: Object.fromEntries(STOCKS.map((name) => [name, () => name])), costList: (cost) => `<b>${cost.metal}</b>`,
+    RESOURCE_LABELS: Object.fromEntries([...STOCKS, 'energy'].map((name) => [name, () => name])), formatNumber: String,
+    sum: (values) => Object.values(values).reduce((total, value) => total + value, 0),
+    tipCard: (card) => ` data-tip-card="${escapeHtml(JSON.stringify(card))}"`, costList: (cost) => `<b>${cost.metal}</b>`,
     unitName: (key) => texts[`gameplay.unit.${key}`], buildingName: (key) => texts[`gameplay.building.${key}`], outlooks: new Map(), ...given
   };
-  const names = ['shortageOf', 'shortageIn', 'energyStrip', 'energyWays', 'energyLines', 'energyMark'];
+  const names = ['shortageOf', 'shortageIn', 'energyStrip', 'energyWays', 'energyLines', 'energyMark', 'hardlyShort'];
   return new Function(...Object.keys(known), `${read('src/client/gameplay/energy.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
 }
 
@@ -36,9 +38,9 @@ const plain = (html) => html.replaceAll(/<[^>]*>/g, ' ').replaceAll(/\s+/g, ' ')
 test('a shortage names the share and the loss (ECO-013)', () => {
   const { shortageOf, energyStrip } = script();
   const short = shortageOf(resources());
-  assert.deepEqual(short, { percent: 68, lost: { metal: 1240, crystal: 610 } });
+  assert.deepEqual(short, { energy: 40, percent: 68, lost: { metal: 1240, crystal: 610 } });
   const words = plain(energyStrip(short, ''));
-  assert.match(words, /mines work at 68%/);
+  assert.match(words, /You are 40 energy short\. Your mines work at 68%/);
   assert.match(words, /You lose 1240 metal and 610 crystal an hour/);
   assert.ok(energyStrip(short, '').includes('href="/help/resources#shortage"'));
 });
@@ -47,8 +49,20 @@ test('nothing is said without a shortage, in vacation, or by a gateway that does
   const { shortageOf, energyStrip } = script();
   for (const more of [{ energy: { net: 0 }, productionFactor: 1 }, { onVacation: true }, { productionFactor: undefined }]) assert.equal(shortageOf(resources(more)), null);
   assert.equal(energyStrip(null, ''), '');
-  // Never "100 %" beside a loss.
-  assert.equal(shortageOf(resources({ productionFactor: 0.998 })).percent, 99);
+});
+
+test('a loss that nobody notices is no shortage (ECO-013)', () => {
+  const { shortageOf, hardlyShort } = script();
+  const tiny = { metal: 0, crystal: 0, deuterium: 0 };
+  for (const more of [{ productionFactor: 0.998 }, { productionFactor: 0.9901 }, { lostToEnergy: tiny }]) {
+    assert.equal(shortageOf(resources(more)), null);
+    assert.equal(hardlyShort(resources(more)), true);
+  }
+  assert.equal(shortageOf(resources({ productionFactor: 0.99 })).percent, 99);
+  assert.equal(shortageOf(resources({ lostToEnergy: { ...tiny, metal: 1 } })).percent, 68);
+  // A gateway that does not tell the loss still tells the share.
+  assert.equal(shortageOf(resources({ lostToEnergy: undefined })).percent, 68);
+  for (const more of [{}, { onVacation: true }, { energy: { net: 0 } }]) assert.equal(hardlyShort(resources(more)), false);
 });
 
 const outlook = (more = {}) => ({
@@ -61,28 +75,115 @@ const outlook = (more = {}) => ({
   ...more
 });
 
-test('before a mine is built its card says what it does to energy (ECO-015)', () => {
+/** The mark on a card: what is seen, what is spoken, and its tooltip. */
+function markOf(html) {
+  assert.equal(html.match(/<button/g).length, 1, 'one element');
+  const read = (name) => html.match(new RegExp(` ${name}="([^"]*)"`))[1].replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&');
+  return { figure: plain(html), label: read('aria-label'), classes: read('class').split(' '), warns: html.includes('<i warning>'), card: JSON.parse(read('data-tip-card')) };
+}
+/** The next level of the metal mine with other figures. */
+const nextMine = (more) => {
+  const changed = outlook();
+  changed.nextLevels[0] = { ...changed.nextLevels[0], ...more };
+  return changed;
+};
+
+test('before a mine is built its mark says what it does to energy (ECO-015)', () => {
   const { energyLines } = script();
-  const words = plain(energyLines('metal_mine', outlook()));
-  assert.match(words, /Energy falls to −120: all mines work at 91% afterwards\. metal: \+40 an hour instead of \+310\./);
-  assert.ok(!energyLines('metal_mine', outlook()).includes('is-falling'));
-  const worse = outlook();
-  worse.nextLevels[0] = { ...worse.nextLevels[0], gain: -30, outputFalls: true };
-  assert.match(energyLines('metal_mine', worse), /is-falling/);
-  assert.match(plain(energyLines('metal_mine', worse)), /−30 an hour.*less than now/);
-  worse.nextLevels[0] = { ...worse.nextLevels[0], net: 0 };
-  assert.ok(!energyLines('metal_mine', worse).includes('order-reason'));
+  const mark = markOf(energyLines('metal_mine', outlook()));
+  assert.equal(mark.figure, '−120');
+  assert.equal(mark.label, 'After this level you are 120 energy short.');
+  assert.ok(mark.warns && mark.classes.includes('is-short') && !mark.classes.includes('is-falling'));
+  assert.deepEqual(mark.card.text, [
+    'After this level you are 120 energy short.', 'Your mines then work at 91%.', 'metal: +40 an hour, with enough energy +310.',
+    'More energy helps, for example from the solar plant.'
+  ]);
+  assert.equal(mark.card.title, 'Not enough energy');
+  assert.ok(!markOf(energyLines('metal_mine', nextMine({ net: 0 }))).warns);
   // More energy is never warned about, and a moon has none of it.
   assert.equal(energyLines('solar_plant', outlook()), '');
   assert.equal(energyLines('metal_mine', null), '');
 });
 
-test('a mine shows its real and its full output (ECO-014)', () => {
+test('the solar plant is named only if its next level is enough', () => {
+  const { energyLines } = script();
+  const helps = (net) => {
+    const changed = outlook();
+    changed.nextLevels[1].net = net;
+    return markOf(energyLines('metal_mine', changed)).card.text.at(-1);
+  };
+  // 20 now, 120 missing after the mine: the plant must bring more than 120.
+  assert.equal(helps(141), 'Solar plant level 9 covers it.');
+  assert.match(helps(140), /More energy helps/);
+});
+
+test('under one percent or one unit an hour there is no warning, and equal figures are not compared', () => {
+  const { energyLines } = script();
+  // What a player saw: "Energy falls to −1 ... +66 an hour instead of +66".
+  for (const more of [
+    { net: -1, productionFactor: 0.998, gain: 65.6, fullGain: 66.1 }, { net: -1, productionFactor: 0.991, gain: 60, fullGain: 66 }, { net: -1, productionFactor: 0.95, gain: 9.5, fullGain: 10.4 }
+  ]) {
+    const mark = markOf(energyLines('metal_mine', nextMine(more)));
+    assert.equal(mark.figure, '345');
+    assert.ok(!mark.warns && !mark.classes.includes('is-short'));
+    assert.deepEqual(mark.card.text, ['After this level you use 1 more energy than you have. That has hardly any effect.']);
+    // Without a mine there is nothing else to say either.
+    assert.equal(energyLines('metal_mine', { ...nextMine(more), mines: [] }), '');
+  }
+  assert.ok(markOf(energyLines('metal_mine', nextMine({ net: -5, productionFactor: 0.99, gain: 65, fullGain: 66 }))).warns);
+});
+
+test('no sentence ever has the same figure twice', () => {
+  const { energyLines } = script();
+  for (const outputFalls of [false, true]) {
+    for (let step = 0; step <= 400; step += 1) {
+      const fullGain = 66.3;
+      const more = { net: -7, productionFactor: 1 - step / 1000, gain: fullGain - step / 40, fullGain, outputFalls };
+      for (const line of markOf(energyLines('metal_mine', nextMine(more))).card.text) {
+        const compared = line.match(/: ([+−]\d+) an hour, with enough energy ([+−]\d+)/);
+        assert.ok(!compared || compared[1] !== compared[2], line);
+        assert.doesNotMatch(line, /at 100%/);
+      }
+    }
+  }
+});
+
+test('a level that lowers the production says so first, with a stronger mark (ECO-015)', () => {
+  const { energyLines } = script();
+  // 1200.4 now; afterwards (1200.4 + 310.1) × 0.7 = 1057.35.
+  const mark = markOf(energyLines('metal_mine', nextMine({ productionFactor: 0.7, gain: -143.05, outputFalls: true })));
+  assert.ok(mark.classes.includes('is-falling') && mark.warns);
+  assert.equal(mark.label, 'All your mines together then make 143 less an hour than now.');
+  assert.equal(mark.card.title, 'Production falls');
+  assert.equal(mark.card.text[0], mark.label);
+  assert.ok(mark.card.text.includes('metal: −143 an hour, with enough energy +310.'));
+
+  // A small mine that slows a large one by half a percent: said all the same.
+  const large = nextMine({ building: 'crystal_mine', net: -3, productionFactor: 0.995, gain: 4.5, fullGain: 5, outputFalls: true });
+  large.mines = [{ building: 'metal_mine', perHour: 100000, fullPerHour: 100000, energy: 9 }];
+  const slowed = markOf(energyLines('crystal_mine', large));
+  assert.ok(slowed.classes.includes('is-falling'));
+  assert.deepEqual(slowed.card.text.slice(0, 3), ['All your mines together then make 495 less an hour than now.', 'After this level you are 3 energy short.', 'crystal: +5 an hour.']);
+  // Less than one unit an hour is no fall.
+  large.mines[0] = { ...large.mines[0], perHour: 100, fullPerHour: 100 };
+  large.nextLevels[0] = { ...large.nextLevels[0], productionFactor: 0.95, gain: 0.1, fullGain: 0.9, net: -3 };
+  large.mines[0].perHour = 96;
+  assert.equal(energyLines('crystal_mine', large), '');
+});
+
+test('the tooltip of a mine has its real and its full output (ECO-014)', () => {
   const { energyLines, shortageIn } = script();
-  assert.match(plain(energyLines('metal_mine', outlook())), /1200 an hour\. Uses 345 energy/);
-  const short = outlook({ net: -10, productionFactor: 0.5, mines: [{ building: 'metal_mine', perHour: 600.2, fullPerHour: 1200.4, energy: 345 }] });
-  assert.match(plain(energyLines('metal_mine', short)), /600 an hour instead of 1200: −600/);
-  assert.deepEqual(shortageIn(short), { percent: 50, lost: { metal: 600 } });
+  const calm = markOf(energyLines('metal_mine', nextMine({ net: 3 })));
+  assert.equal(calm.figure, '345');
+  assert.equal(calm.label, 'Uses 345 energy');
+  assert.deepEqual(calm.card.rows.map(([label, value]) => [label, value]), [['metal an hour now', '1200'], ['Energy for full output', '345']]);
+  assert.deepEqual(calm.card.text, []);
+  const short = outlook({ net: -10, productionFactor: 0.5, nextLevels: [], mines: [{ building: 'metal_mine', perHour: 600.2, fullPerHour: 1200.4, energy: 345 }] });
+  const mark = markOf(energyLines('metal_mine', short));
+  assert.equal(mark.figure, '−10');
+  assert.deepEqual(mark.card.text, ['You are 10 energy short.', 'Your mines work at 50%.']);
+  assert.deepEqual(mark.card.rows.map(([, value]) => value), ['600', '1200', '345']);
+  assert.deepEqual(shortageIn(short), { energy: 10, percent: 50, lost: { metal: 600 } });
 });
 
 test('every way out has its price, its time and a link, and none is invented (ECO-016)', () => {
