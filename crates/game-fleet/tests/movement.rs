@@ -321,3 +321,24 @@ fn the_largest_accepted_fleet_does_not_overflow() {
         assert!(plan.base.fuel_required > 0 && plan.base.cargo_capacity > 0);
     }
 }
+
+#[test]
+fn specialist_ships_support_their_missions_but_excavators_stay_home() {
+    let mut flight = Flight::transport(&[("salvager", 2)]).drives(0, 0, 6);
+    flight.mission = FleetMissionType::Harvest;
+    flight.kind = FleetTargetKind::Debris;
+    let plan = flight.plan().unwrap();
+    assert_eq!(plan.base.fleet_speed, 18_200);
+    assert_eq!(plan.base.cargo_capacity, 24_000);
+    flight.ships = fleet(&[("surveyor", 1)]);
+    assert!(flight.plan().is_err());
+    flight.mission = FleetMissionType::Expedition;
+    flight.kind = FleetTargetKind::ExpeditionSlot;
+    flight.to = (1, 1, 16);
+    let plan = flight.drives(0, 5, 0).plan().unwrap();
+    assert_eq!(plan.base.fleet_speed, 36_000);
+    assert_eq!(plan.base.cargo_capacity, 6_500);
+    let mixed = Flight::transport(&[("excavator", 1), ("surveyor", 1)]);
+    assert!(mixed.plan().unwrap_err().0.contains("cannot participate"));
+    assert_eq!(mixed.ships.min_speed(), 0.0);
+}

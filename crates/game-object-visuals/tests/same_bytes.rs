@@ -51,3 +51,21 @@ fn a_picture_has_the_same_bytes_on_every_system() {
         ]
     );
 }
+
+#[test]
+fn specialist_hulls_are_distinct_at_icon_size() {
+    let pictures = ["salvager", "surveyor", "excavator"].map(|key| {
+        let (_, kind, make) = subject(key).unwrap();
+        let image = draw(&make(1), kind.view(false), 40, 2, 2).at(40, 0.35);
+        assert!(
+            image.pixels().filter(|pixel| pixel[3] > 128).count() > 80,
+            "{key}"
+        );
+        image
+    });
+    for (index, image) in pictures.iter().enumerate() {
+        for other in &pictures[..index] {
+            assert!(game_object_visuals::sheet::difference(image, other) >= 0.17);
+        }
+    }
+}

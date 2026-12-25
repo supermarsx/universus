@@ -32,7 +32,17 @@ fn migrations() -> String {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "sql"))
         .collect();
-    files.sort();
+    // A later migration can replace a constraint. Step 336 comes after 55.
+    files.sort_by_key(|path| {
+        path.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .split('_')
+            .next()
+            .unwrap()
+            .parse::<u32>()
+            .expect("numbered migration")
+    });
     assert!(!files.is_empty());
     files
         .iter()
@@ -149,7 +159,9 @@ fn no_unit_or_building_in_the_schema_is_missing_from_the_table() {
             assert!(columns.contains_key(*building), "{table} lacks {building}");
         }
         for unit in Unit::ALL {
-            if unit.class() != UnitClass::Missile {
+            if location == Location::Moon && *unit == Unit::Excavator {
+                assert!(!columns.contains_key(unit.key()));
+            } else if unit.class() != UnitClass::Missile {
                 assert!(columns.contains_key(unit.key()), "{table} lacks {unit}");
             }
         }
@@ -169,7 +181,7 @@ fn an_added_unit_column_would_be_noticed() {
 fn every_ship_a_fleet_row_may_hold_is_a_mobile_ship() {
     let sql = migrations();
     let start = sql
-        .find("constraint fleet_mission_ships_type_valid")
+        .rfind("constraint fleet_mission_ships_type_valid")
         .expect("fleet ship constraint");
     let list = &sql[start..start + sql[start..].find("))").unwrap()];
     let names: BTreeSet<&str> = list.split('\'').skip(1).step_by(2).collect();

@@ -6,7 +6,8 @@
 //!
 //! # Sources
 //!
-//! The specification gives no unit numbers, so the plan (decision D1) adopts
+//! Salvager, Surveyor and Excavator use original Universus rules.
+//! For the other units, the plan (decision D1) adopts
 //! the well-known OGame values. Each group was compared with two independent
 //! published implementations: the `alaingilbert/ogame` client library, which
 //! tracks the live game, and the install data of the `2Moons` clone, which
@@ -66,6 +67,9 @@ units! {
     EspionageProbe => "espionage_probe",
     ColonyShip => "colony_ship",
     SolarSatellite => "solar_satellite",
+    Salvager => "salvager",
+    Surveyor => "surveyor",
+    Excavator => "excavator",
     RocketLauncher => "rocket_launcher",
     LightLaser => "light_laser",
     HeavyLaser => "heavy_laser",
@@ -460,6 +464,9 @@ const UNITS: &[UnitSpec] = &[
             (Unit::LargeCargo, 250),
             (Unit::ColonyShip, 250),
             (Unit::Recycler, 250),
+            (Unit::Salvager, 8),
+            (Unit::Surveyor, 60),
+            (Unit::Excavator, 300),
             (Unit::LightFighter, 200),
             (Unit::HeavyFighter, 100),
             (Unit::Cruiser, 33),
@@ -550,6 +557,59 @@ const UNITS: &[UnitSpec] = &[
         engines: &[],
         rapid_fire: &[],
         requirements: &[building(Building::Shipyard, 1)],
+        max_per_location: None,
+    },
+    // Universus designs. Each trades efficiency in a general role for a
+    // specialty: recovery under fire, fast exploration or local mining.
+    UnitSpec {
+        unit: Unit::Salvager,
+        class: UnitClass::Ship,
+        cost: Cost::new(65_000, 35_000, 18_000),
+        structure: 100_000,
+        shield: 380.0,
+        weapon: 1_450.0,
+        cargo: 12_000,
+        engines: &[engine(Drive::Hyperspace, 0, 6_500, 780)],
+        rapid_fire: PROBES_AND_SATELLITES,
+        requirements: &[
+            building(Building::Shipyard, 10),
+            tech(Technology::HyperspaceDrive, 6),
+            tech(Technology::ArmourTechnology, 8),
+        ],
+        max_per_location: None,
+    },
+    UnitSpec {
+        unit: Unit::Surveyor,
+        class: UnitClass::Ship,
+        cost: Cost::new(8_000, 13_000, 4_000),
+        structure: 21_000,
+        shield: 90.0,
+        weapon: 160.0,
+        cargo: 6_500,
+        engines: &[engine(Drive::Impulse, 0, 18_000, 130)],
+        rapid_fire: PROBES_AND_SATELLITES,
+        requirements: &[
+            building(Building::Shipyard, 6),
+            tech(Technology::ImpulseDrive, 5),
+            tech(Technology::Astrophysics, 3),
+        ],
+        max_per_location: None,
+    },
+    UnitSpec {
+        unit: Unit::Excavator,
+        class: UnitClass::Ship,
+        cost: Cost::new(3_500, 1_500, 800),
+        structure: 5_000,
+        shield: 12.0,
+        weapon: 2.0,
+        cargo: 0,
+        engines: &[],
+        rapid_fire: &[],
+        requirements: &[
+            building(Building::Shipyard, 4),
+            tech(Technology::EnergyTechnology, 4),
+            tech(Technology::LaserTechnology, 3),
+        ],
         max_per_location: None,
     },
     // --- Defences ----------------------------------------------------------

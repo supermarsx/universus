@@ -1594,3 +1594,135 @@ pub fn interplanetary_missile() -> Model {
     }
     m
 }
+
+/// An armoured catamaran. Twin tractor rails leave a clear recovery bay
+/// below the elevated bridge, out of the turrets' line of fire.
+pub fn salvager() -> Model {
+    let mut m = Model::default();
+    m.add(solid(
+        frame(0.08),
+        [
+            block(0.39, 0.18, 0.48, 0.05).at(-0.49, 0.0, 0.0),
+            block(0.17, 0.10, 0.44, 0.04).at(-0.25, 0.25, 0.0),
+        ],
+    ));
+    m.add(solid(
+        windows(0.04),
+        [block(0.13, 0.055, 0.29, 0.025).at(-0.20, 0.37, 0.0)],
+    ));
+    m.add(solid(
+        armour(0.07),
+        [block(0.16, 0.03, 0.32, 0.025).at(-0.20, 0.435, 0.0)],
+    ));
+    boxes(&mut m, v3(-0.65, -0.22, 0.0), v3(0.10, 0.09, 0.23), 3, 0.22);
+    for side in [-1.0, 1.0] {
+        let z = 0.42 * side;
+        let spine = [
+            section(-0.94, 0.0, 0.18, 0.14, 0.45),
+            section(-0.42, 0.0, 0.30, 0.22, 0.30),
+            section(0.39, 0.0, 0.21, 0.14, 0.25),
+            section(1.05, -0.07, 0.09, 0.08, 0.35),
+        ];
+        m.add(solid(
+            armour(0.10).tinted(0.28, 0.36, 0.42),
+            [faceted(&spine).at(0.0, 0.0, z)],
+        ));
+        engine(&mut m, -1.11, 0.0, z, 0.15, 0.23, HYPERSPACE);
+        turret(&mut m, -0.50, 0.29, z, 1.45);
+        turret(&mut m, 0.23, 0.22, z, 1.15);
+        m.add(solid(
+            hazard(),
+            [block(0.12, 0.132, 0.10, 0.02).at(0.88, -0.06, z)],
+        ));
+        m.add(solid(
+            copper(),
+            [rod(0.065, 0.51, 0.016).at(0.42, -0.045, side * 0.28)],
+        ));
+        m.add(solid(
+            light(0.15, 3.0, 3.5),
+            [rod(0.039, 0.52, 0.006).at(0.42, -0.04, side * 0.245)],
+        ));
+    }
+    m
+}
+
+/// A slender impulse craft with swept outriggers and a gold sensor array.
+pub fn surveyor() -> Model {
+    let mut m = Model::default();
+    let spine = [
+        section(-0.84, 0.0, 0.09, 0.11, 0.45),
+        section(-0.18, 0.0, 0.16, 0.19, 0.5),
+        section(0.70, 0.0, 0.065, 0.095, 0.4),
+        section(1.10, 0.0, 0.025, 0.025, 0.5),
+    ];
+    m.add(solid(
+        armour(0.08).tinted(0.74, 0.77, 0.81),
+        [faceted(&spine)],
+    ));
+    band(&mut m, &spine, 0.51, 0.61);
+    m.add(solid(
+        glass(),
+        [egg(0.22, 0.095, 0.105).at(0.28, 0.10, 0.0).rz(-8.0)],
+    ));
+    m.add(solid(gold(), [torus(0.32, 0.029).at(-0.28, 0.0, 0.0)]));
+    for side in [-1.0, 1.0] {
+        let z = 0.67 * side;
+        m.add(solid(
+            armour(0.05).tinted(0.15, 0.44, 0.63),
+            [
+                bar(v3(0.11, 0.0, 0.10 * side), v3(-0.62, 0.0, z), 0.064),
+                bar(v3(-0.31, 0.0, 0.12 * side), v3(-0.72, 0.0, z), 0.045),
+                cone(0.094, 0.02, 0.38, 0.008).at(-0.48, 0.0, z),
+            ],
+        ));
+        engine(&mut m, -0.99, 0.0, z, 0.09, 0.19, IMPULSE);
+        beacon(&mut m, -0.10, 0.0, z, if side > 0.0 { GREEN } else { RED });
+    }
+    engine(&mut m, -1.0, 0.0, 0.0, 0.10, 0.21, IMPULSE);
+    m
+}
+
+/// A vertical drill suspended between four articulated anchor feet.
+pub fn excavator() -> Model {
+    let mut m = Model::default();
+    m.add(solid(
+        amber(),
+        [
+            rod(0.34, 0.19, 0.045).up().at(0.0, 0.13, 0.0),
+            block(0.18, 0.12, 0.18, 0.035).at(-0.10, 0.40, 0.0),
+        ],
+    ));
+    m.add(solid(
+        glass(),
+        [block(0.19, 0.065, 0.19, 0.025).at(-0.10, 0.41, 0.0)],
+    ));
+    m.add(solid(
+        graphite(),
+        [cone(0.025, 0.22, 0.34, 0.008).up().at(0.0, -0.36, 0.0)],
+    ));
+    for i in 0..5 {
+        let t = i as f32;
+        m.add(solid(
+            copper(),
+            [torus(0.20 - t * 0.032, 0.034)
+                .up()
+                .at(0.0, -0.11 - t * 0.115, 0.0)],
+        ));
+    }
+    for x in [-0.56, 0.56] {
+        for z in [-0.48, 0.48] {
+            let joint = v3(x, 0.14, z);
+            m.add(solid(
+                frame(0.09),
+                [
+                    bar(v3(0.0, 0.04, 0.0), joint, 0.095),
+                    bar(joint, v3(x * 1.28, -0.48, z * 1.28), 0.065),
+                    block(0.17, 0.055, 0.11, 0.02).at(x * 1.28, -0.48, z * 1.28),
+                ],
+            ));
+            m.add(solid(hazard(), [ball(0.115).at(x, 0.14, z)]));
+            beacon(&mut m, x, 0.25, z, RED);
+        }
+    }
+    m
+}

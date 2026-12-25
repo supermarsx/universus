@@ -593,3 +593,24 @@ fn officers_save_ships_and_strengthen_defences() {
         0
     );
 }
+
+#[test]
+fn mining_support_is_vulnerable_but_cannot_join_a_raid() {
+    let raid = battle(
+        &[(Unit::Salvager, 1), (Unit::Surveyor, 1)],
+        &[(Unit::Excavator, 1)],
+    );
+    let report = resolve(&raid, 3);
+    let machines = report.defenders[0].units[&Unit::Excavator];
+    assert_eq!((machines.lost, machines.rebuilt), (1, 0));
+    assert_eq!((report.debris.metal, report.debris.crystal), (1_050, 450));
+    assert_eq!(
+        resolve_battle(
+            &battle(&[(Unit::Excavator, 1)], &[]),
+            &CombatRules::default(),
+            &[0; 32]
+        )
+        .unwrap_err(),
+        CombatError::CannotAttack(Unit::Excavator)
+    );
+}

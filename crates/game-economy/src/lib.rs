@@ -199,6 +199,24 @@ pub fn fusion_reactor_deuterium_consumption(level: i32) -> f64 {
     10.0 * level as f64 * 1.1_f64.powi(level)
 }
 
+/// Mining support is limited by the local mines. Spare machines stay idle.
+pub const EXCAVATOR_BONUS_PERCENT: i64 = 1;
+pub const EXCAVATOR_ENERGY: i64 = 10;
+pub const MAX_ACTIVE_EXCAVATORS: i64 = 25;
+
+pub fn active_excavators(
+    count: i64,
+    metal_mine: i32,
+    crystal_mine: i32,
+    deuterium_synthesizer: i32,
+) -> i64 {
+    let sites: i64 = [metal_mine, crystal_mine, deuterium_synthesizer]
+        .into_iter()
+        .map(|level| i64::from(level.max(0)))
+        .sum();
+    count.clamp(0, sites.min(MAX_ACTIVE_EXCAVATORS))
+}
+
 /// Solar satellite energy output.
 ///
 /// Formula: `floor((max_temp + 160) / 6) * count`

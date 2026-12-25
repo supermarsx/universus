@@ -1,5 +1,5 @@
 //! The table is checked against figures written down separately here, taken from
-//! the published OGame data sheets, not against its own output.
+//! the published data sheets and the three original Universus designs.
 
 use game_economy::{
     missing_requirements, unit_spec, Building, Cost, Drive, Location, Requirement, RulesError,
@@ -25,6 +25,9 @@ const DATA_SHEET: &[Row] = &[
     ("espionage_probe",             0,     1_000,         0,     1_000,     0.01,      0.01,         0, 100_000_000,     1),
     ("colony_ship",            10_000,    20_000,    10_000,    30_000,    100.0,      50.0,     7_500,       2_500, 1_000),
     ("solar_satellite",             0,     2_000,       500,     2_000,      1.0,       1.0,         0,           0,     0),
+    ("salvager",               65_000,    35_000,    18_000,   100_000,    380.0,   1_450.0,    12_000,       6_500,   780),
+    ("surveyor",                8_000,    13_000,     4_000,    21_000,     90.0,     160.0,     6_500,      18_000,   130),
+    ("excavator",               3_500,     1_500,       800,     5_000,     12.0,       2.0,         0,           0,     0),
     ("rocket_launcher",         2_000,         0,         0,     2_000,     20.0,      80.0,         0,           0,     0),
     ("light_laser",             1_500,       500,         0,     2_000,     25.0,     100.0,         0,           0,     0),
     ("heavy_laser",             6_000,     2_000,         0,     8_000,    100.0,     250.0,         0,           0,     0),
@@ -110,6 +113,9 @@ fn rapid_fire_matches_the_published_table() {
                 ("large_cargo", 250),
                 ("colony_ship", 250),
                 ("recycler", 250),
+                ("salvager", 8),
+                ("surveyor", 60),
+                ("excavator", 300),
                 ("light_fighter", 200),
                 ("heavy_fighter", 100),
                 ("cruiser", 33),
@@ -192,7 +198,7 @@ fn common_spellings_are_accepted() {
 
 #[test]
 fn classes_decide_debris_combat_and_limits() {
-    assert_eq!(Unit::of_class(UnitClass::Ship).count(), 14);
+    assert_eq!(Unit::of_class(UnitClass::Ship).count(), 17);
     assert_eq!(Unit::of_class(UnitClass::Defence).count(), 8);
     assert_eq!(Unit::of_class(UnitClass::Missile).count(), 2);
     let satellite = Unit::SolarSatellite.spec();
@@ -446,4 +452,15 @@ fn buildings_know_where_they_may_stand() {
         .filter(|building| building.allowed_on(Location::Moon))
         .count();
     assert_eq!(on_moon, 6);
+}
+
+#[test]
+fn excavator_support_is_limited_by_inventory_mines_and_peak_output() {
+    use game_economy::{active_excavators, EXCAVATOR_BONUS_PERCENT, EXCAVATOR_ENERGY};
+    assert_eq!(active_excavators(5, 0, 0, 0), 0);
+    assert_eq!(active_excavators(99, 2, 3, 4), 9);
+    assert_eq!(active_excavators(4, 2, 3, 4), 4);
+    let active = active_excavators(i64::MAX, i32::MAX, i32::MAX, i32::MAX);
+    assert_eq!(active * EXCAVATOR_BONUS_PERCENT, 25);
+    assert_eq!(active * EXCAVATOR_ENERGY, 250);
 }

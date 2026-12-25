@@ -54,7 +54,7 @@ fn trained(weapons: i32, units: &[(Unit, i64)]) -> Combatant {
 
 fn all(class: UnitClass, count: i64) -> Vec<(Unit, i64)> {
     Unit::of_class(class)
-        .filter(|unit| *unit != SolarSatellite)
+        .filter(|unit| class != UnitClass::Ship || unit.spec().is_mobile())
         .map(|unit| (unit, count))
         .collect()
 }

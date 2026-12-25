@@ -289,7 +289,8 @@ pub struct ShipStats {
 /// Returns hardcoded OGame-style ship stats for the given ship type.
 /// Ship types: light_fighter, heavy_fighter, cruiser, battleship,
 /// battlecruiser, bomber, destroyer, deathstar, small_cargo, large_cargo,
-/// colony_ship, recycler, espionage_probe, solar_satellite, pathfinder.
+/// colony_ship, recycler, espionage_probe, solar_satellite, pathfinder,
+/// salvager, surveyor and excavator.
 ///
 /// Superseded by [`game_economy::unit_spec`], which has defences, drives and
 /// complete rapid fire, and no pathfinder: that ship cannot be built or stored.
@@ -402,6 +403,9 @@ pub fn get_ship_stats(ship_type: &str) -> Option<ShipStats> {
                 ("solar_satellite", 1250),
                 ("battlecruiser", 15),
                 ("recycler", 250),
+                ("salvager", 8),
+                ("surveyor", 60),
+                ("excavator", 300),
                 ("colony_ship", 250),
             ]),
         },
@@ -459,6 +463,23 @@ pub fn get_ship_stats(ship_type: &str) -> Option<ShipStats> {
             fuel_consumption: 0.0,
             rapid_fire: HashMap::new(),
         },
+        "salvager" | "surveyor" | "excavator" => {
+            let spec = game_economy::unit_spec(ship_type).ok()?;
+            let engine = spec.engines.first();
+            ShipStats {
+                weapon: spec.weapon,
+                shield: spec.shield,
+                hull: spec.hull(),
+                speed: engine.map_or(0.0, |drive| drive.base_speed as f64),
+                cargo: spec.cargo,
+                fuel_consumption: engine.map_or(0.0, |drive| drive.fuel as f64),
+                rapid_fire: spec
+                    .rapid_fire
+                    .iter()
+                    .map(|(target, shots)| (target.key().to_string(), *shots as i32))
+                    .collect(),
+            }
+        }
         "pathfinder" => ShipStats {
             weapon: 200.0,
             shield: 100.0,
@@ -495,6 +516,9 @@ pub const ALL_SHIP_TYPES: &[&str] = &[
     "espionage_probe",
     "solar_satellite",
     "pathfinder",
+    "salvager",
+    "surveyor",
+    "excavator",
 ];
 
 // ---------------------------------------------------------------------------
@@ -542,7 +566,7 @@ impl FleetComposition {
     }
 
     /// Minimum speed in the fleet (fleet travels at slowest ship speed).
-    /// Returns 0.0 if the fleet is empty or all ships have zero speed.
+    /// Returns 0.0 if the fleet is empty or includes a stationary unit.
     pub fn min_speed(&self) -> f64 {
         let mut min = f64::INFINITY;
         for (ship_type, &count) in &self.ships {
@@ -550,9 +574,7 @@ impl FleetComposition {
                 continue;
             }
             if let Some(stats) = get_ship_stats(ship_type) {
-                if stats.speed > 0.0 {
-                    min = min.min(stats.speed);
-                }
+                min = min.min(stats.speed);
             }
         }
         if min.is_finite() {
@@ -964,7 +986,11 @@ fn require_mission_ship(
     let required = match mission_type {
         FleetMissionType::Espionage => Some(("espionage_probe", "espionage probe")),
         FleetMissionType::Colonize => Some(("colony_ship", "colony ship")),
-        FleetMissionType::Harvest => Some(("recycler", "recycler")),
+        FleetMissionType::Harvest
+            if composition.ships.get("salvager").copied().unwrap_or(0) <= 0 =>
+        {
+            Some(("recycler", "recycler or salvager"))
+        }
         FleetMissionType::Destroy => Some(("deathstar", "deathstar")),
         _ => None,
     };
@@ -1266,49 +1292,7 @@ impl FleetDispatcher {
             return Err(DispatchError("fleet has no ships".to_string()));
         }
 
-        // Espionage requires at least one espionage probe
-        if mission_type == FleetMissionType::Espionage {
-            let probe_count = composition
-                .ships
-                .get("espionage_probe")
-                .copied()
-                .unwrap_or(0);
-            if probe_count <= 0 {
-                return Err(DispatchError(
-                    "espionage missions require at least one espionage probe".to_string(),
-                ));
-            }
-        }
-
-        // Colonize requires a colony ship
-        if mission_type == FleetMissionType::Colonize {
-            let colony_count = composition.ships.get("colony_ship").copied().unwrap_or(0);
-            if colony_count <= 0 {
-                return Err(DispatchError(
-                    "colonize missions require at least one colony ship".to_string(),
-                ));
-            }
-        }
-
-        // Harvest requires a recycler
-        if mission_type == FleetMissionType::Harvest {
-            let recycler_count = composition.ships.get("recycler").copied().unwrap_or(0);
-            if recycler_count <= 0 {
-                return Err(DispatchError(
-                    "harvest missions require at least one recycler".to_string(),
-                ));
-            }
-        }
-
-        // Destroy (moon destruction) requires a deathstar
-        if mission_type == FleetMissionType::Destroy {
-            let ds_count = composition.ships.get("deathstar").copied().unwrap_or(0);
-            if ds_count <= 0 {
-                return Err(DispatchError(
-                    "destroy missions require at least one deathstar".to_string(),
-                ));
-            }
-        }
+        require_mission_ship(mission_type, composition).map_err(|error| DispatchError(error.0))?;
 
         // Speed check: fleet must be able to move
         if composition.min_speed() <= 0.0 {
