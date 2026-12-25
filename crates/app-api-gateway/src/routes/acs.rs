@@ -63,6 +63,7 @@ struct SupplyRequest {
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/acs", ActorPolicy::Player),
+    rule!("GET", "/api/acs/settings", ActorPolicy::Player),
     rule!("POST", "/api/acs", ActorPolicy::Player),
     rule!("GET", "/api/acs/:group_id", ActorPolicy::Player),
     rule!(
@@ -80,6 +81,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/acs", get(list_groups_handler))
+        .route("/api/acs/settings", get(settings_handler))
         .route("/api/acs", post(open_group_handler))
         .route("/api/acs/:group_id", get(get_group_handler))
         .route("/api/acs/:group_id/invitations", post(invite_handler))
@@ -88,6 +90,32 @@ pub fn router() -> Router {
         .route("/api/acs/:group_id/join", post(join_handler))
         .route("/api/depot/:planet_id", get(depot_handler))
         .route("/api/depot/:planet_id/supply", post(supply_handler))
+}
+
+async fn settings_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return universe_required();
+    };
+    let Ok(rules) = database.acs_settings(universe_id).await else {
+        return repository_unavailable();
+    };
+    success(serde_json::json!({
+        "acsEnabled": rules.acs_enabled,
+        "acsAttackEnabled": rules.acs_enabled && rules.acs_attack_enabled,
+        "acsDefendEnabled": rules.acs_enabled && rules.acs_defend_enabled,
+        "acsPactsEnabled": rules.acs_enabled && rules.acs_pacts_enabled,
+        "acsMaxHoldSeconds": rules.acs_max_hold_seconds,
+        "acsMaxHoldingFleets": rules.acs_max_holding_fleets,
+        "acsMaxParticipants": rules.acs_max_participants,
+        "acsMaxDelayPercent": rules.acs_max_delay_percent,
+        "depotDeuteriumPerHour": rules.depot_deuterium_per_hour,
+    }))
 }
 
 async fn list_groups_handler(

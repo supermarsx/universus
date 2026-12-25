@@ -29,6 +29,40 @@ const TARGET: usize = 2;
 const GUARD: usize = 3;
 const STRANGER: usize = 4;
 
+#[tokio::test]
+async fn settings_follow_the_signed_in_universe_and_inherit_removed_overrides() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let app = router(&db);
+    let actor = sign_in(&db, "commander", "player").await;
+    let read = || call(&app, "GET", "/api/acs/settings", &actor, None);
+    let (status, defaults) = read().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(defaults["data"]["acsAttackEnabled"], true);
+    client.execute(
+        r#"UPDATE universes SET game_settings = game_settings ||
+            '{"fleet.acs_enabled":false,"fleet.acs_max_hold_seconds":7200,"fleet.acs_max_holding_fleets":3}'::jsonb
+            WHERE id=(SELECT universe_id FROM users WHERE id=$1)"#, &[&actor.id],
+    ).await.unwrap();
+    let (_, scoped) = read().await;
+    for key in ["acsAttackEnabled", "acsDefendEnabled", "acsPactsEnabled"] {
+        assert_eq!(scoped["data"][key], false);
+    }
+    assert_eq!(scoped["data"]["acsMaxHoldSeconds"], 7200);
+    assert_eq!(scoped["data"]["acsMaxHoldingFleets"], 3);
+    client
+        .execute(
+            "UPDATE universes SET game_settings = game_settings - 'fleet.acs_enabled'
+         WHERE id=(SELECT universe_id FROM users WHERE id=$1)",
+            &[&actor.id],
+        )
+        .await
+        .unwrap();
+    let (_, inherited) = read().await;
+    assert_eq!(inherited["data"]["acsAttackEnabled"], true);
+    assert_eq!(inherited["data"]["acsMaxHoldingFleets"], 3);
+}
+
 impl Scene {
     async fn create() -> Self {
         let db = TestDatabase::create().await;

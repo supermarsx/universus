@@ -10,8 +10,8 @@ use crate::fleet::launch::{alliance_rule_error, lock_account, lock_players};
 use crate::fleet::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use crate::fleet::types::{map_fleet_db_error, parse_i32};
 use crate::{
-    alliance_attack_rule, alliance_may_fight_together, player_has_blocked, AttackRule, BlockArea,
-    Database, DbResult, FleetWriteError,
+    alliance_attack_rule, player_has_blocked, AttackRule, BlockArea, Database, DbResult,
+    FleetSettings, FleetWriteError,
 };
 
 /// Invitations one group can send in all, so that nobody floods others.
@@ -153,6 +153,15 @@ const VISIBLE_GROUPS: &str =
           WHERE group_id = acs.id AND user_id = $2 AND status = 'open'))";
 
 impl Database {
+    /// Effective controls for the signed-in universe. Orders check again in their transaction.
+    pub async fn acs_settings(&self, universe_id: i64) -> DbResult<FleetSettings> {
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        crate::config::load_balance_for(&**client, Some(universe_id))
+            .await
+            .map(|settings| settings.fleet)
+            .map_err(|e| e.to_string())
+    }
+
     /// Open a joint attack from an attack that is on its way (ACS-001). Asking
     /// again for the same fleet gives the same group.
     pub async fn open_acs_group(
@@ -191,13 +200,11 @@ impl Database {
         if mission != "attack" {
             return refuse("only an attack can become a joint attack");
         }
-        let max_participants = crate::config::load_balance_for(&*transaction, Some(universe_id))
-            .await
-            .map_err(|error| FleetWriteError::Database(error.to_string()))?
-            .fleet
-            .acs_max_participants;
-        // No more fleets could join (step 251).
-        load_fleet_server_config(&transaction, universe_id).await?;
+        let rules = load_fleet_server_config(&transaction, universe_id)
+            .await?
+            .rules;
+        rules.require_joint_attack()?;
+        let max_participants = rules.acs_max_participants;
         // The alliance is left out: the group outlives it if it is dissolved.
         let group_id = transaction
             .query_one(
@@ -272,6 +279,10 @@ impl Database {
         if group.leader != Some(user_id) {
             return refuse("only the leader of the joint attack can invite");
         }
+        let rules = load_fleet_server_config(&transaction, universe_id)
+            .await?
+            .rules;
+        rules.require_joint_attack()?;
         let name = username.trim();
         let invited = if name.is_empty() || name.contains('\0') {
             None
@@ -293,8 +304,7 @@ impl Database {
         lock_players(&transaction, &[user_id, invited]).await?;
         lock_account(&transaction, user_id, universe_id).await?;
         ensure_verified(&transaction, user_id).await?;
-        load_fleet_server_config(&transaction, universe_id).await?;
-        if !may_be_invited(&transaction, &group, universe_id, user_id, invited).await? {
+        if !may_be_invited(&transaction, &group, universe_id, user_id, invited, &rules).await? {
             return refuse(CANNOT_INVITE);
         }
         let sent = transaction
@@ -499,10 +509,9 @@ async fn may_be_invited(
     universe_id: i64,
     inviter: i32,
     invited: i32,
+    rules: &FleetSettings,
 ) -> Result<bool, FleetWriteError> {
-    if !alliance_may_fight_together(transaction, inviter, invited)
-        .await
-        .map_err(alliance_rule_error)?
+    if !rules.acs_ally(transaction, inviter, invited).await?
         || player_has_blocked(transaction, invited, inviter, BlockArea::Invitations)
             .await
             .map_err(map_fleet_db_error)?

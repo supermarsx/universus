@@ -4,7 +4,8 @@ use tower::ServiceExt;
 
 use super::*;
 
-const ROUTES: [(&str, &str, &str); 9] = [
+const ROUTES: [(&str, &str, &str); 10] = [
+    ("GET", "/api/acs/settings", ""),
     ("GET", "/api/acs", ""),
     ("POST", "/api/acs", r#"{"fleetId": "1"}"#),
     ("GET", "/api/acs/101", ""),

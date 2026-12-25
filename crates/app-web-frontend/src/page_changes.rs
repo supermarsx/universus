@@ -45,6 +45,7 @@ const SHELL: [&str; 4] = [
 fn needs(path: &str) -> &'static [&'static str] {
     match path.trim_end_matches(".html") {
         "/overview" => &[
+            "/api/acs/settings",
             "/api/planets",
             "/api/planets/{planet}/resources",
             "/api/planets/{planet}/build-queue",
@@ -58,6 +59,9 @@ fn needs(path: &str) -> &'static [&'static str] {
             "/api/notifications?limit=100",
         ],
         "/buildings" => &[
+            "/api/planets/{planet}/production-settings",
+            "/api/planets/{planet}/energy",
+            "/api/account/vacation",
             "/api/planets",
             "/api/planets/{planet}/buildings",
             "/api/planets/{planet}/build-queue",
@@ -84,9 +88,11 @@ fn needs(path: &str) -> &'static [&'static str] {
             "/api/fleet/incoming",
             "/api/notifications?limit=100",
             "/api/acs",
+            "/api/acs/settings",
             "/api/galaxy/{galaxy}/{system}",
         ],
         "/galaxy" => &[
+            "/api/acs/settings",
             "/api/planets",
             "/api/galaxy",
             "/api/moons",
@@ -146,7 +152,7 @@ fn needs(path: &str) -> &'static [&'static str] {
             &["/api/alliance", "/api/alliance/members", "/api/users/me"]
         }
         "/alliance/treasury" => &["/api/alliance", "/api/alliance/treasury?limit=30"],
-        "/alliance/depot" => &["/api/planets", "/api/depot/{planet}"],
+        "/alliance/depot" => &["/api/planets", "/api/depot/{planet}", "/api/acs/settings"],
         "/alliance/wars" | "/alliance/diplomacy" => &["/api/alliance", "/api/alliance/diplomacy"],
         "/alliance/manage" => &[
             "/api/alliance",
