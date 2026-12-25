@@ -18,6 +18,7 @@
   "refusals.vacation_not_running": "You are not on vacation.",
   "refusals.vacation_needs_fleets_home": "All your fleets must be home before your vacation can begin.",
   "refusals.vacation_too_short": "Your vacation lasts at least 48 hours. It can end from {earliestEnd}.",
+  "refusals.invalid_vacation_schedule": "Check your dates. Choose a future start or start now. Any automatic return must be in the future and at least 48 hours after vacation begins.",
   "refusals.theme_not_found": "This theme does not exist any more.",
   "refusals.token_not_found": "This token does not exist any more.",
   "refusals.token_name_invalid": "Give the token a name of 1 to 60 characters.",

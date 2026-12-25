@@ -18,6 +18,7 @@
   "refusals.vacation_not_running": "Não estás de férias.",
   "refusals.vacation_needs_fleets_home": "Todas as tuas frotas têm de estar em casa antes de as férias começarem.",
   "refusals.vacation_too_short": "As férias duram, pelo menos, 48 horas. Podem terminar a partir de {earliestEnd}.",
+  "refusals.invalid_vacation_schedule": "Verifica as datas. Escolhe um início futuro ou começa agora. O regresso automático tem de ser no futuro e pelo menos 48 horas após o início das férias.",
   "refusals.theme_not_found": "Este tema já não existe.",
   "refusals.token_not_found": "Este token já não existe.",
   "refusals.token_name_invalid": "Dá ao token um nome com 1 a 60 caracteres.",

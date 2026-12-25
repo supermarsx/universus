@@ -410,6 +410,11 @@ td .storage-line { min-width: 6.5rem; }
 .tech-line .icon, .unit-name .icon { width: 1.1rem; height: 1.1rem; color: var(--ice); }
 
 .vacation-panel { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4); max-width: 46rem; }
+.vacation-schedule { max-width: 46rem; }
+.vacation-schedule form { margin-block-start: var(--space-3); }
+.vacation-schedule .field-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.vacation-schedule input { min-width: 0; width: 100%; }
+.vacation-schedule .form-feedback:empty { display: none; }
 
 @media (max-width: 78rem) {
   .rail .nav-fold > .nav-heading:first-child { display: flex; height: auto; overflow: visible; margin: 0; padding: .25rem .1rem; min-height: 1.75rem; justify-content: center; gap: .15rem; border-block-start: 1px solid var(--line); border-radius: 0; font-size: .625rem; font-stretch: 75%; }

@@ -18,6 +18,7 @@
   "refusals.vacation_not_running": "Vous n’êtes pas en vacances.",
   "refusals.vacation_needs_fleets_home": "Toutes vos flottes doivent être rentrées avant le début de vos vacances.",
   "refusals.vacation_too_short": "Vos vacances durent au moins 48 heures. Fin possible à partir de\u00a0: {earliestEnd}.",
+  "refusals.invalid_vacation_schedule": "Vérifiez les dates. Choisissez un début futur ou commencez maintenant. Le retour automatique doit être à venir et au moins 48 heures après le début des vacances.",
   "refusals.theme_not_found": "Ce thème n’existe plus.",
   "refusals.token_not_found": "Ce jeton n’existe plus.",
   "refusals.token_name_invalid": "Donnez au jeton un nom de 1 à 60 caractères.",

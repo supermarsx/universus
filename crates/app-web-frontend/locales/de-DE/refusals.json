@@ -18,6 +18,7 @@
   "refusals.vacation_not_running": "Du bist nicht im Urlaub.",
   "refusals.vacation_needs_fleets_home": "Alle deine Flotten müssen zu Hause sein, bevor dein Urlaub beginnen kann.",
   "refusals.vacation_too_short": "Dein Urlaub dauert mindestens 48 Stunden. Frühestes Ende: {earliestEnd}.",
+  "refusals.invalid_vacation_schedule": "Prüfe die Termine. Beginne jetzt oder später. Die automatische Rückkehr muss in der Zukunft und mindestens 48 Stunden nach Urlaubsbeginn liegen.",
   "refusals.theme_not_found": "Dieses Design gibt es nicht mehr.",
   "refusals.token_not_found": "Diesen Token gibt es nicht mehr.",
   "refusals.token_name_invalid": "Gib dem Token einen Namen mit 1 bis 60 Zeichen.",
