@@ -92,14 +92,14 @@
     [lessMotion, ...plain].forEach((wish) => wish.addEventListener('change', follow));
     document.addEventListener('visibilitychange', follow);
     const begin = () => {
-      const idle = window.requestIdleCallback || ((run) => window.setTimeout(run, 300));
+      const idle = window.requestIdleCallback || ((run) => window.setTimeout(run, 30));
       idle(async () => {
         try {
           battery = await navigator.getBattery?.() ?? null;
           ['levelchange', 'chargingchange'].forEach((name) => battery?.addEventListener(name, follow));
         } catch (_) { /* not told */ }
         follow();
-      }, { timeout: 2000 });
+      }, { timeout: 180 });
     };
     if (document.readyState === 'complete') begin(); else window.addEventListener('load', begin, { once: true });
   }

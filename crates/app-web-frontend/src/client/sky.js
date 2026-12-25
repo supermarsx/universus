@@ -15,8 +15,8 @@
   /** The axis of the planet leans to the side and towards us. */
   const LEAN = [-.06, .22];
   /** Seconds for one turn of the planet, and of the moon around it. */
-  const DAY = 700;
-  const MONTH = 150;
+  const DAY = 410;
+  const MONTH = 126;
   /** The light drawer rests after this time without any input. */
   const REST = 3 * 60 * 1000;
   /** Points a second at which the far sky goes by. */
@@ -36,7 +36,7 @@
     const long = Math.max(width, height);
     const ball = { r: narrow ? width * .77 : height * .62 };
     ball.x = narrow ? width * .7 : Math.max(width * .8, Math.min(Math.max(16, width * .09), 176) + 432 + 30 + ball.r);
-    ball.y = narrow ? height * .765 + ball.r : height * .76;
+    ball.y = narrow ? height * .665 + ball.r : height * .76;
     const slope = narrow ? -1.22 : -.47;
     const axis = [Math.cos(slope), Math.sin(slope)];
     const across = [-axis[1], axis[0]];
@@ -96,8 +96,8 @@
   function makeEvents() {
     let trail = null;
     let ship = null;
-    let nextTrail = 7 + Math.random() * 9;
-    let nextShip = 25 + Math.random() * 40;
+    let nextTrail = 2 + Math.random() * 3;
+    let nextShip = 8 + Math.random() * 12;
     return (time, view) => {
       const { width, height } = view;
       if (!trail && time > nextTrail) {
@@ -186,7 +186,7 @@
         vec3 air = vec3(.60, .68, .95);
         // How much sun the edge gets that is nearest to this point.
         float day = smoothstep(-.35, .55, dot(vec3(d / max(far, .001), 0), light));
-        if (far > 1. - soft) c += air * ((.05 + .50 * day) * exp(-(far - 1.) * 170.) + .13 * day * exp(-(far - 1.) * 45.)) * smoothstep(1.09, 1.04, far);
+        if (far > 1. - soft) c += air * ((.05 + .50 * day) * exp(-(far - 1.) * 170.) + .13 * day * exp(-(far - 1.) * 45.)) * (1. - smoothstep(1.04, 1.09, far));
         if (far < 1. + soft) {
           vec3 n = vec3(d, sqrt(max(0., 1. - min(1., far * far))));
           float sun = dot(n, light);
@@ -194,7 +194,7 @@
           // The moon throws its shadow on the clouds.
           vec3 to = vec3((moon.xy - ball.xy) / ball.z * vec2(1, -1), moon.w) - n;
           float toward = dot(to, light);
-          if (toward > 0.) lit *= 1. - .72 * smoothstep(1.35, .55, length(to - light * toward) * ball.z / moon.z);
+          if (toward > 0.) lit *= 1. - .72 * (1. - smoothstep(.83, 1.07, length(to - light * toward) * ball.z / moon.z));
           float edge = 1. - n.z;
           vec3 body = surfaceAt(n) * 1.15 * lit * mix(.62, 1., sqrt(n.z)) * mix(vec3(1.08, .84, .72), vec3(1), smoothstep(.0, .4, sun));
           body += air * (pow(edge, 3.) * .55 * smoothstep(-.15, .5, sun) + .09 * pow(edge, 7.)) + vec3(.010, .011, .019);
@@ -232,7 +232,7 @@
       float far = length((gl_PointCoord - .5) * wide / scale) / core;
       // The middle of a bright star is white, its glow has the colour.
       vec3 heart = mix(glow, vec3(max(glow.r, max(glow.g, glow.b))), smoothstep(1.0, 2.2, core) * .7);
-      color = vec4(heart * exp(-far * far * 1.3) + glow * (.16 * exp(-far * 1.25)) * smoothstep(wide * .5 / scale, wide * .3 / scale, far * core), 0);
+      color = vec4(heart * exp(-far * far * 1.3) + glow * (.16 * exp(-far * 1.25)) * (1. - smoothstep(wide * .3 / scale, wide * .5 / scale, far * core)), 0);
     }`;
 
   function drawFine(canvas, pictures, weak) {
@@ -286,7 +286,7 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, index === 0 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     });
-    let sharp = weak ? .75 : 1;
+    let sharp = weak ? 1 : 2;
     let scale = 1;
     let list = null;
     let checked = false;
@@ -301,14 +301,14 @@
         return true;
       },
       size(view) {
-        scale = Math.min(1.5, window.devicePixelRatio || 1) * sharp;
+        scale = Math.min(sharp, window.devicePixelRatio || 1, Math.sqrt(8.4e6 / (view.width * view.height)));
         canvas.width = Math.round(view.width * scale);
         canvas.height = Math.round(view.height * scale);
         scale = canvas.width / view.width;
       },
       coarser() {
-        if (sharp <= .5) return false;
-        sharp -= .25;
+        if (scale <= 1) return false;
+        sharp = Math.max(1, scale - .25);
         return true;
       },
       draw({ view, stars, time, moon, seen, sway }) {
@@ -387,8 +387,6 @@
     if (!context) return null;
     const WIDE = 2048;
     const ROWS = 711;
-    /** The surface is looked up at this part of the size, and drawn larger. */
-    const COARSE = .6;
     const [sheet, sheetContext] = page(WIDE, ROWS, { willReadFrequently: true });
     sheetContext.drawImage(pictures.surface, 0, 0, WIDE, ROWS);
     const colours = new Uint32Array(sheetContext.getImageData(0, 0, WIDE, ROWS).data.buffer);
@@ -502,7 +500,7 @@
         }
       }
       veilPaint.putImageData(light, 0, 0);
-      const [columns, rows] = [Math.ceil(wide * COARSE), Math.ceil(high * COARSE)];
+      const [columns, rows] = [wide, high];
       const [ground, groundPaint] = page(columns, rows);
       const picture = groundPaint.createImageData(columns, rows);
       const from = new Int32Array(columns * rows);
@@ -512,10 +510,10 @@
         let first = -1;
         let last = -1;
         for (let column = 0; column < columns; column += 1) {
-          const x = (left + (column + .5) / COARSE - ball.x) / ball.r;
-          const y = -(top + (row + .5) / COARSE - ball.y) / ball.r;
+          const x = (left + column + .5 - ball.x) / ball.r;
+          const y = -(top + row + .5 - ball.y) / ball.r;
           const off = Math.hypot(x, y);
-          const inside = Math.min(1, (1 - off) * ball.r * COARSE + .5);
+          const inside = Math.min(1, (1 - off) * ball.r + .5);
           if (off >= 1 || inside <= 0) continue;
           const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
           if (x * LIGHT[0] + y * LIGHT[1] + z * LIGHT[2] < -.07) continue;
@@ -535,8 +533,8 @@
     function turnGlobe(time) {
       const { points, from, spans, edges, picture, ground, groundPaint, veil, face, facePaint } = globe;
       const spin = 2.6 + time / DAY * TURN;
-      // Less than two points of the window are not worth the work.
-      const turned = Math.floor(spin * view.ball.r / 1.9);
+      // Update with the texture instead of waiting for a two-pixel jump.
+      const turned = Math.floor(spin * WIDE / TURN);
       if (globe.turned === turned) return;
       globe.turned = turned;
       for (let line = 0; line < ROWS; line += 1) {
@@ -553,7 +551,7 @@
       for (let index = 0; index < edges.length; index += 2) picture.data[edges[index]] = edges[index + 1];
       groundPaint.putImageData(picture, 0, 0);
       facePaint.clearRect(0, 0, face.width, face.height);
-      facePaint.drawImage(ground, 0, 0, ground.width / COARSE, ground.height / COARSE);
+      facePaint.drawImage(ground, 0, 0);
       facePaint.drawImage(veil, 0, 0);
     }
     function drawShadow(moon) {
@@ -570,13 +568,13 @@
       const even = Math.hypot(...slant);
       const [a, b, c] = slant.map((part) => part / even);
       const { ball } = view;
-      const reach = ball.r * .062 * 1.35;
+      const reach = ball.r * .062 * 1.07;
       context.save();
       context.beginPath();
       context.arc(ball.x, ball.y, ball.r, 0, TURN);
       context.clip();
       context.transform(a / sun, -b / sun, y * c - z * b, x * c - z * a, ball.x + x * ball.r, ball.y - y * ball.r);
-      const dark = context.createRadialGradient(0, 0, reach * .4, 0, 0, reach);
+      const dark = context.createRadialGradient(0, 0, reach * .77, 0, 0, reach);
       dark.addColorStop(0, 'rgb(8 8 15 / .72)');
       dark.addColorStop(.5, 'rgb(8 8 15 / .4)');
       dark.addColorStop(1, 'rgb(8 8 15 / 0)');
@@ -589,8 +587,8 @@
       ready: () => true,
       coarser() { this.every = Math.min(250, this.every * 1.5); return true; },
       size(next, stars) {
-        // A large window gets a smaller picture, which the browser enlarges for nothing.
-        shrink = Math.min(1, Math.sqrt(1.4e6 / (next.width * next.height)));
+        // Keep full HD at native resolution and resolve high-density phone screens.
+        shrink = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2.6e6 / (next.width * next.height)));
         const small = (value) => value * shrink;
         view = {
           ...next, width: Math.round(small(next.width)), height: Math.round(small(next.height)), unit: small(next.unit), long: small(next.long), wide: small(next.wide), beside: small(next.beside),
@@ -663,6 +661,34 @@
    * when the first picture is there, `ended` that nothing can be drawn at all.
    */
   function open({ pictures, weak = false, place, begin = () => {}, ended = () => {} }) {
+    // Add fine cloud filaments at the texture scale. Both renderers carry them
+    // around the globe with the prevailing winds, including across longitude zero.
+    if (pictures.surface && !weak) {
+      const [sheet, paint] = page(2048, 711, { willReadFrequently: true });
+      paint.drawImage(pictures.surface, 0, 0, sheet.width, sheet.height);
+      const clouds = paint.getImageData(0, 0, sheet.width, sheet.height);
+      const pixels = clouds.data;
+      const base = pixels.slice();
+      for (let y = 0; y < sheet.height; y += 1) {
+        const row = y * 2048;
+        const above = Math.max(0, y - 3) * 2048;
+        const below = Math.min(sheet.height - 1, y + 3) * 2048;
+        for (let x = 0; x < 2048; x += 1) {
+          const i = (row + x) * 4;
+          const left = (row + ((x - 4) & 2047)) * 4;
+          const right = (row + ((x + 4) & 2047)) * 4;
+          const field = base[i + 1];
+          const ridge = field - (base[left + 1] + base[right + 1] +
+            base[(above + x) * 4 + 1] + base[(below + x) * 4 + 1]) * .25;
+          // Sample smaller eddies from the same cloud field, advected along its contours.
+          const eddy = (Math.abs(((y * 5 + field) % 1200) - 600) * 2048 + ((x * 4 + field) & 2047)) * 4;
+          const detail = ridge * 1.15 + (base[eddy + 1] - base[eddy + 2048 * 5 * 4 + 1]) * .55;
+          for (let c = 0; c < 3; c += 1) pixels[i + c] = (base[i + c] - 140) * 1.13 + 140 + detail;
+        }
+      }
+      paint.putImageData(clouds, 0, 0);
+      pictures = { ...pictures, surface: sheet };
+    }
     const events = makeEvents();
     const pointer = { x: 0, y: 0, atX: 0, atY: 0 };
     let drawer = null;

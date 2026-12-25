@@ -134,7 +134,8 @@ test('a browser that can draw nothing keeps the still picture, without a button'
 });
 
 /** `sky.js` in a browser without a graphics card. Time passes with `pass`. */
-function lightSky() {
+function lightSky(density = 1) {
+  let visible;
   let now = 0;
   const listeners = {};
   let waiting = [];
@@ -150,15 +151,16 @@ function lightSky() {
   });
   const canvas = () => { const node = { clientWidth: 300, clientHeight: 200, addEventListener() {}, remove() {} }; const own = context(node); node.getContext = (kind) => (kind === '2d' ? own : null); return node; };
   const window = {
-    innerWidth: 300, innerHeight: 200,
+    innerWidth: 300, innerHeight: 200, devicePixelRatio: density,
     addEventListener: (name, act) => { (listeners[name] ??= []).push(act); }, removeEventListener() {},
     setTimeout: (act, wait) => waiting.push([now + wait, act]), clearTimeout() { waiting = []; },
     requestAnimationFrame: (act) => waiting.push([now + 16, act]), cancelAnimationFrame() { waiting = []; }
   };
   const helpers = { window, document: { createElement: canvas }, performance: { now: () => now }, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } };
   new Function(...Object.keys(helpers), read('sky.js'))(...Object.values(helpers));
-  const scene = window.universusSky.open({ pictures: {}, place: (node) => { node.shown = true; } });
+  const scene = window.universusSky.open({ pictures: {}, place: (node) => { visible = node; node.shown = true; } });
   return {
+    pixels: () => [visible.width, visible.height],
     scene,
     input: (name) => listeners[name].forEach((act) => act({ pointerType: 'mouse', clientX: 1, clientY: 1 })),
     /** How many pictures were drawn in these seconds. */
@@ -188,4 +190,12 @@ test('without a graphics card it draws about eight times a second and rests afte
   scene.pause();
   input('pointermove');
   assert.equal(pass(10), 0, 'a pause by hand is not ended by a movement');
+});
+
+test('the software sky resolves high-density phones at twice the CSS size', () => {
+  const { scene, pass, pixels } = lightSky(2);
+  scene.play();
+  assert.ok(pass(1) > 1);
+  assert.deepEqual(pixels(), [600, 400]);
+  scene.stop();
 });

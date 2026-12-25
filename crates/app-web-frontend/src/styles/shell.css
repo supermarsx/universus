@@ -386,10 +386,10 @@ body { padding-block-end: var(--notice-room, 0px); }
     url(static:sky-still.webp) 50% 0 / cover no-repeat;
 }
 @media (max-width: 47.99rem) {
-  .auth-page { --globe: 154vw; --globe-x: calc(70vw - var(--globe) * .56); --globe-y: calc(76.5vh - var(--globe) * .06); }
+  .auth-page { --globe: 154vw; --globe-x: calc(70vw - var(--globe) * .56); --globe-y: calc(66.5vh - var(--globe) * .06); }
 }
 /* What moves lies over the still picture and fades in; see `sky.js`. */
-.sky { position: fixed; z-index: -1; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.5s ease-in-out; pointer-events: none; }
+.sky { position: fixed; z-index: -1; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .45s ease-out; pointer-events: none; }
 .sky.is-live { opacity: 1; }
 /* Into the game: form and picture give way to the ground of every page. */
 .auth-page::after { content: ""; position: fixed; z-index: -1; inset: 0; background: var(--void); opacity: 0; pointer-events: none; }
