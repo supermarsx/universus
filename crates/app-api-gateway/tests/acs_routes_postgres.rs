@@ -39,6 +39,7 @@ async fn settings_follow_the_signed_in_universe_and_inherit_removed_overrides() 
     let (status, defaults) = read().await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(defaults["data"]["acsAttackEnabled"], true);
+    assert_eq!(defaults["data"]["acsMaxInvitations"], 32);
     client.execute(
         r#"UPDATE universes SET game_settings = game_settings ||
             '{"fleet.acs_enabled":false,"fleet.acs_max_hold_seconds":7200,"fleet.acs_max_holding_fleets":3}'::jsonb

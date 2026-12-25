@@ -1286,6 +1286,21 @@ async fn acs_policy_caps_holds_and_checks_allies_again_on_arrival() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invitation_limit_applies_to_distinct_invitees_and_allows_retries() {
+    let front = Front::create().await;
+    front.world.setting("fleet.acs_max_invitations", "1").await;
+    let (group, _) = front.open(&[("cruiser", 1)]).await;
+    front.invite(group, "Wingman").await.unwrap();
+    front.invite(group, "Wingman").await.unwrap();
+    assert!(matches!(
+        front.invite(group, "Reserve").await,
+        Err(FleetWriteError::Invalid(reason)) if reason.contains("all its invitations")
+    ));
+    front.world.setting("fleet.acs_max_invitations", "2").await;
+    front.invite(group, "Reserve").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_group_is_full_at_its_limit() {
     let front = Front::create().await;
     let world = &front.world;

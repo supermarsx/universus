@@ -14,8 +14,6 @@ use crate::{
     FleetSettings, FleetWriteError,
 };
 
-/// Invitations one group can send in all, so that nobody floods others.
-const MAX_INVITATIONS: i64 = 32;
 /// The same words for every reason, so that a block stays private (MSG-005).
 const CANNOT_INVITE: &str = "this player cannot be invited";
 
@@ -321,7 +319,7 @@ impl Database {
             Some("accepted" | "declined") => return refuse("this player has already answered"),
             _ => {}
         }
-        if sent.get::<_, i64>("sent") >= MAX_INVITATIONS {
+        if sent.get::<_, i64>("sent") >= rules.acs_max_invitations {
             return refuse("this joint attack has sent all its invitations");
         }
         // One that was withdrawn when somebody left the alliance can be renewed.

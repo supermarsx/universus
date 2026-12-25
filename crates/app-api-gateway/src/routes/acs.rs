@@ -113,6 +113,7 @@ async fn settings_handler(
         "acsMaxHoldSeconds": rules.acs_max_hold_seconds,
         "acsMaxHoldingFleets": rules.acs_max_holding_fleets,
         "acsMaxParticipants": rules.acs_max_participants,
+        "acsMaxInvitations": rules.acs_max_invitations,
         "acsMaxDelayPercent": rules.acs_max_delay_percent,
         "depotDeuteriumPerHour": rules.depot_deuterium_per_hour,
     }))
