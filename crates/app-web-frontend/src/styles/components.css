@@ -47,16 +47,90 @@ input, select, textarea {
 /* On a low window a long text scrolls in its field, which stays whole in sight. */
 @media (max-height: 34rem) { textarea { max-height: 45vh; } }
 input:hover, select:hover, textarea:hover { border-color: var(--ice); }
-select {
-  appearance: none;
-  padding-inline-end: 2.2rem;
-  background:
-    linear-gradient(45deg, transparent 50%, var(--ice) 50%) no-repeat right 18px center / 6px 6px,
-    linear-gradient(-45deg, transparent 50%, var(--ice) 50%) no-repeat right 12px center / 6px 6px,
-    var(--void);
+/* Keep native selects for keyboard navigation, type-ahead and form submission.
+   Multi-row list boxes and forced colours keep their platform controls. */
+select { min-inline-size: 0; }
+select:disabled { cursor: not-allowed; }
+@media (forced-colors: none) {
+  select:where(:not([multiple], [size]:not([size="1"]))) {
+    appearance: none;
+    cursor: pointer;
+    padding-inline-end: 2.2rem;
+    background:
+      linear-gradient(45deg, transparent 50%, var(--ice) 50%) no-repeat right 18px center / 6px 6px,
+      linear-gradient(-45deg, transparent 50%, var(--ice) 50%) no-repeat right 12px center / 6px 6px,
+      var(--raised) var(--lit);
+  }
+  select:dir(rtl) { background-position-x: 12px, 18px, 0; }
+  select:where(:not([multiple], [size]:not([size="1"]))) option { background: var(--raised); color: var(--text); }
+  option:disabled { color: var(--muted); }
+
+  @supports (appearance: base-select) and selector(select::picker(select)) {
+    select:where(:not([multiple], [size]:not([size="1"]))),
+    select:where(:not([multiple], [size]:not([size="1"])))::picker(select) {
+      appearance: base-select;
+    }
+    select:where(:not([multiple], [size]:not([size="1"]))) {
+      align-items: center;
+      gap: var(--space-2);
+      padding-inline-end: .85rem;
+      background: var(--raised) var(--lit);
+      overflow-wrap: anywhere;
+      line-height: 1.3;
+    }
+    select:where(:not([multiple], [size]:not([size="1"]))):enabled:hover { background-color: var(--hover); }
+    select:open { border-color: var(--sun); }
+    select::picker-icon {
+      content: "";
+      flex: none;
+      width: .5rem;
+      height: .5rem;
+      border-inline-end: 2px solid currentColor;
+      border-block-end: 2px solid currentColor;
+      rotate: 45deg;
+      translate: 0 -.1rem;
+      color: var(--ice);
+    }
+    select:dir(rtl)::picker-icon { rotate: -45deg; }
+    select:disabled::picker-icon { color: var(--muted); }
+    select:open::picker-icon { scale: -1; translate: 0 .1rem; color: var(--sun); }
+    select::picker(select) {
+      inline-size: max(14rem, anchor-size(width));
+      max-inline-size: calc(100dvw - 1rem);
+      max-block-size: min(24rem, 55dvh);
+      overflow: auto;
+      overscroll-behavior: contain;
+      scrollbar-color: var(--line-strong) var(--surface);
+      padding: var(--space-1);
+      margin-block: var(--space-1);
+      border: 1px solid var(--line-strong);
+      border-radius: calc(var(--radius) + var(--space-1));
+      background: var(--surface) var(--lit);
+      box-shadow: 0 .6rem 1.6rem var(--shade);
+      color: var(--text);
+      font: inherit;
+    }
+    select:where(:not([multiple], [size]:not([size="1"]))) option {
+      min-block-size: 2.5rem;
+      padding: .5rem .75rem;
+      gap: .65rem;
+      border-radius: var(--radius);
+      background: transparent;
+      line-height: 1.35;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+    }
+    select:where(:not([multiple], [size]:not([size="1"]))) {
+      option:checked { color: var(--sun-bright); font-weight: 620; }
+      option::checkmark { color: var(--sun); }
+      option:enabled:hover { background-color: var(--hover); }
+      option:focus-visible { background-color: var(--hover); outline: 2px solid var(--ice); outline-offset: -2px; }
+      option:disabled { color: var(--muted); cursor: not-allowed; }
+    }
+    :root[data-motion="full"] select::picker-icon { transition: scale .14s, translate .14s; }
+  }
 }
-select:dir(rtl) { background-position-x: 12px, 18px; }
-option { background: var(--raised); color: var(--text); }
 input[type="number"] { appearance: textfield; }
 input[type="checkbox"], input[type="radio"] { width: 1.15rem; min-height: 1.15rem; accent-color: var(--sun); }
 input[type="range"] { padding: 0; border: 0; background: none; accent-color: var(--sun); }

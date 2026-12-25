@@ -1,0 +1,62 @@
+// Standalone check with Chrome and Node 22: node tests/a11y/selects.mjs.
+// Use both sites' actual shared field styles with a deliberately long option.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { browser, sleep } from '../admin-configuration/driver.mjs';
+
+const css = (file) => readFileSync(new URL('../../crates/' + file, import.meta.url), 'utf8');
+const shared = ['tokens', 'base', 'shell', 'components'].map((name) => css('app-web-frontend/src/styles/' + name + '.css')).join('\n');
+const chrome = await browser();
+try {
+  const page = await chrome.tab();
+  const arrow = async () => {
+    const key = { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 };
+    for (const type of ['rawKeyDown', 'keyUp']) await page.cdp('Input.dispatchKeyEvent', { ...key, type });
+  };
+  for (const admin of [false, true]) {
+    const site = admin ? 'admin' : 'player';
+    await page.size(admin ? 720 : 320, 560);
+    const html = `<!doctype html><html data-motion="still" dir="${admin ? 'rtl' : 'ltr'}">
+      <meta charset="utf-8"><style>${shared}${admin ? css('app-admin-web/src/styles/admin.css') : ''}</style>
+      <body class="${site}"><main style="width:min(90%,24rem);margin:2rem auto">
+        <label for="choice">Destination</label>
+        <select id="choice" name="destination">
+          <option value="1">New Carthage</option>
+          <option value="2" disabled>Offline</option>
+          <option value="3">Crystal moon</option>
+          <option value="4">${'LongPlanetName'.repeat(8)}</option>
+        </select>
+        <select multiple aria-label="Fleet"><option>Scout</option></select>
+      </main></body></html>`;
+    const { frameTree } = await page.cdp('Page.getFrameTree');
+    await page.cdp('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
+    assert.ok(await page.tabTo('#choice'));
+    const field = "document.querySelector('#choice')";
+    const isOpen = field + ".matches(':open')";
+    assert.equal(await page.js(`getComputedStyle(${field}).appearance`), 'base-select');
+    assert.notEqual(await page.js("getComputedStyle(document.querySelector('[multiple]')).appearance"), 'base-select');
+    assert.equal(await page.js(`getComputedStyle(${field},'::picker-icon').transitionDuration`), '0s');
+    await page.key(' ');
+    assert.ok(await page.until(isOpen, 1200), 'Space opens the menu');
+    await sleep(100);
+    const visible = await page.js(`[...${field}.options].every(o=>{const r=o.getBoundingClientRect();return r.width>0 && r.x>=0 && r.right<=innerWidth && o.scrollWidth<=o.clientWidth+1;})`);
+    assert.ok(visible, site + ' options fit the viewport');
+    if (process.env.SHOTS) {
+      const { data } = await page.cdp('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(process.env.SHOTS + '/' + site + '-select.png', Buffer.from(data, 'base64'));
+    }
+    await arrow();
+    await page.key('Escape');
+    assert.equal(await page.js(field + '.value'), '1');
+    assert.equal(await page.js(isOpen), false);
+    await page.key(' ');
+    await arrow();
+    await page.key('Enter');
+    assert.equal(await page.js(field + '.value'), '3', 'arrows skip disabled options');
+    assert.equal(await page.js('document.activeElement.id'), 'choice');
+    await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+    assert.equal(await page.js(`getComputedStyle(${field}).appearance`), 'auto');
+    await page.cdp('Emulation.setEmulatedMedia', { features: [] });
+    console.log('PASS', site, 'select keyboard, layout and forced colours');
+  }
+} finally { await chrome.close(); }
