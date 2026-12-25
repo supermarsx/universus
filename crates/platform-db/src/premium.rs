@@ -1144,7 +1144,7 @@ pub async fn premium_bonuses(
 
 /// A player of the same universe who can sign in. The same answer for an
 /// unknown player and for one who blocked the sender (MSG-005).
-async fn find_recipient(
+pub(crate) async fn find_recipient(
     transaction: &Transaction<'_>,
     sender: i32,
     name: &str,

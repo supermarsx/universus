@@ -154,6 +154,8 @@ async fn purchases_require_proof_in_the_current_session_only_when_enabled() {
     let wear = json!({"cosmetic":"matrix-badge"});
     for (actor, path, body) in [
         (&buyer, "/api/payments/orders", order("command-5")),
+        (&buyer, "/api/payments/orders/1/gift-code", json!({})),
+        (&other, "/api/payments/gifts/redeem", json!({"code":"bad"})),
         (&buyer, checkout.as_str(), json!({"locale":"pt-PT"})),
         (&buyer, "/api/shop/purchases", boost.clone()),
         (&buyer, "/api/shop-enhanced/my-cosmetics/wear", wear.clone()),
@@ -208,6 +210,67 @@ async fn purchases_require_proof_in_the_current_session_only_when_enabled() {
     .unwrap();
     let (_, shop) = call(&app, "GET", "/api/shop", &buyer, None).await;
     assert_eq!(shop["data"]["needsTwoFactor"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paid_gifts_keep_bearer_codes_out_of_order_history() {
+    let db = TestDatabase::create().await;
+    let (fake, gateways) = stripe().await;
+    let app = router(&db).layer(Extension(gateways));
+    let buyer = sign_in(&db, "Buyer", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let start = balance(&app, &buyer).await;
+    let orders = "/api/payments/orders";
+    let (_, offer) = call(&app, "GET", "/api/payments/offer", &buyer, None).await;
+    assert_eq!(offer["data"]["supportsGifts"], true);
+    let mut input = order("gift-pack1");
+    input["giftCode"] = true.into();
+    let (status, result) = call(&app, "POST", orders, &buyer, Some(input)).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let issue = format!("{orders}/{}/gift-code", result["data"]["order"]["id"]);
+    let (_, error) = call(&app, "POST", &issue, &buyer, None).await;
+    assert_eq!(error["code"], "gift_code_unavailable");
+    assert_eq!(
+        deliver(&app, &paid(&fake, "cs_test_1")).await,
+        StatusCode::OK
+    );
+    let (_, issued) = call(&app, "POST", &issue, &buyer, None).await;
+    let code = issued["data"]["code"].as_str().unwrap();
+    let (_, history) = call(&app, "GET", orders, &buyer, None).await;
+    assert!(!history.to_string().contains(code));
+    assert_eq!(history["data"][0]["giftCode"], true);
+    assert_eq!(history["data"][0]["credited"], 0);
+    let claim = json!({"code":format!(" {} ",code.to_uppercase())});
+    for expected in [StatusCode::OK, StatusCode::CONFLICT] {
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/api/payments/gifts/redeem",
+            &other,
+            Some(claim.clone()),
+        )
+        .await;
+        assert_eq!(status, expected, "{body}");
+        if status.is_success() {
+            assert_eq!(body["data"]["darkMatter"], 500);
+        } else {
+            assert_eq!(body["code"], "gift_code_invalid");
+        }
+    }
+    let (_, history) = call(&app, "GET", orders, &buyer, None).await;
+    assert_eq!(history["data"][0]["giftRedeemed"], true);
+    assert_eq!(history["data"][0]["giftTo"], Value::Null);
+    let mut direct = order("gift-pack2");
+    direct["giftTo"] = "Other".into();
+    let (_, result) = call(&app, "POST", orders, &buyer, Some(direct)).await;
+    assert_eq!(result["data"]["order"]["giftDirect"], true);
+    assert_eq!(result["data"]["order"]["giftTo"], "Other");
+    assert_eq!(
+        deliver(&app, &paid(&fake, "cs_test_2")).await,
+        StatusCode::OK
+    );
+    assert_eq!(balance(&app, &other).await, start + 1000);
+    assert_eq!(balance(&app, &buyer).await, start);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

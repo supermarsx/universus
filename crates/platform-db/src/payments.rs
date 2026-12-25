@@ -10,6 +10,8 @@
 
 mod checkout;
 mod flow;
+mod gifts;
+pub use gifts::PaymentDelivery;
 mod notices;
 mod staff;
 mod work;
@@ -184,6 +186,10 @@ pub struct PaymentOrderRow {
     /// none, waiting, approved or refused.
     pub review: String,
     pub credited: i32,
+    pub gift_to: Option<String>,
+    pub gift_code: bool,
+    pub gift_direct: bool,
+    pub gift_redeemed: bool,
     pub attention: Value,
     pub created_at_unix: i64,
     pub paid_at_unix: Option<i64>,
@@ -191,6 +197,11 @@ pub struct PaymentOrderRow {
 
 const ORDER_COLUMNS: &str = "id, reference, universe_id, user_id, pack_code, dark_matter,
     amount_minor, currency::TEXT AS currency, provider, mode, status, review, credited, attention,
+    COALESCE(terms->>'giftMode'='direct',false) AS gift_direct,
+    (SELECT u.username FROM payment_gifts g JOIN users u ON u.id=g.recipient_id
+      WHERE g.order_id=payment_orders.id AND g.mode='direct' AND u.privacy_erased_at IS NULL) AS gift_to,
+    EXISTS(SELECT FROM payment_gifts g WHERE g.order_id=payment_orders.id AND g.mode='code') AS gift_code,
+    EXISTS(SELECT FROM payment_gifts g WHERE g.order_id=payment_orders.id AND g.redeemed_at IS NOT NULL) AS gift_redeemed,
     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_unix,
     EXTRACT(EPOCH FROM paid_at)::BIGINT AS paid_unix";
 
@@ -210,6 +221,10 @@ impl PaymentOrderRow {
             status: row.get("status"),
             review: row.get("review"),
             credited: row.get("credited"),
+            gift_to: row.get("gift_to"),
+            gift_code: row.get("gift_code"),
+            gift_direct: row.get("gift_direct"),
+            gift_redeemed: row.get("gift_redeemed"),
             attention: row.get("attention"),
             created_at_unix: row.get("created_unix"),
             paid_at_unix: row.get("paid_unix"),

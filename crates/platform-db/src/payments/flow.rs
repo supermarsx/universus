@@ -359,7 +359,8 @@ pub(super) async fn lock_order(
 ) -> Result<Row, PurchaseError> {
     transaction
         .query_opt(
-            "SELECT id, reference, user_id, dark_matter, amount_minor, status, credited, attention,
+            "SELECT id, reference, user_id, universe_id, terms->>'giftMode' AS gift_mode,
+                    dark_matter, amount_minor, status, credited, attention,
                     credit_changes, receipt_sent_at IS NOT NULL AS has_receipt, record,
                     can_be_paid, checkout_started_at IS NOT NULL AS has_started,
                     unix_seconds(now()) AS now,
@@ -373,7 +374,7 @@ pub(super) async fn lock_order(
 
 /// Makes the stored order and the balance agree with the record. The caller
 /// holds the lock on the order's row, `row`.
-async fn settle_order(
+pub(super) async fn settle_order(
     transaction: &Transaction<'_>,
     row: &Row,
     record: &PaymentRecord,
@@ -384,7 +385,9 @@ async fn settle_order(
     let credited: i32 = row.get("credited");
     let lost_price = lost_discount(transaction, order_id).await?;
     let price = lost_price.unwrap_or(row.get("amount_minor"));
-    let due = share_of_pack(row.get("dark_matter"), record.retained().minor(), price);
+    let purchased = share_of_pack(row.get("dark_matter"), record.retained().minor(), price);
+    let recipient = super::gifts::recipient(transaction, row, record).await?;
+    let due = if recipient.is_some() { purchased } else { 0 };
     let difference = due - credited;
     let mut changes: i32 = row.get("credit_changes");
     if difference != 0 {
@@ -398,7 +401,8 @@ async fn settle_order(
         };
         let reference = format!("{}:{changes}", record.order().as_str());
         let entry = NewEntry {
-            user_id,
+            user_id: recipient
+                .ok_or_else(|| PurchaseError::Database("missing gift recipient".into()))?,
             amount: difference,
             kind,
             reference: Some(&reference),
@@ -412,11 +416,13 @@ async fn settle_order(
         }
     }
 
-    let is_receipt_due = due > 0 && !row.get::<_, bool>("has_receipt");
+    let is_receipt_due = purchased > 0 && !row.get::<_, bool>("has_receipt");
     if is_receipt_due {
         let bought = share_of_pack(row.get("dark_matter"), record.expected().minor(), price);
         send_receipt(transaction, row, record, bought).await?;
-    } else if difference != 0 || status.as_str() != row.get::<_, String>("status") {
+    } else if (recipient == Some(user_id) && difference != 0)
+        || status.as_str() != row.get::<_, String>("status")
+    {
         tell_buyer(transaction, order_id, user_id, status, difference).await?;
     }
 
@@ -443,7 +449,7 @@ async fn settle_order(
              SET record = $2, status = $3, checkout_id = $4, payment_id = COALESCE($5, payment_id),
                  credited = $6, credit_changes = $7, attention = $8,
                  receipt_sent_at = CASE WHEN $9 THEN now() ELSE receipt_sent_at END,
-                 paid_at = CASE WHEN $6 > 0 THEN COALESCE(paid_at, now()) ELSE paid_at END,
+                 paid_at = CASE WHEN $9 THEN COALESCE(paid_at, now()) ELSE paid_at END,
                  next_check_at = CASE WHEN $10 THEN now()
                                       WHEN $11 THEN COALESCE(next_check_at, now() + INTERVAL '10 minutes')
                                  END,

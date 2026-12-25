@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use platform_db::{
-    decimal_amount, receive_payment_webhook, Database, PaymentCheckout, PaymentOrderDiscount,
-    PaymentOrderInput, PaymentOrderRow, PurchaseError,
+    decimal_amount, receive_payment_webhook, Database, PaymentCheckout, PaymentDelivery,
+    PaymentOrderDiscount, PaymentOrderInput, PaymentOrderRow, PurchaseError,
 };
 use platform_observability::metrics::Counter;
 use serde::Deserialize;
@@ -38,6 +38,12 @@ static WEBHOOKS: Counter = Counter::new(
 );
 
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!(
+        "POST",
+        "/api/payments/orders/:id/gift-code",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/payments/gifts/redeem", ActorPolicy::Player),
     rule!("GET", "/api/payments/offer", ActorPolicy::Player),
     rule!("GET", "/api/payments/orders", ActorPolicy::Player),
     rule!("POST", "/api/payments/orders", ActorPolicy::Player),
@@ -80,6 +86,11 @@ pub fn router() -> Router {
         .route("/api/payments/orders/:id/checkout", post(checkout_handler))
         .route("/api/payments/orders/:id/check", post(check_handler))
         .route("/api/payments/orders/:id/cancel", post(cancel_handler))
+        .route(
+            "/api/payments/orders/:id/gift-code",
+            post(issue_code_handler),
+        )
+        .route("/api/payments/gifts/redeem", post(redeem_handler))
         .route_layer(axum::middleware::from_fn(super::shop::purchase_session))
         .merge(
             Router::new()
@@ -140,6 +151,9 @@ fn failed(error: PurchaseError) -> Rejection {
                 "provider_unavailable" | "live_payments_incomplete" => {
                     "This way to pay is not available"
                 }
+                "gift_recipient_invalid" => "That player cannot receive a gift",
+                "gift_code_invalid" => "This gift code cannot be redeemed",
+                "gift_code_unavailable" => "This order cannot issue a gift code",
                 "terms_not_accepted" => "The terms must be accepted",
                 "delivery_not_accepted" => "The immediate delivery must be accepted",
                 "too_young" => "You must have the minimum age",
@@ -191,6 +205,10 @@ fn order_json(order: &PaymentOrderRow) -> Value {
         "status": order.status,
         "review": order.review,
         "credited": order.credited,
+        "giftTo": order.gift_to,
+        "giftCode": order.gift_code,
+        "giftDirect": order.gift_direct,
+        "giftRedeemed": order.gift_redeemed,
         "createdAt": order.created_at_unix,
         "paidAt": order.paid_at_unix,
     })
@@ -211,6 +229,7 @@ async fn offer_handler(
         .await
         .map_err(failed)?;
     Ok(success(json!({
+        "supportsGifts": true,
         "packs": offer.packs.iter().map(|pack| json!({
             "code": pack.code,
             "darkMatter": pack.dark_matter,
@@ -270,6 +289,8 @@ struct OrderRequest {
     confirm_age: bool,
     locale: Locale,
     promo_code: Option<String>,
+    gift_to: Option<String>,
+    gift_code: Option<bool>,
     /// The price that the page showed. It is only compared.
     shown_amount_minor: Option<i64>,
 }
@@ -288,8 +309,14 @@ async fn create_order_handler(
         .parse::<Provider>()
         .map_err(|_| bad_request("Invalid provider"))?;
     let shard = accounts.shard().cloned();
+    let delivery = match (input.gift_to, input.gift_code.unwrap_or(false)) {
+        (None, false) => PaymentDelivery::Personal,
+        (Some(name), false) => PaymentDelivery::Player(name),
+        (None, true) => PaymentDelivery::Code,
+        (Some(_), true) => return Err(failed(PurchaseError::Refused("gift_recipient_invalid"))),
+    };
     let checkout = connected(database)?
-        .create_discounted_payment_order(
+        .create_payment_order_for(
             &gateways(configured),
             &site_url()?,
             shard.as_ref().map_or("primary", |shard| shard.shard_id()),
@@ -309,10 +336,46 @@ async fn create_order_handler(
                 promo_code: input.promo_code,
                 shown_minor: input.shown_amount_minor,
             },
+            &delivery,
         )
         .await
         .map_err(failed)?;
     Ok(success(checkout_json(&checkout)))
+}
+
+async fn issue_code_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    Path(order): Path<i64>,
+) -> Handled {
+    let code = connected(database)?
+        .issue_payment_gift_code(player(&user)?, order)
+        .await
+        .map_err(failed)?;
+    let mut response = success(json!({"code":code}));
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+struct GiftClaim {
+    code: String,
+}
+
+async fn redeem_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    body: Result<Json<GiftClaim>, JsonRejection>,
+) -> Handled {
+    let Json(input) = body.map_err(|_| bad_request("Invalid gift"))?;
+    let credit = connected(database)?
+        .redeem_payment_gift(player(&user)?, &input.code)
+        .await
+        .map_err(failed)?;
+    Ok(success(json!({"darkMatter":credit})))
 }
 
 async fn order_handler(

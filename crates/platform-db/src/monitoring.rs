@@ -183,7 +183,9 @@ const WORK: &str = "WITH work AS (
      ORDER BY kinds.place";
 
 const REST: &str = "SELECT
-        (SELECT COUNT(*) FROM payment_orders WHERE status = 'paid' AND credited = 0)
+        (SELECT COUNT(*) FROM payment_orders WHERE status = 'paid' AND credited = 0
+            AND NOT EXISTS (SELECT FROM payment_gifts g WHERE g.order_id = payment_orders.id
+                             AND g.mode = 'code' AND g.recipient_id IS NULL))
             AS orders_paid_not_credited,
         (SELECT COUNT(*) FROM payment_differences WHERE resolved_at IS NULL)
             AS payment_differences,

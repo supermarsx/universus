@@ -152,7 +152,8 @@ impl Database {
                             ORDER BY entry.created_at, entry.id), '[]')
                         FROM dark_matter_ledger AS entry
                         JOIN payment_orders AS ordered ON ordered.id = $1
-                        WHERE entry.user_id = ordered.user_id
+                        WHERE entry.user_id = COALESCE(
+                            (SELECT recipient_id FROM payment_gifts WHERE order_id = ordered.id), ordered.user_id)
                           AND entry.reference LIKE ordered.reference || ':%'),
                     'differences', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                             'id', id, 'kind', kind, 'detail', detail,

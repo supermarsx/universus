@@ -10,6 +10,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::{GenericClient, Transaction};
 
 use super::flow::lock_order;
+use super::PaymentDelivery;
 use super::{
     mode_key, parse_provider, read_order_record, read_record, PaymentOrderRow, PaymentSettings,
     PurchaseError, ORDER_COLUMNS, SETTINGS,
@@ -252,7 +253,31 @@ impl Database {
         input: &PaymentOrderInput,
         discount: &PaymentOrderDiscount,
     ) -> Result<PaymentCheckout, PurchaseError> {
-        let work = self.place_payment_order(gateways, shard_id, user_id, input, discount);
+        self.create_payment_order_for(
+            gateways,
+            site_url,
+            shard_id,
+            user_id,
+            input,
+            discount,
+            &PaymentDelivery::Personal,
+        )
+        .await
+    }
+
+    /// The delivery destination is bound before the provider receives a checkout.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_payment_order_for(
+        &self,
+        gateways: &Gateways,
+        site_url: &str,
+        shard_id: &str,
+        user_id: i32,
+        input: &PaymentOrderInput,
+        discount: &PaymentOrderDiscount,
+        delivery: &PaymentDelivery,
+    ) -> Result<PaymentCheckout, PurchaseError> {
+        let work = self.place_payment_order(gateways, shard_id, user_id, input, discount, delivery);
         let order_id =
             if discount.promo_code.is_some() {
                 self.with_code_attempt(user_id, work, |error| {
@@ -273,6 +298,7 @@ impl Database {
         user_id: i32,
         input: &PaymentOrderInput,
         discount: &PaymentOrderDiscount,
+        delivery: &PaymentDelivery,
     ) -> Result<i64, PurchaseError> {
         if !(8..=64).contains(&input.command_id.len()) || !input.command_id.is_ascii() {
             return Err(PurchaseError::Invalid("command_id"));
@@ -290,9 +316,13 @@ impl Database {
             .ok_or(PurchaseError::NotFound)?
             .get("universe_id");
         crate::premium::require_purchase_factor(&transaction, user_id).await?;
+        let (mode, recipient) = delivery.resolve(&transaction, user_id, universe_id).await?;
         let known = transaction
             .query_opt(
-                "SELECT id, pack_code, currency::TEXT AS currency, provider FROM payment_orders
+                "SELECT id, pack_code, currency::TEXT AS currency, provider,
+                    terms->>'giftMode' AS gift_mode,
+                    (SELECT recipient_id FROM payment_gifts WHERE order_id=payment_orders.id AND mode='direct') AS direct_id
+                 FROM payment_orders
                  WHERE user_id = $1 AND command_id = $2",
                 &[&user_id, &input.command_id],
             )
@@ -301,6 +331,8 @@ impl Database {
             Some(order) => {
                 if order.get::<_, String>("pack_code") != input.pack
                     || order.get::<_, String>("currency") != input.currency
+                    || order.get::<_, Option<String>>("gift_mode").as_deref() != mode
+                    || order.get::<_, Option<i32>>("direct_id") != recipient
                     || order.get::<_, String>("provider") != input.provider.as_str()
                 {
                     return Err(PurchaseError::Refused("command_id_reused"));
@@ -308,7 +340,7 @@ impl Database {
                 order.get("id")
             }
             None => {
-                insert_order(
+                let id = insert_order(
                     &transaction,
                     gateways,
                     universe_id,
@@ -317,7 +349,22 @@ impl Database {
                     input,
                     discount,
                 )
-                .await?
+                .await?;
+                if let Some(mode) = mode {
+                    transaction
+                        .execute(
+                            "INSERT INTO payment_gifts (order_id,universe_id,mode,recipient_id)
+                             VALUES ($1,$2,$3,$4)",
+                            &[&id, &universe_id, &mode, &recipient],
+                        )
+                        .await?;
+                    transaction.execute(
+                        "UPDATE payment_orders SET terms=terms || jsonb_build_object('giftMode',$2::TEXT)
+                         WHERE id=$1",
+                        &[&id,&mode],
+                    ).await?;
+                }
+                id
             }
         };
         transaction.commit().await?;
