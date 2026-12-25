@@ -127,6 +127,27 @@
   }
 
   /**
+   * Moves a group below a moon or planet that it would cover, as far as the
+   * part that is seen reaches: down to `lowest`. Its pieces stay together.
+   */
+  function clearOf(pieces, body, lowest) {
+    if (!body || !pieces.length) return pieces;
+    const { left, top, width, height } = groupBox(pieces);
+    const half = body.size * 0.1875;
+    const apart = left >= body.x + half || left + width <= body.x - half || top >= body.y + body.size / 2 || top + height <= body.y - body.size / 2;
+    if (apart) return pieces;
+    const down = Math.max(0, Math.min(body.y + body.size / 2 + 0.02 - top, lowest - top - height));
+    return pieces.map((piece) => ({ ...piece, y: piece.y + down }));
+  }
+
+  /** Ships at anchor: a loose group, the large ones a little larger. */
+  const anchorage = (index, least) => ({
+    degrees: 162 + (index * 7) % 19,
+    away: 0.06 + ((index * 11) % 17) * 0.015,
+    size: Math.max(least, 0.044 - index * 0.0008)
+  });
+
+  /**
    * A place for a fleet that no other fleet stands on: two that left together
    * would cover each other. `taken` are the places of the others, `room` is how
    * much each needs, in heights of the picture, and `hold` keeps a place within
@@ -362,6 +383,8 @@
       const sway = at.day?.lengthSeconds ? Math.sin(now / numeric(at.day.lengthSeconds) * 2 * Math.PI) : 0;
       const outside = view.ringed ? 2.05 : 1.12;
       const fleetSpots = [];
+      // The moon or planet in the sky. It comes first in the list of things.
+      let body = null;
       for (const thing of shown) {
         const node = $$('[data-key]', own.element).find((item) => item.dataset.key === thing.name);
         if (!node || layerOf(thing) === 'is-ground') continue;
@@ -370,7 +393,8 @@
         if (thing.name === 'moon' || thing.name === 'parent') {
           const size = sizeOfOther(own, thing.name);
           const [x, y] = orbit ? around(view, 152 + sway * 14, outside + 0.24 + size / numeric(view.discRadius) / 2) : [view.sunRight ? 0.30 + sway * 0.05 : 0.70 - sway * 0.05, 0.10 + size / 2];
-          set(node, held(x, y, size));
+          body = held(x, y, size);
+          set(node, body);
         } else if (thing.name === 'debris') {
           sprites.forEach((sprite, index) => {
             const roll = (salt) => { const value = Math.sin((index + 1) * 78.233 + salt * 37.719) * 43758.5453; return value - Math.floor(value); };
@@ -385,9 +409,10 @@
           });
         } else if (thing.name === 'ships') {
           sprites.forEach((sprite, index) => {
-            const [x, y] = around(view, 163 + (index % 4) * 4.5, outside + 0.10 + Math.floor(index / 4) * 0.11);
-            spots.push(held(x, y, 0.062));
+            const { degrees, away, size } = anchorage(index, 12 / Math.max(28, stage.clientHeight));
+            spots.push(held(...around(view, degrees, outside + away), size));
           });
+          spots.splice(0, spots.length, ...clearOf(spots, body, 1 - cutY - 0.01));
         } else if (thing.fleet) {
           const [toX, toY] = around(view, 170, outside + 0.05);
           const from = thing.fleet.way === 'leaving' ? [0.10, 0.62] : [0.06, 0.16];
