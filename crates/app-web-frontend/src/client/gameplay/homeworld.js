@@ -92,7 +92,7 @@
     }
     const own = (path) => (kind === 'moon' ? `/moons?moon=${id(at.id)}${path === '/buildings' ? '' : '&tab=units'}` : path);
     const order = (builds || []).find(isRunning);
-    if (order) add('building', t('gameplay.home.building', { what: t('gameplay.to_level', { name: buildingName(order.buildingType ?? order.itemType), level: numeric(order.levelTarget) }) }), own('/buildings'), 'ground', [{ key: 'site_1', symbol: 'buildings' }]);
+    if (order) add('building', order.isDemolition ? buildingOrderTitle(order) : t('gameplay.home.building', { what: buildingOrderTitle(order) }), own('/buildings'), 'ground', [{ key: 'site_1', symbol: 'buildings' }]);
     const yard = (units || []).find(isRunning);
     if (yard) add('yard', t('gameplay.home.yard', { what: t('gameplay.count_of', { amount: numeric(yard.count ?? yard.quantity), name: unitName(yard.shipType ?? yard.itemType) }) }), own('/shipyard'), 'ground', [{ key: 'slip_busy', symbol: 'shipyard' }]);
     if (kind === 'moon') {

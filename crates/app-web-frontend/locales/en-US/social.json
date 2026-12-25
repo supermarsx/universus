@@ -550,6 +550,8 @@
   "social.notice.transport_arrived": "Transport arrived",
   "social.notice.ally_holding": "An ally defends you",
   "social.notice.building_complete": "Construction completed",
+  "social.notice.building_demolished": "Demolition completed",
+  "social.notice.demolition_failed": "Demolition failed",
   "social.notice.research_complete": "Research completed",
   "social.notice.shipyard_complete": "Production completed",
   "social.notice.order_failed": "Order failed",

@@ -92,7 +92,12 @@
   /** A `queued` order is being worked on; `waiting` and `paused` ones are not. */
   const isRunning = (order) => ['queued', 'processing'].includes(order.status);
 
-  const cancelButton = (order, name) => `<button type="button" class="secondary compact-button" data-cancel="${escapeHtml(order)}" aria-label="${escapeHtml(t('gameplay.cancel_named', { name }))}">${escapeHtml(t('gameplay.cancel'))}</button>`;
+  function buildingOrderTitle(order) {
+    const values = { name: buildingName(order.buildingType ?? order.itemType), level: numeric(order.levelTarget) };
+    return order.isDemolition ? t('gameplay.buildings.demolishing', values) : t('gameplay.to_level', values);
+  }
+
+  const cancelButton = (order, name, demolition = false) => `<button type="button" class="secondary compact-button" data-cancel="${escapeHtml(order)}"${demolition ? ' data-cancel-demolition' : ''} aria-label="${escapeHtml(t('gameplay.cancel_named', { name }))}">${escapeHtml(t('gameplay.cancel'))}</button>`;
 
   /** A panel with the running and waiting orders. */
   function queuePanel({ title, items, empty }) {
@@ -111,7 +116,7 @@
   /** Cancel buttons ask first, say what was refunded, and load the page again. */
   function wireCancel(root, pathOf, reload) {
     $$('[data-cancel]', root).forEach((button) => button.addEventListener('click', () => withButtonLock(button, async () => {
-      const sure = await confirmAction({ title: t('gameplay.cancel_title'), text: t('gameplay.cancel_text'), confirm: t('gameplay.cancel_confirm'), danger: true });
+      const sure = await confirmAction({ title: t('gameplay.cancel_title'), text: button.hasAttribute('data-cancel-demolition') ? t('gameplay.buildings.keep_level') : t('gameplay.cancel_text'), confirm: t('gameplay.cancel_confirm'), danger: true });
       if (!sure) return;
       try {
         notify({ tone: 'good', id: 'order', text: refundText(await send(pathOf(button.dataset.cancel))) });

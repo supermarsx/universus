@@ -14,24 +14,24 @@ function page({ at = '/api/planets/9', buildingType = 'metalMine', confirm = tru
   const events = [];
   let click;
   const button = {
-    dataset: { demolish: buildingType, from: '2' },
+    dataset: { demolish: buildingType, from: '2', seconds: '83' },
     getAttribute(key) { return this[key]; }, setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; },
     addEventListener(_, handler) { click = handler; }, 'aria-disabled': busy ? 'true' : null
   };
   const given = {
     document: { addEventListener() {} }, language: 'en-US', numeric: Number, pretty: String, texts, escapeHtml: String, icon: String,
     t: (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name])),
-    art: { html: () => '' }, thingLink: String, energyLines: () => '', costList: () => '',
+    formatDuration: (seconds) => seconds + 's', art: { html: () => '' }, thingLink: String, energyLines: () => '', costList: () => '',
     $$: (selector) => selector === '[data-demolish]' ? [button] : [],
     confirmAction: async (options) => { events.push(options); return confirm; },
     jsonBody: JSON.stringify,
-    api: async (path, { method, body }) => { events.push({ path, method, ...JSON.parse(body) }); if (error) throw error; return { buildingType, level: 1 }; },
+    api: async (path, { method, body }) => { events.push({ path, method, ...JSON.parse(body) }); if (error) throw error; return { buildingType, level: 1, queueId: 7, isDemolition: true, finishesInSeconds: 81 }; },
     notify: (notice) => events.push(notice), shell: { refresh: () => events.push('refresh') }
   };
-  const { buildingCard, wireDemolition } = new Function(...Object.keys(given), `${parts}\n${lock}\n${tips}\nreturn { buildingCard, wireDemolition };`)(...Object.values(given));
+  const { buildingCard, wireDemolition, buildingQueueItem } = new Function(...Object.keys(given), `${parts}\n${lock}\n${tips}\nreturn { buildingCard, wireDemolition, buildingQueueItem };`)(...Object.values(given));
   wireDemolition({ isConnected: true }, at, { name: 'Terra' }, () => events.push('reload'));
-  const card = (extra, busy) => buildingCard({ buildingType, currentLevel: 2, nextLevel: 3, demolitionEnabled: true, ...extra }, null, { busy });
-  return { card, click, events };
+  const card = (extra, busy, demolishing) => buildingCard({ buildingType, currentLevel: 2, nextLevel: 3, demolitionEnabled: true, demolitionSeconds: 83, ...extra }, null, { busy, demolishing });
+  return { card, click, events, buildingQueueItem };
 }
 
 test('only built levels with demolition enabled offer removal, even when no upgrade fits', () => {
@@ -39,7 +39,9 @@ test('only built levels with demolition enabled offer removal, even when no upgr
   assert.doesNotMatch(card({ currentLevel: 0 }), /data-demolish/);
   assert.doesNotMatch(card({ demolitionEnabled: false }), /data-demolish/);
   assert.doesNotMatch(card({ demolitionEnabled: undefined }), /data-demolish/);
-  assert.match(card({}), /data-demolish="metalMine".*aria-haspopup="dialog".*Metal mine · 2 → 1/);
+  assert.doesNotMatch(card({ demolitionSeconds: undefined }), /data-demolish/, 'old instant endpoint');
+  assert.match(card({}), /class="building-actions".*disabled>Locked.*data-demolish=/);
+  assert.match(card({}), /data-demolish="metalMine".*aria-haspopup="dialog".*Metal mine · 2 → 1 · 83s.*>demolish<\/button>/);
   assert.match(card({ quote: {} }), /data-build="metalMine".*data-demolish="metalMine"/);
 });
 
@@ -47,6 +49,9 @@ test('server or local work blocks activation and explains why', async () => {
   const { card, click, events } = page({ busy: true });
   for (const html of [card({ demolitionBusy: true }), card({}, true)]) {
     assert.match(html, /data-demolish=.*aria-disabled="true".*data-tip="Wait until/);
+  }
+  for (const currentLevel of [0, 1]) {
+    assert.match(card({ currentLevel, quote: {} }, true, true), /data-build="metalMine" data-queue-busy aria-disabled="true"/);
   }
   await click();
   assert.deepEqual(events, []);
@@ -58,17 +63,17 @@ test('declining a warning does not send an order', async () => {
   assert.equal(events.length, 1);
   assert.equal(events[0].danger, true);
   assert.match(events[0].title, /Metal mine on Terra from level 2 to 1/);
-  assert.match(events[0].text, /immediately.*cannot undo.*recover any resources/);
+  assert.match(events[0].text, /83s.*cancel.*permanently.*no resources returned/);
 });
 
-test('confirming twice during one request removes just one level on the selected body', async () => {
+test('confirming twice during one request queues just one level on the selected body', async () => {
   for (const [at, buildingType] of [['/api/planets/9', 'metalMine'], ['/api/moons/5', 'lunarBase']]) {
     const { click, events } = page({ at, buildingType });
     await Promise.all([click(), click()]);
     const { commandId, ...order } = events[1];
     assert.match(commandId, /^[0-9a-f]{32}$/);
     assert.deepEqual(order, { path: at + '/demolish', method: 'POST', buildingType, expectedLevel: 2 });
-    assert.match(events[2].text, /is now level 1/);
+    assert.match(events[2].text, /will drop to level 1 in 81s/);
     assert.deepEqual(events.slice(3), ['refresh', 'reload']);
   }
 });
@@ -77,4 +82,19 @@ test('a refusal is reported and the level and field counts are reloaded', async 
   const { click, events } = page({ error: new Error(texts['refusals.demolition_fields']) });
   await click();
   assert.deepEqual(events.slice(2), [{ tone: 'danger', id: 'order', text: texts['refusals.demolition_fields'] }, 'refresh', 'reload']);
+});
+
+test('planet and moon demolition queues show the remaining level and allow cancellation', () => {
+  const { buildingQueueItem } = page();
+  const common = { status: 'queued', isDemolition: true, finishesInSeconds: 47, levelTarget: 0 };
+  for (const order of [{ queueId: '23', buildingType: 'metalMine' }, { orderId: '23', itemType: 'lunarBase' }]) {
+    const row = buildingQueueItem({ ...common, ...order });
+    assert.match(row.title, /Reducing (Metal mine|Lunar base) to level 0/);
+    assert.match(row.detail, /keep the current level/);
+    assert.match(row.action, /data-cancel="23" data-cancel-demolition/);
+    assert.equal(row.remaining, 47);
+    const upgrade = buildingQueueItem({ ...common, ...order, isDemolition: false, status: 'waiting' });
+    assert.doesNotMatch(upgrade.action, /data-cancel-demolition/);
+    assert.equal(upgrade.remaining, null);
+  }
 });

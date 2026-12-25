@@ -550,6 +550,8 @@
   "social.notice.transport_arrived": "Transport angekommen",
   "social.notice.ally_holding": "Ein Verbündeter verteidigt dich",
   "social.notice.building_complete": "Bau abgeschlossen",
+  "social.notice.building_demolished": "Abriss abgeschlossen",
+  "social.notice.demolition_failed": "Abriss fehlgeschlagen",
   "social.notice.research_complete": "Forschung abgeschlossen",
   "social.notice.shipyard_complete": "Produktion abgeschlossen",
   "social.notice.order_failed": "Auftrag fehlgeschlagen",

@@ -78,7 +78,7 @@
 
   function workList(builds, research, units) {
     const rows = [
-      ['/buildings', 'buildings', builds.filter(isRunning).map((order) => [t('gameplay.to_level', { name: buildingName(order.buildingType), level: numeric(order.levelTarget) }), order.finishesInSeconds])],
+      ['/buildings', 'buildings', builds.filter(isRunning).map((order) => [buildingOrderTitle(order), order.finishesInSeconds])],
       ['/research', 'research', research.filter(isRunning).map((order) => [t('gameplay.to_level', { name: techName(order.techId), level: numeric(order.levelTarget) }), order.finishesInSeconds])],
       ['/shipyard', 'shipyard', units.filter(isRunning).map((order) => [t('gameplay.count_of', { amount: numeric(order.count), name: unitName(order.shipType) }), order.completesInSeconds])]
     ];

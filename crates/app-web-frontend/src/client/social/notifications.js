@@ -66,6 +66,8 @@
   /** The title in the language of the player. Only words of a person, such as an announcement, come from the server. */
   function noticeTitle(notice) {
     const { event = notice.type, code, name } = notice.metadata || {};
+    if (notice.metadata?.isDemolition && event === 'building_complete') return t('social.notice.building_demolished');
+    if (notice.metadata?.isDemolition && event === 'order_failed') return t('social.notice.demolition_failed');
     if (event === 'achievement_unlocked') return code ? t('social.notice.achievement_unlocked', { name: achievementName({ code, name: name || notice.title || '' }) }) : notice.title || noticeType(event);
     return texts[`social.notice.${event}`] ? t(`social.notice.${event}`) : notice.title || noticeType(notice.type);
   }
@@ -110,6 +112,9 @@
     const { target, origin, event = notice.type, item, level, quantity, missing } = notice.metadata || {};
     if (ORDER_EVENTS.includes(event) && item) {
       const name = quantity ? unitName(item) : event === 'research_complete' || texts[`gameplay.tech.${ruleKey(item)}`] ? techName(item) : buildingName(item);
+      if (event === 'order_failed' && notice.metadata?.isDemolition) {
+        return target?.galaxy ? t('social.notice_at', { what: name, place: place(target) }) : name;
+      }
       const what = quantity ? t('social.notice_units', { name, count: numeric(quantity) }) : t('social.notice_level', { name, level: numeric(level) });
       const where = target?.galaxy ? t('social.notice_at', { what, place: place(target) }) : what;
       if (event === 'order_failed') return `${where}. ${t('social.notice_refunded')}`;
