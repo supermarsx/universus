@@ -25,6 +25,10 @@ export async function looks() {
 
   const chrome = await browser();
   const page = await chrome.tab();
+  // The six-language sweep opens hundreds of pages as one player. Isolate
+  // this disposable layout fixture from the gateway's per-player quota.
+  const quota = "WHERE parameter_key = 'limits.requests_per_minute'";
+  const original = await one(`SELECT current_value::integer FROM config_parameters ${quota}`);
   const scene = async (what, run) => {
     let problem = '';
     // A scene that has failed leaves nothing behind for the next one.
@@ -62,6 +66,7 @@ export async function looks() {
   const layer = (side) => page.js(`(()=>{const s=getComputedStyle(document.body,'::${side}');return{content:s.content,opacity:Number(s.opacity),position:s.position,animation:s.animationName,image:s.maskImage,mode:s.maskMode}})()`);
 
   try {
+    await sql(`UPDATE config_parameters SET current_value = '100000' ${quota}`);
     await device();
     await comeIn(page, name);
 
@@ -530,5 +535,8 @@ export async function looks() {
         }
       }
     }
-  } finally { await chrome.close(); }
+  } finally {
+    try { await sql(`UPDATE config_parameters SET current_value = '${Number(original)}' ${quota}`); }
+    finally { await chrome.close(); }
+  }
 }
