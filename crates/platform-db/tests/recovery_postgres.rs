@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use adapter_provider_payments::Provider;
 use payment_support::{balance, sign_up, Bank, Shop};
+use platform_db::PaymentDelivery;
 use platform_db::{CommunicationEvidenceKey, Database, ErasedAccount, RepeatedErasure, Restore};
 use platform_testkit::TestDatabase;
 use serde_json::Value;
@@ -185,6 +186,137 @@ fn refunds_asked(bank: &Bank) -> usize {
         .iter()
         .filter(|request| request.method == "POST" && request.path.contains("refunds"))
         .count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn gift_recovery_preserves_delivery_once_and_invalidates_old_codes() {
+    let shop = Shop::open(Provider::Stripe).await;
+    let db = &shop.database;
+    let buyer = shop.user_id;
+    let (receiver, _) = sign_up(db, &shop.client, "Receiver").await;
+    let buy = |command: &'static str, delivery: PaymentDelivery| {
+        let shop = &shop;
+        async move {
+            let id = db
+                .create_payment_order_for(
+                    &shop.gateways,
+                    payment_support::SITE,
+                    "primary",
+                    buyer,
+                    &payment_support::order_input(Provider::Stripe, command, "dm-500"),
+                    &Default::default(),
+                    &delivery,
+                )
+                .await
+                .unwrap()
+                .order
+                .id;
+            let order = shop.stored(id).await;
+            shop.deliver(&shop.bank.pay(&order, order.amount))
+                .await
+                .unwrap();
+            id
+        }
+    };
+    let claimed = buy("gift-claimed", PaymentDelivery::Code).await;
+    let code = db.issue_payment_gift_code(buyer, claimed).await.unwrap();
+    let open = buy("gift-open", PaymentDelivery::Code).await;
+    let old = db.issue_payment_gift_code(buyer, open).await.unwrap();
+    let restored_to = shop
+        .client
+        .query_one("SELECT now()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let copy = copy_of(&shop.client).await;
+    let restored = copy.client().await;
+    db.redeem_payment_gift(receiver, &code).await.unwrap();
+    let rotated = db.issue_payment_gift_code(buyer, open).await.unwrap();
+    buy("gift-direct", PaymentDelivery::Player("Receiver".into())).await;
+    let (later, _) = sign_up(db, &shop.client, "Later").await;
+    buy("gift-too-late", PaymentDelivery::Player("Later".into())).await;
+    let (database, lost) = (owner_of(&copy), owner_of(&shop.db));
+    let key = key();
+    let restore = Restore {
+        restored_to,
+        lost_until: SystemTime::now(),
+        lost: Some(&lost),
+        erased: &[],
+        evidence_key: &key,
+        gateways: None,
+    };
+    database
+        .skip_numbers_after_restore(Some(&lost), None)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let report = database.settle_after_restore(&restore).await.unwrap();
+        assert_eq!(
+            todo(&report, "payments_without_account").unwrap()["count"],
+            1
+        );
+        assert_eq!(balance(&restored, buyer).await, START);
+        assert_eq!(balance(&restored, receiver).await, START + 1_000);
+        assert_eq!(
+            number(&restored, "SELECT COUNT(*) FROM payment_gifts").await,
+            3
+        );
+        assert_eq!(
+            number(&restored, "SELECT COUNT(code_hash) FROM payment_gifts").await,
+            0
+        );
+        assert!(
+            database
+                .payment_order(buyer, claimed)
+                .await
+                .unwrap()
+                .gift_redeemed
+        );
+        assert!(database
+            .issue_payment_gift_code(buyer, claimed)
+            .await
+            .is_err());
+    }
+    for invalid in [code, old, rotated] {
+        assert!(database
+            .redeem_payment_gift(receiver, &invalid)
+            .await
+            .is_err());
+    }
+    // Without a lost database even a code in the original snapshot is unsafe.
+    let unsafe_code = database.issue_payment_gift_code(buyer, open).await.unwrap();
+    database
+        .settle_after_restore(&Restore {
+            lost: None,
+            ..restore
+        })
+        .await
+        .unwrap();
+    assert!(database
+        .redeem_payment_gift(receiver, &unsafe_code)
+        .await
+        .is_err());
+    let fresh = database.issue_payment_gift_code(buyer, open).await.unwrap();
+    assert_eq!(
+        database
+            .redeem_payment_gift(receiver, &fresh)
+            .await
+            .unwrap(),
+        500
+    );
+    assert_eq!(balance(&restored, receiver).await, START + 1_500);
+    assert_eq!(balance(&restored, buyer).await, START);
+    database.settle_after_restore(&restore).await.unwrap();
+    assert!(database.issue_payment_gift_code(buyer, open).await.is_err());
+
+    // A conflicting claim in another timeline must never move delivery to a
+    // different player or reopen the code. This account was never restored.
+    let conflict = db.issue_payment_gift_code(buyer, open).await.unwrap();
+    db.redeem_payment_gift(later, &conflict).await.unwrap();
+    let error = database.settle_after_restore(&restore).await.unwrap_err();
+    assert!(error.contains("cannot verify gift delivery"), "{error}");
+    assert_eq!(balance(&restored, receiver).await, START + 1_500);
+    assert!(database.issue_payment_gift_code(buyer, open).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

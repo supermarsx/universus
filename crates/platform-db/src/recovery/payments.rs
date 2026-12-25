@@ -31,6 +31,56 @@ pub(super) async fn import(
     ] {
         import_rows(transaction, lost, table, &["*"], condition, since).await?;
     }
+    // Issuing, rotating or claiming a gift touches the order. Never copy a
+    // bearer credential from either timeline, only the delivery and claim.
+    if lost
+        .query_one(
+            "SELECT to_regclass('public.payment_gifts') IS NOT NULL",
+            &[],
+        )
+        .await
+        .map_err(text)?
+        .get::<_, bool>(0)
+    {
+        import_rows(
+            transaction,
+            lost,
+            "payment_gifts",
+            &[
+                "order_id",
+                "universe_id",
+                "mode",
+                "recipient_id",
+                "redeemed_at",
+            ],
+            "order_id IN (SELECT id FROM payment_orders WHERE updated_at >= $1)",
+            since,
+        )
+        .await?;
+    } else {
+        // The lost copy may predate the introduction of gifts.
+        transaction
+            .batch_execute(
+                "CREATE TEMP TABLE lost_payment_gifts ON COMMIT DROP AS
+                 SELECT order_id, universe_id, mode, recipient_id, redeemed_at
+                 FROM payment_gifts WITH NO DATA",
+            )
+            .await
+            .map_err(text)?;
+    }
+    // A missing recipient cannot turn a gift into a purchase for the buyer.
+    // New orders without a destination go on the same refund list as lost buyers.
+    transaction
+        .batch_execute(
+            "CREATE TEMP TABLE unavailable_payment_orders ON COMMIT DROP AS
+             SELECT o.id FROM lost_payment_orders o
+             LEFT JOIN lost_payment_gifts g ON g.order_id = o.id
+             WHERE o.user_id NOT IN (SELECT id FROM same_accounts)
+                OR (g.recipient_id IS NOT NULL
+                    AND g.recipient_id NOT IN (SELECT id FROM same_accounts))",
+        )
+        .await
+        .map_err(text)?;
     // An order of somebody who signed up since has nobody to belong to. Those of
     // somebody who was erased stay with the empty account, as money does.
     let homeless = transaction
@@ -38,7 +88,7 @@ pub(super) async fn import(
             "SELECT there.id, there.reference, there.provider, there.payment_id, there.status,
                     there.amount_minor, there.currency::TEXT AS currency
              FROM lost_payment_orders AS there
-             WHERE there.user_id NOT IN (SELECT id FROM same_accounts)
+             WHERE there.id IN (SELECT id FROM unavailable_payment_orders)
                AND NOT EXISTS (SELECT 1 FROM payment_orders AS here WHERE here.id = there.id)
                AND there.status NOT IN ('cancelled', 'expired')
              ORDER BY there.id",
@@ -62,7 +112,7 @@ pub(super) async fn import(
             .collect();
         todo.push(json!({
             "what": "payments_without_account",
-            "text": "The accounts of these buyers did not exist at the chosen moment. Refund what \
+            "text": "The buyer or gift recipient did not exist at the chosen moment. Refund what \
                      was paid on the pages of the gateway.",
             "count": orders.len(),
             "orders": orders,
@@ -94,8 +144,56 @@ pub(super) async fn import(
                  || jsonb_build_object('credited', 0, 'credit_changes', 0, 'next_check_at', now(),
                         'reviewed_by', (SELECT id FROM same_people WHERE id = there.reviewed_by)))).*
          FROM lost_payment_orders AS there
-         WHERE there.user_id IN (SELECT id FROM same_accounts)
+         WHERE there.id NOT IN (SELECT id FROM unavailable_payment_orders)
          ON CONFLICT DO NOTHING",
+    )
+    .await?;
+    // Stop the whole import on a conflicting identity. In particular a code
+    // already spent by a missing player must never become issuable again.
+    let conflict = transaction
+        .query_opt(
+            "SELECT o.id FROM lost_payment_orders o
+             LEFT JOIN lost_payment_gifts g ON g.order_id = o.id
+             LEFT JOIN payment_orders p ON p.id = o.id
+             LEFT JOIN payment_gifts h ON h.order_id = p.id
+             LEFT JOIN unavailable_payment_orders missing ON missing.id = o.id
+             WHERE (g.order_id IS NOT NULL OR h.order_id IS NOT NULL
+                    OR o.terms ? 'giftMode' OR p.terms ? 'giftMode')
+               AND (p.id IS NOT NULL OR missing.id IS NULL)
+               AND (missing.id IS NOT NULL
+                 OR (p.reference, p.user_id, p.universe_id) IS DISTINCT FROM
+                    (o.reference, o.user_id, o.universe_id)
+                 OR g.order_id IS NULL OR g.universe_id <> o.universe_id
+                 OR g.mode IS DISTINCT FROM (o.terms->>'giftMode')
+                 OR g.mode IS DISTINCT FROM (p.terms->>'giftMode')
+                 OR g.recipient_id = o.user_id
+                 OR (g.recipient_id IS NOT NULL AND NOT EXISTS (
+                       SELECT 1 FROM users u WHERE u.id = g.recipient_id
+                         AND u.universe_id = g.universe_id))
+                 OR (h.order_id IS NOT NULL AND (h.universe_id, h.mode) <> (g.universe_id, g.mode))
+                 OR (h.recipient_id IS NOT NULL AND g.recipient_id IS NOT NULL
+                     AND h.recipient_id <> g.recipient_id))
+             LIMIT 1",
+            &[],
+        )
+        .await
+        .map_err(text)?;
+    if let Some(row) = conflict {
+        return Err(format!(
+            "cannot verify gift delivery for payment order {}",
+            row.get::<_, i64>(0)
+        ));
+    }
+    let gifts = count(
+        transaction,
+        "gift deliveries",
+        "INSERT INTO payment_gifts (order_id, universe_id, mode, recipient_id, redeemed_at)
+         SELECT g.order_id, g.universe_id, g.mode, g.recipient_id, g.redeemed_at
+         FROM lost_payment_gifts g JOIN payment_orders p ON p.id = g.order_id
+         ON CONFLICT (order_id) DO UPDATE
+         SET recipient_id = EXCLUDED.recipient_id, redeemed_at = EXCLUDED.redeemed_at,
+             code_hash = NULL
+         WHERE payment_gifts.recipient_id IS NULL AND EXCLUDED.recipient_id IS NOT NULL",
     )
     .await?;
     let refunds_known = count(
@@ -145,7 +243,7 @@ pub(super) async fn import(
         .map(|row| row.get(0))
         .collect();
     Ok(json!({
-        "ordersBroughtUpToDate": known, "ordersAdded": missing,
+        "ordersBroughtUpToDate": known, "ordersAdded": missing, "giftDeliveries": gifts,
         "refundsBroughtUpToDate": refunds_known, "refundsAdded": refunds_missing,
         "notices": notices, "orderIds": ids,
     }))
@@ -155,6 +253,14 @@ pub(super) async fn import(
 /// gateway is asked first whether it was made. And today's comparison of all
 /// payments starts again.
 pub(super) async fn ask_before_paying(transaction: &Transaction<'_>) -> DbResult<()> {
+    // Even an unchanged snapshot code might have been revoked since. Buyers
+    // can issue a fresh code only for a fully paid, unclaimed order.
+    count(
+        transaction,
+        "old gift codes",
+        "UPDATE payment_gifts SET code_hash = NULL WHERE code_hash IS NOT NULL",
+    )
+    .await?;
     count(
         transaction,
         "refunds under way",
