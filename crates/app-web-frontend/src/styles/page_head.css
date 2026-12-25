@@ -47,10 +47,11 @@
 .page-head[data-head="reports"] { --scene: url(static:reports-960.webp); --scene-large: url(static:reports-1920.webp); --scene-height: 48%; }
 .page-head[data-head="achievements"] { --scene: url(static:achievements-960.webp); --scene-large: url(static:achievements-1920.webp); --scene-height: 50%; }
 .page-head[data-head="fleet"][data-light="night"] { --scene: url(static:fleet-night-960.webp); --scene-large: url(static:fleet-night-1920.webp); }
-.page-head[data-head="moons"][data-light="night"] { --scene: url(static:moons-night-960.webp); --scene-large: url(static:moons-night-1920.webp); }
+.page-head[data-head="moons"][data-light="night"] { --scene: url(static:moons-night-960.webp); --scene-large: url(static:moons-night-1920.webp); --scene-height: 48%; }
 .page-head[data-head="missiles"][data-light="night"] { --scene: url(static:missiles-night-960.webp); --scene-large: url(static:missiles-night-1920.webp); }
 .page-head[data-head="reports"][data-light="night"] { --scene: url(static:reports-night-960.webp); --scene-large: url(static:reports-night-1920.webp); }
 .page-head[data-head="notifications"] { --scene: url(static:notifications-960.webp); --scene-large: url(static:notifications-1920.webp); --scene-height: 34%; }
+.page-head[data-head="notifications"][data-light="night"] { --scene: url(static:notifications-night-960.webp); --scene-large: url(static:notifications-night-1920.webp); --scene-height: 50%; --scene-x: 78%; }
 .page-head[data-head="vacation"] { --scene: url(static:vacation-960.webp); --scene-large: url(static:vacation-1920.webp); --scene-height: 44%; }
 .page-head[data-head="vacation"][data-light="night"] { --scene: url(static:vacation-night-960.webp); --scene-large: url(static:vacation-night-1920.webp); }
 .page-head[data-head="simulator"] { --scene: url(static:simulator-960.webp); --scene-large: url(static:simulator-1920.webp); --scene-height: 36%; }
@@ -77,9 +78,17 @@
 .page-head[data-head="settings"] { --scene: url(static:settings-960.webp); --scene-large: url(static:settings-1920.webp); }
 .page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="vacation"]) { --scene-x: 70%; }
 .page-head[data-head="vacation"] { --scene-height: 53%; }
+.page-head[data-head="alliance"][data-light="night"] { --scene: url(static:alliance-night-960.webp); --scene-large: url(static:alliance-night-1920.webp); }
+.page-head[data-head="find"][data-light="night"] { --scene: url(static:find-night-960.webp); --scene-large: url(static:find-night-1920.webp); }
+.page-head[data-head="manage"][data-light="night"] { --scene: url(static:manage-night-960.webp); --scene-large: url(static:manage-night-1920.webp); }
+.page-head[data-head="diplomacy"][data-light="night"] { --scene: url(static:diplomacy-night-960.webp); --scene-large: url(static:diplomacy-night-1920.webp); }
+.page-head[data-head="wars"][data-light="night"] { --scene: url(static:wars-night-960.webp); --scene-large: url(static:wars-night-1920.webp); }
+.page-head[data-head="depot"][data-light="night"] { --scene: url(static:depot-night-960.webp); --scene-large: url(static:depot-night-1920.webp); }
+.page-head[data-head="treasury"][data-light="night"] { --scene: url(static:treasury-night-960.webp); --scene-large: url(static:treasury-night-1920.webp); }
+.page-head[data-head="marketplace"][data-light="night"] { --scene: url(static:marketplace-night-960.webp); --scene-large: url(static:marketplace-night-1920.webp); }
 /* The local light changes the exposure of orbital shots and interior displays. */
 .page-head[data-light="night"] .page-picture img,
-.page-head[data-light="night"]:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="leaderboard"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"]) .page-picture::before {
+.page-head[data-light="night"]:is([data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="leaderboard"], [data-head="achievements"], [data-head="simulator"]) .page-picture::before {
   --exposure: brightness(.71) contrast(1.13) saturate(.79) hue-rotate(10deg);
 }
 .page-head[data-head="galaxy"][data-light="night"] .page-picture::before {
