@@ -28,7 +28,7 @@
             ${coloniesTable(planets)}
           </div>
           <div class="play-side">
-            ${productionPanel(projection)}
+            ${productionPanel(projection, vacation.active)}
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.colonies'))}</h2><span class="count-badge">${formatNumber(planets.length)}</span></div><ul class="colony-list">${planets.map((item) => `<li><button type="button" class="colony-choice" data-pick="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}${worldTip(item)}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small>${energyMark(item)}</span></button></li>`).join('')}</ul></section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
@@ -43,6 +43,8 @@
           reload();
         } catch (error) { notify({ tone: 'danger', id: 'dock', text: error.message }); }
       }));
+      const adjust = $('#adjust-production', root);
+      adjust?.addEventListener('click', () => withButtonLock(adjust, () => openProduction(planet, adjust)));
       const rename = $('#rename-planet-form', root);
       rename.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -85,14 +87,76 @@
   }
 
   /** Where production comes from. The amounts in stock are in the bar at the top. */
-  function productionPanel(projection) {
+  function productionPanel(projection, vacation) {
     const { productionPerHour: rate, productionBreakdown: parts, storageCap: cap, energy } = projection;
     const line = (name, amount) => `<tr class="resource-${name}"><th scope="row">${icon(name)}${thingLink(`r-${name}`, RESOURCE_LABELS[name]())}</th><td class="number">${escapeHtml(signed(amount))}</td><td class="number">${shortNumber(cap[name])}</td></tr>`;
     const notes = [];
     if (numeric(parts.fusionFuelPerHour) > 0) notes.push(t('gameplay.production.fusion', { amount: numeric(parts.fusionFuelPerHour) }));
-    if (projection.onVacation) notes.push(t('gameplay.production.vacation'));
+    const paused = vacation || projection.onVacation;
+    if (paused) notes.push(t('gameplay.production.vacation'));
     return `<section class="panel"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><table class="production"><caption class="sr-only">${escapeHtml(t('gameplay.production.caption'))}</caption><thead><tr><th scope="col">${escapeHtml(t('gameplay.production.resource'))}</th><th scope="col" class="number">${icon('production')}${escapeHtml(t('gameplay.production.per_hour'))}</th><th scope="col" class="number">${icon('storage')}${escapeHtml(t('gameplay.production.storage'))}</th></tr></thead><tbody>${['metal', 'crystal', 'deuterium'].map((name) => line(name, rate[name])).join('')}</tbody></table><p class="energy-line resource-energy">${icon('energy')}<span>${escapeHtml(t('gameplay.production.energy', { demand: numeric(energy.demand), supply: numeric(energy.supply) }))}</span></p>${notes.map((note) => `<p class="field-hint">${escapeHtml(note)}</p>`).join('')}
+      ${meta('staff-view') ? '' : `<button type="button" class="secondary" id="adjust-production" aria-haspopup="dialog"${paused ? ' disabled' : ''}>${icon('production')}${escapeHtml(t('gameplay.production.adjust'))}</button>`}
       <h3>${escapeHtml(t('forecast.storage'))}</h3><div class="storage-lines">${STOCKS.map((name) => storageLine(projection.planetId, name)).join('')}</div><p class="field-hint">${escapeHtml(t('forecast.current_rate'))}</p></section>`;
+  }
+
+  // The server calculates the colony's actual income, demand and fusion fuel.
+  // Read its percentages on opening so overview refreshes cannot reset edits.
+  const OUTPUT_KEYS = ['metalMine', 'crystalMine', 'deuteriumSynthesizer', 'solarPlant', 'fusionReactor', 'solarSatellite'];
+  const outputSteps = Array.from({ length: 11 }, (_, i) => 100 - i * 10);
+
+  function productionForm(planet, settings) {
+    const percent = new Intl.NumberFormat(language, { style: 'percent' });
+    const row = (key) => {
+      const satellite = key === 'solarSatellite';
+      const name = satellite ? unitName(key) : buildingName(key);
+      const symbol = (satellite ? 'u-' : 'b-') + ruleKey(key);
+      const current = settings[key] ?? 100;
+      const options = outputSteps.map((value) => `<option value="${value}"${value === current ? ' selected' : ''}>${escapeHtml(percent.format(value / 100))}</option>`).join('');
+      return `<div class="output-row"><label for="output-${key}">${icon(symbol)}<span>${escapeHtml(name)}</span></label><select name="${key}" id="output-${key}">${options}</select></div>`;
+    };
+    return `<h2 id="output-title">${escapeHtml(t('gameplay.production.title'))} · <bdi>${escapeHtml(planet.name)}</bdi></h2>
+      <p class="field-hint" id="output-help">${escapeHtml(t('gameplay.production.help'))}</p>
+      <form method="post"><fieldset aria-labelledby="output-title">${OUTPUT_KEYS.map(row).join('')}</fieldset>
+      <p class="form-feedback" role="status"></p><div class="dialog-actions">
+        <button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>
+        <button type="submit">${escapeHtml(t('gameplay.production.save'))}</button>
+      </div></form>`;
+  }
+
+  async function openProduction(planet, opener) {
+    const path = `/api/planets/${id(planet.id)}/production-settings`;
+    const settings = await captureApi(path, { fresh: true });
+    if (!opener.isConnected) return;
+    if (!settings.ok) return notify({ tone: 'danger', id: 'production', text: settings.error });
+    const dialog = document.createElement('dialog');
+    dialog.className = 'output-dialog';
+    dialog.setAttribute('aria-labelledby', 'output-title');
+    dialog.setAttribute('aria-describedby', 'output-help');
+    dialog.innerHTML = productionForm(planet, settings.value);
+    const form = $('form', dialog);
+    const fields = $('fieldset', form);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      withButtonLock($('[type="submit"]', form), async () => {
+        const values = Object.fromEntries(OUTPUT_KEYS.map((key) => [key, Number(form.elements[key].value)]));
+        fields.disabled = true;
+        feedback(form, '');
+        try {
+          await sendOnce(path, values);
+        } catch (error) {
+          fields.disabled = false;
+          if (!dialog.open) return notify({ tone: 'danger', id: 'production', text: error.message });
+          return feedback(form, error.message, true);
+        }
+        dialog.close();
+        notify({ tone: 'good', id: 'production', text: t('gameplay.production.saved', { name: planet.name }) });
+        shell.refresh();
+        reloadView();
+      });
+    });
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    openDialog(dialog);
   }
 
   // --- Abandoning a colony ---------------------------------------------------

@@ -56,6 +56,18 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .production th .icon { vertical-align: -.3rem; margin-inline-end: var(--space-2); }
 .production .icon, .energy-line .icon { color: var(--tone); }
 .energy-line { display: flex; align-items: center; gap: var(--space-2); padding: .5rem .35rem 0; border-block-start: 1px solid var(--line); font-size: var(--text-s); }
+#adjust-production { width: 100%; margin-block-start: var(--space-3); }
+.output-dialog fieldset { margin-block: var(--space-3); border: 0; min-inline-size: 0; padding: 0; }
+.output-row { display: grid; grid-template-columns: minmax(0, 1fr) 6.75rem; align-items: center; gap: var(--space-2); padding-block: .3rem; }
+.output-row + .output-row { border-block-start: 1px solid var(--line); }
+.output-row label { display: flex; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+.output-row .icon { flex: none; color: var(--sun); }
+.output-row select { font-variant-numeric: tabular-nums; }
+.output-dialog .form-feedback:empty { display: none; }
+@media (max-width: 24rem) {
+  .output-row .icon { display: none; }
+  .output-row label { font-size: var(--text-s); }
+}
 .rename-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: end; }
 .rename-form .form-feedback { grid-column: 1 / -1; min-height: 0; }
 .fact-list { display: grid; gap: var(--space-2); margin-block: var(--space-3); }
