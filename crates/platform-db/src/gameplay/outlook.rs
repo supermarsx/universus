@@ -48,7 +48,7 @@ pub struct MineOutput {
     pub building: String,
     pub per_hour: f64,
     pub full_per_hour: f64,
-    /// What it asks for at full output.
+    /// Includes the mine's share of Excavator power at its selected operating rate.
     pub energy: i64,
 }
 

@@ -6,6 +6,70 @@ use platform_db::GameplayWriteError as Error;
 use tokio_postgres::error::SqlState;
 
 #[tokio::test]
+async fn excavator_support_is_shared_by_level_and_throttled_with_each_mine() {
+    let world = World::create().await;
+    let db = &world.database;
+    let user = &world.attacker.id;
+    let planet = world.attacker.planet_id.to_string();
+    let sql = &world.client;
+    sql.batch_execute(&format!(
+        "UPDATE planets SET metal = 0, crystal = 0, deuterium = 0,
+            metal_mine = 6, crystal_mine = 3, deuterium_synthesizer = 1,
+            solar_plant = 20, fusion_reactor = 0, excavator = 0,
+            last_resource_update = clock_timestamp() WHERE id = {planet}"
+    ))
+    .await
+    .unwrap();
+    let projection = || async {
+        db.gameplay_resource_projection_for_user(user, &planet)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let plain = projection().await;
+    sql.batch_execute(&format!(
+        "UPDATE planets SET excavator = 100,
+            last_resource_update = clock_timestamp() - interval '1 hour' WHERE id = {planet}"
+    ))
+    .await
+    .unwrap();
+    let full = projection().await;
+    assert_eq!(full.energy_demand, plain.energy_demand + 100);
+    let base = plain.base_metal_per_hour as f64;
+    let expected = base + (plain.forecast.per_hour.metal - base) * 1.10;
+    assert!((full.forecast.per_hour.metal - expected).abs() < 1e-6);
+    let mut rates = full.percentages.clone();
+    *rates.get_mut("metal_mine").unwrap() = 0;
+    *rates.get_mut("crystal_mine").unwrap() = 50;
+    db.gameplay_set_production_percentages(user, &planet, &rates, "slow")
+        .await
+        .unwrap();
+    let partial = projection().await;
+    assert!((partial.forecast.stock.metal - expected).abs() < 2.0);
+    assert_eq!(partial.metal_per_hour, plain.base_metal_per_hour);
+    let crystal = (game_economy::crystal_mine_energy_consumption(3) + 30.0) * 0.5;
+    let deuterium = game_economy::deuterium_synthesizer_energy_consumption(1) + 10.0;
+    assert_eq!(partial.energy_demand, (crystal + deuterium) as i64);
+    let context = db
+        .gameplay_order_context(user, &planet)
+        .await
+        .unwrap()
+        .unwrap();
+    let outlook = db
+        .gameplay_energy_outlook(user, &context)
+        .await
+        .unwrap()
+        .unwrap();
+    let mine = |name| outlook.mines.iter().find(|m| m.building == name).unwrap();
+    assert_eq!(mine("metal_mine").energy, 0);
+    assert_eq!(mine("crystal_mine").energy, crystal as i64);
+    assert_eq!(mine("deuterium_synthesizer").energy, deuterium as i64);
+    let crystal_base = plain.base_crystal_per_hour as f64;
+    let expected = (plain.forecast.per_hour.crystal - crystal_base) * 1.10 * 0.5;
+    assert!((mine("crystal_mine").per_hour - expected).abs() < 1e-6);
+}
+
+#[tokio::test]
 async fn settle_then_adjust_mines_power_and_fuel_together() {
     let world = World::create().await;
     let db = &world.database;

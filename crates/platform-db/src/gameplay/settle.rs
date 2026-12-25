@@ -321,6 +321,7 @@ pub(crate) struct ResourceAccrualSnapshot {
     crystal_storage: i32,
     deuterium_tank: i32,
     pub(super) solar_satellites: i64,
+    excavators: i64,
     pub(super) max_temperature: i32,
     pub(super) energy_technology: i32,
     universe_speed: i32,
@@ -365,12 +366,32 @@ pub(crate) struct ResourceMaterialization {
 }
 
 impl ResourceAccrualSnapshot {
+    fn active_excavators(self) -> i64 {
+        game_economy::active_excavators(
+            self.excavators,
+            self.metal_mine,
+            self.crystal_mine,
+            self.deuterium_synthesizer,
+        )
+    }
+
     pub(super) fn mine_demand(self) -> [f64; 3] {
         let [metal, crystal, deuterium, ..] = self.percentages.factors();
+        // Share support work by mine level. Each slider throttles its own share.
+        let levels = [
+            self.metal_mine,
+            self.crystal_mine,
+            self.deuterium_synthesizer,
+        ]
+        .map(|level| f64::from(level.max(0)));
+        let total = levels.iter().sum::<f64>().max(1.0);
+        let power = (self.active_excavators() * game_economy::EXCAVATOR_ENERGY) as f64;
+        let [m, c, d] = levels.map(|level| power * level / total);
         [
-            game_economy::metal_mine_energy_consumption(self.metal_mine) * metal,
-            game_economy::crystal_mine_energy_consumption(self.crystal_mine) * crystal,
-            game_economy::deuterium_synthesizer_energy_consumption(self.deuterium_synthesizer)
+            (game_economy::metal_mine_energy_consumption(self.metal_mine) + m) * metal,
+            (game_economy::crystal_mine_energy_consumption(self.crystal_mine) + c) * crystal,
+            (game_economy::deuterium_synthesizer_energy_consumption(self.deuterium_synthesizer)
+                + d)
                 * deuterium,
         ]
     }
@@ -508,10 +529,13 @@ pub(super) fn calculate_resource_materialization(
         BASE_CRYSTAL_PER_HOUR * base_multiplier,
     )?;
     let [metal, crystal, deuterium, solar, fusion, satellites] = snapshot.percentages.factors();
+    let mining =
+        1.0 + (snapshot.active_excavators() * game_economy::EXCAVATOR_BONUS_PERCENT) as f64 / 100.0;
     let metal_rate = finite_nonnegative(
         "metal production",
         game_economy::metal_production(snapshot.metal_mine, snapshot.universe_speed)
             * metal
+            * mining
             * settings.all
             * settings.metal
             * bonuses.metal,
@@ -520,6 +544,7 @@ pub(super) fn calculate_resource_materialization(
         "crystal production",
         game_economy::crystal_production(snapshot.crystal_mine, snapshot.universe_speed)
             * crystal
+            * mining
             * settings.all
             * settings.crystal
             * bonuses.crystal,
@@ -533,6 +558,7 @@ pub(super) fn calculate_resource_materialization(
         )
         .max(0.0)
             * deuterium
+            * mining
             * settings.all
             * settings.deuterium
             * bonuses.deuterium,
@@ -894,6 +920,7 @@ pub(crate) async fn materialize_planet(
                         COALESCE(p.crystal_storage, 0) AS crystal_storage,
                         COALESCE(p.deuterium_tank, 0) AS deuterium_tank,
                         COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellites,
+                        COALESCE(p.excavator, 0)::BIGINT AS excavators,
                         p.temperature AS max_temperature,
                         GREATEST(
                             0,
@@ -962,6 +989,7 @@ pub(crate) async fn materialize_planet(
             crystal_storage: row.get("crystal_storage"),
             deuterium_tank: row.get("deuterium_tank"),
             solar_satellites: row.get("solar_satellites"),
+            excavators: row.get("excavators"),
             max_temperature: row.get("max_temperature"),
             energy_technology: owner.get("energy_technology"),
             universe_speed: owner.get("universe_speed"),
@@ -1046,6 +1074,7 @@ pub(crate) async fn hourly_income(
                     COALESCE(planet.solar_plant, 0) AS solar_plant,
                     COALESCE(planet.fusion_reactor, 0) AS fusion_reactor,
                     COALESCE(planet.solar_satellite, 0)::BIGINT AS solar_satellites,
+                    COALESCE(planet.excavator, 0)::BIGINT AS excavators,
                     planet.temperature AS max_temperature,
                     COALESCE(research.energy_technology, 0) AS energy_technology,
                     universe.speed AS universe_speed
@@ -1089,6 +1118,7 @@ pub(crate) async fn hourly_income(
             crystal_storage: 0,
             deuterium_tank: 0,
             solar_satellites: row.get("solar_satellites"),
+            excavators: row.get("excavators"),
             max_temperature: row.get("max_temperature"),
             energy_technology: row.get("energy_technology"),
             universe_speed: row.get("universe_speed"),
@@ -1263,6 +1293,7 @@ pub(super) mod tests {
             crystal_storage: 5,
             deuterium_tank: 5,
             solar_satellites: 0,
+            excavators: 0,
             max_temperature: 20,
             energy_technology: 0,
             universe_speed: 1,
@@ -1279,8 +1310,39 @@ pub(super) mod tests {
     };
 
     #[test]
+    fn excavators_boost_only_mines_and_can_leave_them_short_of_power() {
+        let mut snapshot = accrual_snapshot();
+        snapshot.solar_plant = 2;
+        let plain = calculate_resource_materialization(snapshot).unwrap();
+        approx(plain.production_factor, 1.0);
+        snapshot.excavators = i64::MAX;
+        let supported = calculate_resource_materialization(snapshot).unwrap();
+        approx(supported.energy_demand, plain.energy_demand + 30.0);
+        approx(
+            supported.full_per_hour.metal,
+            plain.full_per_hour.metal * 1.03,
+        );
+        approx(
+            supported.full_per_hour.crystal,
+            plain.full_per_hour.crystal * 1.03,
+        );
+        approx(
+            supported.full_per_hour.deuterium,
+            plain.full_per_hour.deuterium * 1.03,
+        );
+        let factor = plain.energy_supply / supported.energy_demand;
+        assert!(factor < 1.0);
+        approx(supported.production_factor, factor);
+        approx(
+            exact(supported.metal),
+            1_000.0 + plain.base_metal_per_hour + supported.full_per_hour.metal * factor,
+        );
+    }
+
+    #[test]
     fn a_planet_without_mines_earns_the_base_income() {
         let mut snapshot = accrual_snapshot();
+        snapshot.excavators = 100;
         snapshot.metal_mine = 0;
         snapshot.crystal_mine = 0;
         snapshot.deuterium_synthesizer = 0;
@@ -1290,6 +1352,7 @@ pub(super) mod tests {
         // A setting for mines does not change it.
         snapshot.settings.metal = 5.0;
         let output = calculate_resource_materialization(snapshot).unwrap();
+        approx(output.energy_demand, 0.0);
         approx(exact(output.metal), 1_000.0 + 30.0 * 3.0 * 2.0);
         approx(exact(output.crystal), 1_000.0 + 15.0 * 3.0 * 2.0);
         approx(exact(output.deuterium), 1_000.0);
