@@ -19,6 +19,7 @@
   /** Choices of movement, pictures and background, each with what there is, the usual first (UIX-026 to UIX-028). */
   const LOOK_CHOICES = {
     motion: ['motion', ['auto', 'always', 'reduced']],
+    daytime: ['daytime', ['day', 'night']],
     pageHeader: ['header', ['large', 'small', 'off']],
     backdrop: ['backdrop', ['auto', 'normal', 'weak', 'off']]
   };
@@ -52,11 +53,13 @@
     /** What is said below a choice. */
     const under = {
       motion: () => `<p class="field-hint" id="look-motion-text">${text('account.look.motion_text')}</p>${motionHint()}`,
+      daytime: () => `<p class="field-hint" id="look-daytime-text">${text('account.look.daytime_text')}</p>`,
       backdrop: () => `<p class="field-hint" id="look-backdrop-text" hidden>${text('account.look.backdrop_device')}</p>`
     };
+    const selected = (name) => name === 'daytime' ? daytime.choice() : look[name];
     const choice = (name) => {
       const [key, values] = LOOK_CHOICES[name];
-      return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === look[name] ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
+      return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
     };
     const lessTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
     root.innerHTML = `<form method="post" class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend><div class="theme-grid">${look.themes.map(card).join('')}</div></fieldset><p class="field-hint">${text('account.look.more')} <a href="/shop">${text('page.shop')}</a></p></form>
@@ -91,11 +94,14 @@
     $$('[data-flag]', root).forEach((input) => onSwitch(input, (on) => saveLook({ [input.dataset.flag]: on })));
     $$('[data-choice]', root).forEach((select) => select.addEventListener('change', async () => {
       const name = select.dataset.choice;
+      if (select.value === selected(name)) return;
       try {
-        await saveLook({ [name]: select.value });
+        // Lighting belongs to this browser. All other choices follow the account.
+        if (name === 'daytime') daytime.choose(select.value);
+        else await saveLook({ [name]: select.value });
         notify({ tone: 'good', id: 'account', text: t('account.saved') });
       } catch (error) {
-        select.value = look[name];
+        select.value = selected(name);
         notify({ tone: 'danger', id: 'account', text: error.message });
       }
     }));

@@ -456,6 +456,18 @@ export async function looks() {
       none('looks: axe on the choices', await axe(page, LAPTOP));
     });
 
+    await scene('day and night are browser choices beside motion', async () => {
+      await open('/account/appearance');
+      must('only Day and Night', await page.js("[...document.querySelector('#look-daytime').options].map(option=>option.value).join(',')==='day,night'"));
+      for (const light of ['night', 'day']) {
+        await choose('daytime', light);
+        await open('/buildings');
+        must(`pictures follow ${light}`, await page.until(`document.documentElement.dataset.catalogueLight==='${light}'`));
+        await open('/account/appearance');
+        must(`remembers ${light}`, await page.js(`document.querySelector('#look-daytime').value==='${light}'`));
+      }
+    });
+
     await scene('a device without animations is asked about them once', async () => {
       const unasked = () => look("motion = 'auto', motion_asked = FALSE, reduce_motion = FALSE");
       await unasked();
@@ -465,15 +477,15 @@ export async function looks() {
         must(`${address}: no question where animations are on`, !await page.js(`!!${HINT}`));
         await device(STILL);
         await open(address);
-        must(`${address}: asked`, await page.js(`!!${HINT}`));
+        must(`${address}: only Appearance asks`, await page.js(`!!${HINT}`) === (address === '/account/appearance'));
       }
       none('looks: axe on the question', await axe(page, LAPTOP));
       await page.size(...SIZES.phone);
-      await open('/overview');
+      await open('/account/appearance');
       none('looks: layout with the question', await layout(page));
       await shot('motion-question-phone');
       await page.size(...LAPTOP);
-      await open('/overview');
+      await open('/account/appearance');
       await shot('motion-question');
       await page.js("(document.querySelector('[data-motion-answer=\"auto\"]').click(),1)");
       must('the question goes', await page.until(`!${HINT}`, 5000));
@@ -484,7 +496,7 @@ export async function looks() {
         must(`${address}: not asked again`, !await page.js(`!!${HINT}`));
       }
       await unasked();
-      await open('/overview');
+      await open('/account/appearance');
       await page.js("(document.querySelector('[data-motion-answer=\"always\"]').click(),1)");
       must('yes: it moves', await page.until(`!${HINT}&&document.documentElement.dataset.motion==='full'`, 5000), await motionNow());
       must('kept as always', await kept() === 'always true false' && await remembered() === 'always', [await kept(), await remembered()]);

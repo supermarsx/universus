@@ -16,7 +16,6 @@
       const saved = presentUnits(dock.ships);
       root.innerHTML = `
         ${planetHero(planet, moon)}
-        ${motionHint()}
         ${energyStrip(shortageOf(projection), waysLink())}
         ${vacation.active ? `<p class="callout">${escapeHtml(t('gameplay.vacation.on'))} <a href="/vacation">${escapeHtml(t('gameplay.vacation.open'))}</a></p>` : ''}
         <div class="play-columns">
@@ -35,7 +34,6 @@
           </div>
         </div>`;
       homeworld.start(root, { at: planet, kind: 'planet', moon, fleets, attacks, builds, units });
-      wireMotionHint(root);
       $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick)));
       const claim = $('#claim-dock', root);
       claim?.addEventListener('click', () => withButtonLock(claim, async () => {

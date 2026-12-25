@@ -93,3 +93,32 @@ test('the token to appeal is never written into the page', async () => {
   assert.deepEqual(sent, [['/api/appeals', { token: '1.2.3.seal', text: 'It was my brother.' }]]);
   assert.ok(state.innerHTML.includes('public.appeal.open') && !state.innerHTML.includes('seal'));
 });
+
+test('appearance keeps just Day and Night beside motion and saves lighting in this browser', async () => {
+  const root = {};
+  const changes = [];
+  let change;
+  let light = 'night';
+  const select = { dataset: { choice: 'daytime' }, value: light, addEventListener(_, run) { change = run; } };
+  const element = { elements: { css: {} }, addEventListener() {} };
+  const { loadAppearance } = make(['look'], 'loadAppearance', {
+    daytime: { choice: () => light, choose(value) { changes.push(value); light = value; } },
+    api: async (path, request) => {
+      assert.equal(request, undefined, 'no account write for picture lighting');
+      return path.endsWith('preferences') ? { themes: [], motion: 'reduced' } : { removed: [], customCss: '' };
+    },
+    window: { matchMedia: () => element }, $: () => element, $$: (selector) => selector === '[data-choice]' ? [select] : [],
+    asksMotion: () => false, loading() {}, finish() {}, switchRow: () => '', FORM_FEEDBACK: '', onSubmit() {},
+    notify: ({ tone }) => assert.equal(tone, 'good')
+  });
+  await loadAppearance(root);
+  assert.match(root.innerHTML, /id="look-motion".*value="reduced" selected.*id="look-daytime" data-choice="daytime" aria-describedby="look-daytime-text"/);
+  const options = root.innerHTML.match(/<select id="look-daytime"[^>]*>(.*?)<\/select>/)[1];
+  assert.deepEqual([...options.matchAll(/value="(\w+)"/g)].map(([, value]) => value), ['day', 'night']);
+  assert.match(options, /value="night" selected/);
+  await change();
+  select.value = 'day';
+  await change();
+  await change();
+  assert.deepEqual(changes, ['day']);
+});
