@@ -24,13 +24,13 @@ function page({ now = 0, kept = {} } = {}) {
       setTimeout: (run, wait) => { clock.timers.push({ run, wait }); return clock.timers.length; },
       clearTimeout: () => {}
     },
-    navigator: {}, t, texts, language: 'en-US', meta: () => '', serverNow: () => clock.now,
+    registerTip() {}, navigator: {}, t, texts, language: 'en-US', meta: () => '', serverNow: () => clock.now,
     numeric: (value) => Number(value) || 0, escapeHtml: String, pretty: String, formatNumber: String,
     icon: (name) => `<i ${name}></i>`, resourceName: (name) => name
   };
   const files = ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/daytime.js', 'src/client/gameplay/homeworld.js'];
   const parts = new Function(...Object.keys(known), `${files.map(read).join('\n')}
-    return { daytime, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, clearOf, anchorage, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
+    return { daytime, sunTimes, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, clearOf, anchorage, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
   return { ...parts, clock, kept };
 }
 
@@ -65,6 +65,31 @@ test('the two twilight windows follow the server offset even during manual previ
   clock.now = expected.dawn.ends;
   assert.equal(daytime.events(place).dawn.begins, 14300000);
   assert.deepEqual(daytime.events(place).dusk, expected.dusk);
+});
+
+test('the local phase badge and its UTC tooltip keep following the clock while previewing night', () => {
+  const { daytime, clock, sunTimes } = page();
+  const actual = { actual: true };
+  daytime.choose('night');
+  assert.equal(daytime.at(world, actual).part, 'dawn');
+  assert.equal(sunTimes({}), null);
+  assert.deepEqual(sunTimes(world), {
+    icon: 'clock', title: 'Server time · UTC',
+    rows: [
+      ['Sunrise', '00:07:12'], ['Dawn', '00:00:00 – 00:14:24'],
+      ['Sunset', '02:07:12'], ['Dusk', '02:00:00 – 02:14:24']
+    ]
+  });
+  const seen = [];
+  const stop = daytime.watch(world, ({ part }) => seen.push(part), actual);
+  clock.now = daytime.events(world).dawn.ends + 1;
+  clock.timers.at(-1).run();
+  assert.deepEqual(seen, ['day']);
+  assert.equal(daytime.look(world), 'night');
+  assert.equal(sunTimes(world).rows[0][1], '04:07:12');
+  clock.now = 23 * HOUR * 1000;
+  assert.match(sunTimes(world).rows[0][1], /Jan 2 00:07:12/);
+  stop();
 });
 
 test('pictures with two variants switch at sunrise and sunset inside twilight', () => {

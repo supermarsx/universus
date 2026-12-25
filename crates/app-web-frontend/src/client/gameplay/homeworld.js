@@ -206,6 +206,31 @@
     return points;
   }
 
+  const utcTime = new Intl.DateTimeFormat(language, {
+    timeZone: 'UTC', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit'
+  });
+  const utcDate = new Intl.DateTimeFormat(language, { timeZone: 'UTC', day: 'numeric', month: 'short' });
+
+  function sunTimes(place) {
+    const events = daytime.events(place);
+    if (!events) return null;
+    const now = serverNow();
+    const time = (ms) => {
+      const date = Math.floor(ms / 86400000) === Math.floor(now / 86400000) ? '' : utcDate.format(ms) + ' ';
+      return date + utcTime.format(ms);
+    };
+    const windowOf = ({ begins, ends }) => `${time(begins)} – ${time(ends)}`;
+    return {
+      icon: 'clock', title: `${t('shell.server_time')} · ${utcTime.resolvedOptions().timeZone}`,
+      rows: [
+        [t('gameplay.home.sunrise'), time(events.dawn.middle)],
+        [t('gameplay.home.dawn'), windowOf(events.dawn)],
+        [t('gameplay.home.sunset'), time(events.dusk.middle)],
+        [t('gameplay.home.dusk'), windowOf(events.dusk)]
+      ]
+    };
+  }
+
   const homeworld = (() => {
     const KEY = 'universus.homeworld';
     /** Pictures a second of the small lights. Clouds and debris are moved by the style sheet. */
@@ -240,6 +265,7 @@
       const views = state.kind === 'moon' ? `<fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('gameplay.home.view'))}</legend>${radio('view', 'orbit', t('gameplay.home.orbit'), choice.view === 'orbit')}${radio('view', 'ground', ground, choice.view === 'ground')}</fieldset>` : '';
       return `${views}
         <fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('gameplay.home.time'))}</legend>${radio('time', 'auto', t('gameplay.home.auto'), daytime.choice() === 'auto')}${radio('time', 'day', t('gameplay.home.day'), daytime.choice() === 'day')}${radio('time', 'night', t('gameplay.home.night'), daytime.choice() === 'night')}</fieldset>
+        <button type="button" class="tip-word scene-phase" data-sun-times${tipLive('sun-times')} hidden>${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.home.time'))} </span><span data-phase-name></span></button>
         <button type="button" class="secondary compact-button" data-pause>${escapeHtml(choice.paused ? t('gameplay.home.play') : t('gameplay.home.pause'))}</button>`;
     }
 
@@ -247,7 +273,7 @@
       const element = document.createElement('div');
       element.className = 'homeworld';
       element.dataset.homeworld = '';
-      element.innerHTML = `<div class="scene-frame"><div class="scene-stage"><div class="scene-pictures"></div><ul class="scene-things is-far"></ul><div class="scene-clouds" hidden></div><canvas class="scene-lights" aria-hidden="true"></canvas><ul class="scene-things is-near"></ul></div><ul class="scene-things is-ground"></ul></div><div class="scene-controls">${controls(state)}</div><div class="scene-times" data-sun-times></div><p class="sr-only" role="status" data-said></p>`;
+      element.innerHTML = `<div class="scene-frame"><div class="scene-stage"><div class="scene-pictures"></div><ul class="scene-things is-far"></ul><div class="scene-clouds" hidden></div><canvas class="scene-lights" aria-hidden="true"></canvas><ul class="scene-things is-near"></ul></div><ul class="scene-things is-ground"></ul></div><div class="scene-controls">${controls(state)}</div><p class="sr-only" role="status" data-said></p>`;
       const own = { element, state, stops: [], points: null, frame: 0, timer: 0, inView: true, drawn: '' };
       element.querySelector('.scene-controls').addEventListener('change', (event) => {
         const { name, value } = event.target;
@@ -309,33 +335,19 @@
       });
     }
 
-    const utcTime = new Intl.DateTimeFormat(language, {
-      timeZone: 'UTC', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit'
-    });
-    const utcDate = new Intl.DateTimeFormat(language, { timeZone: 'UTC', day: 'numeric', month: 'short' });
-
-    function sunTimes(events, now) {
-      const time = (ms) => {
-        const iso = new Date(ms).toISOString();
-        const date = Math.floor(ms / 86400000) === Math.floor(now / 86400000) ? '' : utcDate.format(ms) + ' ';
-        return `<time datetime="${iso}">${escapeHtml(date + utcTime.format(ms))}</time>`;
-      };
-      const row = (title, twilight, { begins, middle, ends }) => `<div><strong>${escapeHtml(title)} ${time(middle)}</strong>
-        <span>${escapeHtml(twilight)} ${time(begins)} – ${time(ends)}</span></div>`;
-      return `<span>${escapeHtml(t('shell.server_time'))} · ${utcTime.resolvedOptions().timeZone}</span>
-        ${row(t('gameplay.home.sunrise'), t('gameplay.home.dawn'), events.dawn)}
-        ${row(t('gameplay.home.sunset'), t('gameplay.home.dusk'), events.dusk)}`;
-    }
+    registerTip('sun-times', () => sunTimes(scene?.state.at));
 
     function show(own) {
       const { at } = own.state;
       const { part, night } = daytime.at(at);
-      const events = daytime.events(at);
-      const now = serverNow();
-      const schedule = events && `${events.dawn.begins} ${events.dusk.begins} ${Math.floor(now / 86400000)}`;
-      if (own.schedule !== schedule) {
-        own.schedule = schedule;
-        $('[data-sun-times]', own.element).innerHTML = events ? sunTimes(events, now) : '';
+      // Preview controls affect the scene only. Keep the same button focused
+      // and the live tooltip open when the local phase changes.
+      const badge = $('[data-sun-times]', own.element);
+      const phase = at.day && daytime.at(at, { actual: true }).part;
+      badge.hidden = !phase;
+      if (phase && badge.dataset.phase !== phase) {
+        badge.dataset.phase = phase;
+        $('[data-phase-name]', badge).textContent = partName(phase);
       }
       const looks = night > 0 && night < 1 ? ['day', 'night'] : [night ? 'night' : 'day'];
       showPictures(own, looks, sentence(own.state, part));
@@ -609,7 +621,7 @@
       scene = own;
       if (slot !== own.element) slot.replaceWith(own.element);
       if (!own.stops.length) {
-        own.stops.push(daytime.watch(state.at, () => { if (own.element.isConnected) show(own); }));
+        own.stops.push(daytime.watch(state.at, () => { if (own.element.isConnected) show(own); }, { actual: true }));
         if (window.IntersectionObserver) {
           // Out of sight and back again can come as one report: the last entry counts.
           const observer = new IntersectionObserver((entries) => { own.inView = entries.at(-1).isIntersecting; move(own); });

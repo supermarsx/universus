@@ -10,6 +10,7 @@
    *                         part: 'day', 'dusk', 'night' or 'dawn'
    *                         night: 0 to 1, how much of a night picture shows
    *                         changesAt: ms of the next part, or null
+   *   { actual: true } on at or watch follows the clock even during a preview.
    *   daytime.look(place)   'day' or 'night', for pictures that have only these
    *   daytime.events(place)  dawn and dusk windows with sunrise and sunset in ms
    *   daytime.watch(place, listener)  calls at phase and light changes; returns
@@ -60,8 +61,8 @@
       return { dawn: windowAt(start), dusk: windowAt(start + length / 2) };
     }
 
-    function at(place) {
-      const byHand = choice() !== 'auto';
+    function at(place, { actual = false } = {}) {
+      const byHand = !actual && choice() !== 'auto';
       const local = !byHand && cycle(place);
       if (!local) {
         const part = byHand ? choice() : 'day';
@@ -106,7 +107,7 @@
       timer = null;
       let next = Infinity;
       for (const watcher of [...watchers]) {
-        const state = at(watcher.place);
+        const state = at(watcher.place, watcher.options);
         next = Math.min(next, nextChange(watcher.place, state));
         const seen = stamp(state);
         if (seen === watcher.seen) continue;
@@ -123,9 +124,9 @@
       if (Number.isFinite(next)) timer = window.setTimeout(tell, Math.min(LONGEST_TIMER, Math.max(50, next - serverNow() + 20)));
     }
 
-    function watch(place, listener) {
-      const state = at(place);
-      const watcher = { place, listener, seen: stamp(state) };
+    function watch(place, listener, options) {
+      const state = at(place, options);
+      const watcher = { place, listener, options, seen: stamp(state) };
       watchers.add(watcher);
       tell();
       return () => { watchers.delete(watcher); if (!watchers.size) tell(); };

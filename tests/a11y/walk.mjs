@@ -106,9 +106,16 @@ export async function walk(world) {
     await start.size(...SIZES.desktop);
     await start.go(GAME + address);
     if (address === '/overview') {
-      check('overview stays in orbit and shows both twilight windows', await start.until(
-        "document.querySelector('.homeworld')?.dataset.view==='orbit' && !document.querySelector('[name=scene-view]') && document.querySelectorAll('[data-sun-times] time[datetime]').length===6"
-      ));
+      if (check('overview stays in orbit with a local phase badge', await start.until(
+        "document.querySelector('.homeworld')?.dataset.view==='orbit' && !document.querySelector('[name=scene-view]') && document.querySelector('button[data-sun-times][data-phase]')?.checkVisibility()"
+      ))) {
+        await start.click('button[data-sun-times]');
+        check('the clock tooltip gives both twilight windows', await start.until(
+          "document.querySelector('button[data-sun-times]')?.getAttribute('aria-describedby')==='tip' && document.querySelectorAll('#tip[role=tooltip] dd').length===4"
+        ));
+        await start.key('Escape');
+        check('Escape closes the clock tooltip', await start.until("!document.querySelector('#tip')"));
+      }
     }
     const wide = await start.js("getComputedStyle(document.querySelector('.resource strong')).fontSize");
     await start.size(...SIZES.tablet);
