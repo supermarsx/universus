@@ -46,8 +46,25 @@ try {
   }
   await page.go(GAME + '/account/privacy#correct');
   assert(await page.until("document.querySelector('#correct')?.getBoundingClientRect().top < innerHeight"));
+  await page.go(GAME + '/alliance/dashboard');
+  const alliance = ['/alliance', '/alliance/find', '/alliance/depot', '/alliance/treasury', '/alliance/diplomacy', '/alliance/wars', '/alliance/manage'];
+  const start = await page.js('performance.timeOrigin');
+  assert.deepEqual(await page.js("[...document.querySelectorAll('.alliance-tabs a')].map(a=>a.pathname)"), alliance);
+  assert.deepEqual(await page.js("[...document.querySelectorAll('.rail a[href^=\"/alliance\"]')].map(a=>a.pathname)"), ['/alliance']);
+  assert.equal(await page.js("document.querySelector('.alliance-tabs [aria-current]').pathname"), '/alliance');
+  for (const [width, height] of [[1440, 900], [360, 800]]) {
+    await page.size(width, height, width < 500);
+    for (const path of [...alliance.slice(1), alliance[0]]) {
+      await page.click(`.alliance-tabs a[href="${path}"]`);
+      assert(await page.until(`location.pathname==='${path}' && document.querySelector('.alliance-tabs [aria-current]')?.pathname==='${path}' && document.querySelector('[data-view]')?.getAttribute('aria-busy')==='false'`), path);
+      assert.equal(await page.js('performance.timeOrigin'), start, path);
+      assert.equal(await page.js("document.querySelector('.rail .nav-link.active').pathname"), '/alliance');
+      assert.equal(await page.js("document.querySelector('.page-head').dataset.head"), path.split('/').at(-1));
+      assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), path);
+    }
+  }
   assert.deepEqual(page.errors, []);
-  console.log('Settings routes, privacy, history and deep link passed on desktop and phone.');
+  console.log('Alliance and Settings routes, privacy, history and deep link passed on desktop and phone.');
 } finally {
   await chrome.close();
 }

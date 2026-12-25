@@ -125,13 +125,15 @@ try {
   const game = await chrome.tab();
   await comeIn(game, RICH);
   await game.go(GAME + '/account/settings');
-  const pages = [...new Set(await named(game))];
+  const accountPages = await named(game);
+  await game.go(GAME + '/alliance');
+  const pages = [...new Set([...accountPages, ...await named(game)])];
   check('the game has its pages', pages.length > 35, pages.length);
   const battle = await one('SELECT MAX(id) FROM combat_reports');
   const spy = await one('SELECT MAX(id) FROM espionage_reports');
   const [mine] = await sql(`SELECT id FROM messages WHERE to_user_id = ${rich} ORDER BY id DESC LIMIT 1`);
   for (const path of [...pages, `/reports?battle=${battle}`, `/reports?spy=${spy}`, `/messages?message=${message}`, `/messages?message=${mine[0]}`,
-    '/messages?kind=alliance', `/players?id=${rival}`, `/players?id=${friend}`, `/alliance/directory?id=${allianceId}`, '/alliance/manage?tab=applications', '/status']) {
+    '/messages?kind=alliance', `/players?id=${rival}`, `/players?id=${friend}`, `/alliance?id=${allianceId}`, '/alliance/manage?tab=applications', '/status']) {
     await look(game, 'game', GAME + path);
   }
 

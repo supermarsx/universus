@@ -98,7 +98,9 @@ export async function walk(world) {
   await comeIn(start, RICH);
   themes = await themesOf(start, world.ids[RICH]);
   await start.go(GAME + '/account/settings');
-  const player = [...new Set([...await named(start), ...MORE])];
+  const accountPages = await named(start);
+  await start.go(GAME + '/alliance');
+  const player = [...new Set([...accountPages, ...await named(start), ...MORE])];
   check('the game has its pages', player.length > 35, player);
   // A transition, however short, would leave every size as it was until the next frame.
   await start.device({ 'prefers-reduced-motion': 'reduce' });

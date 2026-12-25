@@ -44,6 +44,10 @@ export async function looks() {
     fs.writeFileSync(path.join(SHOTS, `${title}.png`), Buffer.from(data, 'base64'));
   };
   const open = async (address) => { await page.go(GAME + address); await page.until("!document.querySelector('[data-view]')||document.querySelector('[data-view]').getAttribute('aria-busy')==='false'"); await sleep(400); };
+  const sectionLinks = async () => {
+    await open('/alliance');
+    return page.js("[...new Set([...document.querySelectorAll('.rail a[href^=\"/\"],.alliance-tabs a,#menu-dialog a[href^=\"/\"]')].map(a=>a.getAttribute('href')))]");
+  };
   const box = (selector) => page.js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)return null;const r=n.getBoundingClientRect();return r.toJSON()})()`);
   // These scenes go through both answers of a device by themselves, whatever
   // MOTION and TRANSPARENCY say.
@@ -157,7 +161,7 @@ export async function looks() {
           const five=document.createRange();five.setStart(n.firstChild,0);five.setEnd(n.firstChild,5);n.style.width=five.getBoundingClientRect().width+2+'px';return 1})()`);
         const planted = await badBreaks(page);
         must('a planted bad break is found', planted.some((said) => said.startsWith('Planted (5+2')), planted);
-        const all = await page.js("[...new Set([...document.querySelectorAll('.rail a[href^=\"/\"],#menu-dialog a[href^=\"/\"]')].map(a=>a.getAttribute('href')))]");
+        const all = await sectionLinks();
         must('many pages', all.length > 25 && PICTURED.every((address) => all.includes(address)), all);
         for (const tag of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
           await open('/buildings');
@@ -353,8 +357,7 @@ export async function looks() {
     });
 
     await scene('text on space has a dark ground', async () => {
-      await open('/overview');
-      const all = await page.js("[...new Set([...document.querySelectorAll('.rail a[href^=\"/\"],#menu-dialog a[href^=\"/\"]')].map(a=>a.getAttribute('href')))]");
+      const all = await sectionLinks();
       must('many pages', all.length > 25, all);
       const found = {};
       for (const address of [...all, '/marketplace?tab=sell', '/messages?to=OdoKray']) {
