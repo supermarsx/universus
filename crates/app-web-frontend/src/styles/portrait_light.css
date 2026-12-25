@@ -1,0 +1,105 @@
+/* Positions follow the emitters in the card paintings and the larger dialog. */
+.art[data-art="metal_mine"] { --light-at: 52% 80%; --lamp: var(--sun-bright); }
+.art[data-art="crystal_mine"] { --light-at: 50% 49%; }
+.art[data-art="deuterium_synthesizer"] { --light-at: 50% 47%; }
+.art[data-art="solar_plant"] { --light-at: 52% 16%; --lamp: var(--sun-bright); }
+.art[data-art="fusion_reactor"] { --light-at: 50% 42%; }
+.art[data-art="metal_storage"] { --light-at: 53% 58%; }
+.art[data-art="crystal_storage"] { --light-at: 51% 47%; }
+.art[data-art="deuterium_tank"] { --light-at: 51% 34%; --lamp: var(--sun-bright); }
+.art[data-art="robotics_factory"] { --light-at: 60% 51%; --lamp: var(--sun-bright); }
+.art[data-art="shipyard"] { --light-at: 36% 35%; }
+.art[data-art="research_lab"] { --light-at: 56% 43%; }
+.art[data-art="nanite_factory"] { --light-at: 51% 32%; }
+.art[data-art="terraformer"] { --light-at: 51% 9%; }
+.art[data-art="missile_silo"] { --light-at: 50% 33%; }
+.art[data-art="alliance_depot"] { --light-at: 49% 38%; }
+.art[data-art="space_dock"] { --light-at: 16% 42%; }
+.art[data-art="lunar_base"] { --light-at: 53% 49%; }
+.art[data-art="sensor_phalanx"] { --light-at: 51% 30%; }
+.art[data-art="jump_gate"] { --light-at: 55% 41%; }
+.art[data-art="small_cargo"] { --light-at: 89% 19%; }
+.art[data-art="large_cargo"] { --light-at: 80% 16%; }
+.art[data-art="light_fighter"] { --light-at: 80% 22%; }
+.art[data-art="heavy_fighter"] { --light-at: 81% 22%; }
+.art[data-art="cruiser"] { --light-at: 74% 16%; }
+.art[data-art="battleship"] { --light-at: 54% 43%; }
+.art[data-art="battlecruiser"] { --light-at: 94% 19%; }
+.art[data-art="bomber"] { --light-at: 82% 18%; }
+.art[data-art="destroyer"] { --light-at: 91% 18%; }
+.art[data-art="light_laser"] { --light-at: 64% 33%; }
+.art[data-art="heavy_laser"] { --light-at: 51% 21%; }
+.art[data-art="ion_cannon"] { --light-at: 58% 34%; }
+.art[data-art="plasma_turret"] { --light-at: 85% 22%; }
+.art[data-art="combustion_drive"] { --light-at: 51% 60%; }
+.art[data-art="laser_technology"] { --light-at: 88% 32%; }
+.art[data-art="weapons_technology"] { --light-at: 83% 33%; }
+.art[data-art="deathstar"] { --light-at: 49% 49%; --lamp: var(--danger); }
+.art[data-art="espionage_probe"] { --light-at: 50% 49%; }
+.art[data-art="colony_ship"] { --light-at: 65% 47%; }
+.art[data-art="solar_satellite"] { --light-at: 48% 53%; --lamp: var(--sun-bright); }
+.art[data-art="recycler"] { --light-at: 62% 35%; }
+.art[data-art="anti_ballistic_missile"] { --light-at: 32% 64%; --lamp: var(--sun-bright); }
+.art[data-art="interplanetary_missile"] { --light-at: 22% 76%; --lamp: var(--sun-bright); }
+.art[data-art="rocket_launcher"] { --light-at: 36% 72%; --lamp: var(--sun-bright); }
+.art[data-art="gauss_cannon"] { --light-at: 33% 51%; --lamp: var(--sun-bright); }
+.art[data-art="small_shield_dome"] { --light-at: 30% 23%; }
+.art[data-art="large_shield_dome"] { --light-at: 29% 26%; --lamp: var(--sun-bright); }
+.art[data-art="energy_technology"] { --light-at: 49% 42%; }
+.art[data-art="ion_technology"] { --light-at: 38% 42%; }
+.art[data-art="hyperspace_technology"] { --light-at: 54% 54%; }
+.art[data-art="plasma_technology"] { --light-at: 52% 46%; --lamp: var(--sun-bright); }
+.art[data-art="impulse_drive"] { --light-at: 49% 55%; }
+.art[data-art="hyperspace_drive"] { --light-at: 60% 48%; }
+.art[data-art="espionage_technology"] { --light-at: 47% 47%; }
+.art[data-art="computer_technology"] { --light-at: 46% 41%; --lamp: var(--sun-bright); }
+.art[data-art="astrophysics"] { --light-at: 55% 22%; --lamp: var(--sun-bright); }
+.art[data-art="intergalactic_research_network"] { --light-at: 60% 39%; --lamp: var(--sun-bright); }
+.art[data-art="graviton_technology"] { --light-at: 51% 47%; --lamp: var(--sun-bright); }
+.art[data-art="shielding_technology"] { --light-at: 65% 45%; }
+.art[data-art="armour_technology"] { --light-at: 41% 37%; }
+.art[data-art="metal"] { --light-at: 42% 31%; }
+.art[data-art="crystal"] { --light-at: 56% 48%; }
+.art[data-art="deuterium"] { --light-at: 47% 49%; }
+.art[data-art="energy"] { --light-at: 50% 50%; --lamp: var(--sun-bright); }
+.art[data-art="dark_matter"] { --light-at: 67% 46%; }
+
+.art[data-art] { isolation: isolate; overflow: hidden; border-radius: var(--radius); }
+.order-card > .art::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--limb); }
+.order-card:nth-child(even) { --cycle: 4.7s; --phase: -3s; }
+.order-card:nth-child(3n) { --phase: -5s; }
+.order-card:nth-child(5n) { --cycle: 7.3s; }
+/* Only light moves. The machinery, shadows and surrounding terrain stay fixed. */
+:root[data-motion="full"] .art[data-art]::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse var(--beam, 17% 17%) at var(--light-at), var(--lamp, var(--ice)), transparent);
+  mix-blend-mode: screen;
+  animation: var(--effect, instrument-light) var(--cycle, 6s) ease-in-out var(--phase, -1s) infinite alternate;
+}
+.art:is([data-art="metal_mine"], [data-art="robotics_factory"], [data-art="plasma_technology"], [data-art="energy"]) {
+  --beam: 20% 11%; --cycle: 3.8s; --effect: furnace;
+}
+.art:is([data-art="fusion_reactor"], [data-art="deuterium_tank"], [data-art="computer_technology"], [data-art="armour_technology"], [data-art="ion_technology"], [data-art="gauss_cannon"]) {
+  --beam: 12% 6%; --effect: core-trace;
+}
+.art:is([data-art="combustion_drive"], [data-art="impulse_drive"], [data-art="crystal_mine"], [data-art="terraformer"]) {
+  --beam: 6% 21%; --effect: column-light;
+}
+.art:is([data-art="light_laser"], [data-art="heavy_laser"], [data-art="laser_technology"], [data-art="weapons_technology"]) {
+  --lamp: var(--danger); --effect: focus-light; --cycle: 3.6s;
+}
+.art:is([data-art="jump_gate"], [data-art="graviton_technology"], [data-art="hyperspace_technology"], [data-art="shielding_technology"], [data-art="ion_cannon"]) {
+  --beam: 25% 24%; --effect: focus-light;
+}
+@keyframes instrument-light { from { opacity: .04; } to { opacity: .34; } }
+@keyframes furnace { 0%, 100% { opacity: .09; } 33% { opacity: .48; } 51% { opacity: .18; } 70% { opacity: .32; } }
+@keyframes core-trace {
+  0% { opacity: .1; transform: translateX(-14%); }
+  52% { opacity: .58; }
+  100% { opacity: .12; transform: translateX(14%); }
+}
+@keyframes column-light {
+  from { opacity: .08; transform: translateY(-7%); }
+  to { opacity: .42; transform: translateY(8%); }
+}
+@keyframes focus-light { 0%, 22% { opacity: .08; } 74% { opacity: .55; } 100% { opacity: .24; } }

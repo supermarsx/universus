@@ -1,9 +1,8 @@
   // --- Pictures of ships, buildings, defences and research -------------------
 
   /**
-   * They are the same for every player and are drawn once, by
-   * `draw_objects` of game-object-visuals. A building or defence is a layer
-   * that lies over the ground of its planet; both exist by day and by night.
+   * Shared portraits use a single WebP per size. Layered art can also
+   * combine the subject with local terrain and day or night lighting.
    * Without a picture the line icon stays.
    */
   const art = (() => {
@@ -57,7 +56,7 @@
     function html(key, { size = 88, level = 0, place = null, light = 'day', lazy = true } = {}) {
       const form = forms.get(key);
       if (!form || !digest || size <= 48) return '';
-      if (form === 'p') return `<span class="art">${image(key, size, lazy)}</span>`;
+      if (form === 'p') return `<span class="art" data-art="${key}">${image(key, size, lazy)}</span>`;
       const name = form === 's' ? `${key}-${stageOf(level)}-${light}` : `${key}-${light}`;
       return `<span class="art art-ground">${image(`${groundOf(key, place)}-${light}`, size, lazy)}${image(name, size, lazy)}</span>`;
     }
