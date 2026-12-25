@@ -1,5 +1,7 @@
 # Rankings, achievements and seasons
 
+The Global tab compares players across online universes. Choose a points category and use Show my place to find your position.
+
 ## Points
 
 You get one point for every 1,000 resources you spend on something that is finished: buildings, research, ships and defenses. It does not matter which resource.

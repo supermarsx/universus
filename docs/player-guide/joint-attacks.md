@@ -2,6 +2,8 @@
 
 Members of one alliance, and of alliances with a [pact](alliances.md#pacts-and-wars), can fight side by side.
 
+Your universe can turn joint attacks, allied defense and support between alliances with a pact on or off separately. You can still recall fleets already in flight.
+
 ## A joint attack
 
 1. One player sends an ordinary attack.
@@ -22,7 +24,7 @@ A Destroy moon flight cannot be a joint attack.
 
 ## Defending an ally
 
-Choose the mission Defend ally and the planet or moon of your ally. Your ships stay there for as long as you say, up to 48 hours, and fight if somebody attacks. What is lost is lost to you, not to your ally. Up to 15 such fleets fit at one place.
+Choose the mission Defend ally and the planet or moon of your ally. Your ships stay there for as long as you say, up to 48\* hours, and fight if somebody attacks. What is lost is lost to you, not to your ally. Up to 15\* such fleets fit at one place.
 
 You can call them back at any time. Staying costs some deuterium.
 

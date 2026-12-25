@@ -3,6 +3,8 @@
 
 Os membros de uma aliança, e de alianças com um [pacto](alliances#diplomacy), podem combater lado a lado.
 
+Cada universo pode permitir separadamente ataques conjuntos, defesa aliada e apoio entre alianças com pacto. Podes sempre chamar de volta as frotas em voo.
+
 ## #attack Um ataque conjunto
 1. Um jogador envia um ataque normal.
 2. Na página [<page.fleet>](/fleet), esse jogador carrega em <gameplay.joint.open> junto a esse voo e depois convida outros pelo nome.

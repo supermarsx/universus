@@ -3,6 +3,8 @@
 
 I membri di una stessa alleanza, e di alleanze legate da un [patto](alliances#diplomacy), possono combattere fianco a fianco.
 
+Ogni universo può abilitare separatamente gli attacchi congiunti, la difesa alleata e il sostegno tra alleanze legate da un patto. Puoi sempre richiamare le flotte in volo.
+
 ## #attack Un attacco congiunto
 1. Un giocatore invia un normale attacco.
 2. Nella pagina [<page.fleet>](/fleet) questo giocatore preme «<gameplay.joint.open>» accanto a quel volo, poi invita gli altri per nome.

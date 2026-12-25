@@ -1,6 +1,8 @@
 # Rangliste, Erfolge und Saisons
 > Wie Punkte gezählt werden und was es sonst noch zu gewinnen gibt.
 
+Unter Global siehst du die Rangliste aller aktiven Universen. Wähle eine Punktekategorie und springe zu deinem Platz.
+
 ## #points Punkte
 Du bekommst einen Punkt für je {per_point} Rohstoffe, die du für etwas ausgibst, das fertig ist: Gebäude, Forschung, Schiffe und Verteidigungsanlagen. Welcher Rohstoff es ist, spielt keine Rolle.
 

@@ -1,6 +1,8 @@
 # Classifiche, traguardi e stagioni
 > Come si contano i punti, e che cos’altro si può vincere.
 
+La classifica globale confronta i giocatori degli universi online. Scegli una categoria di punti e vai alla tua posizione.
+
 ## #points Punti
 Ricevi un punto ogni {per_point} risorse spese per qualcosa che è stato completato: edifici, ricerche, navi e difese. Non importa quale risorsa sia.
 

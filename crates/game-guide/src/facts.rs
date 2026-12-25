@@ -227,9 +227,13 @@ pub const FACTS: &[Fact] = &[
         "fleet.max_active_per_planet",
     ),
     setting("launches_per_hour", Number, 30.0, "fleet.launches_per_hour"),
-    rule("hold_hours", Number, || {
-        game_acs::MAX_HOLD_SECONDS as f64 / HOUR
-    }),
+    scaled(
+        "hold_hours",
+        Number,
+        game_acs::MAX_HOLD_SECONDS as f64 / HOUR,
+        "fleet.acs_max_hold_seconds",
+        1.0 / HOUR,
+    ),
     // Missiles
     setting(
         "missile_range",
@@ -415,12 +419,11 @@ pub const FACTS: &[Fact] = &[
         10_000.0,
         "fleet.depot_deuterium_per_hour",
     ),
-    constant(
+    setting(
         "holding_fleets",
+        Number,
         15.0,
-        "platform-db/src/fleet/acs.rs",
-        "MAX_HOLDING_FLEETS",
-        1.0,
+        "fleet.acs_max_holding_fleets",
     ),
     // Market
     setting("market_fee", Percent, 10.0, "marketplace.fee_percent"),

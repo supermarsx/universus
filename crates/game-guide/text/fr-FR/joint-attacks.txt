@@ -3,6 +3,8 @@
 
 Les membres d’une même alliance, et ceux d’alliances liées par un [pacte](alliances#diplomacy), peuvent combattre côte à côte.
 
+Chaque univers peut autoriser séparément les attaques groupées, la défense alliée et l’aide entre alliances liées par un pacte. Vous pouvez toujours rappeler les flottes en vol.
+
 ## #attack Une attaque groupée
 1. Un joueur envoie une attaque ordinaire.
 2. Sur la page [<page.fleet>](/fleet), ce joueur clique sur « <gameplay.joint.open> » à côté de ce vol, puis invite les autres par leur nom.

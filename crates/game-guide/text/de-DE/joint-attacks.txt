@@ -3,6 +3,8 @@
 
 Mitglieder einer Allianz und von Allianzen mit einem [Pakt](alliances#diplomacy) können Seite an Seite kämpfen.
 
+Dein Universum kann gemeinsame Angriffe, gemeinsame Verteidigung und Hilfe zwischen Bündnispartnern einzeln erlauben. Flotten im Flug kannst du weiterhin zurückrufen.
+
 ## #attack Ein gemeinsamer Angriff
 1. Ein Spieler schickt einen gewöhnlichen Angriff los.
 2. Auf der Seite [<page.fleet>](/fleet) drückt dieser Spieler bei diesem Flug auf <gameplay.joint.open> und lädt dann andere mit ihrem Namen ein.

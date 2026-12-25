@@ -3,6 +3,8 @@
 
 Los miembros de una alianza, y los de alianzas con un [pacto](alliances#diplomacy), pueden luchar codo con codo.
 
+Cada universo puede activar por separado los ataques conjuntos, la defensa aliada y la ayuda entre alianzas con pacto. Puedes retirar las flotas que ya estén en vuelo.
+
 ## #attack Un ataque conjunto
 1. Un jugador envía un ataque normal.
 2. En la página [<page.fleet>](/fleet), ese jugador pulsa <gameplay.joint.open> en ese vuelo y después invita a los demás por su nombre.

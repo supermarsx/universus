@@ -1,6 +1,8 @@
 # Classificação, conquistas e temporadas
 > Como se contam os pontos e o que mais há para ganhar.
 
+A classificação global compara jogadores dos universos online. Escolhe uma categoria de pontos e salta para a tua posição.
+
 ## #points Pontos
 Recebes um ponto por cada {per_point} recursos que gastas em algo que ficou concluído: edifícios, investigação, naves e defesas. Não importa qual é o recurso.
 

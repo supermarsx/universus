@@ -1,6 +1,8 @@
 # Classements, succès et saisons
 > Comment sont comptés les points, et ce qu’il y a d’autre à gagner.
 
+Le classement global compare les joueurs des univers en ligne. Choisissez une catégorie de points pour retrouver votre position.
+
 ## #points Les points
 Vous obtenez un point par tranche de {per_point} ressources dépensées pour quelque chose de terminé : bâtiments, recherches, vaisseaux et défenses. Peu importe la ressource.
 

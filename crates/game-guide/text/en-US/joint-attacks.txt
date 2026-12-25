@@ -3,6 +3,8 @@
 
 Members of one alliance, and of alliances with a [pact](alliances#diplomacy), can fight side by side.
 
+Your universe can turn joint attacks, allied defense and support between alliances with a pact on or off separately. You can still recall fleets already in flight.
+
 ## #attack A joint attack
 1. One player sends an ordinary attack.
 2. On the page [<page.fleet>](/fleet) this player presses <gameplay.joint.open> at that flight, and then invites others by name.
