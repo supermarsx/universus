@@ -95,6 +95,9 @@ export async function looks() {
         for (const address of QUIET) {
           await open(address);
           must(`${address} is quiet`, await page.js("document.querySelector('.page-head').dataset.head==='quiet'&&!document.querySelector('.page-head img')"));
+          // Its dark ground is painted under the title, and it begins below the words of the title.
+          const words = await page.js("(()=>{const h=document.querySelector('.page-head h1'),a=document.querySelector('#page-help a')?.getBoundingClientRect(),r=document.createRange();r.selectNodeContents(h);return{free:!a||a.top>=Math.floor(r.getBoundingClientRect().bottom),above:getComputedStyle(h).position==='relative'}})()");
+          must(`${address}: nothing lies over the title`, words.free && words.above, words);
         }
       });
     }
