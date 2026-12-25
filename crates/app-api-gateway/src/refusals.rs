@@ -36,6 +36,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("The link and a new password are required", "link_incomplete"),
     ("The current and the new password are required", "passwords_required"),
     ("Password is too long", "password_too_long"),
+    ("Invalid vacation schedule", "invalid_vacation_schedule"),
     ("Vacation mode is already on", "vacation_running"),
     ("Vacation mode is not on", "vacation_not_running"),
     ("There is no such theme", "theme_not_found"),

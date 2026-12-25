@@ -44,6 +44,7 @@ async fn maintenance_blocks_play_and_not_staff_or_account_routes() {
         ("GET", "/api/research"),
         ("POST", "/api/fleet/send"),
         ("POST", "/api/planets/1/build"),
+        ("PUT", "/api/account/vacation/schedule"),
         ("POST", "/api/account/vacation/start"),
     ] {
         let body = (method == "POST").then(|| json!({}));

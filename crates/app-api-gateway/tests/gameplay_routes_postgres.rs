@@ -934,6 +934,95 @@ async fn a_full_planet_refuses_buildings_and_shows_its_fields() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vacation_schedule_can_be_replaced_and_cleared_without_changing_protection() {
+    let api = Api::create().await;
+    let read = "/api/account/vacation";
+    let schedule = "/api/account/vacation/schedule";
+    let begin = "/api/account/vacation/start";
+    let now: i64 = api
+        .client
+        .query_one("SELECT EXTRACT(EPOCH FROM now())::BIGINT", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let start = now + 3600;
+    let end = start + 172_800;
+    let empty = api.data("GET", read, None).await;
+    assert_eq!(empty.get("scheduledStartAt"), Some(&Value::Null));
+    assert_eq!(empty.get("scheduledEndAt"), Some(&Value::Null));
+    assert_eq!(empty["scheduleBlocked"], false);
+
+    let state = api
+        .data("PUT", schedule, Some(json!({"startAt":start})))
+        .await;
+    assert_eq!(state["scheduledStartAt"], start);
+    assert_eq!(state["scheduledEndAt"], Value::Null);
+    assert_eq!(state["active"], false);
+    let planned = api
+        .data("PUT", schedule, Some(json!({"startAt":start,"endAt":end})))
+        .await;
+    assert_eq!(planned["scheduledStartAt"], start);
+    assert_eq!(planned["scheduledEndAt"], end);
+    assert_eq!(planned["active"], false);
+
+    for input in [
+        json!({}),
+        json!({"startAt": null}),
+        json!({"endAt":end}),
+        json!({"startAt":"tomorrow"}),
+        json!({"startAt":start,"userId":"someone_else"}),
+        json!({"startAt":now-60}),
+        json!({"startAt":start,"endAt":end-1}),
+        json!({"startAt":i64::MAX}),
+    ] {
+        let (status, error) = api.send("PUT", schedule, Some(input)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["code"], "invalid_vacation_schedule");
+    }
+    assert_eq!(api.data("GET", read, None).await, planned);
+    // A scheduled start blocked by a fleet can still be cancelled.
+    api.client
+        .batch_execute("UPDATE users SET vacation_schedule_blocked = TRUE")
+        .await
+        .unwrap();
+    let blocked = api.data("GET", read, None).await;
+    assert_eq!(blocked["scheduleBlocked"], true);
+    assert_eq!(blocked["active"], false);
+    assert_eq!(blocked["scheduledStartAt"], start);
+    let clear = json!({"startAt": null, "endAt": null});
+    assert_eq!(api.data("PUT", schedule, Some(clear.clone())).await, empty);
+    for input in [
+        json!({"endAt":now+60}),
+        json!({"startAt":start}),
+        json!({"endAt":"bad"}),
+        json!([]),
+    ] {
+        let (status, error) = api.send("POST", begin, Some(input)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert_eq!(error["code"], "invalid_vacation_schedule");
+    }
+    assert_eq!(api.data("GET", read, None).await, empty);
+    let active = api.data("POST", begin, Some(json!({"endAt":end}))).await;
+    assert_eq!(active["active"], true);
+    assert_eq!(active["scheduledStartAt"], Value::Null);
+    assert_eq!(active["scheduledEndAt"], end);
+    let (status, error) = api
+        .send("PUT", schedule, Some(json!({"startAt":start})))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "invalid_vacation_schedule");
+    let later = api
+        .data("PUT", schedule, Some(json!({"endAt":end+3600})))
+        .await;
+    assert_eq!(later["scheduledEndAt"], end + 3600);
+    assert_eq!(later["startedAt"], active["startedAt"]);
+    let indefinite = api.data("PUT", schedule, Some(clear)).await;
+    assert_eq!(indefinite["active"], true);
+    assert_eq!(indefinite["scheduledEndAt"], Value::Null);
+    assert_eq!(api.data("GET", read, None).await, indefinite);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vacation_is_switched_through_the_routes() {
     let api = Api::create().await;
     let state = api.data("GET", "/api/account/vacation", None).await;

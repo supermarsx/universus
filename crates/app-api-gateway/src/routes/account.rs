@@ -1,11 +1,12 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ConnectInfo;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use platform_auth::LiveSession;
 use platform_db::{
@@ -112,12 +113,40 @@ struct VacationPayload {
     active: bool,
     started_at: Option<i64>,
     earliest_end_at: Option<i64>,
+    scheduled_start_at: Option<i64>,
+    scheduled_end_at: Option<i64>,
+    schedule_blocked: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VacationSchedule {
+    start_at: Option<i64>,
+    end_at: Option<i64>,
+}
+
+impl VacationSchedule {
+    fn parse(body: serde_json::Value, immediate: bool) -> Option<Self> {
+        let fields = body.as_object()?;
+        if immediate && fields.contains_key("startAt") {
+            return None;
+        }
+        let both = fields.contains_key("startAt") && fields.contains_key("endAt");
+        let schedule: Self = serde_json::from_value(body).ok()?;
+        // Only two explicit nulls clear a saved plan. A missing date is
+        // otherwise fine when the player supplies the other date.
+        if !immediate && !both && schedule.start_at.is_none() && schedule.end_at.is_none() {
+            return None;
+        }
+        Some(schedule)
+    }
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/account/profile", ActorPolicy::Player),
     rule!("GET", "/api/account/resources", ActorPolicy::Player),
     rule!("GET", "/api/account/vacation", ActorPolicy::Player),
+    rule!("PUT", "/api/account/vacation/schedule", ActorPolicy::Player),
     rule!("POST", "/api/account/vacation/start", ActorPolicy::Player),
     rule!("POST", "/api/account/vacation/end", ActorPolicy::Player),
     rule!("POST", "/api/auth/password/forgot", ActorPolicy::Public),
@@ -135,6 +164,10 @@ pub fn router() -> Router {
         .route("/api/account/profile", get(account_profile_handler))
         .route("/api/account/resources", get(account_resources_handler))
         .route("/api/account/vacation", get(vacation_handler))
+        .route(
+            "/api/account/vacation/schedule",
+            put(schedule_vacation_handler),
+        )
         .route("/api/account/vacation/start", post(start_vacation_handler))
         .route("/api/account/vacation/end", post(end_vacation_handler))
         .route("/api/auth/password/forgot", post(forgot_password_handler))
@@ -580,14 +613,57 @@ async fn vacation_handler(
     vacation_response(database.gameplay_vacation(&user.user_id).await)
 }
 
-async fn start_vacation_handler(
+fn invalid_schedule() -> Response {
+    bad_request("Invalid vacation schedule")
+}
+
+async fn schedule_vacation_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
+    payload: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Response {
     let Some(database) = database else {
         return repository_unavailable();
     };
-    vacation_response(database.gameplay_start_vacation(&user.user_id).await)
+    let Ok(Json(body)) = payload else {
+        return invalid_schedule();
+    };
+    let Some(schedule) = VacationSchedule::parse(body, false) else {
+        return invalid_schedule();
+    };
+    vacation_response(
+        database
+            .gameplay_schedule_vacation(&user.user_id, schedule.start_at, schedule.end_at)
+            .await,
+    )
+}
+
+async fn start_vacation_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    body: Bytes,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    // Legacy callers send no body. A malformed date must never silently
+    // turn a timed vacation into one with no end.
+    let end_at = if body.is_empty() {
+        None
+    } else {
+        let Some(payload) = serde_json::from_slice(&body)
+            .ok()
+            .and_then(|json| VacationSchedule::parse(json, true))
+        else {
+            return invalid_schedule();
+        };
+        payload.end_at
+    };
+    vacation_response(
+        database
+            .gameplay_start_vacation_until(&user.user_id, end_at)
+            .await,
+    )
 }
 
 async fn end_vacation_handler(
@@ -606,10 +682,14 @@ fn vacation_response(result: Result<GameplayVacationRow, GameplayVacationError>)
             active: vacation.active,
             started_at: vacation.started_at,
             earliest_end_at: vacation.earliest_end_at,
+            scheduled_start_at: vacation.scheduled_start_at,
+            scheduled_end_at: vacation.scheduled_end_at,
+            schedule_blocked: vacation.schedule_blocked,
         }),
         Err(GameplayVacationError::NotFound) => {
             unauthorized("Authenticated account is unavailable")
         }
+        Err(GameplayVacationError::InvalidSchedule) => invalid_schedule(),
         Err(GameplayVacationError::AlreadyActive) => conflict("Vacation mode is already on"),
         Err(GameplayVacationError::NotActive) => conflict("Vacation mode is not on"),
         Err(GameplayVacationError::FleetsInFlight(fleets)) => {

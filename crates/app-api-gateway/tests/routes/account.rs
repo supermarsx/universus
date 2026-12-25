@@ -90,6 +90,7 @@ async fn account_resources_require_durable_gameplay_repository() {
 async fn vacation_needs_a_player_and_a_database() {
     for (method, path) in [
         ("GET", "/api/account/vacation"),
+        ("PUT", "/api/account/vacation/schedule"),
         ("POST", "/api/account/vacation/start"),
         ("POST", "/api/account/vacation/end"),
     ] {
