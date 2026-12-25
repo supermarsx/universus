@@ -53,6 +53,11 @@
 @keyframes scene-light { from { filter: brightness(.97); } to { filter: brightness(1.055); } }
 .page-picture::before { content: ""; position: absolute; inset: 0; background: var(--scene, none) 50% var(--scene-height, 50%) / cover no-repeat; }
 @media (min-width: 60rem), (min-resolution: 1.5dppx) { .page-picture::before { background-image: var(--scene-large, var(--scene, none)); } }
+/* Keep the projection and dome clear of the title's gradient on phones. */
+@media (max-width: 47.9rem) {
+  .page-head[data-head="reports"] .page-picture::before { right: -30%; }
+  .page-head[data-head="research"] .page-picture::before { right: -14%; }
+}
 /* The words have a dark ground of their own on every picture, day and night. It
    ends in one soft curve, so that no edge is seen in the picture. */
 .page-picture::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, var(--shade)); }

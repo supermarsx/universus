@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::io::Write;
 
+use axum::body::Bytes;
 use axum::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, VARY};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
@@ -13,9 +14,9 @@ use flate2::Compression;
 
 pub struct PackedFile {
     kind: &'static str,
-    plain: Cow<'static, [u8]>,
+    plain: Bytes,
     /// Nothing for pictures and fonts, which are packed already.
-    gzip: Option<Vec<u8>>,
+    gzip: Option<Bytes>,
 }
 
 impl PackedFile {
@@ -37,7 +38,16 @@ impl PackedFile {
                 .and_then(|()| encoder.finish())
                 .expect("writing to memory")
         });
-        Self { kind, plain, gzip }
+        // Responses share immutable backing storage even for assembled scripts.
+        let plain = match plain {
+            Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+            Cow::Owned(bytes) => Bytes::from(bytes),
+        };
+        Self {
+            kind,
+            plain,
+            gzip: gzip.map(Bytes::from),
+        }
     }
 
     pub fn answer(&self, asked: &HeaderMap) -> Response {

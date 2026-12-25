@@ -101,8 +101,11 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const address = new URL(request.url);
   if (request.method !== 'GET' || address.origin !== self.location.origin) return;
-  if (address.pathname.startsWith('/static/')) event.respondWith(file(request));
-  else if (request.mode === 'navigate' && (PAGES.includes(address.pathname) || isHelp(address))) event.respondWith(page(event, address));
+  // An explicit refresh must reach the network. Normal requests use the full
+  // content-addressed URL, so an updated file can never hit an older entry.
+  if (address.pathname.startsWith('/static/')) {
+    if (!['reload', 'no-store', 'no-cache'].includes(request.cache)) event.respondWith(file(request));
+  } else if (request.mode === 'navigate' && (PAGES.includes(address.pathname) || isHelp(address))) event.respondWith(page(event, address));
 });
 
 /** A page tells its language, and only that. */
