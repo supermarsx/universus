@@ -14,10 +14,12 @@
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
       const under = fleets.filter(isFlying).sort((a, b) => a.phaseDueAt - b.phaseDueAt);
       const saved = presentUnits(dock.ships);
+      const delay = vacationDelay(vacation);
       root.innerHTML = `
         ${planetHero(planet, moon)}
         ${energyStrip(shortageOf(projection), waysLink())}
         ${vacation.active ? `<p class="callout">${escapeHtml(t('gameplay.vacation.on'))} <a href="/vacation">${escapeHtml(t('gameplay.vacation.open'))}</a></p>` : ''}
+        ${delay ? `<p class="callout plan-hint is-error" role="status">${icon('warning')}<span>${escapeHtml(delay)} <a href="/vacation">${escapeHtml(t('gameplay.vacation.open'))}</a></span></p>` : ''}
         <div class="play-columns">
           <div class="play-main">
             ${incomingPanel(attacks)}

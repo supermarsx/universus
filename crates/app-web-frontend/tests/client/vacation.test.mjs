@@ -14,18 +14,18 @@ async function open(state = {}, fleets = [], language = 'en-US') {
   const form = { elements, addEventListener(type, handler) { this[type] = handler; } };
   let pending;
   const scope = {
-    language, $: () => form, t: (key, values) => key + (values?.zone ?? ''), escapeHtml: String,
+    language, $: () => form, t: (key, values) => key + (values ? JSON.stringify(values) : ''), escapeHtml: String,
     loading() {}, finish() {}, failure: (_, error) => { throw error; },
     isFlying: () => true, numeric: Number, icon: String, moment: String, shortMoment: String,
-    formatDateTime: String, refusal: () => ' aria-disabled="true"', serverNow: () => now * 1000,
-    feedback: (_, text) => { root.error = text; }, notify() {}, shell: { refresh() {} },
-    confirmAction: async () => root.confirmed !== false,
+    formatDateTime: String, formatDuration: String, refusal: () => ' aria-disabled="true"', serverNow: () => now * 1000,
+    feedback: (_, text) => { root.error = text; }, notify(message) { root.notice = message; }, shell: { refresh() {} },
+    confirmAction: async ({ text }) => { root.confirmation = text; return root.confirmed !== false; },
     submitForm: (_, progress, task) => { pending = task(); },
     api: async (path, options) => {
-      if (options) return calls.push([path, options.method, options.body]);
+      if (options) { calls.push([path, options.method, options.body]); return root.response; }
       return path === '/api/fleet' ? fleets : state;
     },
-    jsonBody: (body) => body, send: async (path, body) => calls.push([path, 'POST', body])
+    jsonBody: (body) => body, send: async (path, body) => { calls.push([path, 'POST', body]); return root.response; }
   };
   const { loadVacation, vacationLocal, vacationTime } = new Function(...Object.keys(scope),
     `${source}\nreturn { loadVacation, vacationLocal, vacationTime };`)(...Object.values(scope));
@@ -137,6 +137,37 @@ test('a blocked start is distinguished from a missed vacation', async () => {
   assert.match(waiting.root.innerHTML, /gameplay.vacation.waiting/);
   assert.match(missed.root.innerHTML, /gameplay.vacation.missed/);
   assert.match(missed.root.innerHTML, /value="clear"/);
+});
+
+test('configured attack warning appears before submission and deferral never announces protection', async () => {
+  const rule = { incomingAttack: true, attackWindowMinutes: 45, maxPendingMinutes: 150 };
+  const deadline = now + 150 * 60;
+  for (const action of ['manual', 'save']) {
+    const { root, elements, local, submit } = await open(rule);
+    assert.match(root.innerHTML, /role="alert"/);
+    assert.match(root.innerHTML, /attack_incoming.*attack_rule.*2700.*9000/);
+    if (action === 'save') elements.startAt.value = local(now + 600);
+    root.response = { pendingReason: 'incoming_attack', pendingUntil: deadline };
+    await submit(action);
+    if (action === 'manual') assert.match(root.confirmation, /attack_incoming.*attack_rule/);
+    assert.equal(root.notice.tone, 'warn');
+    assert.match(root.notice.text, /attack_pending/);
+    assert.ok(root.notice.text.includes(String(deadline * 1000)));
+  }
+  const disabled = await open({ ...rule, attackWindowMinutes: 0 });
+  assert.doesNotMatch(disabled.root.innerHTML, /vacation.attack_/);
+});
+
+test('a pending attack delay shows the deadline and can be cleared without restarting', async () => {
+  const { root, calls, submit } = await open({
+    scheduledStartAt: now - 60, scheduleBlocked: true, pendingReason: 'incoming_attack', pendingUntil: now + 600
+  });
+  assert.match(root.innerHTML, /vacation.attack_pending/);
+  assert.ok(root.innerHTML.includes(String((now + 600) * 1000)));
+  assert.doesNotMatch(root.innerHTML, /vacation.waiting|vacation.missed|value="manual"/);
+  await submit('manual');
+  await submit('clear');
+  assert.deepEqual(calls, [['/api/account/vacation/schedule', 'PUT', { startAt: null, endAt: null }]]);
 });
 
 test('local dates use the offset at the event and reject missing hours', async () => {

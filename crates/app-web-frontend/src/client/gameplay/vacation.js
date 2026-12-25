@@ -45,11 +45,27 @@
     return date.getTime() / 1000;
   }
 
+  function vacationDelay(state) {
+    if (state?.active || state?.pendingReason !== 'incoming_attack' || !state.pendingUntil) return '';
+    return t('gameplay.vacation.attack_pending', { time: formatDateTime(state.pendingUntil * 1000) });
+  }
+
+  function vacationAttackRule(state) {
+    if (state.active || !(state.attackWindowMinutes > 0 && state.maxPendingMinutes > 0)) return '';
+    return t('gameplay.vacation.attack_rule', {
+      window: formatDuration(state.attackWindowMinutes * 60),
+      delay: formatDuration(state.maxPendingMinutes * 60)
+    });
+  }
+
   function vacationSchedule(state, over) {
     const text = (key, values) => escapeHtml(t(key, values));
     const { active, scheduledStartAt: start, scheduledEndAt: end, scheduleBlocked } = state;
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const status = scheduleBlocked
+    const pending = vacationDelay(state);
+    const rule = vacationAttackRule(state);
+    const warning = pending || (state.incomingAttack && rule ? `${t('gameplay.vacation.attack_incoming')} ${rule}` : '');
+    const status = scheduleBlocked && !pending
       ? `<p class="callout">${text(start ? 'gameplay.vacation.waiting' : 'gameplay.vacation.missed')}</p>`
       : '';
     const input = (name, label, value, minimum) => `<div class="field"><label for="vacation-${name}">${text(label)}</label>
@@ -61,6 +77,7 @@
     });
     return `<section class="panel vacation-schedule">
       <h2>${text('gameplay.vacation.schedule')}</h2>
+      ${warning ? `<p class="callout plan-hint is-error" role="alert">${icon('warning')}<span>${escapeHtml(warning)} <a href="/fleet">${text('page.fleet')}</a></span></p>` : rule ? `<p class="field-hint">${escapeHtml(rule)}</p>` : ''}
       ${status}
       ${start ? `<p>${text('gameplay.vacation.planned_start')} ${moment(start)}</p>` : ''}
       ${end ? `<p>${text('gameplay.vacation.planned_end')} ${moment(end)}</p>` : ''}
@@ -78,7 +95,7 @@
         <div class="button-row">
           <button type="submit" value="save">${text('gameplay.vacation.save')}</button>
           ${start || end || scheduleBlocked ? `<button type="submit" class="secondary" value="clear">${text('gameplay.vacation.clear')}</button>` : ''}
-          <button type="submit" class="secondary" id="vacation-switch" value="manual"${active && !over ? refusal(t('tooltips.vacation_wait', { time: shortMoment(state.earliestEndAt) })) : ''}>${text(active ? 'gameplay.vacation.end' : 'gameplay.vacation.start')}</button>
+          ${pending ? '' : `<button type="submit" class="secondary" id="vacation-switch" value="manual"${active && !over ? refusal(t('tooltips.vacation_wait', { time: shortMoment(state.earliestEndAt) })) : ''}>${text(active ? 'gameplay.vacation.end' : 'gameplay.vacation.start')}</button>`}
         </div>
         <p class="form-feedback" role="status"></p>
       </form></section>`;
@@ -122,7 +139,7 @@
         event.preventDefault();
         const action = event.submitter?.value || 'save';
         const manual = action === 'manual';
-        if (manual && state.active && !over) return;
+        if (manual && ((state.active && !over) || vacationDelay(state))) return;
         const plan = action === 'clear' || (manual && state.active)
           ? { startAt: null, endAt: null }
           : vacationPlan(state, form, manual, serverNow() / 1000);
@@ -133,18 +150,22 @@
         }
         submitForm(form, '', async () => {
           let message;
+          let result;
           if (manual) {
             if (!state.active) {
               const end = plan.endAt ? ` ${t('gameplay.vacation.planned_end')} ${formatDateTime(plan.endAt * 1000)}` : '';
-              if (!await confirmAction({ title: t('gameplay.vacation.confirm_title'), text: t('gameplay.vacation.confirm_text') + end, confirm: t('gameplay.vacation.start') })) return;
+              const warning = state.incomingAttack && vacationAttackRule(state);
+              const text = [warning && t('gameplay.vacation.attack_incoming'), warning, t('gameplay.vacation.confirm_text') + end].filter(Boolean).join(' ');
+              if (!await confirmAction({ title: t('gameplay.vacation.confirm_title'), text, confirm: t('gameplay.vacation.start') })) return;
             }
-            await send(`/api/account/vacation/${state.active ? 'end' : 'start'}`, plan.endAt ? { endAt: plan.endAt } : {});
+            result = await send(`/api/account/vacation/${state.active ? 'end' : 'start'}`, plan.endAt ? { endAt: plan.endAt } : {});
             message = state.active ? t('gameplay.vacation.ended') : t('gameplay.vacation.started');
           } else {
-            await api('/api/account/vacation/schedule', { method: 'PUT', body: jsonBody(plan) });
+            result = await api('/api/account/vacation/schedule', { method: 'PUT', body: jsonBody(plan) });
             message = action === 'clear' ? t('gameplay.vacation.cleared') : t('gameplay.vacation.saved');
           }
-          notify({ tone: 'good', id: 'vacation', text: message });
+          const pending = vacationDelay(result);
+          notify({ tone: pending ? 'warn' : 'good', id: 'vacation', text: pending || message });
           shell.refresh();
           await reload();
         });
