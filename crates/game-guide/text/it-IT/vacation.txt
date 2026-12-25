@@ -15,5 +15,7 @@ Apri [<page.vacation>](/vacation) e premi «<gameplay.vacation.start>». Non puo
 
 ! Dura almeno {vacation_hours} ore. Non puoi terminarla prima, quindi non usarla per una sola notte.
 
+Puoi programmare la partenza e, se vuoi, il rientro automatico in ora locale. Se flotte, missili o consegne sono ancora in viaggio, il gioco riprova finché è possibile rispettare la durata minima. Cancella la programmazione per annullare le date.
+
 ## #end Tornare
-Passato quel tempo, premi «<gameplay.vacation.end>» quando vuoi. La vacanza non inizia e non finisce mai da sola.
+Passato quel tempo, premi «<gameplay.vacation.end>» quando vuoi.

@@ -277,6 +277,7 @@ See [Privacy](privacy.md).
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `SCHED_FLEETS_AT_ONCE` | `16` | Fleets carried out side by side, 1 to 64. Each uses a connection to the database |
+| `VACATIONS_INTERVAL_SECS` | `5` | Check up to 100 due vacation schedules on each shard at this interval in seconds. Keep below 60 seconds for plans of exactly 48 hours. |
 | `ACCOUNTS_INTERVAL_SECS` | `600` | Seconds between two looks for players to warn about their unconfirmed address |
 | `ACHIEVEMENTS_INTERVAL_SECS` | `10` | Seconds between two rounds of achievements |
 | `RANKINGS_INTERVAL_SECS` | `900` | Seconds between two rankings |

@@ -15,5 +15,7 @@ Open [<page.vacation>](/vacation) and press <gameplay.vacation.start>. It is not
 
 ! It lasts at least {vacation_hours} hours. You cannot end it earlier, so do not use it for one night.
 
+You can schedule a start and an optional automatic return in your local time. If fleets, missiles or deliveries are still travelling, the game retries while there is enough time for the minimum stay. Clear the schedule to cancel the planned dates.
+
 ## #end Coming back
-After that time, press <gameplay.vacation.end> whenever you like. Vacation never begins or ends by itself.
+After that time, press <gameplay.vacation.end> whenever you like.

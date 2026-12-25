@@ -233,7 +233,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | VAC-003 | `db/gameplay::vacation_protects_and_waits_for_fleets`, `db/missiles::own_missiles_in_flight_hold_up_a_vacation_and_incoming_ones_do_not` |
 | VAC-004 | `db/fleet_rules::a_vacation_turns_hostile_fleets_back_and_lets_deliveries_in` |
 | VAC-005 | `db/gameplay::in_vacation_everything_stands_still`, `db/moons::vacation_stops_everything_on_a_moon` |
-| VAC-006 | `db/galaxy::uni_003_players_see_only_their_own_universe`, `adm/admin::act_004_a_banned_player_produces_nothing` |
+| VAC-006 | `sch/accounts::scheduled_vacation_starts_and_returns_without_a_player_request`, `db/galaxy::uni_003_players_see_only_their_own_universe`, `adm/admin::act_004_a_banned_player_produces_nothing` |
 
 ## Moons
 

@@ -15,5 +15,7 @@ Ouvrez la page [<page.vacation>](/vacation) et cliquez sur « <gameplay.vacatio
 
 ! Les vacances durent au moins {vacation_hours} heures. Vous ne pouvez pas y mettre fin plus tôt : ne les utilisez donc pas pour une seule nuit.
 
+Vous pouvez programmer le départ et, si vous le souhaitez, le retour automatique en heure locale. Si des flottes, missiles ou livraisons sont encore en route, le jeu réessaie tant que la durée minimale reste possible. Effacez le calendrier pour annuler les dates prévues.
+
 ## #end Revenir
-Passé ce délai, cliquez sur « <gameplay.vacation.end> » quand vous voulez. Les vacances ne commencent et ne se terminent jamais toutes seules.
+Passé ce délai, cliquez sur « <gameplay.vacation.end> » quand vous voulez.

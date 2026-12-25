@@ -1000,6 +1000,7 @@ mod tests {
         assert_eq!(
             types,
             [
+                "scheduler.vacations",
                 "scheduler.game_loop",
                 "scheduler.fleet",
                 "scheduler.moon_destroy",

@@ -15,5 +15,7 @@ Wenn du ein paar Tage nicht spielen kannst, geh in den [Urlaub](/vacation). Dann
 
 ! Der Urlaub dauert mindestens {vacation_hours} Stunden. Früher beenden kannst du ihn nicht, nimm ihn also nicht für eine einzelne Nacht.
 
+Du kannst den Beginn und auf Wunsch die automatische Rückkehr in deiner Ortszeit planen. Sind noch Flotten, Raketen oder Lieferungen unterwegs, versucht das Spiel es erneut, solange die Mindestdauer möglich ist. Lösche den Zeitplan, um die Termine abzusagen.
+
 ## #end Zurückkommen
-Nach dieser Zeit drückst du auf <gameplay.vacation.end>, wann immer du willst. Der Urlaub beginnt und endet nie von selbst.
+Nach dieser Zeit drückst du auf <gameplay.vacation.end>, wann immer du willst.

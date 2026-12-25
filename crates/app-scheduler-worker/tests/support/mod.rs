@@ -193,6 +193,7 @@ pub async fn finish_phase(db: &TestDatabase, client: &Client) {
             .env("FLEET_SCHEDULER_INTERVAL_SECS", "1")
             .env("MOON_DESTROY_INTERVAL_SECS", "1")
             .env("GAME_LOOP_INTERVAL_SECS", "1")
+            .env("VACATIONS_INTERVAL_SECS", "1")
             .env("ALLIANCE_WARS_INTERVAL_SECS", "1")
             .env_remove("REALTIME_GATEWAY_URL")
             .output()

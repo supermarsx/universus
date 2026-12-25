@@ -15,5 +15,7 @@ Abre [<page.vacation>](/vacation) e carrega em <gameplay.vacation.start>. Não �
 
 ! Duram, pelo menos, {vacation_hours} horas. Não as podes terminar antes, por isso não as uses por uma só noite.
 
+Podes marcar o início e, se quiseres, o regresso automático na tua hora local. Se houver frotas, mísseis ou entregas a caminho, o jogo tenta de novo enquanto for possível cumprir a duração mínima. Apaga o agendamento para cancelar as datas.
+
 ## #end Voltar
-Passado esse tempo, carrega em <gameplay.vacation.end> quando quiseres. As férias nunca começam nem terminam sozinhas.
+Passado esse tempo, carrega em <gameplay.vacation.end> quando quiseres.

@@ -10,6 +10,30 @@ pub const JOB: Job = Job {
     run: Some(run),
 };
 
+/// Personal schedules are checked on each shard even if the player is offline.
+/// Use a separate cadence from the much less frequent verification reminders.
+pub const VACATIONS: Job = Job {
+    task_type: "scheduler.vacations",
+    interval_env: "VACATIONS_INTERVAL_SECS",
+    default_interval_seconds: 5,
+    run: Some(vacations),
+};
+
+fn vacations(context: JobContext<'_>) -> JobFuture<'_> {
+    Box::pin(async move {
+        let changed = context
+            .database
+            .process_due_vacations(100)
+            .await
+            .map_err(|error| format!("vacation schedule failed: {error:?}"))?;
+        Ok(ProcessedTask::new(serde_json::json!({
+            "kind": "vacations_tick",
+            "changed": changed,
+            "scheduled": context.payload,
+        })))
+    })
+}
+
 const BATCH: i64 = 500;
 const WARNING_DAYS: &str = "VERIFICATION_WARNING_DAYS";
 
