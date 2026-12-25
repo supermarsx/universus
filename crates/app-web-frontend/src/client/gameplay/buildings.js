@@ -12,9 +12,12 @@
     try {
       const { planet } = await chosenPlanet(root);
       const at = `/api/planets/${id(planet.id)}`;
-      const [catalog, queue, tree, about] = await Promise.all([
-        api(`${at}/buildings`), api(`${at}/build-queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), captureApi(`${at}/energy`)
+      const readOnly = meta('staff-view');
+      const [catalog, queue, tree, about, settings, vacation] = await Promise.all([
+        api(`${at}/buildings`), api(`${at}/build-queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), captureApi(`${at}/energy`),
+        !readOnly && captureApi(`${at}/production-settings`), !readOnly && captureApi('/api/account/vacation')
       ]);
+      const output = settings.ok ? { values: settings.value, paused: !vacation.ok || vacation.value.active } : null;
       // The page is of use without it, too.
       const energy = about.ok ? about.value : null;
       const running = queue.find(isRunning);
@@ -39,7 +42,9 @@
           items: queue.map(buildingQueueItem)
         })}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
-        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
+        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
+      $$('[data-output]', root).forEach(button => button.addEventListener('click', () =>
+        withButtonLock(button, () => openProduction(planet, button, button.dataset.output))));
       wireOrder(root, '[data-build]', async (button) => {
         const answer = await sendOnce(`${at}/build`, { buildingType: button.dataset.build }, button.getAttribute('aria-label'));
         const values = { name: buildingName(answer.buildingType), level: numeric(answer.levelTarget), time: formatDuration(answer.finishesInSeconds) };
@@ -66,13 +71,22 @@
     };
   }
 
+  function buildingOutput(key, name, output) {
+    const field = OUTPUT_KEYS.find(value => ruleKey(value) === key);
+    if (!field) return '';
+    const percent = new Intl.NumberFormat(language, { style: 'percent' }).format((output.values[field] ?? 100) / 100);
+    const label = t('gameplay.production.adjust') + ' · ' + percent;
+    return `<button class="secondary compact-button" type="button" data-output="${field}" aria-haspopup="dialog" aria-label="${escapeHtml(label + ' · ' + name)}"${output.paused ? ' disabled' : ''}>${icon('production')}${escapeHtml(label)}</button>`;
+  }
+
   /** Works for planets and moons. A moon has no `energy`. */
-  function buildingCard(item, stock, { nodes, energy = null, busy = false, demolishing = false } = {}) {
+  function buildingCard(item, stock, { nodes, energy = null, output, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
     const name = buildingName(key);
     const action = buildingActions(item, name, busy, demolishing);
     const node = nodes?.get(key);
-    const tree = node ? cardTree(nodes, key) : '';
+    const control = output && numeric(item.currentLevel) > 0 ? buildingOutput(key, name, output) : '';
+    const tree = control + (node ? cardTree(nodes, key) : '');
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
       const reason = missing ? requirementList(node.requirements, { onlyMissing: true })

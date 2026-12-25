@@ -125,7 +125,7 @@
       </div></form>`;
   }
 
-  async function openProduction(planet, opener) {
+  async function openProduction(planet, opener, field) {
     const path = `/api/planets/${id(planet.id)}/production-settings`;
     const settings = await captureApi(path, { fresh: true });
     if (!opener.isConnected) return;
@@ -137,6 +137,7 @@
     dialog.innerHTML = productionForm(planet, settings.value);
     const form = $('form', dialog);
     const fields = $('fieldset', form);
+    if (field && OUTPUT_KEYS.includes(field)) form.elements[field].autofocus = true;
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       withButtonLock($('[type="submit"]', form), async () => {

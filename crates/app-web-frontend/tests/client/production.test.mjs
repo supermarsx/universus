@@ -61,6 +61,20 @@ test('each output offers exactly 0–100% by tens and keeps zero distinct from a
   assert.equal(productionForm(planet, {}).match(/value="100" selected/g).length, 6);
 });
 
+test('building production controls distinguish zero, vacation and non-producing facilities', () => {
+  const source = read('src/client/gameplay/buildings.js');
+  const control = new Function('language', 't', 'escapeHtml', 'icon',
+    'const document = { addEventListener() {} };' + parts + '\n' + source + '\nreturn buildingOutput;')('en-US', key => texts[key], String, String);
+  const render = (key, paused = false) => control(key, key, { values, paused });
+  assert.match(render('metal_mine'), /data-output="metalMine".*Adjust production · 0%/);
+  assert.match(render('deuterium_synthesizer'), /data-output="deuteriumSynthesizer".*20%/);
+  assert.match(render('solar_plant', true), /70%.* disabled/);
+  assert.match(render('fusion_reactor'), /80%/);
+  assert.match(render('crystal_mine'), /10%/);
+  assert.equal(render('metal_storage'), '');
+  assert.equal(render('research_lab'), '');
+});
+
 test('one save sends all six numeric values and refreshes the overview and resource bar', async () => {
   const { events, dialog, open, submit } = page();
   await open();
