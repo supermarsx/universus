@@ -643,6 +643,8 @@
   "gameplay.vacation.start_time": "Início agendado",
   "gameplay.vacation.end_time": "Regresso automático",
   "gameplay.vacation.optional_end": "Regresso automático (opcional)",
+  "gameplay.vacation.from_start": "Calcula o regresso a partir do início escolhido ou de agora se deixares o campo em branco.",
+  "gameplay.vacation.from_now": "Calcula o regresso a partir de agora.",
   "gameplay.vacation.plan_hint": "Deixa o regresso em branco para terminares as férias manualmente. Podes agendá-las mesmo com frotas em voo. Só começam quando todas regressarem.",
   "gameplay.vacation.planned_start": "Início previsto",
   "gameplay.vacation.planned_end": "Regresso previsto",

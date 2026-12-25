@@ -624,6 +624,8 @@
   "gameplay.vacation.start_time": "Später beginnen",
   "gameplay.vacation.end_time": "Automatische Rückkehr",
   "gameplay.vacation.optional_end": "Automatische Rückkehr (optional)",
+  "gameplay.vacation.from_start": "Berechne die Rückkehr ab dem gewählten Beginn oder ab jetzt, wenn das Feld leer ist.",
+  "gameplay.vacation.from_now": "Berechne die Rückkehr ab jetzt.",
   "gameplay.vacation.plan_hint": "Lass die Rückkehr leer, um den Urlaub selbst zu beenden. Du kannst ihn schon planen, während Flotten unterwegs sind. Er beginnt erst, wenn alle zurück sind.",
   "gameplay.vacation.planned_start": "Geplanter Beginn",
   "gameplay.vacation.planned_end": "Geplante Rückkehr",

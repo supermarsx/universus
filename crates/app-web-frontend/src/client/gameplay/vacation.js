@@ -2,6 +2,7 @@
   // --- Vacation -------------------------------------------------------------
 
   const VACATION_MINIMUM = 48 * 60 * 60;
+  const VACATION_LENGTHS = [['day', 3], ['week', 1], ['week', 4], ['month', 2]];
 
   /** datetime-local has no offset. Use the offset on the chosen date, including summer time. */
   function vacationLocal(unix) {
@@ -31,6 +32,19 @@
     return { startAt, endAt };
   }
 
+  /** Calendar steps preserve local clock time across daylight saving changes. */
+  function vacationReturn(start, unit, count) {
+    const date = new Date(start * 1000);
+    if (unit === 'month') {
+      const month = date.getMonth() + count;
+      const last = new Date(date.getFullYear(), month + 1, 0).getDate();
+      date.setMonth(month, Math.min(date.getDate(), last));
+    } else {
+      date.setDate(date.getDate() + count * (unit === 'week' ? 7 : 1));
+    }
+    return date.getTime() / 1000;
+  }
+
   function vacationSchedule(state, over) {
     const text = (key, values) => escapeHtml(t(key, values));
     const { active, scheduledStartAt: start, scheduledEndAt: end, scheduleBlocked } = state;
@@ -41,6 +55,10 @@
     const input = (name, label, value, minimum) => `<div class="field"><label for="vacation-${name}">${text(label)}</label>
       <input type="datetime-local" name="${name}" id="vacation-${name}" aria-describedby="vacation-zone" min="${vacationLocal(Math.ceil(minimum / 60) * 60)}" value="${vacationLocal(value)}"></div>`;
     const now = serverNow() / 1000;
+    const lengths = VACATION_LENGTHS.map(([unit, count], index) => {
+      const label = new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay: 'long' }).format(count);
+      return `<button type="button" class="secondary compact-button" data-vacation-length="${index}" aria-controls="vacation-endAt">${escapeHtml(label)}</button>`;
+    });
     return `<section class="panel vacation-schedule">
       <h2>${text('gameplay.vacation.schedule')}</h2>
       ${status}
@@ -51,6 +69,10 @@
         <div class="field-grid">
           ${active ? '' : input('startAt', 'gameplay.vacation.start_time', start, now + 1)}
           ${input('endAt', active ? 'gameplay.vacation.end_time' : 'gameplay.vacation.optional_end', end, active ? Math.max(now + 1, state.earliestEndAt) : now + VACATION_MINIMUM)}
+        </div>
+        <div class="vacation-lengths" role="group" aria-labelledby="vacation-length-label">
+          <p id="vacation-length-label" class="field-hint">${text(active ? 'gameplay.vacation.from_now' : 'gameplay.vacation.from_start')}</p>
+          <div class="button-row">${lengths.join('')}</div>
         </div>
         ${active ? '' : `<p class="field-hint">${text('gameplay.vacation.plan_hint')}</p>`}
         <div class="button-row">
@@ -79,6 +101,23 @@
         ${!state.active && flying ? `<p class="plan-hint is-error">${icon('warning')}<span>${escapeHtml(t('gameplay.vacation.fleets', { count: flying }))} <a href="/fleet">${escapeHtml(t('page.fleet'))}</a></span></p>` : ''}
         </div></section>${vacationSchedule(state, over)}`;
       const form = $('.vacation-schedule form', root);
+      form.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-vacation-length]');
+        if (!button) return;
+        const now = serverNow() / 1000;
+        const start = state.active ? null : vacationTime(form.elements.startAt, state.scheduledStartAt);
+        if (start !== null && !(start > now)) {
+          feedback(form, t('refusals.invalid_vacation_schedule'), true);
+          form.elements.startAt.focus();
+          return;
+        }
+        const end = vacationReturn(start ?? now, ...VACATION_LENGTHS[button.dataset.vacationLength]);
+        const field = form.elements.endAt;
+        field.value = vacationLocal(end);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        feedback(form, `${t('gameplay.vacation.end_time')} ${formatDateTime(vacationTime(field, state.scheduledEndAt) * 1000)}`);
+      });
+      form.addEventListener('input', () => feedback(form, ''));
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         const action = event.submitter?.value || 'save';

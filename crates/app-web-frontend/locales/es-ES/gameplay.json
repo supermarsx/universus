@@ -643,6 +643,8 @@
   "gameplay.vacation.start_time": "Inicio aplazado",
   "gameplay.vacation.end_time": "Regreso automático",
   "gameplay.vacation.optional_end": "Regreso automático (opcional)",
+  "gameplay.vacation.from_start": "Calcula el regreso desde el inicio elegido o desde ahora si lo dejas en blanco.",
+  "gameplay.vacation.from_now": "Calcula el regreso desde ahora.",
   "gameplay.vacation.plan_hint": "Deja el regreso en blanco para terminar las vacaciones manualmente. Puedes programarlas aunque haya flotas en vuelo. Solo empezarán cuando todas hayan vuelto.",
   "gameplay.vacation.planned_start": "Inicio previsto",
   "gameplay.vacation.planned_end": "Regreso previsto",

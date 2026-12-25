@@ -624,6 +624,8 @@
   "gameplay.vacation.start_time": "Start later",
   "gameplay.vacation.end_time": "Automatic return",
   "gameplay.vacation.optional_end": "Automatic return (optional)",
+  "gameplay.vacation.from_start": "Set the return date from the selected start, or from now if left blank.",
+  "gameplay.vacation.from_now": "Set the return date from now.",
   "gameplay.vacation.plan_hint": "Leave the return blank to end vacation manually. You can schedule now while fleets are away. Vacation starts only when they are home.",
   "gameplay.vacation.planned_start": "Scheduled start",
   "gameplay.vacation.planned_end": "Scheduled return",

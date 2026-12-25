@@ -425,6 +425,8 @@ td .storage-line { min-width: 6.5rem; }
 .vacation-schedule form { margin-block-start: var(--space-3); }
 .vacation-schedule .field-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
 .vacation-schedule input { min-width: 0; width: 100%; }
+.vacation-lengths { display: grid; gap: var(--space-2); margin-block: var(--space-3); }
+.vacation-lengths .button-row { gap: var(--space-2); }
 .vacation-schedule .form-feedback:empty { display: none; }
 
 @media (max-width: 78rem) {

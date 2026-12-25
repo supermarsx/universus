@@ -643,6 +643,8 @@
   "gameplay.vacation.start_time": "Inizio posticipato",
   "gameplay.vacation.end_time": "Rientro automatico",
   "gameplay.vacation.optional_end": "Rientro automatico (facoltativo)",
+  "gameplay.vacation.from_start": "Calcola il rientro dalla data di inizio scelta o da adesso se lasci il campo vuoto.",
+  "gameplay.vacation.from_now": "Calcola il rientro a partire da adesso.",
   "gameplay.vacation.plan_hint": "Lascia vuoto il rientro per terminare le vacanze manualmente. Puoi programmarle anche con flotte in volo. Inizieranno solo quando tutte saranno rientrate.",
   "gameplay.vacation.planned_start": "Inizio previsto",
   "gameplay.vacation.planned_end": "Rientro previsto",

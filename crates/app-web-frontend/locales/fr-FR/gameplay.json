@@ -643,6 +643,8 @@
   "gameplay.vacation.start_time": "Début différé",
   "gameplay.vacation.end_time": "Retour automatique",
   "gameplay.vacation.optional_end": "Retour automatique (facultatif)",
+  "gameplay.vacation.from_start": "Calculez le retour à partir du début choisi ou de maintenant si le champ est vide.",
+  "gameplay.vacation.from_now": "Calculez le retour à partir de maintenant.",
   "gameplay.vacation.plan_hint": "Laissez le retour vide pour terminer vos vacances vous-même. Vous pouvez les planifier même si vos flottes sont en vol. Elles commenceront une fois toutes les flottes rentrées.",
   "gameplay.vacation.planned_start": "Début prévu",
   "gameplay.vacation.planned_end": "Retour prévu",
