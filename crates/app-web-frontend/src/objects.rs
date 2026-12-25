@@ -1,5 +1,4 @@
-//! The pictures of ships, buildings, defences and research, drawn by
-//! game-object-visuals into `static/objects`.
+//! Card portraits, resource illustrations and optional scene layers in `static/objects`.
 //!
 //! One digest covers the whole set. The script then needs no table with a digest
 //! for each of several hundred files, only this one and a short list of keys.
@@ -109,6 +108,33 @@ pub(crate) fn filled(script: &str) -> String {
 mod tests {
     use super::*;
     use crate::client::{CLIENT_JS, PUBLIC_JS};
+
+    #[test]
+    fn every_catalogue_symbol_and_resource_has_a_responsive_portrait() {
+        let symbols = include_str!("../static/icons.svg");
+        let subjects = symbols
+            .split("<symbol id=\"")
+            .skip(1)
+            .filter_map(|line| line.split_once('"'))
+            .filter_map(|(id, _)| id.split_once('-'))
+            .filter(|(kind, _)| matches!(*kind, "b" | "t" | "u"))
+            .map(|(_, key)| key)
+            .chain(["metal", "crystal", "deuterium", "energy", "dark_matter"]);
+        let mut count = 0;
+        for key in subjects {
+            for width in [128, 256, 512] {
+                let expected = format!("{key}-{width}");
+                assert!(
+                    FILES.iter().any(|(name, bytes)| {
+                        *name == expected && bytes.get(8..12) == Some(b"WEBP")
+                    }),
+                    "missing WebP for {expected}"
+                );
+            }
+            count += 1;
+        }
+        assert!(count >= 64);
+    }
 
     #[test]
     fn the_script_gets_the_list_once_and_it_is_short() {

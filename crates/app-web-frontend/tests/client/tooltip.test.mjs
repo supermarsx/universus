@@ -27,6 +27,7 @@ function scripts(given = {}) {
     sum: (values) => Object.values(values).reduce((total, value) => total + value, 0),
     signed: (value) => (value < 0 ? `−${-value}` : `+${value}`), serverNow: () => 0, shortMoment: (unix) => `@${Math.round(unix)}`, place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`,
     buildingName: (key) => t(`gameplay.building.${key}`), resourceName: (name) => name, amountsText: JSON.stringify, listFormat: new Intl.ListFormat('en-US'),
+    art: { html: () => '' },
     RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given
   };
   const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony', 'priceLine', 'outlookOf', 'blockers', 'waitFor', 'waitCard'];
@@ -86,6 +87,23 @@ const stock = ({ amount = 1000.5, rate = 130, cap = 10000 } = {}) => {
   return { ...scripts().storageState(outlook, 'metal', 0), rate };
 };
 const rowsOf = (card) => Object.fromEntries(card.rows);
+
+test('resource details show the material while compact tips keep their symbol', () => {
+  const keys = ['metal', 'crystal', 'deuterium', 'energy', 'dark_matter'];
+  const catalog = 'ab0123|' + keys.map((key) => `${key}:p`).join(' ');
+  const art = new Function('numeric', `${read('src/client/gameplay/art.js').replace('@objects@', catalog)} return art;`)(Number);
+  const { resourceCard, tipHtml } = scripts({ art });
+  for (const key of keys) {
+    const name = key === 'dark_matter' ? 'darkMatter' : key;
+    const card = resourceCard(name, { projection: projection(), stock: stock(), darkMatter: 1 });
+    const html = tipHtml(card);
+    assert.ok(html.includes(`/static/object-${key}-128.ab0123.webp`));
+    assert.ok(html.includes('alt=""') && html.includes('width="64"'));
+    assert.ok(!html.includes('loading="lazy"'));
+    assert.ok(tipHtml({ title: card.title, icon: name }).includes(`<i ${name}>`));
+    assert.ok(tipHtml({ ...card, portrait: HOSTILE }).includes(`<i ${name}>`));
+  }
+});
 
 test('the parts of a production add up to what the bar shows', () => {
   const { resourceCard } = scripts();

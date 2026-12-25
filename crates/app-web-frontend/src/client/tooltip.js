@@ -43,8 +43,10 @@
   registerTip('end', (_, element) => momentCard(numeric(element.dataset.ends)));
 
   /** The contents as HTML. Everything in a card is text. */
-  function tipHtml({ title = '', icon: symbol = '', text = '', rows = [], note = '' }) {
-    const head = title ? `<p class="tip-title">${symbol ? icon(symbol) : ''}<strong dir="auto">${escapeHtml(title)}</strong></p>` : '';
+  function tipHtml({ title = '', icon: symbol = '', portrait = '', text = '', rows = [], note = '' }) {
+    // Only named assets from the embedded catalogue can replace the small symbol.
+    const picture = portrait && art.html(portrait, { size: 64, lazy: false });
+    const head = title ? `<p class="tip-title">${picture || (symbol ? icon(symbol) : '')}<strong dir="auto">${escapeHtml(title)}</strong></p>` : '';
     const list = rows.length ? `<dl>${rows.map(([label, value, tone = '']) => `<div class="${escapeHtml(tone)}"><dt dir="auto">${escapeHtml(label)}</dt><dd dir="auto">${escapeHtml(value)}</dd></div>`).join('')}</dl>` : '';
     const words = [text].flat().filter(Boolean).map((line) => `<p dir="auto">${escapeHtml(line)}</p>`).join('');
     return `${head}${words}${list}${note ? `<p class="tip-note" dir="auto">${escapeHtml(note)}</p>` : ''}`;

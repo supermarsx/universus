@@ -76,20 +76,68 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-card > :not(.order-icon, .art) { grid-column: 2; }
 .order-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: radial-gradient(circle at 35% 20%, var(--hover), var(--deck)); box-shadow: inset 0 1px 0 var(--tone, var(--limb)); color: var(--tone, var(--sun)); }
 .order-icon .icon { width: 1.75rem; height: 1.75rem; }
-/* Drawn things fill the round, at 32 to 48 pixels. The line icons stay as they are. */
-@media not (forced-colors: active) {
-  .order-icon > .icon.icon:is([class*=" i-b-"], [class*=" i-u-"], [class*=" i-t-"], [class*=" i-o-"]) { width: 100%; height: 100%; }
-  /* Reaches into the padding, so the line is as high as its text and the name keeps the room it had beside a small icon. */
-  .unit-tiles li { column-gap: .3rem; }
-  .unit-tiles li > .icon { width: 2.5rem; height: 2.5rem; margin: -.65rem -.1rem -.65rem -.5rem; }
-}
 .order-card > .order-icon { grid-row: 1 / 3; }
-/* Pictures of game-object-visuals. A building lies over its ground. */
+/* Card portraits and layered scenes share the same reserved image area. */
 .art { position: relative; display: block; flex: none; line-height: 0; }
 .art img { display: block; border-radius: var(--radius); }
 .art-ground img + img { position: absolute; inset: 0; }
 .order-card.has-art { grid-template-columns: 5.5rem minmax(0, 1fr); }
-.order-card > .art { grid-column: 1; grid-row: 1 / 4; align-self: start; }
+.order-card > .art { grid-column: 1; grid-row: 1 / 3; align-self: start; border-radius: var(--radius); overflow: hidden; }
+.order-card > .art img { width: 100%; height: auto; }
+.order-card.has-art > :is(.order-pay, .order-action, .order-reason) { grid-column: 1 / -1; }
+.order-card.has-art .order-head { flex-wrap: wrap; }
+.order-card.has-art .order-head h3 { overflow-wrap: anywhere; }
+/* A local reflection on the machinery. Only the light changes, never the frame. */
+.order-card > .art::after { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--limb); }
+:root[data-motion="full"] .order-card:not(.is-locked) > .art::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at var(--light-at, 50% 50%), var(--lamp, var(--ice)), transparent 26%);
+  mix-blend-mode: screen; animation: instrument-light 6s ease-in-out infinite alternate;
+}
+.order-card:nth-child(3n) { --lamp: var(--sun-bright); }
+:root[data-motion="full"] .order-card:nth-child(even) > .art::before { animation-duration: 4.7s; animation-delay: -3s; }
+:root[data-motion="full"] .order-card:nth-child(3n) > .art::before { animation-delay: -5s; }
+.order-card[data-card="metal_mine"] { --light-at: 52% 80%; --lamp: var(--sun-bright); }
+.order-card[data-card="crystal_mine"] { --light-at: 50% 49%; }
+.order-card[data-card="deuterium_synthesizer"] { --light-at: 50% 47%; }
+.order-card[data-card="solar_plant"] { --light-at: 52% 16%; --lamp: var(--sun-bright); }
+.order-card[data-card="fusion_reactor"] { --light-at: 50% 42%; }
+.order-card[data-card="metal_storage"] { --light-at: 53% 58%; }
+.order-card[data-card="crystal_storage"] { --light-at: 51% 47%; }
+.order-card[data-card="deuterium_tank"] { --light-at: 51% 34%; --lamp: var(--sun-bright); }
+.order-card[data-card="robotics_factory"] { --light-at: 60% 51%; --lamp: var(--sun-bright); }
+.order-card[data-card="shipyard"] { --light-at: 36% 35%; }
+.order-card[data-card="research_lab"] { --light-at: 56% 43%; }
+.order-card[data-card="nanite_factory"] { --light-at: 51% 32%; }
+.order-card[data-card="terraformer"] { --light-at: 51% 9%; }
+.order-card[data-card="missile_silo"] { --light-at: 50% 33%; }
+.order-card[data-card="alliance_depot"] { --light-at: 49% 38%; }
+.order-card[data-card="space_dock"] { --light-at: 16% 42%; }
+.order-card[data-card="lunar_base"] { --light-at: 53% 49%; }
+.order-card[data-card="sensor_phalanx"] { --light-at: 51% 30%; }
+.order-card[data-card="jump_gate"] { --light-at: 55% 41%; }
+.order-card[data-card="small_cargo"] { --light-at: 89% 19%; }
+.order-card[data-card="large_cargo"] { --light-at: 80% 16%; }
+.order-card[data-card="light_fighter"] { --light-at: 80% 22%; }
+.order-card[data-card="heavy_fighter"] { --light-at: 81% 22%; }
+.order-card[data-card="cruiser"] { --light-at: 74% 16%; }
+.order-card[data-card="battleship"] { --light-at: 54% 43%; }
+.order-card[data-card="battlecruiser"] { --light-at: 94% 19%; }
+.order-card[data-card="bomber"] { --light-at: 82% 18%; }
+.order-card[data-card="destroyer"] { --light-at: 91% 18%; }
+.order-card[data-card="light_laser"] { --light-at: 64% 33%; }
+.order-card[data-card="heavy_laser"] { --light-at: 51% 21%; }
+.order-card[data-card="ion_cannon"] { --light-at: 58% 34%; }
+.order-card[data-card="plasma_turret"] { --light-at: 85% 22%; }
+.order-card[data-card="combustion_drive"] { --light-at: 51% 60%; }
+.order-card[data-card="laser_technology"] { --light-at: 88% 32%; }
+.order-card[data-card="weapons_technology"] { --light-at: 83% 33%; }
+@keyframes instrument-light { from { opacity: .02; } to { opacity: .28; } }
+@media (max-width: 27rem) {
+  .order-card.has-art { grid-template-columns: 4.5rem minmax(0, 1fr); }
+  .order-card.has-art > .order-about { grid-column: 1 / -1; }
+  .order-card.has-art > .art { grid-row: 1; }
+}
 .order-card.is-locked .art { opacity: .55; filter: saturate(.5); }
 .order-head { display: flex; align-items: start; justify-content: space-between; gap: var(--space-2); }
 .order-head h3 { margin: 0; }
@@ -439,3 +487,42 @@ td .storage-line { min-width: 6.5rem; }
   .order-card > .order-action { grid-column: 1 / -1; }
 }
 .unit-form button { white-space: nowrap; }
+
+/* Building illustrations have a landscape frame. The price and action stay
+   together at the foot of the card even when a translated name wraps. */
+.order-card.facility {
+  --inset: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 0 var(--inset);
+}
+.order-card.facility > :not(.art) { margin-inline: var(--inset); }
+.order-card.facility > .art {
+  width: 100%; aspect-ratio: 3 / 2; isolation: isolate;
+  border-radius: var(--radius) var(--radius) 0 0;
+  margin-block-end: var(--space-1);
+}
+.order-card.facility > .art img { height: 100%; object-fit: cover; border-radius: 0; }
+.order-card.facility > .order-pay { align-self: stretch; margin-block-start: auto; }
+.order-card.facility > .order-action { align-self: stretch; margin-block-start: 0; }
+.order-card.facility .order-action button { width: 100%; }
+.order-card.facility.is-locked .art { opacity: .8; filter: saturate(.68); }
+.order-card.facility .art::after { background: linear-gradient(transparent 84%, var(--deck)); }
+.order-card.facility[data-card="metal_mine"] .art::before,
+.order-card.facility[data-card="robotics_factory"] .art::before {
+  background: radial-gradient(ellipse 22% 12% at var(--light-at), var(--sun-bright), transparent);
+}
+:root[data-motion="full"] .facility:is([data-card="metal_mine"], [data-card="robotics_factory"]):not(.is-locked) > .art::before {
+  animation: furnace 3.8s ease-in-out infinite;
+}
+@keyframes furnace { 0%, 100% { opacity: .09; } 33% { opacity: .48; } 51% { opacity: .18; } 70% { opacity: .32; } }
+:root[data-motion="full"] .facility:is([data-card="fusion_reactor"], [data-card="deuterium_tank"], [data-card="crystal_mine"]):not(.is-locked) > .art::before {
+  background: radial-gradient(ellipse 12% 8% at var(--light-at), var(--ice), transparent);
+  animation: core-trace 5s ease-in-out infinite alternate;
+}
+@keyframes core-trace {
+  0% { opacity: .1; transform: translateX(-14%); }
+  52% { opacity: .6; }
+  100% { opacity: .12; transform: translateX(14%); }
+}

@@ -9,7 +9,7 @@
 
   /** `stock` is `storageState` of one resource with its rounded `rate`; energy and Dark Matter have none. */
   function resourceCard(name, { projection, darkMatter, isStale, stock }) {
-    const card = { icon: name, title: RESOURCE_LABELS[name](), rows: [], note: isStale ? t('tooltips.stale') : '' };
+    const card = { icon: name, portrait: name === 'darkMatter' ? 'dark_matter' : name, title: RESOURCE_LABELS[name](), rows: [], note: isStale ? t('tooltips.stale') : '' };
     if (name === 'darkMatter') {
       card.text = t('tooltips.dark_matter.about');
       if (darkMatter !== null) card.rows.push([t('tooltips.stock'), formatNumber(darkMatter)]);

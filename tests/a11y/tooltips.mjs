@@ -86,6 +86,14 @@ export async function tooltips() {
       must('nothing opens at once', !await page.js(isOpen));
       must('it opens', await page.until(isOpen, 2000));
       must('it has a table of figures', (await page.js("document.querySelectorAll('#tip dl > div').length")) >= 5, await page.js(says));
+      must('the bar keeps its five line symbols', await page.js(`(() => {
+        const symbols = [...document.querySelectorAll('#resource-bar .resource > svg.icon')];
+        return symbols.length === 5 && symbols.every((symbol) => {
+          const use = symbol.querySelector('use');
+          return use && getComputedStyle(use).display !== 'none' && getComputedStyle(symbol).backgroundImage === 'none';
+        });
+      })()`));
+      must('metal has a detailed portrait', await page.until(`document.querySelector('#tip .tip-title img[src*="object-metal-"]')?.naturalWidth > 0`, 3000));
       none('tooltips: the resource bar', await page.js(`(${wrongWithBubble})()`));
       await shot('metal-desktop');
       const [x, y] = await page.js("(()=>{const r=document.querySelector('#tip').getBoundingClientRect();return [r.x+r.width/2,r.y+12]})()");
