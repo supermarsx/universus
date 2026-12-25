@@ -8,12 +8,15 @@
 //! Nothing is drawn here. A picture that is not there yet is ordered from
 //! app-planet-worker, and a stand-in is sent that browsers do not keep.
 
+mod cache;
+
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
+use axum::body::Bytes;
 use axum::extract::{Path, Query};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -71,7 +74,10 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
-        .route("/assets/planets/:image", get(picture_handler))
+        .route(
+            "/assets/planets/:image",
+            get(picture_handler).layer(Extension(cache::Cache::configured())),
+        )
         .route("/api/planet-images", get(drawn_handler))
 }
 
@@ -555,6 +561,7 @@ fn priority_of(kind: PictureKind) -> i16 {
 async fn picture_handler(
     Path(name): Path<String>,
     headers: HeaderMap,
+    Extension(cache): Extension<cache::Cache>,
     Extension(accounts): Extension<AccountRepository>,
     Extension(database): Extension<Option<Database>>,
 ) -> Response {
@@ -566,6 +573,15 @@ async fn picture_handler(
         )
             .into_response();
     };
+    // Validate the sealed address even on a hit. Only two possible variants,
+    // regardless of the number of different Accept headers sent by clients.
+    let variant = cache::Variant {
+        name: name.into(),
+        webp: takes_webp(&headers),
+    };
+    if let Some(bytes) = cache.get(&variant) {
+        return reply(bytes, "own", variant.webp);
+    }
     let pictures = Pictures::new(&accounts, &database);
     let key = key_of(version, &spec);
     let stored = match pictures.stored(&key).await {
@@ -573,21 +589,23 @@ async fn picture_handler(
         Err(error) => {
             // The stand-in says honestly what it is, and is not kept.
             tracing::warn!(%error, "pictures are unavailable");
-            return picture(base_picture(&spec).to_vec(), "base", &headers).await;
+            return picture(base_picture(&spec).to_vec(), "base", &variant, &cache).await;
         }
     };
-    if let Some(stored) = &stored {
-        if stored.exact {
-            return picture(stored.content.clone(), "own", &headers).await;
-        }
+    if let Some(platform_db::StoredPicture {
+        exact: true,
+        content,
+    }) = stored
+    {
+        return picture(content, "own", &variant, &cache).await;
     }
     // Nobody draws for an older renderer any more.
     if version == GLOBE_RENDERER_VERSION as u16 {
         pictures.order(&[key], priority_of(spec.kind)).await;
     }
     match stored {
-        Some(earlier) => picture(earlier.content, "earlier", &headers).await,
-        None => picture(base_picture(&spec).to_vec(), "base", &headers).await,
+        Some(earlier) => picture(earlier.content, "earlier", &variant, &cache).await,
+        None => picture(base_picture(&spec).to_vec(), "base", &variant, &cache).await,
     }
 }
 
@@ -605,18 +623,32 @@ impl Pictures {
 
 /// `source`: `own`, `earlier` (the same place as it looked before) or `base`
 /// (a typical planet of the family).
-async fn picture(webp: Vec<u8>, source: &'static str, headers: &HeaderMap) -> Response {
-    let (kind, bytes) = if takes_webp(headers) {
-        ("image/webp", webp)
+async fn picture(
+    webp: Vec<u8>,
+    source: &'static str,
+    variant: &cache::Variant,
+    cache: &cache::Cache,
+) -> Response {
+    let bytes = if variant.webp {
+        webp
     } else {
         match to_png(webp).await {
-            Ok(png) => ("image/png", png),
+            Ok(png) => png,
             Err(error) => {
                 tracing::error!(%error, "a stored picture could not be converted");
                 return service_unavailable("The picture is unavailable");
             }
         }
     };
+    let bytes = Bytes::from(bytes.into_boxed_slice());
+    if source == "own" {
+        cache.insert(variant, bytes.clone());
+    }
+    reply(bytes, source, variant.webp)
+}
+
+fn reply(bytes: Bytes, source: &'static str, webp: bool) -> Response {
+    let kind = if webp { "image/webp" } else { "image/png" };
     (
         [
             (header::CONTENT_TYPE, kind),
@@ -813,6 +845,80 @@ mod tests {
                 assert_eq!(read_name(name), Some((GLOBE_RENDERER_VERSION as u16, spec)));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn only_finished_variants_are_reusable_after_address_validation() {
+        let cache = cache::Cache::new(4 * 1024 * 1024);
+        let request = |name: &str, accept: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT, header::HeaderValue::from_static(accept));
+            picture_handler(
+                Path(name.to_owned()),
+                headers,
+                Extension(cache.clone()),
+                Extension(AccountRepository::in_memory()),
+                Extension(None),
+            )
+        };
+        let place = PictureSpec {
+            kind: PictureKind::Globe128,
+            ..spec(77, 1)
+        };
+        let url = address(&place);
+        let name = url.strip_prefix(PREFIX).unwrap();
+        let webp = cache::Variant {
+            name: name.into(),
+            webp: true,
+        };
+        let png = cache::Variant {
+            name: name.into(),
+            webp: false,
+        };
+        for source in ["earlier", "base"] {
+            let fallback = picture(vec![1], source, &webp, &cache).await;
+            assert_eq!(fallback.headers()[header::CACHE_CONTROL], DO_NOT_KEEP);
+            assert!(cache.get(&webp).is_none());
+        }
+
+        // Simulate the renderer finishing, then serve a hit with no database.
+        let data = base_picture(&place);
+        let _ = picture(data.to_vec(), "own", &webp, &cache).await;
+        let hit = request(name, "image/webp,*/*").await;
+        assert_eq!(hit.headers()[header::CACHE_CONTROL], KEEP);
+        assert_eq!(hit.headers()[header::VARY], "accept");
+        assert_eq!(hit.headers()["x-planet-image"], "own");
+        assert_eq!(hit.headers()[header::CONTENT_TYPE], "image/webp");
+        assert_eq!(hyper::body::to_bytes(hit.into_body()).await.unwrap(), data);
+        assert!(cache.get(&png).is_none());
+        let failed = picture(vec![1], "own", &png, &cache).await;
+        assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(cache.get(&png).is_none());
+        let _ = picture(data.to_vec(), "own", &png, &cache).await;
+        let hit = request(name, "image/png").await;
+        assert_eq!(hit.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(hit.headers()[header::CACHE_CONTROL], KEEP);
+        assert!(hyper::body::to_bytes(hit.into_body())
+            .await
+            .unwrap()
+            .starts_with(b"\x89PNG"));
+
+        let changed = address(&PictureSpec {
+            development: 2,
+            ..place
+        });
+        let miss = request(changed.strip_prefix(PREFIX).unwrap(), "*/*").await;
+        assert_eq!(miss.headers()["x-planet-image"], "base");
+        assert_eq!(miss.headers()[header::CACHE_CONTROL], DO_NOT_KEEP);
+        let bad = cache::Variant {
+            name: "bad.webp".into(),
+            webp: true,
+        };
+        cache.insert(&bad, Bytes::from_static(b"never served"));
+        assert_eq!(
+            request(&bad.name, "*/*").await.status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[test]

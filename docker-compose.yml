@@ -322,6 +322,7 @@ services:
     environment:
       <<: [*auth-verifier-environment, *payments-environment, *shards-environment]
       AUTH_EXPECTED_AUDIENCE: app-api-gateway
+      PLANET_IMAGE_CACHE_MIB: ${PLANET_IMAGE_CACHE_MIB:-64}
       AUTH_TOKEN_ISSUER: "true"
       AUTH_TOKEN_AUDIENCES: app-api-gateway,app-web-frontend,app-bot-api,app-realtime-gateway,app-privacy-worker
       # Sessions of the admin site. A player's token is worth nothing there, and
@@ -425,6 +426,7 @@ services:
     environment:
       <<: *auth-verifier-environment
       AUTH_EXPECTED_AUDIENCE: app-web-frontend
+      HERO_PRELOAD_LIMIT: ${HERO_PRELOAD_LIMIT:-3}
       PORT: 3005
       API_GATEWAY_URL: http://rust-api-gateway:3000
       REALTIME_GATEWAY_URL: http://rust-realtime-gateway:4004
