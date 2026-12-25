@@ -13,9 +13,18 @@ pub(crate) fn style_sheet() -> String {
         include_str!("../../app-web-frontend/src/styles/components.css"),
         include_str!("../../app-web-frontend/src/styles/tooltip.css"),
         game_guide::site::STYLE,
-        include_str!("../../app-web-frontend/static/icons/icons.css"),
         include_str!("styles/admin.css"),
     ]
     .concat()
     .replace("static:", "")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn admin_keeps_the_shared_outline_icons() {
+        let css = super::style_sheet();
+        assert!(!css.contains("icons-core-") && !css.contains("icons-things-"));
+        assert!(crate::layout::icon("/test", "account").contains("/test/assets/icons.svg#account"));
+    }
 }
