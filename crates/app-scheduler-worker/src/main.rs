@@ -937,6 +937,7 @@ mod tests {
     fn completion(kind: GameplayCompletionKind) -> GameplayCompletion {
         GameplayCompletion {
             kind,
+            is_demolition: false,
             queue_id: "queue-7".to_string(),
             user_id: "user-3".to_string(),
             planet_id: "planet-9".to_string(),
@@ -1088,8 +1089,24 @@ mod tests {
         assert_eq!(payload["completions"][0]["userId"], "user-3");
         assert_eq!(payload["completions"][0]["planetId"], "planet-9");
         assert_eq!(payload["completions"][0]["targetLevel"], 4);
+        assert_eq!(payload["completions"][0]["isDemolition"], false);
         assert_eq!(payload["completions"][0]["scoreDelta"], 12);
         assert_eq!(payload["scheduled"]["cadenceBucket"], 11);
+    }
+
+    #[test]
+    fn gameplay_payload_distinguishes_demolition_to_zero() {
+        let removal = GameplayCompletion {
+            is_demolition: true,
+            target_level: Some(0),
+            score_delta: -12,
+            ..completion(GameplayCompletionKind::Building)
+        };
+        let payload = crate::jobs::queues::gameplay_completion_payload(&removal);
+        assert_eq!(payload["kind"], "building");
+        assert_eq!(payload["isDemolition"], true);
+        assert_eq!(payload["targetLevel"], 0);
+        assert_eq!(payload["scoreDelta"], -12);
     }
 
     #[tokio::test]

@@ -76,6 +76,7 @@ pub fn gameplay_completion_payload(completion: &GameplayCompletion) -> serde_jso
         "planetId": completion.planet_id,
         "itemType": completion.item_type,
         "targetLevel": completion.target_level,
+        "isDemolition": completion.is_demolition,
         "quantity": completion.quantity,
         "scoreDelta": completion.score_delta
     })
