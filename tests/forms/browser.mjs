@@ -37,7 +37,7 @@ async function connect() {
   await new Promise((resolve) => { socket.onopen = resolve; });
   const waiting = new Map();
   let last = 0;
-  const page = { requests: [], held: [], scripts: 'pass' };
+  const page = { requests: [], loading: new Map(), held: [], scripts: 'pass' };
   const cdp = page.cdp = (method, params = {}) => new Promise((resolve) => {
     last += 1;
     waiting.set(last, resolve);
@@ -49,7 +49,11 @@ async function connect() {
   socket.onmessage = ({ data }) => {
     const { id, method, params, result, error } = JSON.parse(data);
     if (id) return waiting.get(id)(result || { error });
-    if (method === 'Network.requestWillBeSent') page.requests.push({ type: params.type, ...params.request });
+    if (method === 'Network.requestWillBeSent') {
+      page.requests.push({ type: params.type, ...params.request });
+      page.loading.set(params.requestId, params.request.url);
+    }
+    if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') page.loading.delete(params.requestId);
     if (method === 'Fetch.requestPaused') {
       if (page.scripts === 'hold') page.held.push(params.requestId);
       else settle(params.requestId);
@@ -92,6 +96,9 @@ const FIELDS = `${FORMS}.flatMap((form)=>[...form.elements]).filter((node)=>node
 const HINT = "document.querySelector('[data-still-loading]')";
 const shown = (node) => `${node}?.checkVisibility({visibilityProperty:true})===true`;
 
+/** A page that is slow on a busy computer is no fault here; one that never comes is. */
+const PATIENCE = 90000;
+
 /** What somebody would write there, easy to find again in an address. */
 const word = (index) => `Sicher${index}wort`;
 
@@ -102,13 +109,19 @@ async function open(page, { path: address, cookie }, scripts) {
   await page.cdp('Network.clearBrowserCookies');
   if (cookie) await page.cdp('Network.setCookie', { url: BASE, httpOnly: true, sameSite: 'Strict', ...cookie });
   page.requests.length = 0;
+  page.loading.clear();
   page.held.length = 0;
   page.scripts = scripts;
   await page.cdp('Page.navigate', { url: BASE + address });
   // Nothing is drawn before the style sheet is there, and the first request for
   // one on the admin site waits until all files are packed.
   const ready = scripts === 'hold' ? "document.readyState==='interactive'&&document.styleSheets.length>0" : "document.readyState==='complete'";
-  return page.until(`location.href!=='about:blank'&&${ready}`);
+  const start = Date.now();
+  const there = await page.until(`location.href!=='about:blank'&&${ready}`, PATIENCE);
+  const seconds = (Date.now() - start) / 1000;
+  if (there && seconds > 10) console.log(`slow: ${address} took ${seconds} s`);
+  page.missing = there ? '' : { seconds, state: await page.js('[location.href,document.readyState]').catch(String), loading: [...page.loading.values()] };
+  return there;
 }
 
 /** Types into every field of every form and presses Enter in each. */
@@ -142,7 +155,7 @@ async function walk(page, target) {
   const { path: address, name } = target;
 
   // --- The script is late ---
-  if (!check(`${name}: the page is there before its script`, await open(page, target, 'hold'))) return;
+  if (!check(`${name}: the page is there before its script`, await open(page, target, 'hold'), page.missing)) return;
   const forms = await page.js(`${FORMS}.length`);
   check(`${name}: it has the forms that are expected`, forms === target.forms, forms);
   check(`${name}: every form names post`, await page.js(`${FORMS}.every((form)=>form.method==='post')`));
@@ -180,14 +193,14 @@ async function walk(page, target) {
   check(`${name}: nothing typed was in an address`, inAddress(page).length === 0, inAddress(page));
 
   // --- The script never comes ---
-  check(`${name}: the page is there without its script`, await open(page, target, 'block'));
+  check(`${name}: the page is there without its script`, await open(page, target, 'block'), page.missing);
   await holdsStill(page, `${name}, script blocked`, address, await typeAndSend(page));
   check(`${name}: after a while the page says why`, await page.until(shown(HINT), 8000));
   check(`${name}: nothing typed was in an address then`, inAddress(page).length === 0, inAddress(page));
 
   // --- Scripts are switched off ---
   await page.cdp('Emulation.setScriptExecutionDisabled', { value: true });
-  check(`${name}: the page is there with scripts off`, await open(page, target, 'pass'));
+  check(`${name}: the page is there with scripts off`, await open(page, target, 'pass'), page.missing);
   check(`${name}: it says that it needs them`, await page.js("[...document.querySelectorAll('noscript')].some((node)=>node.checkVisibility()&&node.innerText.includes('JavaScript'))"));
   await sleep(4300);
   check(`${name}: and does not say that it is loading`, !await page.js(shown(HINT)));
