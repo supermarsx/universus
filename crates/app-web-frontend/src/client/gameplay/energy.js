@@ -5,15 +5,20 @@
 
   const MINE_OF = { metal_mine: 'metal', crystal_mine: 'crystal', deuterium_synthesizer: 'deuterium' };
   const ENERGY_PAGE = '/buildings#energy';
-  /** A mine at 99.6 % does not work at full output. */
-  const wholePercent = (factor) => Math.min(99, Math.round(numeric(factor) * 100));
+  const wholePercent = (factor) => Math.round(numeric(factor) * 100);
+  /** Less than one percent, or less than one unit an hour, is nobody's worry: no warning for it. */
+  const isSlight = (factor, lost) => 1 - numeric(factor) < .01 || lost < 1;
 
-  /** `{ percent, lost }` of a planet whose mines work slower for want of energy, otherwise null. */
+  /** `{ energy, percent, lost }` of a planet whose mines work noticeably slower for want of energy, otherwise null. */
   function shortageOf({ energy, productionFactor, lostToEnergy, onVacation }) {
-    if (onVacation || numeric(energy?.net) >= 0 || numeric(productionFactor ?? 1) >= 1) return null;
+    if (onVacation || numeric(energy?.net) >= 0) return null;
     const lost = Object.fromEntries(STOCKS.map((name) => [name, numeric(lostToEnergy?.[name])]).filter(([, amount]) => amount > 0));
-    return { percent: wholePercent(productionFactor), lost };
+    // A gateway that does not tell what is lost still tells the share.
+    if (isSlight(productionFactor ?? 1, lostToEnergy ? sum(lost) : 1)) return null;
+    return { energy: -numeric(energy.net), percent: wholePercent(productionFactor), lost };
   }
+  /** Below zero, but without an effect that anyone would notice. */
+  const hardlyShort = (projection) => !projection.onVacation && numeric(projection.energy?.net) < 0 && !shortageOf(projection);
 
   /** The answer about energy in the words of the answer about resources. */
   const shortageIn = (outlook) => shortageOf({
@@ -25,7 +30,7 @@
   function energyStrip(short, ways) {
     if (!short) return '';
     const lost = Object.keys(short.lost).length ? `${escapeHtml(t('forecast.short.lost', { amounts: amountsText(short.lost) }))} ` : '';
-    return `<section class="callout energy-strip" id="energy" tabindex="-1" aria-labelledby="energy-title"><span class="energy-sign">${icon('warning')}</span><div><h2 id="energy-title">${escapeHtml(t('forecast.short.title', { percent: short.percent }))}</h2><p>${lost}<a href="/help/resources#shortage">${escapeHtml(t('forecast.short.help'))}</a></p>${ways}</div></section>`;
+    return `<section class="callout energy-strip" id="energy" tabindex="-1" aria-labelledby="energy-title"><span class="energy-sign">${icon('warning')}</span><div><h2 id="energy-title">${escapeHtml(t('forecast.short.title', { amount: short.energy }))}</h2><p>${escapeHtml(t('forecast.short.percent', { percent: short.percent }))} ${lost}<a href="/help/resources#shortage">${escapeHtml(t('forecast.short.help'))}</a></p>${ways}</div></section>`;
   }
 
   const waysLink = () => `<p><a class="button secondary compact-button" href="${ENERGY_PAGE}">${escapeHtml(t('forecast.short.show_ways'))}</a></p>`;
@@ -44,24 +49,65 @@
     return `<h3>${escapeHtml(t('forecast.short.ways'))}</h3><ul class="energy-ways">${ways.map(way).join('')}</ul>`;
   }
 
-  /** On the card of a building: what the mine makes, and what the next level does to energy. */
+  /**
+   * What the next level of a mine does to energy: `{ tone, lines }`, one thought
+   * a line. `tone` is '' while hardly anything changes, otherwise 'short', or
+   * 'falling' if all mines together make less than now.
+   */
+  function nextEnergy(key, next, outlook) {
+    if (!next || next.gain === null || numeric(next.net) >= 0) return { tone: '', lines: [] };
+    const amount = -numeric(next.net);
+    const [gain, full, factor] = [next.gain, next.fullGain, next.productionFactor].map(numeric);
+    const all = (name) => outlook.mines.reduce((total, mine) => total + numeric(mine[name]), 0);
+    const fall = next.outputFalls ? all('perHour') - (all('fullPerHour') + full) * factor : 0;
+    const isFalling = fall >= 1;
+    if (!isFalling && isSlight(factor, full - gain)) return { tone: '', lines: [t('forecast.next.slight', { amount })] };
+    const name = RESOURCE_LABELS[MINE_OF[key]]();
+    const [more, most] = [gain, full].map((value) => signed(Math.round(value)));
+    const solar = outlook.nextLevels.find((item) => item.building === 'solar_plant');
+    // The server rounds each of the three down, so one more is asked for.
+    const covers = solar && numeric(solar.net) - numeric(outlook.net) > amount;
+    return {
+      tone: isFalling ? 'falling' : 'short',
+      lines: [
+        isFalling && t('forecast.next.falls', { amount: Math.round(fall) }),
+        t('forecast.next.short', { amount }),
+        1 - factor >= .01 && t('forecast.next.percent', { percent: wholePercent(factor) }),
+        // Two figures that look the same say nothing.
+        full - gain >= 1 ? t('forecast.next.gain_full', { name, gain: more, full: most }) : t('forecast.next.gain', { name, gain: more }),
+        covers ? t('forecast.next.covers', { name: buildingName('solar_plant'), level: numeric(solar.level) }) : t('forecast.next.helps')
+      ].filter(Boolean)
+    };
+  }
+
+  /**
+   * On the card of a mine: one small mark with a figure, everything else in its
+   * tooltip. It is the energy the mine uses, or with a warning what is missing
+   * after the next level. Empty for other buildings.
+   */
   function energyLines(key, outlook) {
     if (!outlook) return '';
     const mine = outlook.mines.find((item) => item.building === key);
     const next = outlook.nextLevels.find((item) => item.building === key);
-    const lines = [];
+    const short = mine && shortageIn(outlook);
+    let { tone, lines } = nextEnergy(key, next, outlook);
+    let net = next?.net;
+    if (!tone && short) {
+      // No further level to order, but this one is short already.
+      tone = 'short';
+      net = outlook.net;
+      lines = [t('forecast.short.title', { amount: short.energy }), t('forecast.short.percent', { percent: short.percent })];
+    }
+    if (!tone && !mine) return '';
+    const rows = [];
     if (mine) {
-      const full = Math.round(numeric(mine.fullPerHour));
-      const now = Math.round(numeric(mine.perHour));
-      lines.push(now < full
-        ? `<p class="mine-line is-short">${icon('warning')}<span>${escapeHtml(t('forecast.mine.short', { now, full, lost: signed(now - full), energy: numeric(mine.energy) }))}</span></p>`
-        : `<p class="mine-line">${icon('energy')}<span>${escapeHtml(t('forecast.mine.now', { full, energy: numeric(mine.energy) }))}</span></p>`);
+      rows.push([t('forecast.mine.now', { name: RESOURCE_LABELS[MINE_OF[key]]() }), formatNumber(Math.round(numeric(mine.perHour))), short ? 'warn' : '']);
+      if (short && numeric(mine.fullPerHour) - numeric(mine.perHour) >= 1) rows.push([t('forecast.mine.full'), formatNumber(Math.round(numeric(mine.fullPerHour)))]);
+      rows.push([t('forecast.mine.energy'), formatNumber(mine.energy)]);
     }
-    if (next && next.gain !== null && numeric(next.net) < 0) {
-      const words = t('forecast.next.short', { net: signed(next.net), percent: wholePercent(next.productionFactor), name: RESOURCE_LABELS[MINE_OF[key]](), gain: signed(Math.round(numeric(next.gain))), full: signed(Math.round(numeric(next.fullGain))) });
-      lines.push(`<p class="order-reason${next.outputFalls ? ' is-falling' : ''}">${icon('warning')}<span>${escapeHtml(words)}${next.outputFalls ? ` <strong>${escapeHtml(t('forecast.next.falls'))}</strong>` : ''}</span></p>`);
-    }
-    return lines.join('');
+    const title = { '': RESOURCE_LABELS.energy(), short: t('forecast.energy_low'), falling: t('forecast.next.title') }[tone];
+    const label = tone ? lines[0] : t('forecast.mine.uses', { energy: numeric(mine.energy) });
+    return `<button type="button" class="tip-word wait-mark energy-mark${tone ? ' is-short' : ''}${tone === 'falling' ? ' is-falling' : ''}" aria-label="${escapeHtml(label)}"${tipCard({ icon: tone ? 'warning' : 'energy', title, text: lines, rows })}>${icon('energy')}${tone ? icon('warning') : ''}<span>${escapeHtml(tone ? signed(net) : formatNumber(mine.energy))}</span></button>`;
   }
 
   /** Beside the name of a planet in a list. Nothing while its figures are not known. */

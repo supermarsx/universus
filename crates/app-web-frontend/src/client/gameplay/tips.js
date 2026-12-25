@@ -16,13 +16,14 @@
       return card;
     }
     const factor = numeric(projection.productionFactor);
+    const isSlightly = hardlyShort(projection);
     if (name === 'energy') {
       const { supply, demand, net } = projection.energy;
-      card.text = t(net < 0 ? 'tooltips.energy.short' : 'tooltips.energy.enough');
+      card.text = isSlightly ? t('forecast.short.slight', { amount: -net }) : t(net < 0 ? 'tooltips.energy.short' : 'tooltips.energy.enough');
       card.rows.push(
         [t('tooltips.energy.supply'), formatNumber(supply)], [t('tooltips.energy.demand'), formatNumber(demand)],
-        [t('tooltips.energy.net'), signed(net), net < 0 ? 'total danger' : 'total good'],
-        [t('tooltips.energy.mines'), percentText(factor * 100), factor < 1 ? 'warn' : '']
+        [t('tooltips.energy.net'), signed(net), isSlightly ? 'total' : net < 0 ? 'total danger' : 'total good'],
+        [t('tooltips.energy.mines'), percentText(factor * 100), factor < 1 && !isSlightly ? 'warn' : '']
       );
       return card;
     }
@@ -48,7 +49,7 @@
         card.rows.push([t('tooltips.lost'), signed(-stock.lost), 'warn']);
       } else if (stock.full < Infinity) card.rows.push([t('shell.resource.full'), inTime(stock.full), isNear ? 'warn' : '']);
       else if (stock.empty < Infinity) card.rows.push([t('tooltips.empty'), inTime(stock.empty), 'warn']);
-      if (factor < 1 && !card.text) card.text = t('gameplay.production.short', { percent: Math.round(factor * 100) });
+      if (factor < 1 && !isSlightly && !card.text) card.text = t('gameplay.production.short', { percent: Math.round(factor * 100) });
     }
     // One raid takes at most this share of the stock; what a booster keeps comes on top.
     if (Number.isFinite(projection.raidPercent) && !projection.onVacation) {
