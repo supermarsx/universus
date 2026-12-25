@@ -111,12 +111,15 @@ impl Database {
                 refused => AccountCreateError::RegistrationRefused(refused),
             })?;
 
-        let account_row = match transaction
-            .query_one(
+        // A duplicate is an expected refusal. Raising a unique violation would
+        // also write the conflicting email or username to PostgreSQL's log.
+        let account_row = transaction
+            .query_opt(
                 "INSERT INTO users
                     (username, email, password_hash, universe_id,
                      is_admin, is_banned)
                  VALUES ($1, $2, $3, $4, FALSE, FALSE)
+                 ON CONFLICT DO NOTHING
                  RETURNING id::TEXT AS id, username, email, password_hash,
                            CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
                            universe_id, is_banned",
@@ -128,13 +131,8 @@ impl Database {
                 ],
             )
             .await
-        {
-            Ok(row) => row,
-            Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => {
-                return Err(AccountCreateError::Duplicate);
-            }
-            Err(error) => return Err(AccountCreateError::Database(error.to_string())),
-        };
+            .map_err(|error| AccountCreateError::Database(error.to_string()))?
+            .ok_or(AccountCreateError::Duplicate)?;
         let account = map_account_row(&account_row);
         let account_id = account
             .id

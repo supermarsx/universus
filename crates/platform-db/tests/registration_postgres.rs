@@ -1,4 +1,4 @@
-//! Where new players start (PLN-001).
+//! Registration privacy and where new players start (PLN-001).
 
 use std::collections::BTreeSet;
 
@@ -31,6 +31,60 @@ async fn homes(client: &tokio_postgres::Client) -> Vec<Place> {
         .iter()
         .map(|row| (row.get(0), row.get(1), row.get(2)))
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn duplicate_registration_keeps_names_and_addresses_out_of_postgres_logs() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let nonce = rand::random::<u32>();
+    let name = format!("New{nonce}");
+    let email = format!("private{nonce}@example.test");
+    let signup = |username: String, email: String| {
+        database.register_account_with_starting_state(AccountCreateInput {
+            username,
+            email,
+            password_hash: "!test!".to_string(),
+        })
+    };
+    signup(name.clone(), email.clone()).await.unwrap();
+    for duplicate in [
+        signup(name.to_lowercase(), format!("other{nonce}@example.test")),
+        signup(format!("Other{nonce}"), email.clone()),
+    ] {
+        assert!(matches!(
+            duplicate.await,
+            Err(AccountCreateError::Duplicate)
+        ));
+    }
+    let client = db.client().await;
+    assert_eq!(homes(&client).await.len(), 1);
+
+    // A unique marker confirms we actually read this run's server log and
+    // that Docker has received both earlier registration attempts.
+    let marker = format!("registration-check-{nonce}");
+    client
+        .batch_execute(&format!("DO $$ BEGIN RAISE LOG '{marker}'; END $$"))
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        let output = std::process::Command::new("docker")
+            .args(["logs", "--tail", "2000", db.server().container_name()])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let logs = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        if logs.contains(&marker) {
+            assert!(
+                !logs.contains(&name.to_lowercase()),
+                "duplicate username in server log"
+            );
+            assert!(!logs.contains(&email), "duplicate email in server log");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("PostgreSQL log marker missing");
 }
 
 #[tokio::test(flavor = "multi_thread")]
