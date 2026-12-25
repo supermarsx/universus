@@ -271,10 +271,7 @@
   "social.depot.per_hour": "{amount} deuterium an hour",
   "social.depot.holds": "Stays for",
   "social.depot.longer": "Stay longer",
-  "social.depot.option": {
-    "one": "{count} hour, {amount} deuterium",
-    "other": "{count} hours, {amount} deuterium"
-  },
+  "social.depot.option": "{duration} · up to {amount} deuterium",
   "social.depot.supply": "Supply",
   "social.depot.supplied": "{amount} deuterium handed over. The fleet stays until {time}.",
   "social.depot.longest": "This fleet cannot stay longer.",

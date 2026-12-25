@@ -357,7 +357,9 @@ test('alliance dashboard owns invitations, applications and founding while the d
   const item = { id: 12, allianceId: 7, allianceName: entry.name, allianceTag: entry.tag };
   let member = false;
   let profile = '';
+  const rules = { acsAttackEnabled: true, acsDefendEnabled: true };
   const { loadAlliance, loadAllianceSearch } = functions(['social/shared.js', 'social/alliance.js'], ['loadAlliance', 'loadAllianceSearch'], {
+    jointRules: async () => rules,
     query: () => new URLSearchParams(profile),
     api: async (path) => {
       calls.push(path);
@@ -404,6 +406,11 @@ test('alliance dashboard owns invitations, applications and founding while the d
   assert.doesNotMatch(root.innerHTML, /found-form|alliance-search/);
   member = true;
   await loadAlliance(root);
+  assert.ok(root.innerHTML.includes('/fleet?mission=acs_defend'));
+  assert.ok(root.innerHTML.includes('/fleet?mission=attack'));
+  rules.acsAttackEnabled = rules.acsDefendEnabled = false;
+  await loadAlliance(root);
+  assert.ok(!root.innerHTML.includes('/fleet?mission='));
   assert.match(root.innerHTML, /href="\/chat\?channel=alliance"/);
   assert.doesNotMatch(root.innerHTML, /found-form|alliance-search/);
 });

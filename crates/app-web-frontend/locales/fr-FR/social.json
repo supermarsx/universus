@@ -277,11 +277,7 @@
   "social.depot.per_hour": "{amount} deutérium par heure",
   "social.depot.holds": "Reste encore",
   "social.depot.longer": "Prolonger de",
-  "social.depot.option": {
-    "one": "{count} heure, {amount} deutérium",
-    "many": "{count} d’heures, {amount} deutérium",
-    "other": "{count} heures, {amount} deutérium"
-  },
+  "social.depot.option": "{duration} · jusqu’à {amount} de deutérium",
   "social.depot.supply": "Ravitailler",
   "social.depot.supplied": "{amount} unités de deutérium livrées. Départ de la flotte\u00a0: {time}.",
   "social.depot.longest": "Cette flotte ne peut pas rester plus longtemps.",

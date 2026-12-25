@@ -277,11 +277,7 @@
   "social.depot.per_hour": "{amount} de deutério por hora",
   "social.depot.holds": "Fica durante",
   "social.depot.longer": "Ficar mais tempo",
-  "social.depot.option": {
-    "one": "{count} hora, {amount} de deutério",
-    "many": "{count} de horas, {amount} de deutério",
-    "other": "{count} horas, {amount} de deutério"
-  },
+  "social.depot.option": "{duration} · até {amount} de deutério",
   "social.depot.supply": "Abastecer",
   "social.depot.supplied": "Entregue: {amount} de deutério. A frota fica até {time}.",
   "social.depot.longest": "Esta frota não pode ficar mais tempo.",

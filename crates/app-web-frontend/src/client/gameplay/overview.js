@@ -7,9 +7,9 @@
     try {
       const { planet, planets } = await chosenPlanet(root);
       const at = `/api/planets/${id(planet.id)}`;
-      const [projection, builds, research, units, fleets, moons, dock, vacation, attacks] = await Promise.all([
+      const [projection, builds, research, units, fleets, moons, dock, vacation, attacks, rules] = await Promise.all([
         planet.resources ?? api(`${at}/resources`), api(`${at}/build-queue`), api('/api/research/queue'), api(`/api/shipyard/${id(planet.id)}/queue`),
-        api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks()
+        api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks(), jointRules()
       ]);
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
       const under = fleets.filter(isFlying).sort((a, b) => a.phaseDueAt - b.phaseDueAt);
@@ -23,7 +23,7 @@
         <div class="play-columns">
           <div class="play-main">
             ${incomingPanel(attacks)}
-            <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.fleets'))}</h2><a href="/fleet">${escapeHtml(t('gameplay.overview.send_fleet'))}</a></div>${under.length ? movementList(under.slice(0, 6)) : emptyState(t('gameplay.overview.no_fleets'))}</section>
+            <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.fleets'))}</h2><a href="/fleet">${escapeHtml(t('gameplay.overview.send_fleet'))}</a></div>${under.length ? movementList(under.slice(0, 6), rules) : emptyState(t('gameplay.overview.no_fleets'))}</section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.work'))}</h2>${workList(builds, research, units)}</section>
             ${saved.length ? `<section class="panel" id="space-dock"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.dock.title'))}</h2><button type="button" id="claim-dock">${escapeHtml(t('gameplay.dock.claim'))}</button></div><p>${escapeHtml(t('gameplay.dock.text', { time: formatDuration(dock.expiresInSeconds) }))}</p>${unitTiles(dock.ships, '')}</section>` : ''}
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.stationed'))}</h2><a href="/shipyard">${escapeHtml(t('page.shipyard'))}</a></div>${unitTiles({ ...planet.ships, ...planet.defences }, t('gameplay.overview.none_stationed'))}</section>

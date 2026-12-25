@@ -11,19 +11,31 @@
   }
 
   /** What a player can send to a place, as links into the fleet form. */
-  function placeActions(slot, at) {
+  function placeActions(slot, at, canDefend = false) {
     const to = placeKey(at);
     const fly = (mission, kind) => ({ symbol: `m-${mission}`, label: missionName(mission), path: `/fleet?mission=${mission}&to=${to}&kind=${kind}` });
     const actions = [];
     if (slot.occupant || slot.isOwn) {
       if (slot.isOwn) actions.push(fly('transport', 'planet'), fly('deploy', 'planet'));
-      else if (!slot.isVacation) {
+      else if (!slot.isVacation && !canDefend) {
         actions.push(fly('espionage', 'planet'), fly('attack', 'planet'), fly('transport', 'planet'), { symbol: 'missiles', label: t('gameplay.galaxy.missiles'), path: `/missiles?to=${to}` });
         if (slot.moon) actions.push({ ...fly('attack', 'moon'), label: t('gameplay.galaxy.attack_moon'), symbol: 'moons' });
+      }
+      if (canDefend && !slot.isVacation) {
+        if (!slot.isOwn) actions.push(fly('transport', 'planet'));
+        actions.push({ ...fly('acs_defend', 'planet'), symbol: 'defences' });
+        if (slot.moon) actions.push({ ...fly('acs_defend', 'moon'), symbol: 'moons', label: t('gameplay.joint.defend_moon') });
       }
     } else if (!slot.planetName) actions.push(fly('colonize', 'planet'));
     if (numeric(slot.debrisMetal) + numeric(slot.debrisCrystal) + numeric(slot.debrisDeuterium) > 0) actions.push(fly('harvest', 'debris'));
     return actions;
+  }
+
+  async function defenceTags(rules) {
+    const alliance = await ownAlliance();
+    if (!alliance) return [];
+    const pacts = rules.acsPactsEnabled ? (await api('/api/alliance/diplomacy')).pacts : [];
+    return [alliance.tag, ...pacts.map((pact) => pact.tag)];
   }
 
   async function loadGalaxy(root) {
@@ -33,7 +45,7 @@
     loading(root, t('gameplay.loading'));
     try {
       const { planet, planets } = await chosenPlanet(root);
-      const [galaxies, moons] = await Promise.all([api('/api/galaxy'), api('/api/moons')]);
+      const [galaxies, moons, rules] = await Promise.all([api('/api/galaxy'), api('/api/moons'), jointRules()]);
       pageHead.fill({
         place: planet, action: { path: '/fleet', label: t('gameplay.overview.send_fleet') },
         facts: [['planet', t('gameplay.overview.colonies'), formatNumber(planets.length)], ['moons', t('page.moons'), formatNumber(moons.length)]]
@@ -56,7 +68,7 @@
         <div id="panel-system" role="tabpanel" aria-labelledby="tab-system"><div class="map-frame"><canvas id="system-map" aria-hidden="true"></canvas></div><div id="slot-choice" aria-live="polite"></div><section class="panel" id="system-list"></section></div>
         <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p><div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
         <div id="panel-debris" role="tabpanel" aria-labelledby="tab-debris" hidden></div>`;
-      const map = galaxyPage(root, { planets, moons, galaxies, here: { ...here } });
+      const map = galaxyPage(root, { planets, moons, galaxies, rules, here: { ...here } });
       root._map = map;
       whenLeft(root, () => map.stop());
       await map.open();
@@ -64,7 +76,8 @@
     } catch (error) { failure(root, error, reload); }
   }
 
-  function galaxyPage(root, { planets, moons, galaxies, here }) {
+  function galaxyPage(root, { planets, moons, galaxies, rules, here }) {
+    let tags;
     const form = $('#galaxy-controls', root);
     const { galaxy: galaxyField, system: systemField } = form.elements;
     const systemMap = systemCanvas($('#system-map', root), (position) => choose(position, true));
@@ -80,7 +93,7 @@
 
     const actionsOf = (slot) => {
       const at = { galaxy: view.galaxy, system: view.system, position: slot.position };
-      const actions = placeActions(slot, at);
+      const actions = placeActions(slot, at, rules.acsDefendEnabled && (slot.isOwn || tags?.includes(slot.allianceTag)));
       const scanner = phalanxes.find((moon) => moon.galaxy === at.galaxy && Math.abs(moon.system - at.system) < numeric(moon.buildings.sensorPhalanx) ** 2);
       if (scanner && slot.planetName && !slot.isOwn) actions.push({ symbol: 'phalanx', label: t('gameplay.moons.phalanx'), path: `/moons?moon=${id(scanner.id)}&tab=phalanx&to=${placeKey(at)}` });
       return actions;
@@ -131,6 +144,9 @@
       systemField.value = here.system;
       systemField.max = most();
       const next = await api(`/api/galaxy/${here.galaxy}/${here.system}`);
+      if (rules.acsDefendEnabled && !tags && next.slots.some((slot) => !slot.isOwn && slot.allianceTag)) {
+        tags = await defenceTags(rules).catch(() => []);
+      }
       if (mine !== round || !root.isConnected) return;
       const moved = !view || view.system !== next.system || view.galaxy !== next.galaxy;
       view = next;

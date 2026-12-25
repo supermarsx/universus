@@ -277,11 +277,7 @@
   "social.depot.per_hour": "{amount} de deuterio por hora",
   "social.depot.holds": "Se queda",
   "social.depot.longer": "Alargar la estancia",
-  "social.depot.option": {
-    "one": "{count} hora, {amount} de deuterio",
-    "many": "{count} de horas, {amount} de deuterio",
-    "other": "{count} horas, {amount} de deuterio"
-  },
+  "social.depot.option": "{duration} · hasta {amount} de deuterio",
   "social.depot.supply": "Abastecer",
   "social.depot.supplied": "Has entregado {amount} de deuterio. Fin de la estancia de la flota: {time}.",
   "social.depot.longest": "Esta flota no puede quedarse más tiempo.",

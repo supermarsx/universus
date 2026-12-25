@@ -89,10 +89,12 @@
   }
 
   async function showOwnAlliance(root, alliance, reload) {
-    const [members, me] = await Promise.all([api('/api/alliance/members'), api('/api/users/me')]);
+    const [members, me, rules] = await Promise.all([api('/api/alliance/members'), api('/api/users/me'), jointRules()]);
+    const attack = rules.acsAttackEnabled ? `<a class="button secondary" href="/fleet?mission=attack">${icon('m-attack')}${escapeHtml(t('gameplay.mission.acs_attack'))}</a>` : '';
+    const defend = rules.acsDefendEnabled ? `<a class="button secondary" href="/fleet?mission=acs_defend">${icon('defences')}${escapeHtml(t('gameplay.mission.acs_defend'))}</a>` : '';
     const isFounder = alliance.myRank === 'founder';
     pageHead.fill({ facts: [['alliance', t('social.members'), formatNumber(members.length)], ['ranking', t('social.points'), formatNumber(alliance.score)]] });
-    root.innerHTML = `${allianceHead(alliance, `<a class="button secondary" href="/chat?channel=alliance">${escapeHtml(t('page.chat'))}</a>${isFounder ? '' : `<button type="button" class="danger" data-leave>${escapeHtml(t('social.alliance.leave'))}</button>`}`)}
+    root.innerHTML = `${allianceHead(alliance, `${attack}${defend}<a class="button secondary" href="/chat?channel=alliance">${escapeHtml(t('page.chat'))}</a>${isFounder ? '' : `<button type="button" class="danger" data-leave>${escapeHtml(t('social.alliance.leave'))}</button>`}`)}
       <div class="play-columns"><div class="play-main"><section class="panel">${panelHead(t('social.members'), members.length)}${dataTable({
         caption: t('social.alliance.members_caption'), rows: members, empty: t('social.alliance.no_members'), isOwn: (member) => String(member.userId) === String(me.id), columns: [
           { label: t('social.player'), html: (member) => `${playerLink(member.userId, member.username)}${member.online ? ` ${statusChip(t('social.online'), 'good')}` : ''}` },

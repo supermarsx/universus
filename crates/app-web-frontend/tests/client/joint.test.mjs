@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = JSON.parse(read('locales/en-US/gameplay.json'));
+const texts = Object.assign({}, ...['gameplay', 'social', 'refusals'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
 
 /** The functions of the fleet page, with the answers of the API as given. */
 function page(answers) {
@@ -25,9 +25,11 @@ function page(answers) {
   };
   const place = (at) => `[${at.galaxy}:${at.system}:${at.position}]`;
   const named = (key, value) => (texts[key] ? t(key) : value);
-  const names = { ...known, place, named, missionName: (value) => named(`gameplay.mission.${value}`, value) };
+  const names = { ...known, place, named, placeKey: () => "3:77:7", missionName: (value) => named(`gameplay.mission.${value}`, value) };
   return new Function(...Object.keys(names), `${read('src/client/gameplay/fleet.js')}\n${read('src/client/gameplay/joint.js')}
-    return { flightTimes, incomingAttacks, incomingPanel, jointPanel, movementItem };`)(...Object.values(names));
+    ${read('src/client/social/depot.js')}
+    ${read('src/client/gameplay/galaxy.js')}
+    return { flightTimes, incomingAttacks, incomingPanel, jointPanel, movementItem, jointRules, jointBlock, defenceProblem, supplyChoices, placeActions };`)(...Object.values(names));
 }
 
 const at = (position, kind = 'planet') => ({ kind, galaxy: 3, system: 77, position });
@@ -63,6 +65,9 @@ test('each role in a joint attack has its own buttons', () => {
   assert.deepEqual(buttons('leader'), ['invite']);
   assert.deepEqual(buttons('member'), []);
   assert.deepEqual(buttons('invited'), ['join', 'decline']);
+  const capped = jointPanel([group('leader')], { acsMaxInvitations: 2 });
+  assert.doesNotMatch(capped, /data-joint-invite/);
+  assert.ok(capped.includes(texts['refusals.joint_invitations_used']));
   const html = jointPanel([group('leader')]);
   assert.match(html, /&lt;b>Lead<\/span> <small>leads/);
   assert.match(html, /Gone<\/span> <small>turned back/);
@@ -79,6 +84,46 @@ test('a single attack can become a joint one, and a holding defence be recalled'
   assert.deepEqual(has(fleet('acs_attack', 'outbound')), [false, true]);
   assert.deepEqual(has(fleet('acs_defend', 'holding')), [false, true]);
   assert.deepEqual(has(fleet('expedition', 'holding')), [false, false]);
+});
+
+test('switches restrict new orders independently and never strand a fleet', async () => {
+  const rules = { acsAttackEnabled: false, acsDefendEnabled: true, acsMaxHoldSeconds: 3599 };
+  const { jointRules, jointPanel, movementItem, defenceProblem } = page({ '/api/acs/settings': rules });
+  assert.deepEqual(await jointRules(), rules);
+  const offline = await page({}).jointRules();
+  assert.equal(offline.acsAttackEnabled, false);
+  assert.equal(offline.acsDefendEnabled, false);
+  const fleet = { fleetId: '4', mission: 'attack', status: 'outbound', origin: '[1:1:1]', destination: '[1:1:2]', departedAt: 1, arrivesAt: 2, phaseDueAt: 3, totalShips: 1 };
+  assert.doesNotMatch(movementItem(fleet, rules), /data-together/);
+  assert.match(movementItem(fleet, rules), /data-recall/);
+  assert.doesNotMatch(movementItem({ ...fleet, groupId: 7 }), /data-together/);
+  const invite = { groupId: '7', role: 'invited', target: at(7), now: 1000, arrivesAt: 1500, maxParticipants: 2, members: [{ takingPart: true, username: 'Lead' }] };
+  assert.doesNotMatch(jointPanel([invite, { ...invite, role: 'leader' }], rules), /data-joint-(join|invite)/);
+  assert.match(jointPanel([invite], rules), /data-joint-decline/);
+  assert.doesNotMatch(jointPanel([{ ...invite, maxParticipants: 1 }]), /data-joint-join/);
+  assert.doesNotMatch(jointPanel([{ ...invite, arrivesAt: 999 }]), /data-joint-join/);
+  assert.equal(defenceProblem(59, rules), '');
+  assert.equal(defenceProblem(1, { ...rules, acsMaxHoldSeconds: 60 }), '');
+  for (const invalid of [-1, 0, 0.9, 1.5, 60]) assert.match(defenceProblem(invalid, rules), /1 to 59/);
+  assert.match(defenceProblem(1, { ...rules, acsDefendEnabled: false }), /disabled/);
+  assert.match(defenceProblem(1, offline), /could not be loaded/);
+});
+
+test('defence shortcuts target a planet or its moon and stay off vacation slots', () => {
+  const { placeActions } = page({});
+  const slot = { occupant: 'Friend', moon: {} };
+  const paths = (item, allowed) => placeActions(item, at(7), allowed).map((action) => action.path);
+  assert.deepEqual(paths(slot, true), ['/fleet?mission=transport&to=3:77:7&kind=planet', '/fleet?mission=acs_defend&to=3:77:7&kind=planet', '/fleet?mission=acs_defend&to=3:77:7&kind=moon']);
+  assert.ok(!paths(slot, false).some((path) => path.includes('acs_defend')));
+  assert.deepEqual(paths({ ...slot, isVacation: true }, true), []);
+});
+
+test('depot extensions include short holds and respect the remaining seconds', () => {
+  const { supplyChoices } = page({});
+  const choices = (seconds) => supplyChoices({ longestExtensionSeconds: seconds, deuteriumPerHour: 31 });
+  assert.deepEqual(choices(59), []);
+  assert.deepEqual(choices(60), [[60, '60s · up to 1 deuterium']]);
+  assert.deepEqual(choices(3600 + 61).map(([time]) => time), [60, 300, 900, 1800, 3600, 3660]);
 });
 
 test('a fleet that joins arrives with the group, any other one flight after it leaves', () => {
