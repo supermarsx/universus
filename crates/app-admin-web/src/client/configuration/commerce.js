@@ -14,6 +14,17 @@
   const when = (unix) => unix ? formatDateTime(unix * 1000) : '–';
   const darkMatter = (amount) => t('configuration.dark_matter', { count: amount });
 
+  function paymentGiftFacts({ gift, credited }) {
+    if (!gift) return [];
+    const delivery = gift.mode === 'direct' ? t('configuration.payments.gift_direct')
+      : gift.redeemedAt ? t('configuration.payments.gift_redeemed') : t('configuration.payments.gift_unclaimed');
+    const rows = [[t('configuration.payments.delivery'), escapeHtml(delivery)]];
+    if (gift.userId) rows.push([t('configuration.payments.recipient'), buyer(gift)]);
+    if (gift.redeemedAt) rows.push([t('configuration.payments.redeemed_at'), escapeHtml(when(gift.redeemedAt))]);
+    rows.push([t('configuration.payments.credited'), escapeHtml(darkMatter(credited))]);
+    return rows;
+  }
+
   registerView('payments', (root) => tabbedView(root, t('configuration.payments.title'), [
     { name: 'orders', title: t('configuration.payments.orders'), needs: ['payments:read'], load: showOrders },
     { name: 'reconciliation', title: t('configuration.payments.reconciliation'), needs: ['payments:reconcile'], load: showReconciliation },
@@ -96,7 +107,8 @@
         ${facts([
           [t('configuration.payments.amount'), escapeHtml(money(order.amountMinor))],
           [t('configuration.payments.content'), escapeHtml(darkMatter(order.darkMatter))],
-          [t('configuration.payments.player'), buyer(order)],
+          [t('configuration.payments.buyer'), buyer(order)],
+          ...paymentGiftFacts(order),
           [t('configuration.payments.pack'), escapeHtml(order.pack)],
           [t('configuration.payments.gateway'), escapeHtml(gatewayName(order.provider))],
           [t('configuration.payments.payment_id'), escapeHtml(order.paymentId || '–')],

@@ -20,7 +20,11 @@ Os preços estão na [<page.shop>](/shop). O operador pode mudá-los.
 Se comprares algo de novo enquanto ainda está ativo, dura mais tempo. Dois potenciadores do mesmo tipo não se somam: conta o mais forte.
 
 ## #gifts Presentes e códigos
-Podes oferecer potenciadores e oficiais a outro jogador. Se o presente não for aceite, recebes a tua Matéria Negra de volta. Os códigos introduzem-se na [<page.matrix-shop>](/matrix-shop), onde também encontras a tua coleção e a Matrix. A Matrix é um percurso em que avanças à medida que jogas e que te dá cosméticos.
+Podes oferecer potenciadores e oficiais a outro jogador. Se o presente não for aceite, recebes a tua Matéria Negra de volta. Os códigos promocionais introduzem-se na [<page.matrix-shop>](/matrix-shop), onde também encontras a tua coleção e a Matrix. A Matrix é um percurso em que avanças à medida que jogas e que te dá cosméticos.
+
+Ao comprares um pacote de Matéria Negra, escolhe um jogador do teu universo para entrega direta ou opta por um código de oferta. Confirma o nome antes de pagares. Para gerares o código, abre a encomenda paga em **<commerce.tab.history>** na loja. Partilha o código em privado. Um novo código anula o anterior.
+
+Outro jogador do mesmo universo pode resgatar o código uma única vez em **<commerce.tab.gifts>** na loja. Em caso de reembolso, a Matéria Negra creditada é retirada ao destinatário.
 
 ## #history Para onde foi
 A loja tem uma lista de todos os movimentos do teu saldo. Se algo que pagaste não chegou, procura primeiro lá e depois escreve ao operador.

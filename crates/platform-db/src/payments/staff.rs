@@ -134,6 +134,15 @@ impl Database {
         let history: Value = client
             .query_one(
                 "SELECT jsonb_build_object(
+                    'gift', (SELECT jsonb_build_object(
+                            'mode', gift.mode, 'userId', gift.recipient_id,
+                            'username', recipient.username,
+                            'redeemedAt', EXTRACT(EPOCH FROM gift.redeemed_at)::BIGINT)
+                        FROM payment_gifts gift
+                        LEFT JOIN users recipient ON recipient.id = gift.recipient_id
+                            AND recipient.universe_id = gift.universe_id
+                            AND recipient.privacy_erased_at IS NULL
+                        WHERE gift.order_id = $1 AND gift.universe_id = $2),
                     'notices', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                             'key', event_key, 'arrivals', arrivals, 'outcome', outcome,
                             'receivedAt', EXTRACT(EPOCH FROM received_at)::BIGINT,
@@ -160,7 +169,7 @@ impl Database {
                             'open', resolved_at IS NULL) ORDER BY found_at, id), '[]')
                         FROM payment_differences WHERE order_id = $1)
                  ) AS history",
-                &[&order_id],
+                &[&order_id, &row.get::<_, i64>("universe_id")],
             )
             .await?
             .get("history");

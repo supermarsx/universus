@@ -20,7 +20,11 @@ I prezzi sono nel [<page.shop>](/shop). Il gestore può cambiarli.
 Se ricompri qualcosa che è ancora attivo, dura più a lungo. Due potenziamenti dello stesso tipo non si sommano: conta il più forte.
 
 ## #gifts Regali e codici
-Puoi regalare potenziamenti e ufficiali a un altro giocatore. Se il regalo non viene accettato, riavrai la tua Materia Oscura. I codici si inseriscono nel [<page.matrix-shop>](/matrix-shop), dove trovi anche la tua collezione e la Matrix. La Matrix è un percorso che avanza mentre giochi e ti dà oggetti estetici.
+Puoi regalare potenziamenti e ufficiali a un altro giocatore. Se il regalo non viene accettato, riavrai la tua Materia Oscura. I codici promozionali si inseriscono nel [<page.matrix-shop>](/matrix-shop), dove trovi anche la tua collezione e la Matrix. La Matrix è un percorso che avanza mentre giochi e ti dà oggetti estetici.
+
+Quando acquisti un pacchetto di Materia Oscura, scegli un giocatore del tuo universo per la consegna diretta oppure un codice regalo. Controlla il nome prima di pagare. Per generare il codice, apri l’ordine pagato in **<commerce.tab.history>** nel negozio. Condividi il codice in privato. Un nuovo codice annulla il precedente.
+
+Un altro giocatore dello stesso universo può riscattare il codice una sola volta in **<commerce.tab.gifts>** nel negozio. In caso di rimborso, la Materia Oscura accreditata viene sottratta al destinatario.
 
 ## #history Dove è finita
 Il negozio ha un elenco di tutti i movimenti del tuo saldo. Se qualcosa che hai pagato non è arrivato, guarda prima lì e poi scrivi al gestore.

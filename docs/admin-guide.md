@@ -99,7 +99,11 @@ Switching demolition off blocks new orders immediately. If it is still off when 
 
 **Require two-factor authentication for purchases.** In global game settings, open Economy and enable "Require two-factor authentication (2FA) for purchases" (`auth.require_2fa_for_purchases`). It is off by default. Changing it also requires permission to manage security. Players must have verified their current second factor in the session they use to start or resume checkout, spend Dark Matter, send or accept gifts, activate premium effects or equip paid cosmetics. The rule applies even with a full discount. Players can still browse, decline gifts, remove cosmetics and check or cancel orders. Existing effects continue and payments already made still settle.
 
-**Refund a purchase.** Payments, the order, "Refund". The Dark Matter goes back; if it was spent, the account owes it. Change a balance by hand only when the payment page shows no order for it.
+**Check a paid gift.** Open the order under Payments. The buyer paid for the pack. For a direct gift, the recipient gets the Dark Matter when the payment settles. A code gift shows zero credited until another player redeems it. The details then show the recipient, redemption time and current credit. Staff with permission to read players can see names alongside account numbers.
+
+Only the buyer can generate a replacement code for a fully paid, unclaimed pack. Generating one invalidates the previous code. Staff cannot read codes or redirect gifts. Never ask a player to send a code in a ticket.
+
+**Refund a purchase.** Open the order under Payments and choose "Refund". The provider returns the money to the payer. The corresponding Dark Matter comes out of the account that received it, including a gift recipient. If it was spent, that account owes it. A refund invalidates an unclaimed code. Change a balance by hand only when the payment page shows no order for it.
 
 **Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for approval under Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Nobody can give anything to themselves or their household.
 

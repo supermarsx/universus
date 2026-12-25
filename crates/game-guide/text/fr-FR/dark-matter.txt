@@ -20,7 +20,11 @@ Les prix sont affichés dans la [<page.shop>](/shop). L’exploitant peut les ch
 Si vous rachetez quelque chose qui est encore actif, sa durée s’allonge. Deux boosters du même type ne s’additionnent pas : c’est le plus fort qui compte.
 
 ## #gifts Cadeaux et codes
-Vous pouvez offrir des boosters et des officiers à un autre joueur. Si le cadeau n’est pas accepté, votre Matière noire vous est rendue. Les codes se saisissent dans la [<page.matrix-shop>](/matrix-shop), où se trouvent aussi votre collection et la Matrix. La Matrix est un parcours qui avance à mesure que vous jouez et qui rapporte des cosmétiques.
+Vous pouvez offrir des boosters et des officiers à un autre joueur. Si le cadeau n’est pas accepté, votre Matière noire vous est rendue. Les codes promotionnels se saisissent dans la [<page.matrix-shop>](/matrix-shop), où se trouvent aussi votre collection et la Matrix. La Matrix est un parcours qui avance à mesure que vous jouez et qui rapporte des cosmétiques.
+
+À l’achat d’un pack de Matière noire, choisissez un joueur de votre univers pour une livraison directe ou optez pour un code cadeau. Vérifiez le nom avant de payer. Pour créer un code, ouvrez la commande payée dans **<commerce.tab.history>** de la boutique. Partagez le code en privé. Un nouveau code annule le précédent.
+
+Un autre joueur du même univers peut utiliser le code une seule fois dans **<commerce.tab.gifts>** de la boutique. En cas de remboursement, la Matière noire créditée est retirée au destinataire.
 
 ## #history Où est-elle passée ?
 La boutique garde la liste de tous les mouvements de votre solde. Si quelque chose que vous avez payé n’est pas arrivé, regardez d’abord là, puis écrivez à l’exploitant.

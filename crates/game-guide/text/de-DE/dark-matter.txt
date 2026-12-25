@@ -20,7 +20,11 @@ Die Preise stehen im [<page.shop>](/shop). Der Betreiber kann sie ändern.
 Kaufst du etwas noch einmal, während es läuft, hält es länger. Zwei Booster derselben Art addieren sich nicht: Der stärkere zählt.
 
 ## #gifts Geschenke und Codes
-Booster und Offiziere kannst du einem anderen Spieler schenken. Wird das Geschenk nicht angenommen, bekommst du deine Dunkle Materie zurück. Codes gibst du im [<page.matrix-shop>](/matrix-shop) ein. Dort findest du auch deine Sammlung und die Matrix. Die Matrix ist eine Leiter, auf der du beim Spielen aufsteigst und die dir Kosmetik bringt.
+Booster und Offiziere kannst du einem anderen Spieler schenken. Wird das Geschenk nicht angenommen, bekommst du deine Dunkle Materie zurück. Aktionscodes gibst du im [<page.matrix-shop>](/matrix-shop) ein. Dort findest du auch deine Sammlung und die Matrix. Die Matrix ist eine Leiter, auf der du beim Spielen aufsteigst und die dir Kosmetik bringt.
+
+Beim Kauf eines Pakets Dunkler Materie kannst du einen Spieler deines Universums für die direkte Lieferung oder einen Geschenkcode auswählen. Prüfe den Namen vor der Zahlung. Für einen Code öffnest du die bezahlte Bestellung im Shop unter **<commerce.tab.history>**. Erstelle den Code und teile ihn privat. Ein neuer Code macht den vorherigen ungültig.
+
+Ein anderer Spieler im selben Universum kann den Code einmal im Shop unter **<commerce.tab.gifts>** einlösen. Bei einer Erstattung wird dem Empfänger die gutgeschriebene Dunkle Materie wieder abgezogen.
 
 ## #history Wo sie geblieben ist
 Im Shop gibt es eine Liste mit jeder Änderung deines Guthabens. Ist etwas, das du bezahlt hast, nicht angekommen, sieh zuerst dort nach und schreib dann dem Betreiber.

@@ -22,7 +22,11 @@ If you buy something again while it is still running, it lasts longer. Two boost
 
 ## Gifts and codes
 
-You can give boosters and officers to another player. If the gift is not accepted, your Dark Matter comes back. Codes are entered in the Matrix shop, where you also find your collection and the Matrix. The Matrix is a track that rises as you play and brings cosmetics.
+You can give boosters and officers to another player. If the gift is not accepted, your Dark Matter comes back. Enter promotional codes in the Matrix shop, where you also find your collection and the Matrix. The Matrix is a track that rises as you play and brings cosmetics.
+
+When buying a Dark Matter pack, choose a player in your universe for direct delivery or choose a gift code. Check the recipient’s name before paying. For a code, open the paid order under **History** in the shop. Create the code and share it privately. A new code cancels the previous one.
+
+Another player in the same universe can redeem the code once under **Gifts** in the shop. A refund takes the credited Dark Matter back from the recipient.
 
 ## Where it went
 

@@ -104,6 +104,7 @@ The game itself is as it was at that moment. A second copy of the databases is r
 | What | What happens |
 | --- | --- |
 | Payments | Orders, refunds and notices since then come back as they were. What was paid and not credited is credited once. A refund that may be on its way is looked up at the gateway before it is asked for. Then all payments are compared with the gateways |
+| Paid gifts | The second copy supplies the recipient and claim time. A conflicting delivery stops recovery. Old gift codes are invalidated on restored shards even without a second copy. The buyer can generate a fresh code for a fully paid, unclaimed pack |
 | Mail and SMS | What was sent stays sent. What was due and may have been sent is not sent (`restore_unclear`); the alert WorkGivenUp is on for an hour because of it. What is due later goes out |
 | Sign-ins | Everybody signs in again, players and staff, also on shards that were not restored. Links in mails, codes, tokens for assistants and downloads from before are refused. Two kinds of links go on working, for the person they were sent to: "undo the change of my address", which is the way back from a stolen account, and the link that ends a kind of mail |
 | Security | New passwords, second factors, blocked addresses, legal holds, withdrawn consents and withdrawn privacy requests stay. Staff rights that were taken away stay away; new ones are not given |
@@ -117,7 +118,7 @@ The game itself is as it was at that moment. A second copy of the databases is r
 | `what` | What to do |
 | --- | --- |
 | `accounts_lost` | They signed up too late to be in the backup. Announce that they have to sign up again |
-| `payments_without_account` | Their orders. Refund what was paid on the pages of the gateway |
+| `payments_without_account` | The buyer or gift recipient was absent at the restore point. Refund the listed orders through the gateway |
 | `order_not_settled` (blocks) | The text says why; usually a gateway does not answer |
 | `payments_not_compared` | Make no refunds until the page Payments of the admin site shows today's comparison as finished |
 | `bans_to_repeat` | Ban them again on the admin site |
@@ -128,7 +129,7 @@ The game itself is as it was at that moment. A second copy of the databases is r
 | `erasure_failed` (blocks) | The text says why |
 | `erasure_unclear` | The list of erasures names the number of an account that is younger than the erasure. Usually that is somebody else. If it is the same person, for example because a clock was wrong, erase the account on the admin site |
 | `universe_not_here_yet` | A universe was moved to this shard after the chosen moment. Choose a moment after the move, or compare by hand |
-| `no_lost_database` | There was no second copy (`--without-lost`). Compare payments, refunds, bans and staff rights since then by hand |
+| `no_lost_database` | There was no second copy (`--without-lost`). Compare payments, refunds, gift claims, bans and staff rights since then by hand. Payment providers cannot confirm in-game gift claims |
 
 Then tell the players which time was lost.
 

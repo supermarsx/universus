@@ -255,6 +255,14 @@ async fn visible_order(
         return Err(denied());
     }
     let names = buyer_names(state, staff, std::slice::from_ref(&order)).await?;
+    // A finance role can follow the recipient's ledger without reading player names.
+    if detail["gift"].is_object()
+        && !staff
+            .access
+            .allows_in(Permission::UserRead, order.universe_id)
+    {
+        detail["gift"]["username"] = Value::Null;
+    }
     detail["order"] = order_json(&order, &names);
     Ok(detail)
 }

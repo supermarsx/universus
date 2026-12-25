@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::http::Request;
 use axum::{Extension, Router};
 use platform_db::{
-    receive_payment_webhook, AccountCreateInput, AuthSessionCreateInput, Database,
+    receive_payment_webhook, AccountCreateInput, AuthSessionCreateInput, Database, PaymentDelivery,
     PaymentOrderInput,
 };
 use platform_testkit::TestDatabase;
@@ -138,8 +138,19 @@ impl Office {
     }
 
     async fn order(&self, buyer: &Account, command: &str, pack: &str) -> i64 {
+        self.order_for(buyer, command, pack, PaymentDelivery::Personal)
+            .await
+    }
+
+    async fn order_for(
+        &self,
+        buyer: &Account,
+        command: &str,
+        pack: &str,
+        delivery: PaymentDelivery,
+    ) -> i64 {
         self.database
-            .create_payment_order(
+            .create_payment_order_for(
                 &self.gateways,
                 "http://localhost:8080",
                 "s",
@@ -155,6 +166,8 @@ impl Office {
                     is_old_enough: true,
                     locale: Locale::PtPt,
                 },
+                &Default::default(),
+                &delivery,
             )
             .await
             .unwrap()
@@ -198,6 +211,86 @@ impl Office {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gift_details_follow_the_recipient_without_disclosing_a_code() {
+    let office = Office::open().await;
+    let boss = office.account("Boss", Some("superadmin")).await;
+    let buyer = office.account("Buyer", None).await;
+    let recipient = office.account("Receiver", None).await;
+    let master = office.account("Master", Some("game_master")).await;
+    let gift = office
+        .order_for(&buyer, "gift-code-1", "dm-500", PaymentDelivery::Code)
+        .await;
+    let route = format!("GET /api/admin/payments/orders/{gift}");
+    office.pay("cs_test_1").await;
+    let code = office
+        .database
+        .issue_payment_gift_code(buyer.id, gift)
+        .await
+        .unwrap();
+    assert_eq!(office.call(&route, &master, None).await.0, 403);
+    let (status, before) = office.call(&route, &boss, None).await;
+    assert_eq!(status, 200, "{before}");
+    assert_eq!(
+        before["data"]["gift"],
+        json!({
+            "mode": "code", "userId": null, "username": null, "redeemedAt": null
+        })
+    );
+    let text = before.to_string();
+    assert!(!text.contains(&code) && !text.contains("code_hash") && !text.contains("codeHash"));
+    assert_eq!(before["data"]["order"]["credited"], 0);
+    office
+        .database
+        .redeem_payment_gift(recipient.id, &code)
+        .await
+        .unwrap();
+    let (_, after) = office.call(&route, &boss, None).await;
+    let details = &after["data"];
+    assert_eq!(details["order"]["username"], "Buyer");
+    assert_eq!(details["gift"]["userId"], recipient.id);
+    assert_eq!(details["gift"]["username"], "Receiver");
+    assert!(details["gift"]["redeemedAt"].is_number());
+    assert_eq!(details["order"]["credited"], 500);
+    assert_eq!(details["ledger"][0]["amount"], 500);
+    let direct = office
+        .order_for(
+            &buyer,
+            "gift-direct-1",
+            "dm-500",
+            PaymentDelivery::Player("Receiver".into()),
+        )
+        .await;
+    let (_, direct) = office
+        .call(
+            &format!("GET /api/admin/payments/orders/{direct}"),
+            &boss,
+            None,
+        )
+        .await;
+    assert_eq!(
+        direct["data"]["gift"],
+        json!({
+            "mode": "direct", "userId": recipient.id, "username": "Receiver", "redeemedAt": null
+        })
+    );
+    office
+        .sql
+        .batch_execute(
+            "INSERT INTO roles (name, description) VALUES ('bookkeeper', 'test');
+         INSERT INTO role_permissions (role_id, permission_id)
+         SELECT roles.id, permissions.id FROM roles, permissions
+         WHERE roles.name = 'bookkeeper' AND permissions.name = 'payments:read'",
+        )
+        .await
+        .unwrap();
+    let keeper = office.account("Keeper", Some("bookkeeper")).await;
+    let (_, limited) = office.call(&route, &keeper, None).await;
+    assert_eq!(limited["data"]["gift"]["userId"], recipient.id);
+    assert!(limited["data"]["gift"]["username"].is_null());
+    assert!(!limited.to_string().contains("Receiver"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refunds_reviews_and_adjustments() {
     let office = Office::open().await;
     let boss = office.account("Boss", Some("superadmin")).await;
@@ -235,6 +328,7 @@ async fn refunds_reviews_and_adjustments() {
     let (status, answer) = office.call(&check, &boss, None).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["data"]["order"]["status"], "refunded");
+    assert!(answer["data"]["gift"].is_null());
     assert_eq!(answer["data"]["refunds"].as_array().unwrap().len(), 1);
     assert_eq!(answer["data"]["ledger"].as_array().unwrap().len(), 2);
     assert_eq!(office.balance(&buyer).await, start - 100);
