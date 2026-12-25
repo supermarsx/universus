@@ -1,0 +1,52 @@
+/* The picture covers a line symbol. If loading fails or forced colours are
+   active, the symbol is still there at exactly the same size. */
+.resource-picture {
+  display: inline-grid;
+  vertical-align: middle;
+  overflow: hidden;
+  border-radius: .18rem;
+  pointer-events: none;
+  isolation: isolate;
+}
+.resource-picture > :is(img, svg) {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.resource-picture > img { background: var(--void); object-fit: cover; }
+@media (forced-colors: none) {
+  .resource-picture { outline: 1px solid color-mix(in srgb, var(--tone, var(--line-strong)) 42%, transparent); outline-offset: -1px; }
+}
+@media (forced-colors: active) {
+  .resource-picture > img { display: none; }
+}
+
+/* Reserve space for the picture without moving the amounts as assets arrive. */
+@media (min-width: 62.01rem) {
+  .resource { grid-template-columns: 1.75rem minmax(0, 1fr); column-gap: .375rem; }
+  .resource > .resource-picture { width: 1.75rem; height: 1.75rem; }
+}
+@media (min-width: 80rem) {
+  .resource { grid-template-columns: 2rem minmax(0, 1fr) auto; padding-inline: .5rem; }
+  .resource > .resource-picture { width: 2rem; height: 2rem; }
+}
+@media (min-width: 92rem) {
+  .resource { grid-template-columns: 2.375rem minmax(0, 1fr) auto; }
+  .resource > .resource-picture { width: 2.375rem; height: 2.125rem; }
+}
+
+@keyframes resource-light {
+  0%, 100% { filter: brightness(1); transform: scale(1); }
+  45% { filter: brightness(1.13); transform: scale(1.055); }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root[data-motion="full"] :is(.resource, .cost li:hover, .amount:hover) .resource-picture > img {
+    animation: resource-light 7s ease-in-out var(--resource-phase, 0s) infinite;
+  }
+  .i-crystal.resource-picture { --resource-phase: -2s; }
+  .i-deuterium.resource-picture { --resource-phase: -4s; }
+  .i-energy.resource-picture { --resource-phase: -1s; }
+  .i-darkMatter.resource-picture { --resource-phase: -5s; }
+}

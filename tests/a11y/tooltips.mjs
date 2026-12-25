@@ -86,11 +86,16 @@ export async function tooltips() {
       must('nothing opens at once', !await page.js(isOpen));
       must('it opens', await page.until(isOpen, 2000));
       must('it has a table of figures', (await page.js("document.querySelectorAll('#tip dl > div').length")) >= 5, await page.js(says));
-      must('the bar keeps its five line symbols', await page.js(`(() => {
-        const symbols = [...document.querySelectorAll('#resource-bar .resource > svg.icon')];
-        return symbols.length === 5 && symbols.every((symbol) => {
-          const use = symbol.querySelector('use');
-          return use && getComputedStyle(use).display !== 'none' && getComputedStyle(symbol).backgroundImage === 'none';
+      must('all five resource portraits are loaded, with a line fallback', await page.js(`(() => {
+        const cells = [...document.querySelectorAll('#resource-bar .resource')];
+        return cells.length === 5 && cells.every((cell) => {
+          const key = cell.dataset.resource;
+          const picture = cell.querySelector(':scope > .resource-picture[aria-hidden="true"]');
+          const image = picture?.querySelector('img[alt=""]');
+          const asset = key === 'darkMatter' ? 'dark_matter' : key;
+          return image?.naturalWidth === 128 && image.src.includes('object-' + asset + '-128.')
+            && picture.querySelector('use')?.getAttribute('href').endsWith('#' + key)
+            && picture.offsetWidth > 0 && picture.offsetHeight > 0;
         });
       })()`));
       must('metal has a detailed portrait', await page.until(`document.querySelector('#tip .tip-title img[src*="object-metal-"]')?.naturalWidth > 0`, 3000));
@@ -123,6 +128,22 @@ export async function tooltips() {
       must('nothing is left', await page.js("!document.querySelector('#tip')&&!document.querySelector('[aria-describedby~=tip]')"));
     });
 
+    await scene('resource pictures respect motion and forced colours', async () => {
+      const mode = await page.js("document.documentElement.dataset.motion");
+      const styles = (property, value) => page.js(`[...document.querySelectorAll('#resource-bar .resource-picture img')].filter(n => getComputedStyle(n)[${JSON.stringify(property)}] === ${JSON.stringify(value)}).length === 5`);
+      try {
+        await page.js("document.documentElement.dataset.motion='full'");
+        must('all five have subtle motion', await styles('animationName', 'resource-light'));
+        await page.js("document.documentElement.dataset.motion='still'");
+        must('still preference stops motion', await styles('animationName', 'none'));
+        await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+        must('forced colours show line symbols only', await styles('display', 'none'));
+      } finally {
+        await page.cdp('Emulation.setEmulatedMedia', { features: [] });
+        await page.js(`document.documentElement.dataset.motion=${JSON.stringify(mode)}`);
+      }
+    });
+
     await scene('Escape in a dialog closes the bubble first and the dialog after it', async () => {
       await page.size(...SIZES.phone);
       await page.js("(document.querySelector('#menu-button').click(),1)");
@@ -139,6 +160,10 @@ export async function tooltips() {
 
     await scene('a refused button tells its reason and orders nothing', async () => {
       await page.go(`${GAME}/research`);
+      must('costs use the same resource pictures', await page.until(`(() => {
+        const pictures = [...document.querySelectorAll('.cost .resource-picture img')];
+        return pictures.length > 0 && pictures.every((picture) => picture.naturalWidth === 128);
+      })()`, 3000));
       const refused = '#content button[data-tip-refused]';
       must('there is one', await page.js(`!!document.querySelector(${JSON.stringify(refused)})`));
       must('Tab reaches it', await page.tabTo(refused, 200));

@@ -24,9 +24,14 @@ pub(crate) fn escape(text: &str) -> String {
 
 /// A decorative icon from `static/icons.svg`.
 pub(crate) fn icon(name: &str) -> String {
+    let sprite = url("icons.svg");
+    if let Some(src) = crate::objects::resource_url(name) {
+        return format!(
+            r##"<span class="icon i-{name} resource-picture" aria-hidden="true"><svg focusable="false"><use href="{sprite}#{name}"/></svg><img src="{src}" alt="" width="128" height="128" decoding="async" data-picture></span>"##
+        );
+    }
     format!(
-        r##"<svg class="icon i-{name}" aria-hidden="true" focusable="false"><use href="{}#{name}"/></svg>"##,
-        url("icons.svg")
+        r##"<svg class="icon i-{name}" aria-hidden="true" focusable="false"><use href="{sprite}#{name}"/></svg>"##
     )
 }
 

@@ -25,6 +25,16 @@ pub(crate) fn files() -> impl Iterator<Item = (String, &'static [u8])> {
         .map(|(name, bytes)| (format!("object-{}.{}.webp", served(name), *DIGEST), *bytes))
 }
 
+/// Tiny resource portraits reuse the same files as the resource details.
+pub(crate) fn resource_url(name: &str) -> Option<String> {
+    let key = match name {
+        "metal" | "crystal" | "deuterium" | "energy" => name,
+        "darkMatter" => "dark_matter",
+        _ => return None,
+    };
+    Some(format!("/static/object-{key}-128.{}.webp", *DIGEST))
+}
+
 /// The address of a sprite names only the size for sharp screens.
 fn served(name: &str) -> &str {
     if name.starts_with("layer-") {

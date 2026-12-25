@@ -43,6 +43,13 @@
     const metres = (key) => widths.get(`layer-${key}`) || widths.get(`layer-${key}-day`) || 0;
     const file = (name, size) => `/static/object-${name}-${size}.${digest}.webp`;
 
+    /** Match the resource icons in the server-rendered top bar. */
+    function resourceUrl(name) {
+      const key = name === 'darkMatter' ? 'dark_matter' : name;
+      return ['metal', 'crystal', 'deuterium', 'energy', 'dark_matter'].includes(key) && forms.has(key) && digest
+        ? file(key, 128) : '';
+    }
+
     /** The browser takes the smallest that is sharp on its screen. */
     const image = (name, size, lazy) => `<img src="${file(name, size <= 64 ? 128 : 256)}" srcset="${[128, 256, 512].map((width) => `${file(name, width)} ${width}w`).join(', ')}" sizes="${size}px" alt="" width="${size}" height="${size}"${lazy ? ' loading="lazy"' : ''} decoding="async" data-picture>`;
 
@@ -61,6 +68,6 @@
       return `<span class="art art-ground">${image(`${groundOf(key, place)}-${light}`, size, lazy)}${image(name, size, lazy)}</span>`;
     }
 
-    return { url, metres, html, has: (key) => forms.has(key), stageOf, groundOf };
+    return { url, metres, html, resourceUrl, has: (key) => forms.has(key), stageOf, groundOf };
   })();
 

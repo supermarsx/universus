@@ -2,7 +2,14 @@
   // Functions that return HTML take plain text and escape it themselves.
   // The page /dev/components (development only) shows each of them.
 
-  const icon = (name) => `<svg class="icon i-${escapeHtml(name)}" aria-hidden="true" focusable="false"><use href="${escapeHtml(meta('icons'))}#${escapeHtml(name)}"/></svg>`;
+  const icon = (name) => {
+    const key = escapeHtml(name);
+    const line = `<use href="${escapeHtml(meta('icons'))}#${key}"/>`;
+    const src = typeof art === 'undefined' ? '' : art.resourceUrl(name);
+    return src
+      ? `<span class="icon i-${key} resource-picture" aria-hidden="true"><svg focusable="false">${line}</svg><img src="${src}" alt="" width="128" height="128" decoding="async" data-picture></span>`
+      : `<svg class="icon i-${key}" aria-hidden="true" focusable="false">${line}</svg>`;
+  };
 
   /** `tone`: good, warn, danger or nothing. */
   const statusChip = (text, tone = '') => `<span class="status-chip ${escapeHtml(tone)}">${escapeHtml(text)}</span>`;

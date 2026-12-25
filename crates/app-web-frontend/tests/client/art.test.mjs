@@ -81,3 +81,14 @@ test('a picture is decoration, has its size, loads late and is always the same t
   }
   assert.doesNotMatch(html, /style=/);
 });
+
+test('only the five resource icons use the small WebP portraits', () => {
+  const keys = ['metal', 'crystal', 'deuterium', 'energy', 'dark_matter'];
+  const art = made(KNOWN + ' ' + keys.map((key) => key + ':p').join(' '));
+  for (const key of keys) {
+    const name = key === 'dark_matter' ? 'darkMatter' : key;
+    assert.equal(art.resourceUrl(name), '/static/object-' + key + '-128.00c0ffee.webp');
+    assert.equal(made().resourceUrl(name), '');
+  }
+  for (const name of ['shipyard', 'cruiser', 'warning', 'menu']) assert.equal(art.resourceUrl(name), '');
+});
