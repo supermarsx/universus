@@ -39,7 +39,7 @@ export async function looks() {
     const { data } = await page.cdp('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(SHOTS, `${title}.png`), Buffer.from(data, 'base64'));
   };
-  const open = async (address) => { await page.go(GAME + address); await page.until("!document.querySelector('[data-view]')||document.querySelector('[data-view]').dataset.loaded==='true'"); await sleep(400); };
+  const open = async (address) => { await page.go(GAME + address); await page.until("!document.querySelector('[data-view]')||document.querySelector('[data-view]').getAttribute('aria-busy')==='false'"); await sleep(400); };
   const box = (selector) => page.js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)return null;const r=n.getBoundingClientRect();return{top:r.top,height:r.height}})()`);
   // These scenes go through both answers of a device by themselves, whatever
   // MOTION and TRANSPARENCY say.
@@ -68,12 +68,16 @@ export async function looks() {
     for (const [size, format, height] of [['laptop', LAPTOP, [200, 240]], ['phone', SIZES.phone, [120, 145]], ['narrow', SIZES.narrow, [120, 145]]]) {
       await scene(`every main page has its header, ${size}`, async () => {
         await page.size(...format);
+        const views = new Map();
         for (const address of PICTURED) {
           await open(address);
           const head = await box('.page-head');
           must(`${address}: height`, head.height >= height[0] && head.height <= height[1], head);
           const said = await page.js("(()=>{const n=document.querySelector('.page-head');return{h1:document.querySelectorAll('h1').length,title:n.querySelector('h1').innerText,place:n.querySelector('.page-place').innerText,facts:n.querySelectorAll('.page-facts>div').length,picture:!!n.querySelector('img')}})()");
           must(`${address}: contents`, said.h1 === 1 && said.title && /\[\d+:\d+:\d+\]/.test(said.place) && said.facts >= 2 && said.facts <= 4 && said.picture, said);
+          const view = await page.js("(()=>{const i=document.querySelector('.page-picture img'),a=i.getBoundingClientRect(),h=document.querySelector('.page-head').getBoundingClientRect(),s=getComputedStyle(i);return{at:s.transform+s.transformOrigin,right:a.right-h.right,left:(a.left-h.left)/h.width,top:a.top-h.top,bottom:a.bottom-h.bottom}})()");
+          must(`${address}: no edge of the picture shows`, view.right >= -1.5 && view.left < .3 && view.top <= 1.5 && view.bottom >= -1.5, view);
+          if (address !== '/matrix-shop') views.set(address, view.at);
           const cut = await page.js("[...document.querySelectorAll('.page-facts dt,.page-facts dd')].filter(n=>n.getClientRects().length&&n.scrollWidth>n.clientWidth+1).map(n=>n.innerText)");
           must(`${address}: no words are cut`, !cut.length, cut);
           const covered = await page.js(`(()=>{const head=document.querySelector('.page-head'),link=head.querySelector('#page-help a');if(!link)return[];
@@ -84,6 +88,7 @@ export async function looks() {
           const { jump, most } = await loading(page);
           must(`${address}: nothing jumps`, jump < 0.05, { jump, most });
         }
+        must('every page has a view of its own', new Set(views.values()).size === views.size, [...views]);
         await open('/buildings');
         const card = await box('.order-card');
         must('the first card is in sight', card.top < format[1] - 40, card);
@@ -101,7 +106,7 @@ export async function looks() {
       const first = await headNow();
       const follow = async (address, head) => {
         await page.js(`(document.querySelector('.rail a[href="${address}"]').click(),1)`);
-        must(`to ${address}`, await page.until(`location.pathname==='${address}'&&document.querySelector('.page-head').dataset.head==='${head}'&&document.querySelector('[data-view]')?.dataset.loaded==='true'`, 15000), await headNow());
+        must(`to ${address}`, await page.until(`location.pathname==='${address}'&&document.querySelector('.page-head').dataset.head==='${head}'&&document.querySelector('[data-view]')?.getAttribute('aria-busy')==='false'`, 15000), await headNow());
         await sleep(400);
         return headNow();
       };
@@ -225,15 +230,15 @@ export async function looks() {
       }
       await page.size(...LAPTOP);
       await open('/account/appearance');
-      must('nothing is said without a reason', await page.js("document.querySelector('#look-backdrop-device').hidden"));
+      must('nothing is said without a reason', await page.js("document.querySelector('#look-backdrop-text').hidden"));
       await device(CLEAR);
-      must('said at once', await page.until("!document.querySelector('#look-backdrop-device').hidden", 3000));
+      must('said at once', await page.until("!document.querySelector('#look-backdrop-text').hidden", 3000));
       must('in words', /Your device asks for less transparency, so the background is plain\./.test(await page.text()));
       await page.js("(document.querySelector('#look-backdrop').scrollIntoView({block:'center'}),1)");
       await shot('choices-plain-laptop');
       none('looks: axe on the reason', await axe(page, LAPTOP));
       await page.js("(()=>{const s=document.querySelector('#look-backdrop');s.value='normal';s.dispatchEvent(new Event('change',{bubbles:true}));return 1})()");
-      must('gone with a choice', await page.until("document.querySelector('#look-backdrop-device').hidden", 5000));
+      must('gone with a choice', await page.until("document.querySelector('#look-backdrop-text').hidden", 5000));
       must('the space is there at once', await page.until("getComputedStyle(document.body,'::before').content==='\"\"'", 5000));
       await look("backdrop = 'auto'");
       await device();
@@ -246,7 +251,7 @@ export async function looks() {
           await device(wishes);
           for (const address of ['/buildings', '/fleet']) {
             await open(address);
-            must('the picture is there', await page.until("(()=>{const i=document.querySelector('.page-picture img');return i?.complete&&i.naturalWidth>0})()", 20000), address);
+            must('the picture is there', await page.until("(()=>{const i=document.querySelector('.page-picture img');return i?.complete&&i.naturalWidth>0})()", 20000), [address, wishes, await page.js("(()=>{const i=document.querySelector('.page-picture img');return[i&&[i.currentSrc,i.complete,i.naturalWidth],document.querySelector('.page-place')?.textContent,document.querySelector('[data-view]')?.getAttribute('aria-busy'),[...document.querySelectorAll('[role=alert],.notice')].map(n=>n.textContent.slice(0,90))]})()")]);
             const { clip, colours } = await page.js(`(()=>{const n=document.querySelector('.page-words'),r=n.getBoundingClientRect();
               const colours=[...new Set([...n.querySelectorAll('h1,.page-place,.page-place a,dt,dd')].filter(e=>e.getClientRects().length).map(e=>getComputedStyle(e).color))];
               n.style.visibility='hidden';return{clip:{x:r.x,y:r.y,width:r.width,height:r.height,scale:1},colours}})()`);
@@ -307,7 +312,8 @@ export async function looks() {
       await open('/buildings');
       for (const side of ['before', 'after']) {
         const now = await layer(side);
-        must(side, now.content === '""' && now.position === 'fixed' && now.mode.startsWith('luminance') && now.animation === 'none', now);
+        // Only the near stars drift, and only where things may move.
+        must(side, now.content === '""' && now.position === 'fixed' && now.mode.startsWith('luminance') && now.animation === (side === 'after' ? 'space-drift' : 'none'), now);
       }
       const asked = page.requests.map(({ url }) => url).filter((url) => /space-/.test(url));
       must('few pictures, once each', asked.length <= 4 && new Set(asked).size === asked.length, asked);

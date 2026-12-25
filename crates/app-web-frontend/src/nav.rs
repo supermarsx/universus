@@ -645,7 +645,10 @@ mod tests {
         assert_eq!(
             quiet,
             [
+                // Both have the large living picture in their own contents.
                 "/overview",
+                "/moons",
+                // Reading comes first.
                 "/messages",
                 "/notifications",
                 "/chat",
