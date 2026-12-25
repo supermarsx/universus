@@ -923,13 +923,14 @@ async fn a_failed_order_is_listed_and_paid_back_once() {
         .get(0);
     let listed = site.read("/api/admin/orders/failed", &boss).await;
     assert_eq!(listed["orders"][0]["orderId"], order.to_string());
+    assert_eq!(listed["orders"][0]["isDemolition"], false);
     assert_eq!(listed["orders"][0]["refunded"], false);
     assert_eq!(listed["delayed"], json!([]));
     site.run(&format!(
         "INSERT INTO construction_queue
             (planet_id, location_type, building_type, level, start_time, end_time, metal_cost,
-             crystal_cost, deuterium_cost, status, paid, attempts, next_attempt_at, failure_reason)
-         VALUES ({}, 'planet', 'solar_plant', 1, now(), now(), 75, 30, 0, 'queued', TRUE, 2,
+             crystal_cost, deuterium_cost, status, paid, attempts, is_demolition, next_attempt_at, failure_reason)
+         VALUES ({}, 'planet', 'solar_plant', 0, now(), now(), 0, 0, 0, 'queued', FALSE, 2, TRUE,
                  now() + INTERVAL '20 seconds', 'disk full')",
         ada.planet_id
     ))
@@ -938,6 +939,7 @@ async fn a_failed_order_is_listed_and_paid_back_once() {
     let delayed = &listed["delayed"][0];
     assert_eq!(delayed["planetId"], ada.planet_id.to_string());
     assert_eq!(delayed["item"], "solar_plant");
+    assert_eq!(delayed["isDemolition"], true);
     assert_eq!(delayed["attempts"], 2);
     assert_eq!(delayed["failure"], "disk full");
     assert!(delayed["nextAttemptAtUnix"].is_i64());
@@ -957,6 +959,20 @@ async fn a_failed_order_is_listed_and_paid_back_once() {
         site.read("/api/admin/orders/failed", &boss).await["orders"][0]["refunded"],
         true
     );
+    site.run(
+        "UPDATE construction_queue SET status = 'failed', completed_at = now(),
+         next_attempt_at = NULL, failure_reason = 'demolition_disabled' WHERE is_demolition",
+    )
+    .await;
+    let listed = site.read("/api/admin/orders/failed", &boss).await;
+    let demolition = listed["orders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["isDemolition"] == true)
+        .unwrap();
+    assert_eq!(demolition["targetLevel"], 0);
+    assert_eq!(demolition["failure"], "demolition_disabled");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -71,7 +71,9 @@ Keep at least **two superadmins**. A single one cannot approve what they asked f
 
 **Change a value.** In Game settings, choose Global defaults or a universe. An inherited value follows changes to the global default on that database server. Set an override to keep a value fixed, even if it matches the current default. Reset an override to resume inheritance. Changes affect new orders and flights. Production changes apply from the time of the change, including while players are offline.
 
-**Control building demolition.** Under Game settings, choose Global defaults or a universe, then open Buildings. Building demolition (`buildings.demolition_enabled`) starts on. When enabled, players can permanently remove one building level at a time on planets and moons without a refund. Switching it off blocks new demolitions immediately. Choose “Use global value” to remove a universe override or “Use default” to turn the global setting back on.
+**Control building demolition.** Under Game settings, choose Global defaults or a universe, then open Buildings. Building demolition (`buildings.demolition_enabled`) starts on. A demolition occupies the construction queue on a planet or moon and removes one level when the timer ends. Players pay no resources and recover none of the original construction cost. Choose “Use global value” to remove a universe override or “Use default” to turn the global setting back on.
+
+Switching demolition off blocks new orders immediately. If it is still off when an existing order finishes, the order fails and the building keeps its level. In Repairs, “Building demolition” identifies these orders. The number beside a failed order is the intended remaining level. Zero means the player wanted to remove the last level. There is no refund action for a demolition.
 
 **Check the session timer.** The bottom bar shows the time remaining before the earlier of the idle timeout and the fixed session limit. Other admin tabs can send updates over a live connection. If an editor is open, finish the edit before refreshing the view.
 

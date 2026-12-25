@@ -35,6 +35,7 @@
   }
 
   async function loadFailedOrders(target) {
+    const orderKind = (row) => row.isDemolition ? t('configuration.settings.demolition') : pretty(row.kind);
     const again = () => loadFailedOrders(target);
     loading(target, t('people.failed.loading'));
     let orders;
@@ -44,18 +45,18 @@
     catch (error) { return failure(target, error, again); }
     target.innerHTML = `${missingShards(missing)}${orders.length >= 200 ? `<p class="callout">${say('people.failed.limit')}</p>` : ''}${dataTable({
       caption: t('people.failed'), rows: orders, empty: t('people.failed.none'), columns: [
-        { label: t('people.item'), value: (row) => `${pretty(row.item)}${row.targetLevel ? ` ${row.targetLevel}` : ''}${row.quantity ? ` ${row.delivered ?? 0}/${row.quantity}` : ''}` },
+        { label: t('people.item'), value: (row) => `${pretty(row.item)}${row.targetLevel != null ? ` ${row.targetLevel}` : ''}${row.quantity ? ` ${row.delivered ?? 0}/${row.quantity}` : ''}` },
         { label: t('people.owner'), html: (row) => player(row.userId, '', row.shardId) },
-        { label: t('people.kind'), value: (row) => pretty(row.kind) },
+        { label: t('people.kind'), value: orderKind },
         { label: t('people.failure'), html: (row) => row.failure ? written(row.failure) : nothing },
-        { label: t('people.owed'), html: (row) => costList(row.owed) },
-        { label: t('people.action'), html: (row) => row.refunded ? statusChip(t('people.refunded'), 'good') : button('refund', t('people.refund'), { id: row.orderId, value: row.kind, about: String(row.orderId) }) }
+        { label: t('people.owed'), html: (row) => row.isDemolition ? nothing : costList(row.owed) },
+        { label: t('people.action'), html: (row) => row.isDemolition ? nothing : row.refunded ? statusChip(t('people.refunded'), 'good') : button('refund', t('people.refund'), { id: row.orderId, value: row.kind, about: String(row.orderId) }) }
       ]
     })}${delayed ? `<h3>${say('people.delayed')}</h3><p class="field-hint">${say('people.delayed.text')}</p>${dataTable({
       caption: t('people.delayed'), rows: delayed, empty: t('people.delayed.none'), columns: [
         { label: t('people.item'), value: (row) => pretty(row.item) },
         { label: t('people.owner'), html: (row) => player(row.userId, '', row.shardId) },
-        { label: t('people.kind'), value: (row) => pretty(row.kind) },
+        { label: t('people.kind'), value: orderKind },
         { label: t('people.tries'), value: (row) => formatNumber(row.attempts), number: true },
         { label: t('people.next_try'), html: (row) => time(row.nextAttemptAtUnix) },
         { label: t('people.cause'), html: (row) => written(row.failure) }
