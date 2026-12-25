@@ -44,6 +44,19 @@ export async function tooltips() {
   const must = (what, holds, detail = '') => { if (!holds) throw Error(`${what} ${JSON.stringify(detail)}`); };
   const spot = (selector) => page.js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)throw Error('no '+${JSON.stringify(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
   const move = ([x, y]) => page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  /** An empty place of the page, wherever its contents are. A finger is wide: the
+      browser moves a tap to the nearest thing that can be pressed. */
+  const beside = async () => {
+    const place = await page.js(`(()=>{
+      const things=[...document.querySelectorAll('a[href],button,input,select,textarea,summary,label,[tabindex],[data-tip],[data-tip-card],[data-tip-live],#tip')].filter(n=>n.checkVisibility()).map(n=>n.getBoundingClientRect());
+      const far=(x,y)=>Math.min(...things.map(r=>Math.max(r.left-x,x-r.right,r.top-y,y-r.bottom)));
+      const main=document.querySelector('main');
+      let best=[0,0,0];
+      for(let y=innerHeight-8;y>8;y-=8)for(let x=8;x<innerWidth;x+=8){const n=document.elementFromPoint(x,y),room=far(x,y);if(room>best[2]&&n&&(n===document.body||n===document.documentElement||main.contains(n)))best=[x,y,room]}
+      return best})()`);
+    if (place[2] < 12) throw Error(`no empty place on this page: ${place}`);
+    return place.slice(0, 2);
+  };
   const touch = async ([x, y], ms) => {
     await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await sleep(ms);
@@ -139,14 +152,16 @@ export async function tooltips() {
       must('the tap opens it', await page.until(isOpen, 1000));
       none('tooltips: the resource bar on a phone', await page.js(`(${wrongWithBubble})()`));
       await shot('metal-phone');
-      await touch([200, 600], 60);
+      await touch(await beside(), 60);
       must('a tap beside it closes it', await page.until(`!(${isOpen})`, 1000));
       const link = 'main a[data-tip-live="place"]';
       if (await page.js(`!!document.querySelector(${JSON.stringify(link)})`)) {
+        await page.js("(window.__pressed=[],['pointerdown','pointerup','pointercancel','contextmenu','click','dragstart'].forEach(t=>window.addEventListener(t,e=>window.__pressed.push([t,e.detail,e.pointerType,Math.round(performance.now())]),true)),1)");
         await touch(await spot(link), 700);
         must('a long press opens it', await page.js(isOpen), await page.js('location.pathname'));
-        must('and does not follow the link', await page.js("location.pathname==='/overview'"));
-        await touch([200, 600], 60);
+        must('and does not follow the link', await page.js("location.pathname==='/overview'"), await page.js("[location.pathname,window.__pressed]"));
+        await touch(await beside(), 60);
+        must('a tap beside it closes that too', await page.until(`!(${isOpen})`, 1000));
         await touch(await spot(link), 60);
         must('a tap follows it', await page.until("location.pathname==='/galaxy'", 4000));
       }

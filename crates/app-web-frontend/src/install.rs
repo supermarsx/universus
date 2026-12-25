@@ -116,7 +116,7 @@ async fn manifest(Path(file): Path<String>) -> Response {
     let Some(locale) = locale else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let icon = |name: &str, size: &str, purpose: &str| json!({"src": url(name), "sizes": size, "type": "image/png", "purpose": purpose});
+    let app_picture = |name: &str, size: &str, purpose: &str| json!({"src": url(name), "sizes": size, "type": "image/png", "purpose": purpose});
     let screenshot = |name: &str, size: &str, form: &str, page: &str| json!({"src": url(name), "sizes": size, "type": "image/webp", "form_factor": form, "label": locale.page_title(page)});
     let shortcuts: Vec<_> = SHORTCUTS
         .iter()
@@ -124,7 +124,7 @@ async fn manifest(Path(file): Path<String>) -> Response {
             json!({
                 "name": locale.page_title(path),
                 "url": path,
-                "icons": [icon("icon-192.png", "192x192", "any")],
+                "icons": [app_picture("icon-192.png", "192x192", "any")],
             })
         })
         .collect();
@@ -143,11 +143,11 @@ async fn manifest(Path(file): Path<String>) -> Response {
         "theme_color": BACKGROUND,
         "categories": ["games", "entertainment"],
         "icons": [
-            icon("icon-192.png", "192x192", "any"),
-            icon("icon-512.png", "512x512", "any"),
-            icon("icon-maskable-192.png", "192x192", "maskable"),
-            icon("icon-maskable-512.png", "512x512", "maskable"),
-            icon("icon-mono-512.png", "512x512", "monochrome"),
+            app_picture("icon-192.png", "192x192", "any"),
+            app_picture("icon-512.png", "512x512", "any"),
+            app_picture("icon-maskable-192.png", "192x192", "maskable"),
+            app_picture("icon-maskable-512.png", "512x512", "maskable"),
+            app_picture("icon-mono-512.png", "512x512", "monochrome"),
         ],
         "screenshots": [
             screenshot("overview-wide.webp", "1280x800", "wide", "/overview"),

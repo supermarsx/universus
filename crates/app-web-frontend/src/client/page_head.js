@@ -12,7 +12,8 @@
   const pageHead = (() => {
     /** Pages that show the planet from the ground. All others show it from orbit. */
     const GROUND = ['buildings', 'research', 'shipyard', 'defences', 'missiles'];
-    const SIZES = '(min-width: 900px) calc(100vw - 18rem), 100vw';
+    /** Wider than the header: most pages look at a part of the picture (`--view-zoom`). */
+    const SIZES = '(min-width: 900px) calc(170vw - 30rem), 100vw';
     let filled = null;
     let drawn = '';
 

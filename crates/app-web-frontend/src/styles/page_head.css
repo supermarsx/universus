@@ -4,13 +4,29 @@
 :root { --head-height: 13.5rem; --head-picture: block; --head-ground: var(--deck); --head-edge: 1px; --head-pad: var(--pad); }
 .page-head { position: relative; isolation: isolate; overflow: hidden; display: grid; min-height: var(--head-height); margin-block-end: var(--space-4); border: var(--head-edge) solid var(--edge); border-radius: var(--radius); background: var(--head-ground); }
 .page-picture { display: var(--head-picture); position: absolute; inset: 0; z-index: -1; }
-.page-picture img { width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; }
-/* What matters in a picture is in its middle, which the words would cover. So it
-   stands further to their other side; what it leaves free is solid ground. */
-.page-head { --head-shift: 14%; --head-dark: var(--head-words, 40%); }
-.page-head:is([data-head="buildings"], [data-head="research"], [data-head="shipyard"], [data-head="defences"], [data-head="missiles"]) { --head-shift: 20%; }
-.page-picture img { transform: translateX(var(--head-shift)); }
-.page-picture:dir(rtl) img { transform: translateX(calc(-1 * var(--head-shift))); }
+.page-picture img { width: 100%; height: 100%; object-fit: cover; }
+/* Every page looks at its own place on the planet, always the same one, so that a
+   page is known by its picture (UIX-025). `--view-x` and `--view-y` name the
+   place in the picture and `--view-zoom` how near it is; it then stands at
+   `--view-at` of the header, beside the words. `looks.mjs` checks that no edge
+   of the picture shows. */
+.page-head { --head-dark: var(--head-words, 40%); --view-at: 74%; --view-x: 60%; --view-y: 50%; --view-zoom: 1; }
+.page-head[data-head="buildings"] { --view-x: 54%; }
+.page-head[data-head="research"] { --view-x: 58%; --view-y: 52%; --view-zoom: 2.1; }
+.page-head[data-head="shipyard"] { --view-x: 30%; --view-y: 60%; --view-zoom: 1.9; }
+.page-head[data-head="defences"] { --view-x: 84%; --view-y: 46%; --view-zoom: 1.8; }
+.page-head[data-head="missiles"] { --view-x: 66%; --view-y: 14%; --view-zoom: 1.35; }
+.page-head[data-head="galaxy"] { --view-x: 47%; --view-y: 26%; --view-zoom: 1.7; }
+.page-head[data-head="reports"] { --view-x: 84%; --view-y: 55%; --view-zoom: 1.75; }
+.page-head[data-head="simulator"] { --view-x: 84%; --view-y: 16%; --view-zoom: 2; }
+.page-head[data-head="alliance"] { --view-x: 52%; --view-y: 80%; --view-zoom: 1.6; }
+.page-head[data-head="marketplace"] { --view-x: 74%; --view-y: 78%; --view-zoom: 1.9; }
+.page-head[data-head="achievements"] { --view-x: 60%; --view-y: 6%; --view-zoom: 1.35; }
+.page-head[data-head="leaderboard"] { --view-x: 70%; --view-y: 30%; --view-zoom: 2.2; }
+.page-head[data-head="shop"] { --view-x: 72%; --view-y: 60%; --view-zoom: 2.5; }
+.page-picture img { object-position: 50% var(--view-y); transform-origin: var(--view-x) var(--view-y); transform: translateX(calc(var(--view-at) - var(--view-x))) scale(var(--view-zoom)); }
+/* The words stand on the other side there. */
+.page-picture:dir(rtl) { scale: -1 1; }
 /* A page with a scene of its own has one line for it, which gives its
    .page-head[data-head] the pictures `--scene` (960 wide) and `--scene-large`
    (1920 wide). Both also need their line in static_files.rs. The script then draws no planet, and nothing is fetched where no picture is
@@ -19,12 +35,10 @@
    between 68 and 95% of its width and 33 and 67% of its height; the left half
    is calm, for the words. */
 .page-picture::before { content: ""; position: absolute; inset: 0; background: var(--scene, none) 50% 50% / cover no-repeat; }
-.page-picture:dir(rtl)::before { scale: -1 1; }
 @media (min-width: 60rem), (min-resolution: 1.5dppx) { .page-picture::before { background-image: var(--scene-large, var(--scene, none)); } }
 /* The words have a dark ground of their own on every picture, day and night. It
    ends in one soft curve, so that no edge is seen in the picture. */
 .page-picture::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, var(--shade)); }
-.page-picture:dir(rtl)::after { background: linear-gradient(to left, var(--shade)); }
 .page-picture {
   --shade: var(--void) calc(var(--head-dark) - 18%), color-mix(in srgb, var(--void) 94%, transparent) calc(var(--head-dark) - 7%), color-mix(in srgb, var(--void) 82%, transparent) var(--head-dark),
     color-mix(in srgb, var(--void) 62%, transparent) calc(var(--head-dark) + 5%), color-mix(in srgb, var(--void) 38%, transparent) calc(var(--head-dark) + 10%), color-mix(in srgb, var(--void) 18%, transparent) calc(var(--head-dark) + 15%), color-mix(in srgb, var(--void) 5%, transparent) calc(var(--head-dark) + 20%), transparent calc(var(--head-dark) + 25%);
@@ -41,7 +55,7 @@
 .page-action:empty { display: none; }
 .page-action { position: absolute; inset-block-end: var(--pad); inset-inline-end: var(--pad); }
 /* The way to the chapter of the guide stands on the picture, on solid ground. */
-.page-head:not([data-head="quiet"]) #page-help { position: absolute; inset-block-start: var(--head-pad); inset-inline-end: var(--head-pad); }
+.page-head:not([data-head="quiet"]) #page-help { position: absolute; margin: 0; inset-block-start: var(--head-pad); inset-inline-end: var(--head-pad); }
 .page-head:not([data-head="quiet"]) #page-help a { display: inline-flex; align-items: center; min-height: 1.75rem; padding-inline: var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--deck); font-size: var(--text-s); }
 
 /* Where reading comes first: the title and nothing else. */
@@ -51,8 +65,7 @@
 
 @media (max-width: 47.9rem) {
   :root { --head-height: 8.25rem; --head-pad: var(--space-3); }
-  .page-head { --head-dark: 64%; --head-shift: 28%; margin-block-end: var(--space-3); }
-  .page-head:is([data-head="buildings"], [data-head="research"], [data-head="shipyard"], [data-head="defences"], [data-head="missiles"]) { --head-shift: 38%; }
+  .page-head { --head-dark: 64%; --view-at: 82%; margin-block-end: var(--space-3); }
   .page-words { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .page-head:not([data-head="quiet"]) h1 { font-size: 1.35rem; }
   .page-place { font-size: var(--text-s); }

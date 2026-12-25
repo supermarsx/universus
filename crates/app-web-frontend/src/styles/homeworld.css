@@ -46,6 +46,8 @@
 .is-ground .scene-sprite { width: 2.5rem; height: 2.5rem; }
 .is-ground .scene-sprite.is-symbol { width: 1.35rem; height: 1.35rem; }
 .is-ground .scene-sprite .icon { width: 100%; height: 100%; }
+/* Up to 32 pixels: the small drawing would be stretched. */
+:is(.is-near, .is-ground) .scene-sprite .icon { background-image: var(--large, none); }
 .scene-thing a:hover .scene-sprite, .scene-thing a:focus-visible .scene-sprite { filter: brightness(1.3); }
 .scene-thing a:focus-visible { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
 

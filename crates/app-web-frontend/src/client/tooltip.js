@@ -243,7 +243,8 @@
 
     document.addEventListener('click', (event) => {
       const stop = () => { event.preventDefault(); event.stopImmediatePropagation(); };
-      if (swallowsClick) { swallowsClick = false; return stop(); }
+      // Whatever a browser makes of a long press, until the next touch. A key has no place.
+      if (swallowsClick && event.detail !== 0) return stop();
       const refused = event.target.closest?.('[data-tip-refused]');
       // `Enter` in a field presses the button of its form, so that ends here too.
       if (refused) { stop(); return show(refused); }

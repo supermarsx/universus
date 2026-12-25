@@ -10,7 +10,7 @@ body.app { background: var(--sky), var(--void); }
 
 /* Text that stands on space itself has a soft dark ground of its own. Cards and
    everything else with a colour are solid. `looks.mjs` finds text without. */
-body.app main :is(h2, h3, p, label, legend, .tabs, .field, .empty-state, .loading-state, .pager, .button-row, .tree-list, .moon-choice > li):not(:is(.panel, .notice, .notice-card, .order-card, .callout, .page-head, .map-frame, dialog, form.toolbar), :is(.panel, .notice, .notice-card, .order-card, .callout, .page-head, .map-frame, dialog, form.toolbar) *, .sr-only) {
+body.app main :is(h2, h3, p, label, legend, .tabs, .field, .empty-state, .loading-state, .pager, .button-row, .tree-list, .moon-choice > li):not(:is(.panel, .notice, .notice-card, .order-card, .callout, .page-head, .planet-hero, .map-frame, dialog, form.toolbar), :is(.panel, .notice, .notice-card, .order-card, .callout, .page-head, .planet-hero, .map-frame, dialog, form.toolbar) *, .sr-only) {
   border-radius: var(--radius);
   background-color: var(--ground);
   box-shadow: 0 0 .5rem .3rem var(--ground);
@@ -18,6 +18,8 @@ body.app main :is(h2, h3, p, label, legend, .tabs, .field, .empty-state, .loadin
 body.app main :is(.order-section, #content, [data-view]) > :is(h2, h3, p) { width: fit-content; max-width: 100%; }
 /* Tabs are only as wide as their words, and so is the ground, with its soft end. */
 body.app main .tabs:not(:is(.panel, .notice-card, .order-card, dialog) *) { flex-grow: 0; width: fit-content; max-width: 100%; }
+/* The way to the guide beside a title without a picture. */
+body.app main .page-head[data-head="quiet"] #page-help a { border-radius: var(--radius); background-color: var(--ground); box-shadow: 0 0 .5rem .3rem var(--ground); }
 /* A title has a line that fades out behind it, and so does its ground. */
 body.app main .page-head[data-head="quiet"] h1 { background: linear-gradient(to right, var(--ground) 40%, transparent 80%); }
 body.app main .page-head[data-head="quiet"] h1:dir(rtl) { background: linear-gradient(to left, var(--ground) 40%, transparent 80%); }
