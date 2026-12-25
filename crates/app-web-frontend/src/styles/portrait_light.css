@@ -27,8 +27,8 @@
 .art[data-art="battlecruiser"] { --light-at: 94% 19%; }
 .art[data-art="bomber"] { --light-at: 82% 18%; }
 .art[data-art="destroyer"] { --light-at: 91% 18%; }
-.art[data-art="light_laser"] { --light-at: 58% 26%; --lamp: #ff7262; }
-.art[data-art="heavy_laser"] { --light-at: 65% 26%; --lamp: #ff5954; }
+.art[data-art="light_laser"] { --light-at: 58% 26%; }
+.art[data-art="heavy_laser"] { --light-at: 65% 26%; }
 .art[data-art="ion_cannon"] { --light-at: 85% 22%; }
 .art[data-art="plasma_turret"] { --light-at: 68% 28%; }
 .art[data-art="combustion_drive"] { --light-at: 51% 60%; }

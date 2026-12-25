@@ -5,7 +5,8 @@
    browser cannot read brightness as a mask: without that the colour would
    cover everything. `look.rs` proves the contrast of text on the clouds, and
    its sheet makes the space weaker or takes it away. */
-:root { --space: 1; --sky: radial-gradient(120vmax 90vmax at 82% -10%, color-mix(in srgb, var(--line) 40%, transparent), transparent 70%) fixed; --ground: color-mix(in srgb, var(--void) 75%, transparent); }
+:root { --space: 1; --sky: radial-gradient(120vmax 90vmax at 82% -10%, color-mix(in srgb, var(--line) 40%, transparent), transparent 70%) fixed; --ground: color-mix(in srgb, var(--void) 100%, transparent); }
+body.app > * { isolation: isolate; }
 body.app { background: var(--sky), var(--void); }
 
 /* Text that stands on space itself has a soft dark ground of its own. Cards and

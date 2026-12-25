@@ -396,16 +396,16 @@ body { padding-block-end: var(--notice-room, 0px); }
 .auth-page.is-leaving::after { opacity: 1; }
 .auth-page.is-leaving .public-page { opacity: 0; translate: 0 -.35rem; }
 :root[data-motion="full"] .auth-page::after, :root[data-motion="full"] .auth-page .public-page { transition: opacity .18s ease-out, translate .18s ease-out; }
-/* Stars pass behind these words, which stand on no card. */
-.auth-page .public-header { background: linear-gradient(color-mix(in srgb, var(--void) 88%, transparent) 45%, transparent); }
-.auth-page .site-footer > * { --ground: color-mix(in srgb, var(--void) 85%, transparent); border-radius: var(--radius); background: var(--ground); box-shadow: 0 0 .9rem .45rem var(--ground); }
+/* Keep the moving sky outside the header and footer text. */
+.auth-page .public-header { background: var(--void); }
+.auth-page .site-footer > * { --ground: var(--void); border-radius: var(--radius); background: var(--ground); box-shadow: 0 0 .9rem .45rem var(--ground); }
 .public .site-footer { margin-block-start: 1.5rem; background: none; border: 0; padding-inline: clamp(1rem, 4vw, 3rem); }
 .landing { padding: clamp(2rem, 11vh, 8rem) clamp(1rem, 4vw, 3rem) 3rem; }
 .landing-hero { max-width: 31rem; }
 .landing-hero h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); font-weight: 560; line-height: 1.04; }
 .landing-hero p { margin-block: 1.1rem 1.6rem; font-size: 1.0625rem; color: var(--text); max-width: 42ch; }
 .worlds { display: flex; gap: clamp(.5rem, 3vw, 2.5rem); margin-block: clamp(3rem, 14vh, 9rem) 0; }
-.worlds img { width: clamp(2.6rem, 9vw, 6rem); height: auto; border-radius: 50%; mix-blend-mode: lighten; }
+.worlds img { width: clamp(2.6rem, 9vw, 6rem); height: auto; border-radius: 50%; clip-path: circle(49%); }
 .landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-block-start: 2.5rem; padding-block-start: 1.75rem; border-top: 1px solid var(--limb); max-width: 72rem; }
 .landing-features .icon { color: var(--sun); width: 1.75rem; height: 1.75rem; }
 .landing-features h2 { margin-block: .5rem .3rem; }

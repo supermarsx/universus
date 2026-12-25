@@ -50,16 +50,55 @@
   .resource > .resource-picture { width: 1.75rem; height: 1.75rem; }
   .resource small { max-width: 100%; }
 }
-@keyframes resource-light {
-  0%, 100% { filter: brightness(1); transform: scale(1); }
-  45% { filter: brightness(1.13); transform: scale(1.055); }
-}
+/* Move the reflections within the icon. Keep the amount and the photo still. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  :root[data-motion="full"] :is(.resource, .cost li:hover, .amount:hover) .resource-picture > img {
-    animation: resource-light 7s ease-in-out var(--resource-phase, 0s) infinite;
+  :root[data-motion="full"] :is(.resource, .cost li:hover, .amount:hover) .resource-picture:has(> img:not([hidden]))::after {
+    content: "";
+    grid-area: 1 / 1;
+    background: var(--reflection);
+    animation: var(--resource-motion) infinite;
+    pointer-events: none;
   }
-  .i-crystal.resource-picture { --resource-phase: -2s; }
-  .i-deuterium.resource-picture { --resource-phase: -4s; }
-  .i-energy.resource-picture { --resource-phase: -1s; }
-  .i-darkMatter.resource-picture { --resource-phase: -5s; }
+  .i-metal.resource-picture {
+    --reflection: linear-gradient(126deg, transparent 33%, color-mix(in srgb, var(--metal) 42%, transparent) 49%, transparent 62%);
+    --resource-motion: metal-sheen 6.8s ease-in-out -1s;
+  }
+  .i-crystal.resource-picture {
+    --reflection: radial-gradient(ellipse 4% 23% at 62% 31%, var(--text), transparent),
+      radial-gradient(ellipse 22% 5% at 62% 31%, var(--text), transparent),
+      radial-gradient(circle at 29% 69%, var(--crystal), transparent 17%);
+    --resource-motion: crystal-glint 5.2s ease-in-out -2s;
+  }
+  .i-deuterium.resource-picture {
+    --reflection: radial-gradient(circle at 53% 63%, transparent 3%, var(--deuterium) 4%, transparent 6%),
+      radial-gradient(circle at 69% 84%, var(--crystal) 2%, transparent 5%);
+    --resource-motion: deuterium-rise 4.8s ease-in-out -3s;
+  }
+  .i-energy.resource-picture {
+    --reflection: radial-gradient(ellipse at 50% 70%, var(--energy), transparent 65%);
+    --resource-motion: energy-flare 3.8s ease-in-out -1s;
+  }
+  .i-darkMatter.resource-picture {
+    --reflection: radial-gradient(circle at 76% 32%, var(--dark-matter), transparent 15%),
+      radial-gradient(circle at 20% 60%, var(--ice), transparent 20%);
+    --resource-motion: dark-orbit 11s linear -4s;
+  }
 }
+@keyframes metal-sheen {
+  0%, 56% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@keyframes crystal-glint {
+  0%, 40%, 70%, 100% { opacity: 0; }
+  53% { opacity: .84; }
+}
+@keyframes deuterium-rise {
+  0% { opacity: 0; transform: translate(-5%, 35%); }
+  30%, 64% { opacity: .8; }
+  100% { opacity: 0; transform: translate(6%, -56%); }
+}
+@keyframes energy-flare {
+  0%, 100% { opacity: .1; transform: translateY(10%); }
+  48% { opacity: .68; transform: translateY(-12%); }
+}
+@keyframes dark-orbit { to { transform: rotate(1turn); } }

@@ -313,7 +313,7 @@ td .storage-line { min-width: 6.5rem; }
 .turn-on { rotate: -90deg; }
 .turn-back:dir(rtl) { rotate: -90deg; }
 .turn-on:dir(rtl) { rotate: 90deg; }
-.map-frame { overflow: hidden; margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); background: color-mix(in srgb, var(--deck) 75%, transparent); }
+.map-frame { overflow: hidden; margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); background: var(--deck); }
 .map-frame canvas { display: block; width: 100%; }
 .slot-card { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-block-end: var(--gap); border-color: var(--sun); }
 .slot-card .globe { width: 3.5rem; height: 3.5rem; }

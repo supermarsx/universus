@@ -133,9 +133,15 @@ export async function tooltips() {
       const styles = (property, value) => page.js(`[...document.querySelectorAll('#resource-bar .resource-picture img')].filter(n => getComputedStyle(n)[${JSON.stringify(property)}] === ${JSON.stringify(value)}).length === 5`);
       try {
         await page.js("document.documentElement.dataset.motion='full'");
-        must('all five have subtle motion', await styles('animationName', 'resource-light'));
+        const motions = () => page.js("[...document.querySelectorAll('#resource-bar .resource-picture')].map(n => getComputedStyle(n, '::after').animationName)");
+        const active = await motions();
+        must('each resource has its own reflection', ['metal-sheen', 'crystal-glint', 'deuterium-rise', 'energy-flare', 'dark-orbit'].every(name => active.includes(name)));
+        must('reflections stay inside the pictures', await page.js("[...document.querySelectorAll('#resource-bar .resource-picture')].every(n => getComputedStyle(n).overflow === 'hidden')"));
         await page.js("document.documentElement.dataset.motion='still'");
-        must('still preference stops motion', await styles('animationName', 'none'));
+        must('still preference stops motion', (await motions()).every(name => name === 'none'));
+        await page.js("document.documentElement.dataset.motion='full'");
+        await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+        must('device preference stops motion', (await motions()).every(name => name === 'none'));
         await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
         must('forced colours show line symbols only', await styles('display', 'none'));
       } finally {
