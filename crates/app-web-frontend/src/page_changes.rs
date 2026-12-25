@@ -148,9 +148,12 @@ fn needs(path: &str) -> &'static [&'static str] {
             "/api/achievements/hall-of-fame",
         ],
         "/players" => &["/api/users/me"],
-        "/alliance" | "/alliance/dashboard" => {
-            &["/api/alliance", "/api/alliance/members", "/api/users/me"]
-        }
+        "/alliance" | "/alliance/dashboard" => &[
+            "/api/alliance",
+            "/api/alliance/members",
+            "/api/users/me",
+            "/api/acs/settings",
+        ],
         "/alliance/treasury" => &["/api/alliance", "/api/alliance/treasury?limit=30"],
         "/alliance/depot" => &["/api/planets", "/api/depot/{planet}", "/api/acs/settings"],
         "/alliance/wars" | "/alliance/diplomacy" => &["/api/alliance", "/api/alliance/diplomacy"],
