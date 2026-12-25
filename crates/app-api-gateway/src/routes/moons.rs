@@ -106,6 +106,8 @@ struct UnitRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MoonBuildingPayload {
+    demolition_enabled: bool,
+    demolition_busy: bool,
     building_type: String,
     name: String,
     current_level: i32,
@@ -365,6 +367,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/moons/public/:moon_id", ActorPolicy::Player),
     rule!("GET", "/api/moons/destroy-chance", ActorPolicy::Player),
     rule!("GET", "/api/moons/:moon_id/buildings", ActorPolicy::Player),
+    rule!("POST", "/api/moons/:moon_id/demolish", ActorPolicy::Player),
     rule!("POST", "/api/moons/:moon_id/build", ActorPolicy::Player),
     rule!(
         "GET",
@@ -401,6 +404,10 @@ pub fn router() -> Router {
         .route("/api/moons/destroy-chance", get(destroy_chance))
         .route("/api/moons/:planet_id", get(moon_of_planet))
         .route("/api/moons/:moon_id/buildings", get(buildings))
+        .route(
+            "/api/moons/:moon_id/demolish",
+            post(super::gameplay::demolish::<true>),
+        )
         .route("/api/moons/:moon_id/build", post(build))
         .route("/api/moons/:moon_id/build-queue", get(build_queue))
         .route(
@@ -580,6 +587,15 @@ async fn buildings(
         Ok(context) => context,
         Err(response) => return response,
     };
+    let Some(database) = database else {
+        return unavailable();
+    };
+    let Ok((demolition_enabled, demolition_busy)) = database
+        .gameplay_demolition_state(&user.user_id, "", Some(&moon_id))
+        .await
+    else {
+        return unavailable();
+    };
     success(
         moon_buildings()
             .map(|building| {
@@ -590,6 +606,8 @@ async fn buildings(
                     Err(refusal) => (None, Some(refusal)),
                 };
                 MoonBuildingPayload {
+                    demolition_enabled,
+                    demolition_busy,
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
                     current_level,

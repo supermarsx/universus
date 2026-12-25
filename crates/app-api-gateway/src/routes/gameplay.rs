@@ -51,6 +51,70 @@ impl From<GameplayCancelledOrder> for CancelledOrderPayload {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct DemolitionRequest {
+    building_type: String,
+    expected_level: i32,
+    command_id: String,
+}
+
+/// A separate endpoint prevents a downgrade from ever being read as a build.
+pub(super) async fn demolish<const MOON: bool>(
+    axum::extract::Path(site): axum::extract::Path<String>,
+    crate::auth_guard::AuthUser(user): crate::auth_guard::AuthUser,
+    axum::Extension(database): axum::Extension<Option<Database>>,
+    payload: Result<axum::Json<DemolitionRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(axum::Json(input)) = payload else {
+        return bad_request("Invalid demolition payload");
+    };
+    let building = if MOON {
+        Building::parse(&input.building_type)
+            .ok()
+            .filter(|item| platform_db::moon_buildings().any(|allowed| allowed == *item))
+    } else {
+        parse_building(&input.building_type)
+    };
+    let Some(building) = building else {
+        return bad_request("Building type not found");
+    };
+    let Some(database) = database else {
+        return service_unavailable("Gameplay repository is unavailable");
+    };
+    let (planet, moon) = if MOON {
+        ("", Some(site.as_str()))
+    } else {
+        (site.as_str(), None)
+    };
+    match database
+        .gameplay_demolish_building(
+            &user.user_id,
+            planet,
+            moon,
+            building.key(),
+            input.expected_level,
+            &input.command_id,
+        )
+        .await
+        .map_err(map_write_error)
+    {
+        Ok(level) => {
+            success(serde_json::json!({"buildingType":camel_case(building.key()),"level":level}))
+        }
+        Err(GatewayGameplayError::BadRequest(message)) => bad_request(&message),
+        Err(GatewayGameplayError::NotFound) => crate::response::not_found(if MOON {
+            "Moon not found"
+        } else {
+            "Planet not found"
+        }),
+        Err(GatewayGameplayError::Conflict(message)) => conflict(&message),
+        Err(GatewayGameplayError::Unavailable) => {
+            service_unavailable("Gameplay repository is unavailable")
+        }
+    }
+}
+
 /// Buildings that can stand on a planet, in catalogue order.
 pub(super) fn planet_buildings() -> impl Iterator<Item = Building> {
     Building::ALL

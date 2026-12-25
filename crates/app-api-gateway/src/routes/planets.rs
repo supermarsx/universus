@@ -178,6 +178,8 @@ struct BuildingQuotePayload {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BuildingCatalogItem {
+    demolition_enabled: bool,
+    demolition_busy: bool,
     building_type: String,
     name: String,
     current_level: i32,
@@ -222,6 +224,11 @@ struct ClaimedShipsPayload {
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/planets", ActorPolicy::Player),
     rule!("GET", "/api/planets/:planet_id", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/planets/:planet_id/demolish",
+        ActorPolicy::Player
+    ),
     rule!("POST", "/api/planets/:planet_id/build", ActorPolicy::Player),
     rule!(
         "GET",
@@ -294,6 +301,10 @@ pub fn router() -> Router {
         .route(
             "/api/planets/:planet_id/rename",
             post(rename_planet_handler),
+        )
+        .route(
+            "/api/planets/:planet_id/demolish",
+            post(super::gameplay::demolish::<false>),
         )
         .route("/api/planets/:planet_id/build", post(build_planet_handler))
         .route(
@@ -446,6 +457,12 @@ async fn get_building_catalog_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
+    let Ok((demolition_enabled, demolition_busy)) = database
+        .gameplay_demolition_state(&user.user_id, &planet_id, None)
+        .await
+    else {
+        return repository_unavailable();
+    };
     let catalog = planet_buildings()
         .map(|building| {
             let current_level = context.building_level(building);
@@ -454,6 +471,8 @@ async fn get_building_catalog_handler(
                 .unwrap_or(current_level);
             match building_quote(&user.user_id, &context, building) {
                 Ok(quote) => BuildingCatalogItem {
+                    demolition_enabled,
+                    demolition_busy,
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
                     current_level,
@@ -463,6 +482,8 @@ async fn get_building_catalog_handler(
                     unavailable_reason: None,
                 },
                 Err(error) => BuildingCatalogItem {
+                    demolition_enabled,
+                    demolition_busy,
                     building_type: camel_case(building.key()),
                     name: rules_display_name(building.key()),
                     current_level,

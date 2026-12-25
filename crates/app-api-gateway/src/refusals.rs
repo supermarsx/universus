@@ -23,6 +23,17 @@ pub const INTERNAL: &str = "internal_error";
 /// facts stand behind the plain ones, the most specific first.
 #[rustfmt::skip]
 const REFUSALS: &[(&str, &str)] = &[
+    ("demolition_disabled", "demolition_disabled"),
+    ("demolition_busy", "demolition_busy"),
+    ("demolition_storage", "demolition_storage"),
+    ("demolition_fields", "demolition_fields"),
+    ("demolition_silo", "demolition_silo"),
+    ("demolition_dependency", "demolition_dependency"),
+    ("demolition_wrecks", "demolition_wrecks"),
+    ("Invalid demolition payload", "invalid_request"),
+    ("Expected level must be positive", "invalid_request"),
+    ("Invalid building for demolition", "invalid_request"),
+    ("commandId is required", "invalid_request"),
     ("Order not found", "order_not_found"),
     ("the universe is not online", "universe_offline"),
     ("This universe will be merged soon. No new fleets, trades or missiles can start", "universe_merging"),

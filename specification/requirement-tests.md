@@ -113,7 +113,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | Requirement | Test |
 | --- | --- |
 | BLD-001 | `econ/unit_table::level_costs_match_hand_calculation`, `gw/gameplay_routes::saved_prices_and_times_apply_to_quotes_and_orders` |
-| BLD-002 | `db/gameplay::durable_gameplay_schema_and_repository_round_trip` (part) |
+| BLD-002 | `gw/gameplay_routes::demolition_requires_an_explicit_level_and_obeys_the_admin_switch`, `db/gameplay::durable_gameplay_schema_and_repository_round_trip` (part) |
 | BLD-003 | `db/gameplay::buildings_wait_for_each_other_up_to_the_saved_limit`, `db/premium::the_commander_makes_the_building_queue_longer` |
 | BLD-004 | `crates/game-economy/src/lib.rs::test_building_construction_time_with_robotics_and_nanite`, `gw/gameplay_routes::saved_prices_and_times_apply_to_quotes_and_orders` |
 | BLD-005 | `db/gameplay::a_waiting_building_is_paid_when_it_starts` |

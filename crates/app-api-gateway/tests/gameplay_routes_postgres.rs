@@ -1294,3 +1294,40 @@ async fn stored_planet_types_are_those_of_the_renderer() {
         assert_ne!(kind, WorldKind::Moon, "{archetype}: no planet is a moon");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demolition_requires_an_explicit_level_and_obeys_the_admin_switch() {
+    let api = Api::create().await;
+    api.client
+        .batch_execute("UPDATE planets SET metal_mine = 3, robotics_factory = 2")
+        .await
+        .unwrap();
+    let route = "/api/planets/:planet/demolish";
+    let payload = json!({"buildingType":"metalMine","expectedLevel":3,"commandId":"demo-route-1"});
+    api.set("buildings.demolition_enabled", "false").await;
+    let catalog = api
+        .data("GET", "/api/planets/:planet/buildings", None)
+        .await;
+    assert_eq!(catalog[0]["demolitionEnabled"], false);
+    assert_eq!(
+        api.conflict(route, Some(payload.clone())).await,
+        "demolition_disabled"
+    );
+    api.set("buildings.demolition_enabled", "true").await;
+    let catalog = api
+        .data("GET", "/api/planets/:planet/buildings", None)
+        .await;
+    assert_eq!(catalog[0]["demolitionEnabled"], true);
+    assert_eq!(catalog[0]["demolitionBusy"], false);
+    let invalid = json!({"buildingType":"metalMine","commandId":"missing-level"});
+    assert_eq!(
+        api.send("POST", route, Some(invalid)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    for _ in 0..2 {
+        let reply = api.data("POST", route, Some(payload.clone())).await;
+        assert_eq!(reply["level"], 2);
+    }
+    let stale = json!({"buildingType":"metalMine","expectedLevel":3,"commandId":"demo-route-2"});
+    api.conflict(route, Some(stale)).await;
+}
