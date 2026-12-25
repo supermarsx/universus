@@ -290,6 +290,37 @@ test('cards, purchase dialogs, gifts and Matrix rewards show the same product ar
   assert.ok(track.includes(shop.discountText(gift)));
 });
 
+test('Matrix details explain the selected milestone and reward without claiming it', () => {
+  const { matrixPanel, matrixDetails } = functions(['commerce/shared.js', 'commerce/matrix-shop.js'], ['matrixPanel', 'matrixDetails'], {
+    statusChip: String, panelHead: String
+  });
+  const progress = { points: 51, level: 2, nextLevelAt: 120, sources: [
+    { source: 'visit', points: 10, earned: 50 }, { source: 'purchase', points: 1, per: 100, earned: 1 }
+  ], levels: [
+    { level: 1, points: 10, reached: true, claimed: true, reward: { type: 'cosmetic', code: 'signal-badge' } },
+    { level: 2, points: 50, reached: true, reward: { type: 'cosmetic', code: 'signal-avatar' } },
+    { level: 3, points: 120, reward: { type: 'booster', code: 'booster-building' } },
+    { level: 4, points: 250, reward: null }
+  ] };
+  const items = [{ code: 'booster-building', effects: { building_time: 15 }, durationHours: 6 }];
+  const panel = matrixPanel(progress);
+  assert.match(panel, /data-matrix-points/);
+  assert.equal(panel.match(/data-matrix-level=/g).length, 4);
+  assert.equal(panel.match(/data-matrix-source=/g).length, 2);
+  assert.deepEqual(panel.match(/data-claim="\d+"/g), ['data-claim="2"']);
+  const details = matrixLevel => matrixDetails(progress, { matrixLevel }, items);
+  assert.match(details('1'), /You heard the signal[\s\S]*Claimed/);
+  assert.match(details('2'), /Points still needed<\/dt><dd>0[\s\S]*Ready to claim/);
+  assert.match(details('3'), /Construction takes 15% less time[\s\S]*6 hours/);
+  assert.match(details('3'), /Points still needed<\/dt><dd>69[\s\S]*max="120" value="51"/);
+  assert.doesNotMatch(details('3'), /data-claim|Ready to claim/);
+  assert.match(details('4'), /No reward/);
+  const visit = matrixDetails(progress, { matrixSource: 'visit' }, items);
+  assert.match(visit, /50 so far[\s\S]*midnight UTC/);
+  assert.doesNotMatch(visit, /Refunds/);
+  assert.match(matrixDetails({ ...progress, points: 250, level: 4, nextLevelAt: null }, {}, items), /All levels reached/);
+});
+
 test('alliance dashboard owns invitations, applications and founding while the directory only searches', async () => {
   const calls = [];
   const results = {};

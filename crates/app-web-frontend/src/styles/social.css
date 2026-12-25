@@ -264,8 +264,25 @@
 .rarity.is-rare { color: var(--crystal); border-color: var(--crystal); }
 .rarity.is-epic { color: var(--dark-matter); border-color: var(--dark-matter); }
 .rarity.is-legendary { color: var(--sun); border-color: var(--sun); }
-.matrix-head progress { height: .5rem; margin-block: var(--space-2) var(--space-4); }
-.matrix-track > li { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: .6rem 0; min-height: 3.5rem; }
+.matrix-link { padding: .4rem; justify-content: start; background: transparent; color: var(--text); text-align: start; line-height: 1.4; overflow-wrap: anywhere; min-width: 0; }
+.matrix-link:is(:hover, :focus-visible) { background: var(--hover); border-color: var(--line-strong); }
+.matrix-head .matrix-link { color: var(--ice); }
+.matrix-head .fact-list button { width: 100%; font-weight: 500; }
+.matrix-meter { display: grid; grid-template-columns: 1fr; width: 100%; margin-block-end: var(--space-3); }
+.matrix-meter progress, .matrix-details progress { width: 100%; min-width: 0; height: .5rem; }
+.matrix-track > li { display: flex; align-items: center; gap: var(--space-2); padding: .35rem 0; min-height: 3.5rem; }
+.matrix-track .matrix-link { flex: 1; display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) auto; gap: var(--space-3); }
+.matrix-track strong { color: var(--ice); }
+.matrix-details { overflow-wrap: anywhere; }
+.matrix-details > * + *, .matrix-details li + li { margin-block-start: var(--space-3); }
+.matrix-details dl > div { display: flex; justify-content: space-between; gap: var(--space-2); }
+.matrix-details dd { font-weight: 620; }
+@media (max-width: 32rem) {
+  .matrix-track .matrix-link { grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-2); }
+  .matrix-track .matrix-link > :last-child { grid-column: 2; justify-self: start; }
+  .matrix-track .matrix-link .shop-line { width: 100%; }
+  .matrix-track .compact-button { max-width: 38%; overflow-wrap: anywhere; }
+}
 .matrix-track > li + li { border-block-start: 1px solid var(--line); }
 .matrix-track .rank-badge { width: auto; justify-content: center; }
 .matrix-track .is-reached .rank-badge { color: var(--good); border-color: var(--good); }
