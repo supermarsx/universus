@@ -60,6 +60,9 @@
 
 /* Where reading comes first: the title and nothing else. */
 .page-head[data-head="quiet"] { display: block; min-height: 0; overflow: visible; border: 0; border-radius: 0; background: none; }
+/* The dark ground of the way to the guide ends below the title. */
+.page-head[data-head="quiet"] h1 { position: relative; }
+.page-head[data-head="quiet"] #page-help { margin-block-start: var(--space-1); }
 .page-head[data-head="quiet"] .page-words { display: block; max-width: none; padding: 0; }
 .page-head[data-head="quiet"] :is(.page-picture, .page-place, .page-facts, .page-action) { display: none; }
 

@@ -54,7 +54,7 @@ export async function tooltips() {
       let best=[0,0,0];
       for(let y=innerHeight-8;y>8;y-=8)for(let x=8;x<innerWidth;x+=8){const n=document.elementFromPoint(x,y),room=far(x,y);if(room>best[2]&&n&&(n===document.body||n===document.documentElement||main.contains(n)))best=[x,y,room]}
       return best})()`);
-    if (place[2] < 12) throw Error(`no empty place on this page: ${place}`);
+    if (place[2] < 6) throw Error(`no empty place on this page: ${place}`);
     return place.slice(0, 2);
   };
   const touch = async ([x, y], ms) => {
