@@ -110,16 +110,57 @@ fieldset .field-check + .field-check { margin-block-start: var(--space-2); }
 
 /* Each picture has the colours of its own theme. */
 legend h2 { color: var(--text); }
-.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: var(--gap); }
-.theme-card { position: relative; display: grid; gap: var(--space-2); padding: var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
-.theme-card input { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); accent-color: var(--sun); }
+/* Keep the labels and focus ring in the active palette. Only the miniature
+   interface uses the colours of the candidate theme. */
+.theme-grid, .theme-pair, .theme-families {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: var(--space-2);
+}
+.theme-families {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-4);
+  margin-block-start: var(--space-4);
+}
+.theme-family { min-width: 0; }
+.theme-family h3 { margin: 0 0 var(--space-2); font-size: var(--text-s); overflow-wrap: anywhere; }
+.theme-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.theme-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  align-content: start;
+  padding: var(--space-2);
+  background: var(--deck);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.theme-card:hover { background: var(--hover); }
+.theme-card input { margin: 0; padding: 0; cursor: pointer; }
 .theme-card:has(:checked) { border-color: var(--sun); box-shadow: inset 0 0 0 1px var(--sun); }
 .theme-card:has(:focus-visible) { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
-.theme-picture { display: grid; gap: .35rem; padding: .6rem; background: var(--void); border: 1px solid var(--line); border-radius: var(--radius); }
-.theme-picture i { height: .4rem; width: 70%; background: var(--text); border-radius: 1px; }
-.theme-picture i + i { width: 45%; background: var(--ice); }
-.theme-picture b { height: .9rem; width: 40%; background: var(--sun); border-radius: 2px; }
-.theme-name { font-weight: 600; }
+.theme-picture {
+  grid-area: 1 / 1 / 2 / -1;
+  display: grid;
+  grid-template-columns: 1fr 30%;
+  gap: .33rem;
+  align-items: center;
+  padding: .6rem;
+  background: var(--void);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) * .65);
+}
+.theme-picture i { height: .3rem; width: 90%; background: var(--text); border-radius: 1px; }
+.theme-picture i + i { width: 60%; background: var(--ice); }
+.theme-picture b { grid-area: 1 / 2 / 3 / 3; height: .85rem; background: var(--sun); border-radius: 2px; }
+.theme-name { font-size: var(--text-s); font-weight: 600; overflow-wrap: anywhere; }
+.theme-card small { grid-column: 1 / -1; color: var(--muted); }
+@container (max-width: 21rem) {
+  .theme-card { column-gap: .3rem; padding: .375rem; }
+}
 
 /* The long form beside the short ones. */
 @media (min-width: 60rem) {

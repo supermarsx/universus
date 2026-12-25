@@ -122,3 +122,70 @@ test('appearance offers planet time and fixed lighting beside motion and saves l
   await change();
   assert.deepEqual(changes, ['day']);
 });
+
+const families = ['spring', 'summer', 'autumn', 'winter', 'oled', 'terminal', 'underground', 'heroes', 'pop'];
+const variants = ['dark', 'light'];
+const theme = (key, owned = true) => ({ key, style: key, owned });
+const originals = ['command', 'polar', 'ember', 'verdant'].map((key) => theme(key, false));
+
+test('each purchased theme has two named swatches in one radio group in every language', () => {
+  const themes = [...originals, theme('matrix-complete'), theme('architect-theme'),
+    ...families.flatMap((family) => variants.map((variant) => theme(family + '-' + variant)))];
+  for (const language of ['en-US', 'pt-PT', 'de-DE', 'es-ES', 'fr-FR', 'it-IT']) {
+    const locale = (file) => JSON.parse(readFileSync(new URL(`../../locales/${language}/${file}.json`, import.meta.url), 'utf8'));
+    const texts = locale('account');
+    const shop = locale('commerce');
+    const { themePicker } = make(['look'], 'themePicker', { texts, t: (key) => texts[key] });
+    const html = themePicker({ themes, themeKey: 'winter-light' });
+    assert.equal(html.match(/type="radio" name="theme"/g).length, 24);
+    assert.equal(html.match(/ checked/g).length, 1);
+    assert.match(html, /value="winter-light" aria-labelledby="family-winter theme-\d+" checked/);
+    assert.equal(html.match(/class="theme-family"/g).length, 9);
+    for (const family of families) {
+      const title = texts['account.look.family.' + family];
+      assert.ok(title && html.includes(`id="family-${family}">${title}</h3>`));
+      assert.equal(shop[`commerce.cosmetic.${family}_dark.name`], title);
+      assert.ok(shop[`commerce.cosmetic.${family}_dark.about`]);
+      for (const variant of variants) {
+        const key = family + '-' + variant;
+        const id = html.split(`value="${key}" aria-labelledby="family-${family} `)[1].split('"')[0];
+        const label = texts['account.look.variant.' + variant];
+        assert.ok(label && html.includes(`id="${id}">${label}</span>`));
+        assert.ok(html.includes('swatch-' + key + '"'));
+      }
+    }
+  }
+});
+
+test('appearance offers only owned pairs, saves a light variant and restores it on refusal', async () => {
+  const root = {};
+  const changes = [];
+  const themes = [...originals, theme('architect-theme'), theme('spring-dark'), theme('spring-light'), theme('pop-dark', false)];
+  let change;
+  const inputs = themes.map(({ key }) => ({ value: key }));
+  const element = { elements: { css: {} }, addEventListener() {} };
+  const notices = [];
+  const { loadAppearance } = make(['look'], 'loadAppearance', {
+    daytime: { choice: () => 'auto' },
+    api: async (path, request) => {
+      if (!request) return path.endsWith('preferences') ? { themes, themeKey: 'command' } : { removed: [], customCss: '' };
+      changes.push([path, request.method, request.body]);
+      if (changes.length > 1) throw Error('refused');
+      return { themes, themeKey: 'spring-light' };
+    },
+    window: { matchMedia: () => element },
+    $: (selector) => selector === '[data-look]' ? { addEventListener(_, run) { change = run; } } : element,
+    $$: (selector) => selector === 'input[name="theme"]' ? inputs : [],
+    asksMotion: () => false, loading() {}, finish() {}, switchRow: () => '', FORM_FEEDBACK: '', onSubmit() {},
+    notify: ({ tone }) => notices.push(tone)
+  });
+  await loadAppearance(root);
+  assert.match(root.innerHTML, /href="\/matrix-shop\?kind=theme"/);
+  assert.doesNotMatch(root.innerHTML, /family-pop|pop-dark|family-summer/);
+  assert.match(root.innerHTML, /value="architect-theme"/);
+  await change({ target: { value: 'spring-light' } });
+  assert.deepEqual(changes[0], ['/api/themes/user/preferences', 'PUT', { themeKey: 'spring-light' }]);
+  await change({ target: { value: 'spring-dark' } });
+  assert.deepEqual(inputs.filter((input) => input.checked).map((input) => input.value), ['spring-light']);
+  assert.deepEqual(notices, ['good', 'danger']);
+});

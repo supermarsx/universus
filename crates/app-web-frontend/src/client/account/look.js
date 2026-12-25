@@ -41,6 +41,34 @@
     })));
   }
 
+  const THEME_FAMILIES = ['spring', 'summer', 'autumn', 'winter', 'oled', 'terminal', 'underground', 'heroes', 'pop'];
+
+  /** A Matrix purchase unlocks two choices. Render only the variants the
+   * preferences API returns as owned, even during a rolling update. */
+  function themePicker({ themes, themeKey }) {
+    const remaining = new Map(themes.map((theme) => [theme.key, theme]));
+    let index = 0;
+    const card = (theme, family, variant) => {
+      const id = 'theme-' + index++;
+      const style = /^[a-z0-9-]+$/.test(theme.style) ? theme.style : 'command';
+      const name = family ? t('account.look.variant.' + variant) : texts['account.look.theme.' + style] || theme.name || theme.key;
+      const labelled = family ? ` aria-labelledby="family-${family} ${id}"` : '';
+      return `<label class="theme-card"><input type="radio" name="theme" value="${escapeHtml(theme.key)}"${labelled}${theme.key === themeKey ? ' checked' : ''}><span class="theme-picture swatch-${style}" aria-hidden="true"><i></i><i></i><b></b></span><span class="theme-name" id="${id}">${escapeHtml(name)}</span>${theme.owned && !family ? `<small>${escapeHtml(t('account.look.owned'))}</small>` : ''}</label>`;
+    };
+    const families = THEME_FAMILIES.map((family) => {
+      const choices = ['dark', 'light'].map((variant) => {
+        const key = family + '-' + variant;
+        const theme = remaining.get(key);
+        remaining.delete(key);
+        if (!theme?.owned) return '';
+        return card(theme, family, variant);
+      }).join('');
+      return choices ? `<section class="theme-family"><h3 id="family-${family}">${escapeHtml(t('account.look.family.' + family))}</h3><div class="theme-pair">${choices}</div></section>` : '';
+    }).join('');
+    const grid = (entries) => entries.length ? `<div class="theme-grid">${entries.map((theme) => card(theme)).join('')}</div>` : '';
+    return grid([...remaining.values()]) + (families ? `<div class="theme-families">${families}</div>` : '');
+  }
+
   async function loadAppearance(root) {
     loading(root, t('account.loading'));
     let look;
@@ -48,8 +76,6 @@
     try { [look, own] = await Promise.all([api('/api/themes/user/preferences'), api('/api/themes/user/custom-css')]); }
     catch (error) { return failure(root, error, () => loadAppearance(root)); }
     const text = (key, values) => escapeHtml(t(key, values));
-    const nameOf = (theme) => texts[`account.look.theme.${theme.style}`] || theme.name || theme.key;
-    const card = (theme, index) => `<label class="theme-card swatch-${escapeHtml(/^[a-z0-9-]+$/.test(theme.style) ? theme.style : 'command')}"><input type="radio" name="theme" value="${escapeHtml(theme.key)}"${theme.key === look.themeKey ? ' checked' : ''}><span class="theme-picture" aria-hidden="true"><i></i><i></i><b></b></span><span class="theme-name" id="theme-${index}">${escapeHtml(nameOf(theme))}</span>${theme.owned ? `<small>${text('account.look.owned')}</small>` : ''}</label>`;
     /** What is said below a choice. */
     const under = {
       motion: () => `<p class="field-hint" id="look-motion-text">${text('account.look.motion_text')}</p>${motionHint()}`,
@@ -62,7 +88,7 @@
       return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
     };
     const lessTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
-    root.innerHTML = `<form method="post" class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend><div class="theme-grid">${look.themes.map(card).join('')}</div></fieldset><p class="field-hint">${text('account.look.more')} <a href="/shop">${text('page.shop')}</a></p></form>
+    root.innerHTML = `<form method="post" class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend>${themePicker(look)}</fieldset><p class="field-hint">${text('account.look.more')} <a href="/matrix-shop?kind=theme">${text('page.matrix-shop')}</a></p></form>
       <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}</section>
       <section class="panel stacked-form"><h2>${text('account.look.pictures')}</h2>${Object.keys(LOOK_CHOICES).map(choice).join('')}</section>
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
