@@ -76,6 +76,7 @@
   },
   "shell.view.failed": "Chargement impossible",
   "shell.view.retry": "Réessayer",
+  "shell.view.again": "Trop de demandes à la fois. Le chargement reprendra tout seul dans {wait}.",
   "shell.view.changed": "Quelque chose a changé pendant que vous remplissiez le formulaire.",
   "shell.view.newer": "Cette page a changé depuis votre dernière visite.",
   "shell.view.old": "Le jeu est injoignable. Vous voyez l’état du {time}.",

@@ -74,6 +74,7 @@
   },
   "shell.view.failed": "This could not be loaded",
   "shell.view.retry": "Try again",
+  "shell.view.again": "That was too much at once. This loads by itself in {wait}.",
   "shell.view.changed": "Something changed while you were filling in the form.",
   "shell.view.newer": "This page has changed since you last opened it.",
   "shell.view.old": "The game cannot be reached. You see the state of {time}.",

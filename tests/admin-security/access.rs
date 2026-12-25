@@ -521,7 +521,8 @@ async fn a_forged_client_address_and_other_api_routes_stay_out() {
             let (status, answer) = staff.browser.post(&stack, path, json!({})).await;
             assert!(
                 [400, 401, 403, 404].contains(&status.as_u16()),
-                "{path} {status} {answer}"
+                "{path} {status} {answer}\n{}",
+                stack.logs()
             );
             assert!(answer.get("data").is_none(), "{path} {answer}");
         }

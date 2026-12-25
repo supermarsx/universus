@@ -88,6 +88,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # It is a workspace of its own with its own lock file, so nothing above notices when
+      # a changed dependency of the services leaves it behind.
+      - name: The load tool compiles
+        run: cargo check --locked --manifest-path tests/load/Cargo.toml --target-dir target
+
   test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest

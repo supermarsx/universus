@@ -8,7 +8,7 @@
 //   QUICK   leaves out themes and Tab, to look at pictures
 //   DENSITY pixels of the screen for one of the page: 1, or 2 for a sharp screen
 // MOTION and TRANSPARENCY, as in `support/device.mjs`: run it both ways.
-import { browser, check, sql, GAME, sleep } from '../admin-configuration/driver.mjs';
+import { browser, check, sql, totp, GAME, PASSWORD, sleep } from '../admin-configuration/driver.mjs';
 import { ADMIN_LIGHT, SIZES, axe, bare, blurredIcons, contrast, layout, loading, mirror, none, sameIcons, shot, tabThrough, themesOf } from './checks.mjs';
 import { EMPTY, RICH, STAFF, comeIn, makeStaff } from './world.mjs';
 
@@ -138,16 +138,34 @@ export async function walk(world) {
   }
   /** Staff look at the game of a player: nothing that changes it is offered. */
   async function view(page) {
-    const { base } = await makeStaff(page, `${STAFF}v`);
-    await page.go(`${base}/players?id=${world.ids[RICH]}`);
-    await page.js("(document.querySelector('[data-act=view]').click(),1)");
-    await page.until("!!document.querySelector('dialog[open] [name=reason]')");
-    await page.js("(()=>{const f=document.querySelector('dialog[open] [name=reason]');f.value='Test';f.dispatchEvent(new Event('input',{bubbles:true}));f.form.requestSubmit();return 1})()");
-    if (!check('a view is ready', await page.until("!!document.querySelector('[data-open]')"), await page.text())) return;
-    await page.go(await page.js("document.querySelector('[data-open]').href"));
-    check('the game opens with a banner', await page.until("location.pathname==='/overview'&&!!document.querySelector('.staff-view-banner')"), await page.text());
+    const { base, secret } = await makeStaff(page, `${STAFF}v`);
+    let opened = 0;
+    const open = async () => {
+      await page.go(`${base}/players?id=${world.ids[RICH]}`);
+      if (opened) {
+        await page.until("!!document.querySelector('[data-act=end-view]')");
+        await page.js("(document.querySelector('[data-act=end-view]')?.click(),1)");
+        if (!check('the view before is over', await page.until("!document.querySelector('[data-act=end-view]')"), await page.text())) return false;
+      }
+      await page.js("(document.querySelector('[data-act=view]').click(),1)");
+      await page.until("!!document.querySelector('dialog[open] [name=reason]')");
+      await page.js("(()=>{const f=document.querySelector('dialog[open] [name=reason]');f.value='Test';f.dispatchEvent(new Event('input',{bubbles:true}));f.form.requestSubmit();return 1})()");
+      // Some minutes after the sign-in, staff prove once more who they are.
+      if (await page.until("!!document.querySelector('[data-open],#step-up-title')") && await page.js("!!document.querySelector('#step-up-title')")) {
+        await page.set('#step-up-password', PASSWORD);
+        await page.set('#step-up-code', await totp(secret));
+        await page.click('dialog:has(#step-up-title) button[type=submit]');
+      }
+      if (!check('a view is ready', await page.until("!!document.querySelector('[data-open]')"), await page.text())) return false;
+      await page.go(await page.js("document.querySelector('[data-open]').href"));
+      opened = Date.now();
+      return check('the game opens with a banner', await page.until("location.pathname==='/overview'&&!!document.querySelector('.staff-view-banner')"), await page.text());
+    };
+    if (!await open()) return;
     for (const address of player) {
       if (address.startsWith('/account')) continue;
+      // A view ends after 15 minutes, whatever staff are doing.
+      if (Date.now() - opened > 9 * 60_000 && !await open()) return;
       const hidden = HIDDEN.some((start) => address.startsWith(start));
       await look(page, 'view', nameOf(address), GAME + address, async (label) => {
         const offered = await page.js("[...document.querySelectorAll('main button')].filter(n=>n.checkVisibility()&&!n.closest('#galaxy-controls,#alliance-search,#market-filter')&&!n.disabled&&!n.matches('[role=tab], [data-all], .link-button, .tip-word, .tip-sign, [aria-disabled=true], .homeworld .scene-controls > [data-pause]')).map(n=>(n.id?'#'+n.id+' ':'')+Object.keys(n.dataset).filter(k=>!k.startsWith('tip')).join(',')+' '+n.innerText.trim())");

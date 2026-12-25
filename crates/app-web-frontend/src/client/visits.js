@@ -146,14 +146,21 @@
 
   /**
    * Loads a view that is not `live` from its original HTML, which leaves no
-   * handler of the first attempt behind. Returns false for `live` views.
+   * handler of the first attempt behind. Returns false for `live` views. One that
+   * nobody `asked` for takes no form away that is being filled in, and moves the
+   * focus only if it was in what goes.
    */
-  function restartView(target) {
+  function restartView(target, asked = true) {
     const root = target.closest('[data-view]');
     if (!page || root !== page.root || page.view.live) return false;
+    if (!asked && page.edited) {
+      $('.error-state > span', target).textContent = t('shell.error.too_many');
+      return true;
+    }
+    const isInside = root.contains(document.activeElement);
     freshRoot(page);
     page.view.load(page.root);
-    $('#content').focus({ preventScroll: true });
+    if (asked || isInside) $('#content').focus({ preventScroll: true });
     return true;
   }
 

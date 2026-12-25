@@ -529,6 +529,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-027 | `gw/themes::a_theme_is_free_or_owned`, `site/look::the_choices_of_a_player_are_in_the_sheet`, `crates/app-web-frontend/tests/client/motion.test.mjs`, `tests/a11y/looks.mjs` |
 | UIX-028 | `site/look::text_can_be_read_on_the_clouds_of_every_theme`, `site/look::the_choices_of_a_player_are_in_the_sheet`, `tests/a11y/looks.mjs` |
 | UIX-035 | `tests/a11y/notices.mjs` |
+| UIX-036 | `crates/app-web-frontend/tests/client/view.test.mjs` (parts: refused, loads again) |
 | I18-001 | `site/i18n::no_text_is_missing_in_any_language`, `crates/app-admin-web/src/locale.rs::every_language_has_every_text_with_its_placeholders_and_plural_forms`, `crates/platform-messages/src/catalogue.rs::no_message_text_is_missing_in_any_language` |
 | I18-002 | `site/i18n::no_page_has_hardcoded_text`, `site/i18n::every_used_text_exists_and_every_text_is_used` |
 | I18-003 | `site/i18n::keys_belong_to_their_area_and_appear_once` |

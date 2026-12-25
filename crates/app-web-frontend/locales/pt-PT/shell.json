@@ -76,6 +76,7 @@
   },
   "shell.view.failed": "Não foi possível carregar esta parte",
   "shell.view.retry": "Tentar de novo",
+  "shell.view.again": "Foram demasiados pedidos de uma vez. Isto carrega sozinho daqui a {wait}.",
   "shell.view.changed": "Algo mudou enquanto preenchias o formulário.",
   "shell.view.newer": "Esta página mudou desde a última vez que a abriste.",
   "shell.view.old": "Não é possível contactar o jogo. Estás a ver o estado de {time}.",

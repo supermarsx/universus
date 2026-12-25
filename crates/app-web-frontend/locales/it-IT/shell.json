@@ -76,6 +76,7 @@
   },
   "shell.view.failed": "Caricamento non riuscito",
   "shell.view.retry": "Riprova",
+  "shell.view.again": "Troppe richieste in una volta. Il caricamento riparte da solo tra {wait}.",
   "shell.view.changed": "Qualcosa è cambiato mentre compilavi il modulo.",
   "shell.view.newer": "Questa pagina è cambiata dall'ultima volta che l'hai aperta.",
   "shell.view.old": "Il gioco non è raggiungibile. Vedi la situazione del {time}.",

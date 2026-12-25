@@ -69,6 +69,81 @@ test('a form that was sent comes back empty, a refused one does not', async () =
   }
 });
 
+const AGAIN = core.slice(core.indexOf('  const AGAIN_TRIES'), core.indexOf('  function failure('));
+
+/** The parts of a page that were refused. The clock and the timers run by hand. */
+function refusals() {
+  const state = { now: 1000, timers: new Map(), left: 0, signedOut: false, views: [] };
+  const loadAgain = new Function('state', `
+    const performance = { now: () => state.now };
+    const window = {
+      setTimeout: (run, wait) => { state.timers.set(run, state.now + wait); return run; },
+      clearTimeout: (run) => state.timers.delete(run)
+    };
+    const $ = (_, part) => part.isRefused;
+    const restartView = (part, asked) => { state.views.push(asked); return false; };
+    ${AGAIN.replaceAll('pagesLeft', 'state.left').replaceAll('signedOut', 'state.signedOut')}
+    return loadAgain;`)(state);
+  const part = () => ({ isConnected: true, isRefused: true, loads: 0 });
+  const refuse = (one, retryAfter = 10, status = 429) => loadAgain(one, { status, retryAfter }, () => { one.loads += 1; });
+  const wait = (seconds) => {
+    state.now += seconds * 1000;
+    for (const [run, at] of [...state.timers]) if (at <= state.now) { state.timers.delete(run); run(); }
+  };
+  return { state, part, refuse, wait };
+}
+
+test('what was too much at once loads by itself after the time of the server, all parts together', () => {
+  const { state, part, refuse, wait } = refusals();
+  const [one, two] = [part(), part()];
+  const told = refuse(one);
+  assert.ok(told >= 10 && told <= 14, String(told));
+  wait(5);
+  assert.ok(refuse(two) <= told - 5, 'the second waits with the first');
+  assert.equal(state.timers.size, 1);
+  wait(4.9);
+  assert.equal(one.loads, 0, 'not before the server allows it');
+  wait(4.2);
+  assert.deepEqual([one.loads, two.loads], [1, 1]);
+  assert.deepEqual(state.views, [false, false], 'nobody asked for it, so the focus stays');
+});
+
+test('other refusals, and those for a long time, only have the button', () => {
+  const { state, part, refuse } = refusals();
+  assert.equal(refuse(part(), 10, 503), 0);
+  assert.equal(refuse(part(), 3600), 0);
+  assert.equal(state.timers.size, 0);
+});
+
+test('after a few tries only the button is left, and some minutes later it begins anew', () => {
+  const { part, refuse, wait } = refusals();
+  const one = part();
+  for (let turn = 1; turn <= 4; turn += 1) {
+    assert.ok(refuse(one) > 0, `try ${turn}`);
+    wait(15);
+    assert.equal(one.loads, turn);
+  }
+  assert.equal(refuse(one), 0);
+  wait(300);
+  assert.equal(one.loads, 4);
+  assert.ok(refuse(one) > 0);
+});
+
+test('nothing loads again after the page was left, was drawn anew, or the player signed out', () => {
+  const { state, part, refuse, wait } = refusals();
+  const parts = [part(), part(), part()];
+  refuse(parts[0]);
+  state.left += 1;
+  wait(15);
+  refuse(parts[1]);
+  parts[1].isRefused = false;
+  wait(15);
+  refuse(parts[2]);
+  state.signedOut = true;
+  wait(15);
+  assert.deepEqual(parts.map(({ loads }) => loads), [0, 0, 0]);
+});
+
 test('a field that saves at once is not changed a second time', async () => {
   const { root, tick, finish } = setUp(false);
   keepTyping(root);

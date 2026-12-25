@@ -76,6 +76,7 @@
   },
   "shell.view.failed": "No se ha podido cargar",
   "shell.view.retry": "Reintentar",
+  "shell.view.again": "Han sido demasiadas peticiones a la vez. Se cargará solo en {wait}.",
   "shell.view.changed": "Algo ha cambiado mientras rellenabas el formulario.",
   "shell.view.newer": "Esta página ha cambiado desde la última vez que la abriste.",
   "shell.view.old": "No se puede conectar con el juego. Ves el estado de {time}.",

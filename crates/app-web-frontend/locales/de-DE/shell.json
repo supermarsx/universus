@@ -74,6 +74,7 @@
   },
   "shell.view.failed": "Das konnte nicht geladen werden",
   "shell.view.retry": "Erneut versuchen",
+  "shell.view.again": "Das war zu viel auf einmal. In {wait} lädt es von selbst.",
   "shell.view.changed": "Während du das Formular ausgefüllt hast, hat sich etwas geändert.",
   "shell.view.newer": "Diese Seite hat sich geändert, seit du sie zuletzt geöffnet hast.",
   "shell.view.old": "Das Spiel ist nicht erreichbar. Du siehst den Stand vom {time}.",

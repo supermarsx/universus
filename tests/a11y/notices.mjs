@@ -13,10 +13,14 @@ const shown = "[...document.querySelectorAll('#notices .notice')].filter(n=>!n.h
 export async function notices() {
   const chrome = await browser();
   const page = await chrome.tab();
+  let sessionEnd = 0;
   const scene = async (what, run) => {
     let problem = '';
     page.errors.length = 0;
     try { await run(); } catch (error) { problem = error.stack; }
+    // Some scenes change these. The next one must not find what a failed one left.
+    await page.js(`(document.cookie='universus_session_ends=${sessionEnd}; path=/',1)`);
+    await page.size(...SIZES.desktop);
     check(`notices: ${what}`, !problem && !page.errors.length, problem || page.errors);
   };
   const must = (what, holds, detail = '') => { if (!holds) throw Error(`${what} ${JSON.stringify(detail)}`); };
@@ -30,7 +34,8 @@ export async function notices() {
   /** A message that stays, about a new version of the site. */
   const tell = async () => {
     await page.js("(document.dispatchEvent(new Event('universus:version')),1)");
-    must('a message is there', await page.until("!!document.querySelector('[data-notice=version]')", 3000));
+    const isThere = await page.until("!!document.querySelector('[data-notice=version]')", 3000);
+    must('a message is there', isThere, isThere || await page.js("[location.pathname,document.readyState,document.body.innerText.slice(0,300)]"));
   };
   const fresh = async (where = '/buildings') => {
     await away();
@@ -50,6 +55,7 @@ export async function notices() {
   try {
     await page.size(...SIZES.desktop);
     await comeIn(page, RICH);
+    sessionEnd = await page.js("Number(/universus_session_ends=(\\d+)/.exec(document.cookie)[1])");
 
     await scene('nothing on the page moves', async () => {
       await fresh();

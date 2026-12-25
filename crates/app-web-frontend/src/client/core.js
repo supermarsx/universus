@@ -488,6 +488,46 @@
     stopTyping(target);
   }
 
+  /**
+   * What was refused because there were too many requests loads by itself once
+   * the time the server named is over (UIX-036). Some seconds of chance keep
+   * several tabs apart. All parts of a page wait together, and after a few
+   * tries only the button is left.
+   */
+  const AGAIN_TRIES = 4;
+  const AGAIN_SPREAD = 4;
+  const AGAIN_LONGEST = 120;
+  const again = { visit: -1, tries: 0, firedAt: 0, due: 0, waiting: new Map() };
+
+  /** Plans it for `target` and tells the seconds until then, or 0 if the button has to do. */
+  function loadAgain(target, error, retry) {
+    if (error?.status !== 429 || signedOut || error.retryAfter > AGAIN_LONGEST) return 0;
+    const now = performance.now();
+    if (again.visit !== pagesLeft) {
+      window.clearTimeout(again.timer);
+      again.waiting.clear();
+      Object.assign(again, { visit: pagesLeft, tries: 0, due: 0 });
+    } else if (now - again.firedAt > 2 * AGAIN_LONGEST * 1000 && !again.due) again.tries = 0;
+    if (!again.due) {
+      if (again.tries >= AGAIN_TRIES) return 0;
+      again.tries += 1;
+      const wait = (Math.max(1, error.retryAfter || 5) + Math.random() * AGAIN_SPREAD) * 1000;
+      again.due = now + wait;
+      again.timer = window.setTimeout(() => {
+        const waiting = [...again.waiting];
+        again.waiting.clear();
+        Object.assign(again, { due: 0, firedAt: performance.now() });
+        if (signedOut || again.visit !== pagesLeft) return;
+        waiting.forEach(([part, load]) => {
+          // Another part may have drawn it anew, or the player has pressed the button.
+          if (part.isConnected && $('.retry-view', part)) restartView(part, false) || load();
+        });
+      }, wait);
+    }
+    again.waiting.set(target, retry);
+    return Math.ceil((again.due - now) / 1000);
+  }
+
   function failure(target, error, retry) {
     if (!target) return;
     target.setAttribute('aria-busy', 'false');
@@ -502,7 +542,8 @@
       target.innerHTML = `<div class="empty-state" role="status">${escapeHtml(error.message)}</div>`;
       return restoreFocus(target);
     }
-    target.innerHTML = `<div class="error-state" role="alert"><strong>${escapeHtml(t('shell.view.failed'))}</strong><span>${escapeHtml(error.message || error)}</span><button type="button" class="secondary retry-view">${escapeHtml(t('shell.view.retry'))}</button></div>`;
+    const wait = loadAgain(target, error, retry);
+    target.innerHTML = `<div class="error-state" role="alert"><strong>${escapeHtml(t('shell.view.failed'))}</strong><span>${escapeHtml(wait ? t('shell.view.again', { wait: formatDuration(wait) }) : error.message || error)}</span><button type="button" class="secondary retry-view">${escapeHtml(t('shell.view.retry'))}</button></div>`;
     const button = $('.retry-view', target);
     button.addEventListener('click', () => {
       target.focus();
