@@ -51,7 +51,7 @@
     const card = (theme, family, variant) => {
       const id = 'theme-' + index++;
       const style = /^[a-z0-9-]+$/.test(theme.style) ? theme.style : 'command';
-      const name = family ? t('account.look.variant.' + variant) : texts['account.look.theme.' + style] || theme.name || theme.key;
+      const name = family ? t(`account.look.variant.${variant}`) : texts[`account.look.theme.${style}`] || theme.name || theme.key;
       const labelled = family ? ` aria-labelledby="family-${family} ${id}"` : '';
       return `<label class="theme-card"><input type="radio" name="theme" value="${escapeHtml(theme.key)}"${labelled}${theme.key === themeKey ? ' checked' : ''}><span class="theme-picture swatch-${style}" aria-hidden="true"><i></i><i></i><b></b></span><span class="theme-name" id="${id}">${escapeHtml(name)}</span>${theme.owned && !family ? `<small>${escapeHtml(t('account.look.owned'))}</small>` : ''}</label>`;
     };
@@ -63,7 +63,7 @@
         if (!theme?.owned) return '';
         return card(theme, family, variant);
       }).join('');
-      return choices ? `<section class="theme-family"><h3 id="family-${family}">${escapeHtml(t('account.look.family.' + family))}</h3><div class="theme-pair">${choices}</div></section>` : '';
+      return choices ? `<section class="theme-family"><h3 id="family-${family}">${escapeHtml(t(`account.look.family.${family}`))}</h3><div class="theme-pair">${choices}</div></section>` : '';
     }).join('');
     const grid = (entries) => entries.length ? `<div class="theme-grid">${entries.map((theme) => card(theme)).join('')}</div>` : '';
     return grid([...remaining.values()]) + (families ? `<div class="theme-families">${families}</div>` : '');
