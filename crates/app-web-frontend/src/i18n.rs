@@ -694,7 +694,7 @@ mod tests {
             }
         }
         // Names of keys, headers and browser functions.
-        const NAMES: [&str; 13] = [
+        const NAMES: [&str; 14] = [
             "Id",
             // Outside the address of the staff site nothing tells that there is one.
             "Not found",
@@ -708,6 +708,7 @@ mod tests {
             "End",
             "Accept",
             "Content-Type",
+            "Retry-After",
             "Authorization: Bearer …",
         ];
         // Messages for developers, and the names of pages in the code.
