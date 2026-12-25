@@ -201,7 +201,7 @@
           c = mix(c, body, 1. - smoothstep(1. - soft, 1. + soft, far));
         }
       }
-      if (moon.w >= 0.) c = mix(c, other.rgb, other.a);
+      if (!(moon.w < 0.)) c = mix(c, other.rgb, other.a);
       color = vec4(c + dither(gl_FragCoord.xy) / 255., 1);
     }`;
 

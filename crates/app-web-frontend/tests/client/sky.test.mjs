@@ -77,7 +77,7 @@ async function signIn({ jar = cookies(), wishes = [], battery = null, saveData =
     navigator: { connection: { saveData }, getBattery: battery ? async () => ({ addEventListener() {}, ...battery }) : undefined, hardwareConcurrency: 8 },
     $: (selector) => (selector === '.site-footer' ? footer : { dataset: { surface: '/surface', band: '/band', moon: '/moon' } })
   };
-  new Function(...Object.keys(helpers), `${read('motion_choice.js')}${read('sky_start.js')}\nstartSky();`)(...Object.values(helpers));
+  new Function(...Object.keys(helpers), `${read('motion_choice.js')}const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)'); const applyMotion = () => {}; ${read('sky_start.js')}\nstartSky();`)(...Object.values(helpers));
   const settle = () => new Promise((done) => setTimeout(done, 5));
   await settle();
   return { seen, queries, document, jar, settle, press: async () => { seen.button.listeners.click(); await settle(); } };

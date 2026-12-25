@@ -390,9 +390,7 @@ body { padding-block-end: var(--notice-room, 0px); }
 .auth-page::after { content: ""; position: fixed; z-index: -1; inset: 0; background: var(--void); opacity: 0; pointer-events: none; }
 .auth-page.is-leaving::after { opacity: 1; }
 .auth-page.is-leaving .public-page { opacity: 0; translate: 0 -.35rem; }
-@media (prefers-reduced-motion: no-preference) {
-  .auth-page::after, .auth-page .public-page { transition: opacity .18s ease-out, translate .18s ease-out; }
-}
+:root[data-motion="full"] .auth-page::after, :root[data-motion="full"] .auth-page .public-page { transition: opacity .18s ease-out, translate .18s ease-out; }
 /* Stars pass behind these words, which stand on no card. */
 .auth-page .public-header { background: linear-gradient(color-mix(in srgb, var(--void) 88%, transparent) 45%, transparent); }
 .auth-page .site-footer > * { --ground: color-mix(in srgb, var(--void) 85%, transparent); border-radius: var(--radius); background: var(--ground); box-shadow: 0 0 .9rem .45rem var(--ground); }

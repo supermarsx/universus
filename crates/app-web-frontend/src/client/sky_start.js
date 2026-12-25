@@ -9,12 +9,11 @@
   function startSky() {
     const address = meta('sky');
     if (!address) return;
-    const less = window.matchMedia('(prefers-reduced-motion: reduce)');
     const plain = ['(prefers-contrast: more)', '(forced-colors: active)'].map((wish) => window.matchMedia(wish));
     const refused = () => plain.some(({ matches }) => matches) || navigator.connection?.saveData === true;
     let choice = motionChoice.get();
     /** With less motion it stands still until the button is pressed: many computers ask for that by themselves. */
-    const still = () => choice ? choice === 'still' : less.matches;
+    const still = () => choice ? choice === 'still' : lessMotion.matches;
     let battery = null;
     let scene = null;
     let canvas = null;
@@ -51,6 +50,7 @@
         // Kept here as well: a browser may refuse the cookie.
         choice = still() ? 'always' : 'still';
         motionChoice.set(choice);
+        applyMotion();
         follow();
       });
       $('.site-footer')?.append(button);
@@ -89,7 +89,7 @@
       } catch (_) { end(); }
     }
 
-    [less, ...plain].forEach((wish) => wish.addEventListener('change', follow));
+    [lessMotion, ...plain].forEach((wish) => wish.addEventListener('change', follow));
     document.addEventListener('visibilitychange', follow);
     const begin = () => {
       const idle = window.requestIdleCallback || ((run) => window.setTimeout(run, 300));
