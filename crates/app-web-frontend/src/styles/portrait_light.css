@@ -149,10 +149,16 @@
   --trace-edge: inset(9% 30% 11% 32%); --effect: field; --cycle: 4.6s;
 }
 .art[data-art="combustion_drive"] {
-  --light-at: 50% 48%; --trace-inset: var(--square-inset, 0);
-  --trace: linear-gradient(180deg, transparent 46%, var(--fx-core-9) 53%, var(--fx-fire-9) 67%, transparent 81%);
-  --trace-edge: polygon(43% 46%, 57% 46%, 63% 80%, 51% 74%, 35% 82%);
-  --effect: discharge; --cycle: 2.9s;
+  /* Anchor the exhaust at the bell. Counterlit strands end in the steam
+     on either side of the darker roll of smoke in the foreground. */
+  --light-at: 50.8% 46%; --trace-inset: var(--square-inset, 0); --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 4% 25% at 44% 64%, var(--fx-core-4), transparent),
+    radial-gradient(ellipse 2% 19% at 52% 62%, var(--fx-core-1), transparent),
+    radial-gradient(ellipse 3.5% 21% at 58% 69%, var(--fx-core-6), transparent),
+    radial-gradient(ellipse 9% 12% at 38% 82%, var(--fx-fire-11), transparent),
+    radial-gradient(ellipse 8% 11% at 62% 83%, var(--fx-fire-9), transparent);
+  --trace-edge: polygon(42% 46%, 59% 46%, 63% 67%, 67% 78%, 73% 90%, 59% 93%, 50% 78%, 39% 93%, 28% 89%, 36% 77%, 39% 62%);
+  --effect: exhaust-flow; --cycle: 2.4s; --trace-direction: normal;
 }
 .art[data-art="impulse_drive"] {
   --light-at: 57% 48%;
@@ -176,10 +182,12 @@
   --trace-edge: inset(0 0 35% 0); --effect: field; --cycle: 6.4s;
 }
 .art[data-art="armour_technology"] {
-  --light-at: 44% 43%;
-  --trace: linear-gradient(115deg, transparent 28%, var(--fx-core-4) 42%, transparent 51%);
-  --trace-edge: polygon(20% 42%, 47% 44%, 79% 57%, 99% 54%, 99% 56%, 79% 59%, 47% 46%, 20% 44%);
-  --effect: reflection; --cycle: 7.6s;
+  /* Sweep a narrow reflection along the machined bevel. The silhouette
+     stays fixed on the metal, clear of the ceramic and carbon layers. */
+  --light-at: 47.4% 45%;
+  --trace: linear-gradient(112deg, transparent 39%, var(--fx-core-4) 47%, white 49%, var(--fx-core-2) 50%, transparent 56%) 100% 50% / 280% 100% no-repeat;
+  --trace-edge: polygon(9% 49.6%, 13% 49%, 20% 42.2%, 47.5% 44.6%, 79.4% 57%, 100% 54%, 100% 55%, 79.4% 58.2%, 47.5% 45.9%, 20% 43.1%, 13.4% 50%, 9% 51%);
+  --effect: bevel-glint; --cycle: 6.8s; --trace-direction: normal;
 }
 .art[data-art="espionage_technology"] {
   --light-at: 46% 46%; --trace-inset: var(--square-inset, 0); --trace-origin: var(--light-at);
@@ -212,6 +220,20 @@
   --trace: radial-gradient(ellipse 6.4% 5.7% at var(--light-at), transparent 66%, var(--fx-fire-8) 78%, var(--fx-core-7) 87%, transparent 97%);
   --trace-edge: polygon(40% 40%, 54% 35%, 58% 41%, 50% 44%);
   --effect: lens; --cycle: 4.4s;
+}
+@keyframes exhaust-flow {
+  0%, 100% { opacity: .16; transform: scale(1, .95); }
+  16% { opacity: .55; transform: scale(1.02, 1.04); }
+  29% { opacity: .29; transform: scale(.99, .98); }
+  49% { opacity: .63; transform: scale(1.01, 1.06); }
+  67% { opacity: .21; transform: scale(.98, .97); }
+  83% { opacity: .44; transform: scale(1, 1.02); }
+}
+@keyframes bevel-glint {
+  0%, 14% { opacity: 0; background-position: 100% 50%; }
+  35% { opacity: .48; }
+  53% { opacity: .32; }
+  75%, 100% { opacity: 0; background-position: 0% 50%; }
 }
 @keyframes discharge {
   0%, 100% { opacity: .09; } 28% { opacity: .47; } 45% { opacity: .19; } 72% { opacity: .58; }

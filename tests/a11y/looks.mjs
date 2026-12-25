@@ -442,12 +442,17 @@ export async function looks() {
           const picture = getComputedStyle(image);
           const height = Math.max(frame.clientHeight, frame.clientWidth * image.naturalHeight / image.naturalWidth);
           return { key: frame.dataset.art, animation: light.animationName, content: light.content,
+            clipped: light.clipPath.startsWith('polygon('),
             trace: light.backgroundImage !== 'none' && !!light.getPropertyValue('--trace'),
             aligned: Math.abs(parseFloat(light.height) - height) < 4 && getComputedStyle(frame).overflow === 'hidden',
             stable: picture.animationName === 'none' && picture.transform === 'none' };
         }));
       })()`);
       const moving = await portraits();
+      for (const [key, effect] of [['combustion_drive', 'exhaust-flow'], ['armour_technology', 'bevel-glint']]) {
+        const card = moving.find((item) => item.key === key);
+        must(key + ' animates only its exposed surface', card?.animation === effect && card.clipped, card);
+      }
       must('all technologies illustrated', moving.length === 16, moving);
       for (const card of moving) {
         must('light confined to the instrument', card.stable && card.aligned && card.trace
