@@ -3,7 +3,7 @@
   // The server decides again. This only leaves out what it would refuse.
   const SETTING_RIGHTS = {
     economy: 'game:config:economy', resources: 'game:config:economy', buildings: 'game:config:economy', research: 'game:config:economy',
-    combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat',
+    combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat', acs: 'game:config:combat',
     universe: 'game:config:universe',
     alliances: 'game:config:features', events: 'game:config:features', gameplay: 'game:config:features', leaderboards: 'game:config:features', moderation: 'game:config:features',
     notifications: 'config:write'
@@ -53,7 +53,19 @@
     if (scope.universeId && answer.settings.some((setting) => Number(setting.universeId) !== scope.universeId)) {
       throw new Error(t('configuration.settings.unavailable'));
     }
+    for (const group of answer.categories || []) {
+      if (group.category !== 'acs') continue;
+      group.displayName = t('configuration.settings.acs');
+      group.description = t('configuration.settings.acs_hint');
+    }
     for (const setting of answer.settings) {
+      if (setting.category === 'acs' && setting.key.startsWith('fleet.')) {
+        const label = `configuration.settings.${setting.key.slice(6)}`;
+        if (texts[label]) {
+          setting.name = t(label);
+          setting.description = t(`${label}_hint`);
+        }
+      }
       if (setting.key === 'buildings.demolition_enabled') {
         setting.name = t('configuration.settings.demolition');
         setting.description = t('configuration.settings.demolition_hint');

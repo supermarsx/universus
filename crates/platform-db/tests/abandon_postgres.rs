@@ -1039,6 +1039,7 @@ async fn an_existing_database_keeps_its_history() {
         "333_production_percentages.sql",
         "335_vacation_attack_delay.sql",
         "336_specialist_ships.sql",
+        "340_acs_settings.sql",
     ] {
         let path = format!(
             "{}/../../database/sql/steps/{step}",

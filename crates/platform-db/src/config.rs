@@ -76,6 +76,15 @@ pub struct FleetSettings {
     pub espionage_launches_per_minute: i64,
     /// Espionage launches of one player at one other in 24 hours; 0 is no limit.
     pub espionage_launches_per_target: i64,
+    /// Controls new ACS actions. Already launched fleets continue to resolve.
+    pub acs_enabled: bool,
+    pub acs_attack_enabled: bool,
+    pub acs_defend_enabled: bool,
+    pub acs_pacts_enabled: bool,
+    /// Maximum total stay, including depot extensions.
+    pub acs_max_hold_seconds: i64,
+    /// Counts both inbound guests and fleets already defending.
+    pub acs_max_holding_fleets: i64,
     /// Players in a new joint attack (ACS-002).
     pub acs_max_participants: i32,
     /// Part of the remaining time by which a joining fleet may delay (ACS-004).
@@ -184,8 +193,14 @@ pub(crate) const BALANCE_KEYS: &[&str] = &[
     "combat.rapid_fire_enabled",
     "combat.shield_absorption",
     "defense.rebuild_chance",
+    "fleet.acs_attack_enabled",
+    "fleet.acs_defend_enabled",
+    "fleet.acs_enabled",
     "fleet.acs_max_delay_percent",
+    "fleet.acs_max_hold_seconds",
+    "fleet.acs_max_holding_fleets",
     "fleet.acs_max_participants",
+    "fleet.acs_pacts_enabled",
     "fleet.cargo_multiplier",
     "fleet.depot_deuterium_per_hour",
     "fleet.espionage_launches_per_minute",
@@ -366,6 +381,12 @@ impl BalanceValues {
                     .milli("combat.noob_protection_multiplier")?,
                 espionage_launches_per_minute: self.get("fleet.espionage_launches_per_minute")?,
                 espionage_launches_per_target: self.get("fleet.espionage_launches_per_target")?,
+                acs_enabled: self.get("fleet.acs_enabled")?,
+                acs_attack_enabled: self.get("fleet.acs_attack_enabled")?,
+                acs_defend_enabled: self.get("fleet.acs_defend_enabled")?,
+                acs_pacts_enabled: self.get("fleet.acs_pacts_enabled")?,
+                acs_max_hold_seconds: self.get("fleet.acs_max_hold_seconds")?,
+                acs_max_holding_fleets: self.get("fleet.acs_max_holding_fleets")?,
                 acs_max_participants: self.get("fleet.acs_max_participants")?,
                 acs_max_delay_percent: self.get("fleet.acs_max_delay_percent")?,
                 depot_deuterium_per_hour: self.get("fleet.depot_deuterium_per_hour")?,

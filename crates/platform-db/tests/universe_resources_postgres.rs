@@ -228,3 +228,96 @@ async fn offline_planets_earn_each_hour_at_the_rate_then_in_force() {
         assert_eq!(projection.metal_per_hour, 90);
     }
 }
+
+#[tokio::test]
+async fn acs_controls_inherit_global_rules_until_pinned_and_reset_together() {
+    let (office, game) = setup().await;
+    let defaults = game.balance_settings().await.unwrap().fleet;
+    assert!(
+        defaults.acs_enabled
+            && defaults.acs_attack_enabled
+            && defaults.acs_defend_enabled
+            && defaults.acs_pacts_enabled
+    );
+    assert_eq!(
+        (
+            defaults.acs_max_hold_seconds,
+            defaults.acs_max_holding_fleets
+        ),
+        (172800, 15)
+    );
+    let controls = [
+        ("fleet.acs_enabled", "true", "false"),
+        ("fleet.acs_attack_enabled", "true", "false"),
+        ("fleet.acs_defend_enabled", "true", "false"),
+        ("fleet.acs_pacts_enabled", "true", "false"),
+        ("fleet.acs_max_hold_seconds", "172800", "60"),
+        ("fleet.acs_max_holding_fleets", "15", "1"),
+        ("fleet.acs_max_participants", "5", "3"),
+        ("fleet.acs_max_delay_percent", "30", "10"),
+        ("fleet.depot_deuterium_per_hour", "10000", "0"),
+    ];
+    for (key, default, override_value) in controls {
+        local(&office, key, override_value).await;
+        let local = game
+            .universe_settings(1)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.key == key)
+            .unwrap();
+        assert_eq!(local.category, "acs");
+        assert!(local.is_editable && local.is_public && local.is_modified);
+        assert_eq!(local.value.as_deref(), Some(override_value));
+        assert_eq!(local.default_value.as_deref(), Some(default));
+        let (_, public) = game.public_settings_for(2).await.unwrap();
+        assert_eq!(
+            public
+                .iter()
+                .find(|r| r.key == key)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some(default)
+        );
+    }
+    for (key, bad) in [
+        ("fleet.acs_enabled", "maybe"),
+        ("fleet.acs_max_holding_fleets", "16"),
+        ("fleet.acs_max_hold_seconds", "59"),
+        ("fleet.acs_max_hold_seconds", "172801"),
+        ("fleet.acs_max_holding_fleets", "1.5"),
+    ] {
+        assert!(office
+            .change(StaffChange::SetUniverseSetting {
+                universe_id: 1,
+                key: key.into(),
+                value: bad.into()
+            })
+            .await
+            .is_err());
+    }
+    global(&office, "fleet.acs_max_hold_seconds", "7200").await;
+    let hold = |rows: Vec<platform_db::SettingRow>| {
+        rows.into_iter()
+            .find(|r| r.key == "fleet.acs_max_hold_seconds")
+            .unwrap()
+            .value
+            .unwrap()
+    };
+    assert_eq!(hold(game.public_settings_for(1).await.unwrap().1), "60");
+    assert_eq!(hold(game.public_settings_for(2).await.unwrap().1), "7200");
+    office
+        .change(StaffChange::ResetUniverseSettingCategory {
+            universe_id: 1,
+            category: "acs".into(),
+        })
+        .await
+        .unwrap();
+    let reset = game.universe_settings(1).await.unwrap();
+    assert!(reset
+        .iter()
+        .filter(|r| r.category == "acs")
+        .all(|r| !r.is_modified));
+    assert_eq!(hold(reset), "7200");
+}

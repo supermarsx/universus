@@ -50,7 +50,7 @@ pub(super) enum SettingOf<'a> {
 fn category_permission(category: &str) -> Permission {
     match category {
         "economy" | "resources" | "buildings" | "research" => Permission::GameConfigEconomy,
-        "combat" | "defense" | "ships" => Permission::GameConfigCombat,
+        "combat" | "defense" | "ships" | "acs" => Permission::GameConfigCombat,
         "universe" => Permission::GameConfigUniverse,
         "alliances" | "events" | "gameplay" | "leaderboards" | "moderation" => {
             Permission::GameConfigFeatures
