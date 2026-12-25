@@ -177,3 +177,15 @@ test('scenes respect the device, lighting and opt-outs and never read live data'
   off.preload('research');
   assert.equal(off.transfers.length, 0);
 });
+
+test('ranking and notification headers never fall back to colony figures', () => {
+  for (const name of ['leaderboard', 'notifications']) {
+    const { pageHead, text, choose } = page(name, planet(1));
+    assert.equal(text('.page-place') + text('.page-facts'), '');
+    pageHead.fill({ facts: [['ranking', 'Place', '42']] });
+    choose(planet(2));
+    assert.equal(text('.page-place'), '');
+    assert.match(text('.page-facts'), /42/);
+    assert.doesNotMatch(text('.page-facts'), /163/);
+  }
+});

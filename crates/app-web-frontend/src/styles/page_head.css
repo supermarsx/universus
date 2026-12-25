@@ -34,7 +34,7 @@
    a phone and a band from its middle on a wide window, so what matters lies
    between 68 and 95% of its width and 33 and 67% of its height; the left half
    is calm, for the words. */
-.page-head[data-head="research"] { --scene: url(static:research-day-960.webp); --scene-large: url(static:research-day-1920.webp); }
+.page-head[data-head="research"] { --scene: url(static:research-day-960.webp); --scene-large: url(static:research-day-1920.webp); --scene-height: 18%; }
 .page-head[data-head="research"][data-light="night"] { --scene: url(static:research-night-960.webp); --scene-large: url(static:research-night-1920.webp); }
 .page-head[data-head="shipyard"] { --scene: url(static:shipyard-day-960.webp); --scene-large: url(static:shipyard-day-1920.webp); }
 .page-head[data-head="shipyard"][data-light="night"] { --scene: url(static:shipyard-night-960.webp); --scene-large: url(static:shipyard-night-1920.webp); }
@@ -50,11 +50,12 @@
 .page-head[data-head="moons"][data-light="night"] { --scene: url(static:moons-night-960.webp); --scene-large: url(static:moons-night-1920.webp); }
 .page-head[data-head="missiles"][data-light="night"] { --scene: url(static:missiles-night-960.webp); --scene-large: url(static:missiles-night-1920.webp); }
 .page-head[data-head="reports"][data-light="night"] { --scene: url(static:reports-night-960.webp); --scene-large: url(static:reports-night-1920.webp); }
+.page-head[data-head="notifications"] { --scene: url(static:notifications-960.webp); --scene-large: url(static:notifications-1920.webp); --scene-height: 34%; }
 .page-head[data-head="simulator"] { --scene: url(static:simulator-960.webp); --scene-large: url(static:simulator-1920.webp); --scene-height: 36%; }
 .page-head[data-head="leaderboard"] { --scene: url(static:leaderboard-960.webp); --scene-large: url(static:leaderboard-1920.webp); }
 /* The local light changes the exposure of orbital shots and interior displays. */
 .page-head[data-light="night"] .page-picture img,
-.page-head[data-light="night"]:is([data-head="leaderboard"], [data-head="achievements"], [data-head="simulator"]) .page-picture::before {
+.page-head[data-light="night"]:is([data-head="leaderboard"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"]) .page-picture::before {
   --exposure: brightness(.71) contrast(1.13) saturate(.79) hue-rotate(10deg);
 }
 .page-head[data-head="galaxy"][data-light="night"] .page-picture::before {
@@ -63,7 +64,7 @@
 .page-picture img, .page-picture::before { filter: var(--exposure, none); }
 :root[data-motion="full"] .page-picture img { transition: filter 1.2s ease; }
 /* Keep the subject above the fold on panoramic screens. Only luminance changes. */
-:root[data-motion="full"] .page-head:is([data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
+:root[data-motion="full"] .page-head:is([data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
   animation: scene-light 9s ease-in-out infinite alternate;
 }
 @keyframes scene-light { from { filter: var(--exposure, brightness(1)) brightness(.97); } to { filter: var(--exposure, brightness(1)) brightness(1.055); } }
@@ -72,7 +73,6 @@
 /* Keep the survey and dome clear of the title's gradient on phones. */
 @media (max-width: 47.9rem) {
   .page-head[data-head="reports"] .page-picture::before { right: -10%; }
-  .page-head[data-head="research"] .page-picture::before { right: -14%; }
 }
 /* The words have a dark ground of their own on every picture, day and night. It
    ends in one soft curve, so that no edge is seen in the picture. */
@@ -163,3 +163,5 @@
   .page-head { min-height: 0; border: 0; background: none; }
   .page-head .page-words { padding: 0; }
 }
+
+.page-head:is([data-head="notifications"], [data-head="leaderboard"]) .page-place:empty { display: none; }

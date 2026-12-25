@@ -161,7 +161,11 @@
       const wanted = onlyUnread.checked;
       try {
         const notices = await api(`/api/notifications?limit=${NOTICE_PAGE}${wanted ? '&unreadOnly=true' : ''}`);
-        if (wanted !== onlyUnread.checked) return;
+        if (wanted !== onlyUnread.checked || !list.isConnected) return;
+        pageHead.fill({ facts: [
+          ['alerts', t('page.notifications'), formatNumber(notices.length)],
+          ['messages', t('social.messages.unread'), formatNumber(notices.filter((notice) => !notice.isRead).length)]
+        ] });
         const open = $$('details', list).map((node) => node.open);
         list.innerHTML = notices.length ? `<ul class="notice-list">${groupNotices(notices).map(noticeEntry).join('')}</ul>` : emptyState(t(wanted ? 'social.notices.none_unread' : 'social.notices.none'));
         $$('details', list).forEach((node, index) => { node.open = Boolean(open[index]); });

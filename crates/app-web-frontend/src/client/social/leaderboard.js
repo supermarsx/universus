@@ -35,6 +35,10 @@
         const board = await api(`/api/leaderboard/${name}?category=${category}&page=${id(wantedPage)}`);
         if (!isCurrent()) return;
         const isPlayers = name === 'players';
+        if (table.isConnected) pageHead.fill({ facts: [
+          ['ranking', t(isPlayers ? 'social.rank.players' : 'social.rank.alliances'), formatNumber(board.total)],
+          ['trophy', t('social.rank.rank'), board.ownRank ? formatNumber(board.ownRank) : t('social.rank.none')]
+        ] });
         const column = isPlayers
           ? { label: t('social.player'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span><span>${playerLink(entry.id, entry.name)}${entry.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</span></span>` }
           : { label: t('page.alliance'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${allianceLink(entry.id, entry.tag, entry.name)}</span>` };
