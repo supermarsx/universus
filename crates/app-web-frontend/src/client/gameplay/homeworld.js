@@ -331,11 +331,13 @@
     function statusClock() {
       const clock = $('.app .site-footer [data-server-clock]')?.closest('p');
       if (!clock || $('.site-footer [data-sun-times]')) return;
-      clock.insertAdjacentHTML('afterend', `<button type="button" class="tip-word scene-phase" data-sun-times${tipLive('sun-times')}>${icon('clock')}<span data-phase-name></span></button>`);
+      clock.insertAdjacentHTML('afterend', `<button type="button" class="tip-word scene-phase" data-sun-times${tipLive('sun-times')}><span data-phase-icon></span><span data-phase-name></span></button>`);
       const badge = clock.nextElementSibling;
       const update = ({ part }) => {
         if (badge.dataset.phase === part) return;
         badge.dataset.phase = part;
+        const symbols = { day: 'phase-day', night: 'phase-night', dawn: 'phase-dawn', dusk: 'phase-dusk' };
+        $('[data-phase-icon]', badge).innerHTML = icon(symbols[part]);
         const name = partName(part);
         $('[data-phase-name]', badge).textContent = name;
         badge.setAttribute('aria-label', `${t('shell.server_time')} · ${name}`);
