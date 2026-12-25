@@ -116,6 +116,11 @@ struct VacationPayload {
     scheduled_start_at: Option<i64>,
     scheduled_end_at: Option<i64>,
     schedule_blocked: bool,
+    incoming_attack: bool,
+    attack_window_minutes: i32,
+    max_pending_minutes: i32,
+    pending_until: Option<i64>,
+    pending_reason: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -685,6 +690,11 @@ fn vacation_response(result: Result<GameplayVacationRow, GameplayVacationError>)
             scheduled_start_at: vacation.scheduled_start_at,
             scheduled_end_at: vacation.scheduled_end_at,
             schedule_blocked: vacation.schedule_blocked,
+            incoming_attack: vacation.incoming_attack,
+            attack_window_minutes: vacation.attack_window_minutes,
+            max_pending_minutes: vacation.max_pending_minutes,
+            pending_until: vacation.pending_until,
+            pending_reason: vacation.pending_reason,
         }),
         Err(GameplayVacationError::NotFound) => {
             unauthorized("Authenticated account is unavailable")

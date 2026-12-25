@@ -1027,6 +1027,10 @@ async fn vacation_is_switched_through_the_routes() {
     let api = Api::create().await;
     let state = api.data("GET", "/api/account/vacation", None).await;
     assert_eq!(state["active"], false);
+    assert_eq!(state["attackWindowMinutes"], 60);
+    assert_eq!(state["maxPendingMinutes"], 360);
+    assert_eq!(state["incomingAttack"], false);
+    assert!(state["pendingReason"].is_null() && state["pendingUntil"].is_null());
     let (status, _) = api.send("POST", "/api/account/vacation/start", None).await;
     assert_eq!(status, StatusCode::OK);
     let state = api.data("GET", "/api/account/vacation", None).await;
