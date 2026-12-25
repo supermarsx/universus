@@ -229,6 +229,7 @@
   "gameplay.research.combat": "Kampf",
   "gameplay.research.advanced": "Höhere Forschung",
   "gameplay.research.list": "Technologien",
+  "gameplay.research.required_by": "Benötigt für",
   "gameplay.research.tree": "Technikbaum",
   "gameplay.research.queue": "Labor",
   "gameplay.research.queue_empty": "Das Labor ist frei. Wähle unten eine Technologie.",

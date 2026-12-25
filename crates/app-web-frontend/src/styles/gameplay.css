@@ -534,3 +534,10 @@ td .storage-line { min-width: 6.5rem; }
   .order-card.facility .unit-form [data-most] { grid-column: 2 / -1; }
 }
 .order-card.facility .art::after { background: linear-gradient(transparent 84%, var(--deck)), var(--catalogue-sky, none); }
+
+.card-tree { color: var(--muted); font-size: var(--text-s); min-width: 0; overflow-wrap: anywhere; }
+.card-tree summary { cursor: pointer; color: var(--ice); padding-block: .4rem; }
+.card-tree[open] { padding-block-end: .5rem; border-block-end: 1px solid var(--line); }
+.card-tree strong, .card-tree a { display: block; margin-block-start: .5rem; }
+.card-tree .requirements { margin-block: .35rem; }
+.card-output { font-size: var(--text-s); font-variant-numeric: tabular-nums; color: var(--ice); }

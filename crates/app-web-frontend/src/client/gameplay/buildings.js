@@ -72,16 +72,29 @@
     const name = buildingName(key);
     const action = buildingActions(item, name, busy, demolishing);
     const node = nodes?.get(key);
+    const tree = node ? cardTree(nodes, key) : '';
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
       const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
         : item.missingRequirements?.length ? requirementList(item.missingRequirements)
           : `<p class="order-reason">${icon('info')}${escapeHtml(moonRefusal(item.refusalCode, item) || item.unavailableReason || '')}</p>`;
-      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge: levelChip(item.currentLevel), body: reason, action });
+      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge: levelChip(item.currentLevel), body: reason + tree, action });
     }
+    const next = energy?.nextLevels.find(row => row.building === key);
+    const mine = energy?.mines.find(row => row.building === key);
+    const stats = [];
+    if (mine && next?.gain != null) {
+      const now = Math.round(numeric(mine.perHour));
+      const after = Math.round(numeric(mine.perHour) + numeric(next.gain));
+      stats.push(t('forecast.mine.now', { name: RESOURCE_LABELS[MINE_OF[key]]() }) + ' · ' + formatNumber(now) + ' → ' + formatNumber(after));
+    }
+    if (next && numeric(next.net) !== numeric(energy.net)) {
+      stats.push(RESOURCE_LABELS.energy() + ' · ' + signed(energy.net) + ' → ' + signed(next.net));
+    }
+    const body = stats.map(line => `<p class="card-output">${escapeHtml(line)}</p>`).join('') + tree;
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy), action
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy), body, action
     });
   }
 

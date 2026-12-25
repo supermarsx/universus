@@ -235,6 +235,7 @@
   "gameplay.research.combat": "Combat",
   "gameplay.research.advanced": "Recherche avancée",
   "gameplay.research.list": "Technologies",
+  "gameplay.research.required_by": "Nécessaire pour",
   "gameplay.research.tree": "Arbre technologique",
   "gameplay.research.queue": "Laboratoire",
   "gameplay.research.queue_empty": "Le laboratoire est libre. Choisissez une technologie ci-dessous.",
