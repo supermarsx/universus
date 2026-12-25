@@ -297,8 +297,10 @@ mod tests {
             text.contains("universus_http_request_seconds_count{route=\"/api/observed/:id\"} 4\n")
         );
         // The values themselves may have any digits; what must not tell are the labels.
+        // Not those of the tests beside this one: one of them makes labels of all numbers.
         let labels: Vec<&str> = text
             .lines()
+            .filter(|line| !line.starts_with("universus_test_"))
             .filter_map(|line| Some(line.split_once('{')?.1.rsplit_once('}')?.0))
             .collect();
         assert!(labels.len() > 3, "{text}");

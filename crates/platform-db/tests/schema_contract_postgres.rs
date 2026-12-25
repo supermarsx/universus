@@ -631,18 +631,40 @@ fn dat_004_no_service_contains_ddl() {
             let text = std::fs::read_to_string(&path)
                 .unwrap()
                 .replace("\r\n", "\n");
-            let has_ddl = string_literals(&text)
-                .iter()
-                .any(|literal| is_ddl(&literal.text));
-            if has_ddl {
-                offenders.push(name);
+            for literal in string_literals(&text) {
+                if is_ddl(&literal.text) {
+                    offenders.push((name.clone(), literal.text));
+                }
             }
         }
     }
+    // The command `universus` is no service. Going back to a dump without containers, it
+    // empties the database as its owner and lets pg_restore make the tables again. That
+    // is one statement in one text; any other is an offence there too.
+    let (emptying, offenders): (Vec<_>, Vec<_>) =
+        offenders.into_iter().partition(|(name, text)| {
+            name == "universus-cli/src/installed.rs"
+                && text.contains("EXECUTE 'DROP TABLE ' || next_one || ' CASCADE';")
+                && !is_ddl(&text.replacen("DROP TABLE", "", 1))
+        });
     assert!(
         offenders.is_empty(),
         "DDL outside the migrations: {offenders:?}"
     );
+    assert_eq!(emptying.len(), 1, "the exception is not needed any more");
+    // So nothing of it can be in a service.
+    for package in std::fs::read_dir(&crates).unwrap() {
+        let manifest = package.unwrap().path().join("Cargo.toml");
+        if let Ok(text) = std::fs::read_to_string(&manifest) {
+            assert!(
+                !text
+                    .lines()
+                    .any(|line| line.trim_start().starts_with("universus-cli")),
+                "{} uses the command",
+                manifest.display()
+            );
+        }
+    }
 }
 
 /// Everything about the schema that a service can notice.
