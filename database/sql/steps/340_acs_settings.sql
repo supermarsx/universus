@@ -36,6 +36,8 @@ SELECT category_id, key, label, help, 'number', maximum::TEXT, maximum::TEXT, mi
 FROM config_categories CROSS JOIN (VALUES
     ('fleet.acs_max_hold_seconds', 'Maximum defence time (seconds)',
      'Maximum time a defending fleet may stay, including extensions from the alliance depot.', 60, 172800),
+    ('fleet.acs_max_invitations', 'Invitations per attack group',
+     'Maximum number of invitations an attack group can send in total.', 1, 32),
     ('fleet.acs_max_holding_fleets', 'Maximum defending fleets',
      'Maximum number of defending fleets at one planet, including those still on the way.', 1, 15)
 ) AS settings(key, label, help, minimum, maximum)

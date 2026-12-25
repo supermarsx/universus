@@ -104,6 +104,8 @@
   "configuration.settings.acs_defend_enabled_hint": "Bei aktivem ACS dürfen Spieler Flotten zur Verteidigung entsenden und ihre Haltezeit verlängern.",
   "configuration.settings.acs_pacts_enabled": "Allianzpakte",
   "configuration.settings.acs_pacts_enabled_hint": "Spieler aus Allianzen mit einem gemeinsamen Pakt dürfen an gemeinsamen Einsätzen teilnehmen.",
+  "configuration.settings.acs_max_invitations": "Einladungen pro Angriffsgruppe",
+  "configuration.settings.acs_max_invitations_hint": "Höchstzahl der Einladungen, die eine Angriffsgruppe insgesamt verschicken darf.",
   "configuration.settings.acs_max_participants": "Spieler pro Angriff",
   "configuration.settings.acs_max_participants_hint": "Höchstzahl der Spieler in einer neuen Angriffsgruppe einschließlich der Gruppenleitung.",
   "configuration.settings.acs_max_delay_percent": "Maximale Verzögerung (%)",

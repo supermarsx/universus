@@ -246,7 +246,9 @@ async fn acs_controls_inherit_global_rules_until_pinned_and_reset_together() {
         ),
         (172800, 15)
     );
+    assert_eq!(defaults.acs_max_invitations, 32);
     let controls = [
+        ("fleet.acs_max_invitations", "32", "1"),
         ("fleet.acs_enabled", "true", "false"),
         ("fleet.acs_attack_enabled", "true", "false"),
         ("fleet.acs_defend_enabled", "true", "false"),
@@ -282,6 +284,9 @@ async fn acs_controls_inherit_global_rules_until_pinned_and_reset_together() {
         );
     }
     for (key, bad) in [
+        ("fleet.acs_max_invitations", "0"),
+        ("fleet.acs_max_invitations", "33"),
+        ("fleet.acs_max_invitations", "1.5"),
         ("fleet.acs_enabled", "maybe"),
         ("fleet.acs_max_holding_fleets", "16"),
         ("fleet.acs_max_hold_seconds", "59"),

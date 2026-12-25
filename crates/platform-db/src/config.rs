@@ -85,6 +85,8 @@ pub struct FleetSettings {
     pub acs_max_hold_seconds: i64,
     /// Counts both inbound guests and fleets already defending.
     pub acs_max_holding_fleets: i64,
+    /// Maximum total invitations sent for one attack group.
+    pub acs_max_invitations: i64,
     /// Players in a new joint attack (ACS-002).
     pub acs_max_participants: i32,
     /// Part of the remaining time by which a joining fleet may delay (ACS-004).
@@ -199,6 +201,7 @@ pub(crate) const BALANCE_KEYS: &[&str] = &[
     "fleet.acs_max_delay_percent",
     "fleet.acs_max_hold_seconds",
     "fleet.acs_max_holding_fleets",
+    "fleet.acs_max_invitations",
     "fleet.acs_max_participants",
     "fleet.acs_pacts_enabled",
     "fleet.cargo_multiplier",
@@ -387,6 +390,7 @@ impl BalanceValues {
                 acs_pacts_enabled: self.get("fleet.acs_pacts_enabled")?,
                 acs_max_hold_seconds: self.get("fleet.acs_max_hold_seconds")?,
                 acs_max_holding_fleets: self.get("fleet.acs_max_holding_fleets")?,
+                acs_max_invitations: self.get("fleet.acs_max_invitations")?,
                 acs_max_participants: self.get("fleet.acs_max_participants")?,
                 acs_max_delay_percent: self.get("fleet.acs_max_delay_percent")?,
                 depot_deuterium_per_hour: self.get("fleet.depot_deuterium_per_hour")?,

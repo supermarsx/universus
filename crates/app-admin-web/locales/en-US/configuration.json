@@ -104,6 +104,8 @@
   "configuration.settings.acs_defend_enabled_hint": "Allow players to send defending fleets and extend their stay when ACS is enabled.",
   "configuration.settings.acs_pacts_enabled": "Alliance pacts",
   "configuration.settings.acs_pacts_enabled_hint": "Allow players from alliances with a mutual pact to take part in joint missions.",
+  "configuration.settings.acs_max_invitations": "Invitations per attack group",
+  "configuration.settings.acs_max_invitations_hint": "Maximum number of invitations an attack group can send in total.",
   "configuration.settings.acs_max_participants": "Players per attack",
   "configuration.settings.acs_max_participants_hint": "Maximum players in a new attack group, including the leader.",
   "configuration.settings.acs_max_delay_percent": "Maximum delay (%)",

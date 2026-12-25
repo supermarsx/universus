@@ -108,6 +108,8 @@
   "configuration.settings.acs_defend_enabled_hint": "Autoriser l’envoi de flottes en défense et la prolongation de leur séjour lorsque l’ACS est actif.",
   "configuration.settings.acs_pacts_enabled": "Pactes entre alliances",
   "configuration.settings.acs_pacts_enabled_hint": "Autoriser les joueurs d’alliances liées par un pacte à participer à des missions groupées.",
+  "configuration.settings.acs_max_invitations": "Invitations par groupe d’attaque",
+  "configuration.settings.acs_max_invitations_hint": "Nombre total maximal d’invitations qu’un groupe d’attaque peut envoyer.",
   "configuration.settings.acs_max_participants": "Joueurs par attaque",
   "configuration.settings.acs_max_participants_hint": "Nombre maximal de joueurs par nouveau groupe, chef compris.",
   "configuration.settings.acs_max_delay_percent": "Retard maximal (%)",
