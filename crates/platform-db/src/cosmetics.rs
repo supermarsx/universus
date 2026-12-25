@@ -263,8 +263,8 @@ impl Database {
             .await?;
         transaction
             .execute(
-                "UPDATE player_cosmetics SET worn = TRUE
-                 WHERE user_id = $1 AND cosmetic_code = $2 AND NOT worn",
+                "UPDATE player_cosmetics SET worn = TRUE, light_variant = FALSE
+                 WHERE user_id = $1 AND cosmetic_code = $2 AND (NOT worn OR light_variant)",
                 &[&user_id, &code],
             )
             .await?;

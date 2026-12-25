@@ -12,6 +12,27 @@ use crate::{Database, PremiumShopError};
 /// Themes that everybody has. The first is what an account starts with.
 pub const FREE_THEMES: [&str; 4] = ["command", "polar", "ember", "verdant"];
 
+/// The first key is the single cosmetic sold in the Matrix shop. Its companion
+/// is an appearance choice only, never a separate purchase or a free theme.
+const THEME_PAIRS: [(&str, &str); 9] = [
+    ("spring-dark", "spring-light"),
+    ("summer-dark", "summer-light"),
+    ("autumn-dark", "autumn-light"),
+    ("winter-dark", "winter-light"),
+    ("oled-dark", "oled-light"),
+    ("terminal-dark", "terminal-light"),
+    ("underground-dark", "underground-light"),
+    ("heroes-dark", "heroes-light"),
+    ("pop-dark", "pop-light"),
+];
+
+fn light_style(code: &str) -> Option<&'static str> {
+    THEME_PAIRS
+        .iter()
+        .find(|(dark, _)| *dark == code)
+        .map(|(_, light)| *light)
+}
+
 pub const MAX_CUSTOM_CSS_BYTES: usize = 32 * 1024;
 
 /// The choices of the player besides the theme. The first is what an account
@@ -25,7 +46,7 @@ pub const BACKDROPS: [&str; 4] = ["auto", "normal", "weak", "off"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerLook {
-    /// One of [`FREE_THEMES`], or the code of a cosmetic.
+    /// One of [`FREE_THEMES`], or an owned cosmetic or its light variant.
     pub theme: String,
     /// Which palette of the site that is.
     pub style: String,
@@ -81,11 +102,20 @@ fn read(row: Option<Row>) -> PlayerLook {
     let free = free
         .filter(|key| FREE_THEMES.contains(&key.as_str()))
         .unwrap_or_else(|| FREE_THEMES[0].to_string());
+    let worn: Option<String> = row.get("worn");
+    let light = worn
+        .as_deref()
+        .and_then(light_style)
+        .filter(|_| row.get("light_variant"));
     PlayerLook {
-        theme: row
-            .get::<_, Option<String>>("worn")
+        theme: light
+            .map(String::from)
+            .or(worn)
             .unwrap_or_else(|| free.clone()),
-        style: row.get::<_, Option<String>>("style").unwrap_or(free),
+        style: light
+            .map(String::from)
+            .or_else(|| row.get("style"))
+            .unwrap_or(free),
         motion: row.get("motion"),
         motion_asked: row.get("motion_asked"),
         high_contrast: row.get("high_contrast"),
@@ -103,6 +133,7 @@ impl Database {
             .await?
             .query_opt(
                 "SELECT look.theme_key, cosmetics.code AS worn, cosmetics.style,
+                        COALESCE(owned.light_variant, FALSE) AS light_variant,
                         COALESCE(look.motion, 'auto') AS motion,
                         COALESCE(look.motion_asked, FALSE) AS motion_asked,
                         COALESCE(look.high_contrast, FALSE) AS high_contrast,
@@ -136,11 +167,20 @@ impl Database {
             )
             .await?
             .iter()
-            .map(|row| OwnedTheme {
-                code: row.get("code"),
-                name: row.get("name"),
-                description: row.get("description"),
-                style: row.get("style"),
+            .flat_map(|row| {
+                let dark = OwnedTheme {
+                    code: row.get("code"),
+                    name: row.get("name"),
+                    description: row.get("description"),
+                    style: row.get("style"),
+                };
+                let light = light_style(&dark.code).map(|key| OwnedTheme {
+                    code: key.to_string(),
+                    style: key.to_string(),
+                    name: dark.name.clone(),
+                    description: dark.description.clone(),
+                });
+                std::iter::once(dark).chain(light)
             })
             .collect())
     }
@@ -170,7 +210,13 @@ impl Database {
             .theme
             .as_deref()
             .filter(|theme| FREE_THEMES.contains(theme));
-        if let Some(theme) = change.theme.as_deref() {
+        if let Some(choice) = change.theme.as_deref() {
+            // Validate ownership and the purchase factor on the paid item for either choice.
+            let theme = THEME_PAIRS
+                .iter()
+                .find(|(_, light)| *light == choice)
+                .map_or(choice, |(dark, _)| *dark);
+            let light = theme != choice;
             if free.is_none()
                 && crate::cosmetics::wearable_kind(&transaction, user_id, theme)
                     .await?
@@ -189,9 +235,10 @@ impl Database {
                 .await?;
             transaction
                 .execute(
-                    "UPDATE player_cosmetics SET worn = TRUE
-                     WHERE user_id = $1 AND kind = 'theme' AND cosmetic_code = $2 AND NOT worn",
-                    &[&user_id, &theme],
+                    "UPDATE player_cosmetics SET worn = TRUE, light_variant = $3
+                     WHERE user_id = $1 AND kind = 'theme' AND cosmetic_code = $2
+                       AND (NOT worn OR light_variant <> $3)",
+                    &[&user_id, &theme, &light],
                 )
                 .await?;
         }

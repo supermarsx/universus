@@ -31,10 +31,12 @@ async fn free_themes_are_public_and_others_do_not_exist() {
         body["data"],
         json!({"key": "polar", "style": "polar", "owned": false})
     );
-    assert_eq!(
-        get("/api/themes/solstice", None).await.0,
-        StatusCode::NOT_FOUND
-    );
+    for key in ["solstice", "spring-dark", "spring-light", "matrix-complete"] {
+        assert_eq!(
+            get(&format!("/api/themes/{key}"), None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
 }
 
 #[tokio::test]

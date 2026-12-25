@@ -210,3 +210,109 @@ async fn own_css_is_filtered_and_reaches_only_its_owner() {
         .get(0);
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn one_matrix_purchase_unlocks_both_styles_of_only_that_family() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let buyer = sign_in(&db, "Season", "player").await;
+    let sql = db.client().await;
+    sql.execute(
+        "INSERT INTO dark_matter_ledger (universe_id, user_id, amount, balance_after, kind)
+         SELECT universe_id, id, 3000, 0, 'test' FROM users WHERE id = $1",
+        &[&buyer.id],
+    )
+    .await
+    .unwrap();
+    let offers = get(&app, &buyer, "/api/shop-enhanced/cosmetics").await;
+    for family in [
+        "spring",
+        "summer",
+        "autumn",
+        "winter",
+        "oled",
+        "terminal",
+        "underground",
+        "heroes",
+        "pop",
+    ] {
+        let item = offers
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["code"] == format!("{family}-dark"))
+            .unwrap();
+        assert_eq!(item["price"], 3000);
+        assert_eq!(item["rarity"], "legendary");
+        assert_eq!(item["owned"], false);
+        assert!(!offers
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["code"] == format!("{family}-light")));
+    }
+    for key in ["spring-light", "spring-dark"] {
+        assert_eq!(
+            put(&app, &buyer, CHOICE, json!({"themeKey":key})).await,
+            (404, json!("theme_not_owned"))
+        );
+    }
+    let body = json!({"commandId":"spring-purchase","cosmetic":"spring-dark","price":3000});
+    let (status, answer) = call(
+        &app,
+        "POST",
+        "/api/shop-enhanced/purchases",
+        &buyer,
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let prefs = get(&app, &buyer, CHOICE).await;
+    let catalog = prefs["themes"].as_array().unwrap();
+    assert_eq!(catalog.len(), 6);
+    for key in ["ember", "spring-light", "spring-dark", "spring-light"] {
+        if key != "ember" {
+            assert!(catalog
+                .iter()
+                .any(|item| item["owned"] == true && item["style"] == key && item["key"] == key));
+        }
+        let (status, prefs) = put(&app, &buyer, CHOICE, json!({"themeKey":key})).await;
+        assert_eq!(status, 200, "{prefs}");
+        assert_eq!(prefs["themeKey"], key);
+        assert_eq!(get(&app, &buyer, CURRENT).await["style"], key);
+    }
+    for key in ["summer-light", "matrix-complete"] {
+        assert_eq!(
+            put(&app, &buyer, CHOICE, json!({"themeKey":key})).await.0,
+            404
+        );
+    }
+    assert_eq!(get(&app, &buyer, CURRENT).await["style"], "spring-light");
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/shop-enhanced/my-cosmetics/take-off",
+        &buyer,
+        Some(json!({"kind":"theme"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(get(&app, &buyer, CURRENT).await["style"], "ember");
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/shop-enhanced/my-cosmetics/wear",
+        &buyer,
+        Some(json!({"cosmetic":"spring-dark"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(get(&app, &buyer, CURRENT).await["style"], "spring-dark");
+    sql.execute(
+        "DELETE FROM player_cosmetics WHERE user_id = $1",
+        &[&buyer.id],
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &buyer, CURRENT).await["style"], "ember");
+}

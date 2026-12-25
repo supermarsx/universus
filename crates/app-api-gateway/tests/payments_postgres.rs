@@ -128,9 +128,12 @@ async fn purchases_require_proof_in_the_current_session_only_when_enabled() {
     assert_eq!(shop["data"]["requiresTwoFactor"], true);
     assert_eq!(shop["data"]["needsTwoFactor"], true);
     sql.execute("INSERT INTO player_cosmetics(user_id,cosmetic_code,kind,source)
-                 VALUES ($1,'matrix-complete','theme','purchase'), ($1,'architect-theme','theme','matrix')", &[&buyer.id]).await.unwrap();
+                 VALUES ($1,'matrix-complete','theme','purchase'), ($1,'architect-theme','theme','matrix'),
+                        ($1,'spring-dark','theme','purchase')", &[&buyer.id]).await.unwrap();
     for (theme, expected) in [
         ("matrix-complete", StatusCode::FORBIDDEN),
+        ("spring-dark", StatusCode::FORBIDDEN),
+        ("spring-light", StatusCode::FORBIDDEN),
         ("architect-theme", StatusCode::OK),
         ("command", StatusCode::OK),
     ] {
