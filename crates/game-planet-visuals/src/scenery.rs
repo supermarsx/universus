@@ -3,15 +3,12 @@
 //! how long the day is. Nothing is drawn for it.
 
 use crate::globe::{GlobeFamily, GlobePhase};
-use crate::pictures::PictureSpec;
+use crate::pictures::{PictureSpec, MOON_ARCHETYPES};
 use crate::vista::{horizon_share, orbital_disc, surface_sun_is_right};
 use crate::RenderSize;
 
-/// The shortest and the longest day, in seconds.
-const DAY: (u64, u64) = (3 * 3600, 9 * 3600);
-
-/// The day of a place. It follows from the seed alone, so with the clock of the
-/// server everybody has the same hour there.
+/// A body's local light cycle. The stored seed and kind are stable across
+/// picture sizes and development stages, so everyone sees the same local hour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DayCycle {
     pub length_seconds: u32,
@@ -20,10 +17,16 @@ pub struct DayCycle {
 }
 
 impl DayCycle {
+    /// Colonies have a roughly Earth-length day, between 20 and 30 hours.
     pub fn of(seed: u64) -> Self {
-        let length = DAY.0 + mixed(seed) % (DAY.1 - DAY.0 + 1);
+        Self::between_hours(seed, 20, 30)
+    }
+
+    fn between_hours(seed: u64, min: u64, max: u64) -> Self {
+        let length = min * 3600 + mixed(seed) % ((max - min) * 3600 + 1);
         Self {
             length_seconds: length as u32,
+            // Draw longitude separately so fast rotation does not imply dawn.
             offset_seconds: (mixed(seed ^ 0xDA7) % length) as u32,
         }
     }
@@ -58,7 +61,13 @@ pub struct Scenery {
 
 impl PictureSpec {
     pub fn day_cycle(&self) -> DayCycle {
-        DayCycle::of(self.seed)
+        // A public moon icon omits its parent. Use the same slower cycle
+        // there as in the owner's wide surface and orbital views.
+        if MOON_ARCHETYPES.contains(&self.archetype) {
+            DayCycle::between_hours(self.seed, 36, 96)
+        } else {
+            DayCycle::of(self.seed)
+        }
     }
 
     /// The same for both sizes of the views, day and night, and every stage of
@@ -111,7 +120,7 @@ mod tests {
         let days = (0..500).map(DayCycle::of).collect::<Vec<_>>();
         for (seed, day) in days.iter().enumerate() {
             assert_eq!(*day, DayCycle::of(seed as u64));
-            assert!((3 * 3600..=9 * 3600).contains(&day.length_seconds));
+            assert!((20 * 3600..=30 * 3600).contains(&day.length_seconds));
             assert!(day.offset_seconds < day.length_seconds);
         }
         let lengths = days
@@ -119,16 +128,35 @@ mod tests {
             .map(|day| day.length_seconds)
             .collect::<std::collections::BTreeSet<_>>();
         assert!(lengths.len() > 480, "{}", lengths.len());
-        let short = days.iter().filter(|day| day.length_seconds < 6 * 3600);
+        let short = days.iter().filter(|day| day.length_seconds < 25 * 3600);
         assert!((200..300).contains(&short.count()));
         // Fixed: a change would move the sun over every planet at once.
         assert_eq!(
             DayCycle::of(1),
             DayCycle {
-                length_seconds: 13_466,
-                offset_seconds: 10_647
+                length_seconds: 79_723,
+                offset_seconds: 17_405
             }
         );
+    }
+
+    #[test]
+    fn slow_moon_days_match_in_the_map_and_surface_views() {
+        for key in MOON_ARCHETYPES {
+            for seed in 0..100 {
+                let mut moon = spec(key, seed);
+                moon.kind = PictureKind::Globe128;
+                let day = moon.day_cycle();
+                assert!((36 * 3600..=96 * 3600).contains(&day.length_seconds));
+                assert!(day.offset_seconds < day.length_seconds);
+                moon.kind = PictureKind::Surface1920;
+                moon.phase = GlobePhase::Night;
+                moon.development = 4;
+                moon.parent = Some("earth-like");
+                assert_eq!(day, moon.day_cycle());
+                assert_eq!(spec("earth-like", seed).day_cycle(), DayCycle::of(seed));
+            }
+        }
     }
 
     #[test]

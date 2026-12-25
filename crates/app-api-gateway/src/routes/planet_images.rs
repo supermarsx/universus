@@ -332,6 +332,15 @@ struct DayPayload {
     offset_seconds: u32,
 }
 
+impl From<game_planet_visuals::DayCycle> for DayPayload {
+    fn from(day: game_planet_visuals::DayCycle) -> Self {
+        Self {
+            length_seconds: day.length_seconds,
+            offset_seconds: day.offset_seconds,
+        }
+    }
+}
+
 /// Where things are in the wide pictures, in shares of their width and height,
 /// for what the page lays over them.
 #[derive(Debug, Clone, Serialize)]
@@ -447,7 +456,6 @@ impl Pictures {
                 wanted.extend([0, 3].into_iter().filter(|at| !drawn[*at]).map(|at| {
                     key_of(GLOBE_RENDERER_VERSION as u16, &specs[at])
                 }));
-                let day = specs[0].day_cycle();
                 let scenery = specs[0].scenery().into();
                 let [icon_url, globe_url, globe_night_url, banner_url, banner_large_url, banner_night_url, banner_night_large_url, surface_url, surface_large_url, surface_night_url, surface_night_large_url, globe_64_url, globe_256_url, globe_1024_url] =
                     specs.each_ref().map(address);
@@ -468,10 +476,7 @@ impl Pictures {
                     globe_256_url,
                     globe_1024_url,
                     pictures_pending: pending(&OWN_FIELDS, drawn),
-                    day: DayPayload {
-                        length_seconds: day.length_seconds,
-                        offset_seconds: day.offset_seconds,
-                    },
+                    day: specs[0].day_cycle().into(),
                     scenery,
                 }
             })
@@ -494,12 +499,8 @@ impl Pictures {
             .zip(drawn.chunks(PUBLIC_FIELDS.len()))
             .map(|(specs, drawn)| {
                 let [icon_url, globe_url] = specs.each_ref().map(address);
-                let day = specs[0].day_cycle();
                 PublicPictures {
-                    day: DayPayload {
-                        length_seconds: day.length_seconds,
-                        offset_seconds: day.offset_seconds,
-                    },
+                    day: specs[0].day_cycle().into(),
                     world_kind: world_kind(&specs[0]),
                     icon_url,
                     globe_url,

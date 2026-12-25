@@ -155,12 +155,25 @@ async fn every_address_answers_first_with_a_stand_in_and_then_with_the_picture()
     // Five sizes of the globe, its night, and eight banners (IMG-003).
     assert_eq!(addresses(&planets).len(), 14);
     assert_eq!(addresses(&moons).len(), 14);
-    // The hour and the scenery are for the owner's own pictures only.
-    for own in [&planets[0], &moons[0]] {
-        assert!(own["day"]["lengthSeconds"].as_u64().unwrap() >= 3 * 3600);
+    // Both the owner and the map use the same local hour. The detailed
+    // scenery and construction information stay with the owner.
+    let slot = galaxy["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|slot| slot["isOwn"] == true)
+        .unwrap();
+    for (own, public, first, last) in [
+        (&planets[0], slot, 20, 30),
+        (&moons[0], &slot["moon"], 36, 96),
+    ] {
+        let length = own["day"]["lengthSeconds"].as_u64().unwrap();
+        assert!((first * 3600..=last * 3600).contains(&length));
+        assert!(own["day"]["offsetSeconds"].as_u64().unwrap() < length);
+        assert_eq!(own["day"], public["day"]);
         assert!(own["scenery"]["discRadius"].is_number());
     }
-    for word in ["lengthSeconds", "scenery", "buildings", "bannerUrl"] {
+    for word in ["scenery", "buildings", "bannerUrl"] {
         assert!(!galaxy.to_string().contains(word), "{word}");
     }
     for size in [64, 256, 1024] {
