@@ -77,6 +77,9 @@
     "many": "{count} autres messages",
     "other": "{count} autres messages"
   },
+  "shell.view.outage": "Le jeu est peut-être temporairement hors ligne",
+  "shell.error.gateway_down": "La passerelle n’a pas reçu de réponse du serveur de jeu (502). Patientez un instant et réessayez.",
+  "shell.error.service_down": "Le serveur de jeu est indisponible (503). Il est peut-être occupé ou en cours de redémarrage. Réessayez dans une minute.",
   "shell.view.failed": "Chargement impossible",
   "shell.view.retry": "Réessayer",
   "shell.view.again": "Trop de demandes à la fois. Le chargement reprendra tout seul dans {wait}.",

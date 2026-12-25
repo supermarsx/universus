@@ -25,6 +25,7 @@ mod tests {
     fn admin_keeps_the_shared_outline_icons() {
         let css = super::style_sheet();
         assert!(!css.contains("icons-core-") && !css.contains("icons-things-"));
-        assert!(crate::layout::icon("/test", "account").contains("/test/assets/icons.svg#account"));
+        let base = "/test";
+        assert!(crate::layout::icon(base, "account").contains("/test/assets/icons.svg#account"));
     }
 }

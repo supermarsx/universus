@@ -180,6 +180,8 @@
     if (code === 'account_banned') message = banText(payload || {});
     else if (texts[`shell.error.${code}`]) message = t(`shell.error.${code}`);
     else if (texts[`refusals.${code}`]) message = refusalText(code, payload || {});
+    else if (status === 502) message = t('shell.error.gateway_down');
+    else if (status === 503) message = t('shell.error.service_down');
     else if (status === 501) message = t('shell.error.not_built');
     else if (status === 429) {
       message = retryAfter
@@ -188,6 +190,8 @@
     } else if (serverText) message = serverText;
     else message = t('shell.error.unknown', { status: String(status) });
     const error = new Error(message);
+    error.outage = (status === 502 && message === texts['shell.error.gateway_down'])
+      || (status === 503 && message === texts['shell.error.service_down']);
     error.status = status;
     error.code = code || 'request_failed';
     error.retryAfter = retryAfter;
@@ -320,7 +324,8 @@
     const timer = window.setTimeout(() => controller.abort(), timeout);
     try {
       const asked = performance.now();
-      const response = await fetch(`${apiPrefix}${path}`, {
+      const sendRequest = typeof staffRequest === 'function' ? staffRequest : fetch;
+      const response = await sendRequest(`${apiPrefix}${path}`, {
         ...init, headers, credentials: 'same-origin', signal: controller.signal
       });
       clock.heard(response.headers.get('date'), asked);
@@ -543,7 +548,9 @@
       return restoreFocus(target);
     }
     const wait = loadAgain(target, error, retry);
-    target.innerHTML = `<div class="error-state" role="alert"><strong>${escapeHtml(t('shell.view.failed'))}</strong><span>${escapeHtml(wait ? t('shell.view.again', { wait: formatDuration(wait) }) : error.message || error)}</span><button type="button" class="secondary retry-view">${escapeHtml(t('shell.view.retry'))}</button></div>`;
+    const outage = error?.outage;
+    const heading = outage ? t('shell.view.outage') : t('shell.view.failed');
+    target.innerHTML = `<div class="error-state${outage ? ' service-outage' : ''}" role="alert">${outage ? icon('warning') : ''}<strong>${escapeHtml(heading)}</strong><span>${escapeHtml(wait ? t('shell.view.again', { wait: formatDuration(wait) }) : error.message || error)}</span><button type="button" class="secondary retry-view">${escapeHtml(t('shell.view.retry'))}</button></div>`;
     const button = $('.retry-view', target);
     button.addEventListener('click', () => {
       target.focus();

@@ -77,6 +77,9 @@
     "many": "{count} mensajes más",
     "other": "{count} mensajes más"
   },
+  "shell.view.outage": "El juego podría estar temporalmente fuera de servicio",
+  "shell.error.gateway_down": "La pasarela no recibió respuesta del servidor del juego (502). Espera un momento y vuelve a intentarlo.",
+  "shell.error.service_down": "El servidor del juego no está disponible (503). Puede estar ocupado o reiniciándose. Inténtalo de nuevo en un minuto.",
   "shell.view.failed": "No se ha podido cargar",
   "shell.view.retry": "Reintentar",
   "shell.view.again": "Han sido demasiadas peticiones a la vez. Se cargará solo en {wait}.",

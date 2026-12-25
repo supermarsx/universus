@@ -75,6 +75,9 @@
     "one": "{count} weitere Meldung",
     "other": "{count} weitere Meldungen"
   },
+  "shell.view.outage": "Das Spiel ist möglicherweise vorübergehend offline",
+  "shell.error.gateway_down": "Das Gateway hat keine Antwort vom Spielserver erhalten (502). Warte kurz und versuche es erneut.",
+  "shell.error.service_down": "Der Spielserver ist nicht verfügbar (503). Er ist möglicherweise ausgelastet oder startet neu. Versuche es in einer Minute erneut.",
   "shell.view.failed": "Das konnte nicht geladen werden",
   "shell.view.retry": "Erneut versuchen",
   "shell.view.again": "Das war zu viel auf einmal. In {wait} lädt es von selbst.",

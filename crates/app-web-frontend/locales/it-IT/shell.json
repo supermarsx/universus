@@ -77,6 +77,9 @@
     "many": "{count} altri messaggi",
     "other": "{count} altri messaggi"
   },
+  "shell.view.outage": "Il gioco potrebbe essere temporaneamente offline",
+  "shell.error.gateway_down": "Il gateway non ha ricevuto risposta dal server di gioco (502). Attendi un momento e riprova.",
+  "shell.error.service_down": "Il server di gioco non è disponibile (503). Potrebbe essere occupato o in fase di riavvio. Riprova tra un minuto.",
   "shell.view.failed": "Caricamento non riuscito",
   "shell.view.retry": "Riprova",
   "shell.view.again": "Troppe richieste in una volta. Il caricamento riparte da solo tra {wait}.",

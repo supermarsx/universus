@@ -77,6 +77,9 @@
     "many": "Mais {count} mensagens",
     "other": "Mais {count} mensagens"
   },
+  "shell.view.outage": "O jogo pode estar temporariamente indisponível",
+  "shell.error.gateway_down": "O intermediário não recebeu resposta do servidor do jogo (502). Aguarde um momento e tente novamente.",
+  "shell.error.service_down": "O servidor do jogo está indisponível (503). Pode estar ocupado ou a reiniciar. Tente novamente dentro de um minuto.",
   "shell.view.failed": "Não foi possível carregar esta parte",
   "shell.view.retry": "Tentar de novo",
   "shell.view.again": "Foram demasiados pedidos de uma vez. Isto carrega sozinho daqui a {wait}.",

@@ -149,3 +149,9 @@ test('every fact in a text of a refusal is one the server or the page gives', ()
     }
   }
 });
+
+test('gateway and service outages explain recovery, specific refusals stay specific', async () => {
+  assert.match(await told(502, {}), /gateway.*502.*try again/i);
+  assert.match(await told(503, { error: 'unknown' }), /unavailable.*503.*restarting/i);
+  assert.doesNotMatch(await told(503, { code: 'attack_due' }), /restarting/);
+});

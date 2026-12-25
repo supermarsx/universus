@@ -75,6 +75,9 @@
     "one": "{count} more message",
     "other": "{count} more messages"
   },
+  "shell.view.outage": "The game may be temporarily offline",
+  "shell.error.gateway_down": "The gateway couldn’t get a response from the game server (502). Wait a moment and try again.",
+  "shell.error.service_down": "The game server is unavailable (503). It may be busy or restarting. Try again in a minute.",
   "shell.view.failed": "This could not be loaded",
   "shell.view.retry": "Try again",
   "shell.view.again": "That was too much at once. This loads by itself in {wait}.",
