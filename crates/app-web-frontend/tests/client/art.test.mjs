@@ -16,7 +16,7 @@ function made(known = KNOWN) {
 }
 const files = (html) => [...html.matchAll(/src="\/static\/object-([^."]+)\.00c0ffee\.webp"/g)].map(([, name]) => name);
 
-test('one local clock follows the selected colony or moon and manual overrides', () => {
+test('colony and moon artwork always follow the manual setting', () => {
   let now = 0;
   const callbacks = {};
   const dataset = {};
@@ -35,25 +35,23 @@ test('one local clock follows the selected colony or moon and manual overrides',
   select(place(100));
   assert.equal(dataset.catalogueLight, 'day');
   now = 410000;
-  [...timers][0]();
-  assert.equal(dataset.catalogueLight, 'dusk');
+  assert.equal(timers.size, 0);
   const root = { isConnected: true };
   catalogueLight(root, place(300));
-  assert.equal(dataset.catalogueLight, 'night');
-  assert.match(art.html('lunar_base'), /lunar_base_night-256/);
+  assert.equal(dataset.catalogueLight, 'day');
   catalogueLight(root, place(600));
-  assert.equal(dataset.catalogueLight, 'dawn');
   select(place(100));
-  assert.equal(dataset.catalogueLight, 'dawn');
+  assert.equal(dataset.catalogueLight, 'day');
   assert.equal(leaves.length, 1);
   daytime.choose('night');
   assert.equal(dataset.catalogueLight, 'night');
   leaves[0]();
   assert.equal(dataset.catalogueLight, 'night');
-  daytime.choose('auto');
-  assert.equal(dataset.catalogueLight, 'dusk');
+  assert.match(art.html('lunar_base'), /lunar_base_night-256/);
+  daytime.choose('day');
+  assert.equal(dataset.catalogueLight, 'day');
   assert.doesNotMatch(art.html('lunar_base'), /_night/);
-  assert.equal(timers.size, 1);
+  assert.equal(timers.size, 0);
 });
 
 test('all building portraits switch in place with responsive sources and warm only visible artwork', () => {

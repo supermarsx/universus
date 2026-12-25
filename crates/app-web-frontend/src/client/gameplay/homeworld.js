@@ -211,8 +211,8 @@
   });
   const utcDate = new Intl.DateTimeFormat(language, { timeZone: 'UTC', day: 'numeric', month: 'short' });
 
-  function sunTimes(place) {
-    const events = daytime.events(place);
+  function sunTimes() {
+    const events = daytime.events();
     if (!events) return null;
     const now = serverNow();
     const time = (ms) => {
@@ -236,13 +236,13 @@
     /** Pictures a second of the small lights. Clouds and debris are moved by the style sheet. */
     const RATE = 12;
     const kept = (() => { try { return JSON.parse(window.sessionStorage.getItem(KEY)) || {}; } catch (_) { return {}; } })();
-    const choice = { view: kept.view === 'ground' ? 'ground' : 'orbit', paused: kept.paused === true };
+    const choice = { view: kept.view === 'ground' ? 'ground' : 'orbit' };
     const viewFor = (state) => state.kind === 'moon' ? choice.view : 'orbit';
     /** The one picture of this tab. Its element outlives a page that draws itself anew. */
     let scene = null;
 
     const remember = () => { try { window.sessionStorage.setItem(KEY, JSON.stringify(choice)); } catch (_) { /* private mode */ } };
-    const still = () => choice.paused || !moves() ||navigator.connection?.saveData === true;
+    const still = () => !moves() || navigator.connection?.saveData === true;
     const fieldsOf = (view, look) => ({
       orbit: { day: ['bannerUrl', 'bannerLargeUrl'], night: ['bannerNightUrl', 'bannerNightLargeUrl'] },
       ground: { day: ['surfaceUrl', 'surfaceLargeUrl'], night: ['surfaceNightUrl', 'surfaceNightLargeUrl'] }
@@ -263,10 +263,7 @@
       const radio = (group, value, text, checked) => `<label><input type="radio" name="scene-${group}" value="${value}"${checked ? ' checked' : ''}><span>${escapeHtml(text)}</span></label>`;
       const ground = at.scenery?.solid === false ? t('gameplay.home.clouds') : t('gameplay.home.ground');
       const views = state.kind === 'moon' ? `<fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('gameplay.home.view'))}</legend>${radio('view', 'orbit', t('gameplay.home.orbit'), choice.view === 'orbit')}${radio('view', 'ground', ground, choice.view === 'ground')}</fieldset>` : '';
-      return `${views}
-        <fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('gameplay.home.time'))}</legend>${radio('time', 'auto', t('gameplay.home.auto'), daytime.choice() === 'auto')}${radio('time', 'day', t('gameplay.home.day'), daytime.choice() === 'day')}${radio('time', 'night', t('gameplay.home.night'), daytime.choice() === 'night')}</fieldset>
-        <button type="button" class="tip-word scene-phase" data-sun-times${tipLive('sun-times')} hidden>${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.home.time'))} </span><span data-phase-name></span></button>
-        <button type="button" class="secondary compact-button" data-pause>${escapeHtml(choice.paused ? t('gameplay.home.play') : t('gameplay.home.pause'))}</button>`;
+      return views;
     }
 
     function build(state) {
@@ -278,17 +275,10 @@
       element.querySelector('.scene-controls').addEventListener('change', (event) => {
         const { name, value } = event.target;
         if (name === 'scene-view' && state.kind === 'moon') { choice.view = value; remember(); show(own); }
-        if (name === 'scene-time') { daytime.choose(value); show(own); }
         $('[data-said]', element).textContent = sentence(own.state, daytime.at(own.state.at).part);
       });
       // How the picture is shown is no order in a form: the page goes on renewing itself.
       element.querySelector('.scene-controls').addEventListener('input', (event) => event.stopPropagation());
-      $('[data-pause]', element).addEventListener('click', (event) => {
-        choice.paused = !choice.paused;
-        remember();
-        event.currentTarget.textContent = choice.paused ? t('gameplay.home.play') : t('gameplay.home.pause');
-        move(own);
-      });
       return own;
     }
 
@@ -335,20 +325,30 @@
       });
     }
 
-    registerTip('sun-times', () => sunTimes(scene?.state.at));
+    registerTip('sun-times', sunTimes);
+
+    function statusClock() {
+      const clock = $('.app .site-footer [data-server-clock]')?.closest('p');
+      if (!clock || $('.site-footer [data-sun-times]')) return;
+      clock.insertAdjacentHTML('afterend', `<button type="button" class="tip-word scene-phase" data-sun-times${tipLive('sun-times')}>${icon('clock')}<span data-phase-name></span></button>`);
+      const badge = clock.nextElementSibling;
+      const update = () => {
+        const part = daytime.phase();
+        if (badge.dataset.phase === part) return;
+        badge.dataset.phase = part;
+        const name = partName(part);
+        $('[data-phase-name]', badge).textContent = name;
+        badge.setAttribute('aria-label', `${t('shell.server_time')} · ${name}`);
+      };
+      update();
+      window.setInterval(update, 15000);
+      document.addEventListener('universus:clock', update);
+      document.addEventListener('visibilitychange', update);
+    }
 
     function show(own) {
       const { at } = own.state;
       const { part, night } = daytime.at(at);
-      // Preview controls affect the scene only. Keep the same button focused
-      // and the live tooltip open when the local phase changes.
-      const badge = $('[data-sun-times]', own.element);
-      const phase = at.day && daytime.at(at, { actual: true }).part;
-      badge.hidden = !phase;
-      if (phase && badge.dataset.phase !== phase) {
-        badge.dataset.phase = phase;
-        $('[data-phase-name]', badge).textContent = partName(phase);
-      }
       const looks = night > 0 && night < 1 ? ['day', 'night'] : [night ? 'night' : 'day'];
       showPictures(own, looks, sentence(own.state, part));
       own.element.style.setProperty('--night', night.toFixed(3));
@@ -564,7 +564,7 @@
       context.fillRect(x * width - radius, y * height - radius, radius * 2, radius * 2);
     }
 
-    /** Starts what moves, or leaves everything still: for calm, a hidden tab, out of view, and the pause. */
+    /** Starts what moves, or leaves everything still: for calm, a hidden tab, or out of view. */
     function move(own) {
       window.cancelAnimationFrame(own.frame);
       window.clearTimeout(own.timer);
@@ -572,8 +572,6 @@
       const moving = alive && own.inView && document.visibilityState === 'visible' && !still();
       own.element.classList.toggle('is-moving', moving);
       const canvas = $('.scene-lights', own.element);
-      const pause = $('[data-pause]', own.element);
-      if (pause) pause.hidden = !moves();
       if (!moving) { canvas.width = 0; canvas.height = 0; }
       if (!alive || document.visibilityState !== 'visible') return;
       // The hour goes on without animation too, and so do fleets.
@@ -621,7 +619,7 @@
       scene = own;
       if (slot !== own.element) slot.replaceWith(own.element);
       if (!own.stops.length) {
-        own.stops.push(daytime.watch(state.at, () => { if (own.element.isConnected) show(own); }, { actual: true }));
+        own.stops.push(daytime.watch(state.at, () => { if (own.element.isConnected) show(own); }));
         if (window.IntersectionObserver) {
           // Out of sight and back again can come as one report: the last entry counts.
           const observer = new IntersectionObserver((entries) => { own.inView = entries.at(-1).isIntersecting; move(own); });
@@ -653,5 +651,5 @@
       show(own);
     }
 
-    return { html, start };
+    return { html, start, statusClock };
   })();

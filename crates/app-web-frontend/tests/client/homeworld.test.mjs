@@ -20,7 +20,7 @@ function page({ now = 0, kept = {} } = {}) {
   const known = {
     document: { addEventListener: () => {}, visibilityState: 'visible' },
     window: {
-      sessionStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => { kept[key] = value; } },
+      localStorage: { getItem: (key) => kept[key] ?? null, setItem: (key, value) => { kept[key] = value; } },
       setTimeout: (run, wait) => { clock.timers.push({ run, wait }); return clock.timers.length; },
       clearTimeout: () => {}
     },
@@ -38,109 +38,39 @@ const HOUR = 3600;
 const world = { id: 7, name: 'Terra', galaxy: 1, system: 2, position: 3, day: { lengthSeconds: 4 * HOUR, offsetSeconds: 0 } };
 const names = (things) => things.map(({ name }) => name);
 
-test('the hour follows from the clock of the server, the same on every device', () => {
-  const at = (hours) => page({ now: hours * HOUR * 1000 }).daytime.at(world);
-  assert.equal(at(0.1).part, 'dawn');
-  assert.equal(at(1).part, 'day');
-  assert.equal(at(1).night, 0);
-  assert.equal(at(2.1).part, 'dusk');
-  assert.equal(at(3).part, 'night');
-  assert.equal(at(3).night, 1);
-  assert.deepEqual(at(3), at(3));
-  assert.equal(at(5).part, 'day', 'the next day');
-  assert.equal(at(1).changesAt, 2 * HOUR * 1000);
-});
-
-test('the two twilight windows follow the server offset even during manual previews', () => {
-  const { daytime, clock } = page();
-  const place = { day: { ...world.day, offsetSeconds: 100 } };
-  const expected = {
-    dawn: { begins: -100000, middle: 332000, ends: 764000 },
-    dusk: { begins: 7100000, middle: 7532000, ends: 7964000 }
-  };
-  assert.equal(daytime.events({}), null);
-  assert.deepEqual(daytime.events(place), expected);
-  daytime.choose('night');
-  assert.deepEqual(daytime.events(place), expected);
-  clock.now = expected.dawn.ends;
-  assert.equal(daytime.events(place).dawn.begins, 14300000);
-  assert.deepEqual(daytime.events(place).dusk, expected.dusk);
-});
-
-test('the local phase badge and its UTC tooltip keep following the clock while previewing night', () => {
+test('the UTC badge has one dawn and dusk a day, independent of artwork', () => {
   const { daytime, clock, sunTimes } = page();
-  const actual = { actual: true };
-  daytime.choose('night');
-  assert.equal(daytime.at(world, actual).part, 'dawn');
-  assert.equal(sunTimes({}), null);
-  assert.deepEqual(sunTimes(world), {
-    icon: 'clock', title: 'Server time · UTC',
-    rows: [
-      ['Sunrise', '00:07:12'], ['Dawn', '00:00:00 – 00:14:24'],
-      ['Sunset', '02:07:12'], ['Dusk', '02:00:00 – 02:14:24']
-    ]
-  });
-  const seen = [];
-  const stop = daytime.watch(world, ({ part }) => seen.push(part), actual);
-  clock.now = daytime.events(world).dawn.ends + 1;
-  clock.timers.at(-1).run();
-  assert.deepEqual(seen, ['day']);
-  assert.equal(daytime.look(world), 'night');
-  assert.equal(sunTimes(world).rows[0][1], '04:07:12');
-  clock.now = 23 * HOUR * 1000;
-  assert.match(sunTimes(world).rows[0][1], /Jan 2 00:07:12/);
-  stop();
-});
-
-test('pictures with two variants switch at sunrise and sunset inside twilight', () => {
-  const { daytime, clock } = page();
-  const seen = [];
-  const stop = daytime.watch(world, ({ part }) => seen.push([part, daytime.look(world)]));
-  const { dawn, dusk } = daytime.events(world);
-  for (const boundary of [dawn.middle, dawn.ends, dusk.begins, dusk.middle, dusk.ends]) {
-    while (clock.now + clock.timers.at(-1).wait < boundary) {
-      clock.now += clock.timers.at(-1).wait;
-      clock.timers.at(-1).run();
-    }
-    assert.ok(Math.abs(clock.now + clock.timers.at(-1).wait - boundary) < 50);
-    clock.now = boundary + 1;
-    clock.timers.at(-1).run();
-  }
-  assert.deepEqual(seen, [['dawn', 'day'], ['day', 'day'], ['dusk', 'day'], ['dusk', 'night'], ['night', 'night']]);
-  stop();
-});
-
-test('dusk and dawn are soft: no step in the light of the whole day', () => {
-  let last = page({ now: 0 }).daytime.at(world).night;
-  assert.equal(last, 1);
-  const { daytime, clock } = page();
-  for (let second = 0; second <= 4 * HOUR; second += 10) {
-    clock.now = second * 1000;
-    const { night } = daytime.at(world);
-    assert.ok(Math.abs(night - last) < 0.03, `${second}: ${last} to ${night}`);
-    last = night;
-  }
-});
-
-test('a choice by hand holds for all places and is told to those who watch', () => {
-  const { daytime, kept, clock } = page({ now: HOUR * 1000 });
   const heard = [];
-  const end = daytime.watch(world, (state) => heard.push(state.part));
+  const stop = daytime.watch(world, state => heard.push(state.part));
+  for (const [hour, phase] of [[0,'night'],[5.75,'dawn'],[6.25,'day'],[12,'day'],[17.75,'dusk'],[18.25,'night'],[30,'dawn']]) {
+    clock.now = hour * HOUR * 1000;
+    assert.equal(daytime.phase(), phase);
+    assert.equal(daytime.look(world), 'day');
+  }
+  clock.now = 0;
+  assert.equal(sunTimes().rows[0][1], '06:00:00');
+  assert.equal(sunTimes().rows[2][1], '18:00:00');
+  clock.now = 23 * HOUR * 1000;
+  assert.match(sunTimes().rows[0][1], /Jan 2 06:00:00/);
+  assert.deepEqual(heard, []);
+  assert.equal(clock.timers.length, 0);
+  stop();
+});
+
+test('lighting is manual, shared by every picture and kept across reloads', () => {
+  const { daytime, kept } = page({ kept: { 'universus.daytime': 'auto' } });
+  assert.equal(daytime.choice(), 'day');
+  const heard = [];
+  const end = daytime.watch(world, state => heard.push(state.part));
   daytime.choose('night');
-  assert.deepEqual(daytime.at(world), { part: 'night', night: 1, changesAt: null, byHand: true });
   assert.equal(daytime.look({}), 'night');
-  assert.equal(page({ kept }).daytime.choice(), 'night', 'after a reload');
-  daytime.choose('nonsense');
-  assert.equal(daytime.choice(), 'night');
+  assert.equal(page({ kept }).daytime.choice(), 'night');
   daytime.choose('auto');
-  assert.deepEqual(heard, ['night', 'day']);
-  // The timer of the next change tells as well.
-  clock.now = 3 * HOUR * 1000;
-  clock.timers.at(-1).run();
-  assert.deepEqual(heard, ['night', 'day', 'night']);
-  end();
+  assert.equal(daytime.choice(), 'night');
   daytime.choose('day');
-  assert.equal(heard.length, 3);
+  end();
+  daytime.choose('night');
+  assert.deepEqual(heard, ['night', 'day']);
 });
 
 test('a place without a day is in daylight', () => {

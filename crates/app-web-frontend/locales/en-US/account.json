@@ -24,7 +24,7 @@
   "account.sign_in.confirm_submit": "Confirm",
   "account.sign_in.confirm_at": "Log in at {name} again to confirm it is you, then repeat this step.",
   "page.account.phone": "Phone number",
-  "page.account.notifications": "What to be told",
+  "page.account.notifications": "Notifications",
   "page.account.assistants": "Assistants and apps",
   "page.account.appearance": "Appearance",
   "account.loading": "Loading…",

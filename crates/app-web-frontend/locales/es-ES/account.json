@@ -24,7 +24,7 @@
   "account.sign_in.confirm_submit": "Confirmar",
   "account.sign_in.confirm_at": "Vuelve a iniciar sesión en {name} para confirmar que eres tú y después repite este paso.",
   "page.account.phone": "Número de teléfono",
-  "page.account.notifications": "De qué avisarte",
+  "page.account.notifications": "Notificaciones",
   "page.account.assistants": "Asistentes y aplicaciones",
   "page.account.appearance": "Apariencia",
   "account.loading": "Cargando…",

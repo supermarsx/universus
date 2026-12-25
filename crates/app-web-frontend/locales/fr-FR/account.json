@@ -24,7 +24,7 @@
   "account.sign_in.confirm_submit": "Confirmer",
   "account.sign_in.confirm_at": "Reconnectez-vous chez {name} pour confirmer que c’est bien vous, puis recommencez cette étape.",
   "page.account.phone": "Numéro de téléphone",
-  "page.account.notifications": "Choix des notifications",
+  "page.account.notifications": "Notifications",
   "page.account.assistants": "Assistants et applications",
   "page.account.appearance": "Apparence",
   "account.loading": "Chargement…",
