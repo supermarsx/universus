@@ -108,7 +108,7 @@
       stopClock = null;
       if (isQuiet(node)) return;
       const place = filled?.place || colony.current;
-      if (place && hasScene(node.dataset.head) && hasPicture()) {
+      if (place && hasPicture()) {
         const refresh = () => { node.dataset.light = daytime.look(place); };
         refresh();
         stopClock = daytime.watch(place, refresh);
@@ -135,6 +135,7 @@
       filled = null;
       drawn = '';
       node.dataset.head = page;
+      delete node.dataset.light;
       ['.page-picture', '.page-place', '.page-facts', '.page-action'].forEach((part) => { $(part, node).replaceChildren(); });
       draw();
     }

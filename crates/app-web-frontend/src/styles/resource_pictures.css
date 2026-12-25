@@ -4,7 +4,9 @@
   display: inline-grid;
   vertical-align: middle;
   overflow: hidden;
-  border-radius: .18rem;
+  border-radius: 2px;
+  background: var(--void);
+  aspect-ratio: 1;
   pointer-events: none;
   isolation: isolate;
 }
@@ -17,7 +19,7 @@
 }
 .resource-picture > img { background: var(--void); object-fit: cover; }
 @media (forced-colors: none) {
-  .resource-picture { outline: 1px solid color-mix(in srgb, var(--tone, var(--line-strong)) 42%, transparent); outline-offset: -1px; }
+  .resource-picture { outline: 1px solid var(--line-strong); outline-offset: -1px; }
 }
 @media (forced-colors: active) {
   .resource-picture > img { display: none; }
@@ -34,9 +36,22 @@
 }
 @media (min-width: 92rem) {
   .resource { grid-template-columns: 2.375rem minmax(0, 1fr) auto; }
-  .resource > .resource-picture { width: 2.375rem; height: 2.125rem; }
+  .resource > .resource-picture { width: 2.375rem; height: 2.375rem; }
 }
 
+/* Stack the amount below the photograph on phones so neither is squeezed. */
+@media (max-width: 47.99rem) {
+  .resource {
+    grid-template: "icon" 1.85rem "amount" auto "rate" auto "bar" 3px / minmax(0, 1fr);
+    justify-items: center;
+    align-content: start;
+    padding: .2rem .12rem;
+  }
+  .resource > .resource-picture { width: 1.75rem; height: 1.75rem; }
+  .resource.resource-darkMatter > .resource-picture { grid-row: 1; }
+  .resource.resource-darkMatter strong { grid-row: 2; }
+  .resource small { max-width: 100%; }
+}
 @keyframes resource-light {
   0%, 100% { filter: brightness(1); transform: scale(1); }
   45% { filter: brightness(1.13); transform: scale(1.055); }

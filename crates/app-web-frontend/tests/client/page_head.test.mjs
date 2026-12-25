@@ -64,7 +64,7 @@ test('a scene of a page stands in the place of the planet, whose name and figure
   assert.match(text('.page-place'), /Planet 1/);
   assert.equal(pageHead.picturesFor('shipyard'), null);
   pageHead.show('fleet');
-  assert.equal(node.dataset.light, undefined);
+  assert.equal(node.dataset.light, 'night', 'planet headers keep the local light');
   assert.match(text('.page-picture'), /orbit-1/);
 });
 

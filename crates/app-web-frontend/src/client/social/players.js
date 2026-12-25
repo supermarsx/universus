@@ -59,7 +59,8 @@
   ];
   function goalPicture(item) {
     const index = goalPictures.indexOf(item.code);
-    if (index < 0) return '<span class="order-icon">' + icon(item.code ? 'trophy' : 'lock') + '</span>';
+    if (!item.code) return '<span class="goal-picture goal-locked" aria-hidden="true"></span>';
+    if (index < 0) return '<span class="goal-picture sheet-b col-3 row-3" aria-hidden="true"></span>';
     return `<span aria-hidden="true" class="goal-picture sheet-${index < 16 ? 'a' : 'b'} col-${index % 4} row-${Math.floor(index / 4) % 4}"></span>`;
   }
 

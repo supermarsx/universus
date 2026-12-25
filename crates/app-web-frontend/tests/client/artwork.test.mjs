@@ -14,7 +14,7 @@ test('each seeded achievement has its own tile and a hidden goal stays hidden', 
   assert.equal(new Set(tiles).size, codes.length);
   for (const tile of tiles) assert.match(tile, /sheet-[ab] col-[0-3] row-[0-3]/);
   assert.match(picture({}), /lock/);
-  assert.match(picture({ code: 'custom' }), /trophy/);
+  assert.match(picture({ code: 'custom' }), /sheet-b col-3 row-3/);
 });
 
 test('static memory hits are version-specific and never trap explicit updates or game actions', async () => {

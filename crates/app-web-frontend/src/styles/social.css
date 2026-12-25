@@ -71,6 +71,7 @@
   border-radius: var(--radius);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
+.goal-picture.goal-locked { background: var(--deck) url(static:secret.webp) center / cover; }
 .goal-picture.sheet-a { background-image: url(static:goals-a.webp); }
 .goal-picture.sheet-b { background-image: url(static:goals-b.webp); }
 .goal-picture.col-1 { --tile-x: 33.47%; }
