@@ -74,11 +74,26 @@ body.app main .page-head[data-head="quiet"] h1:dir(rtl) { background: linear-gra
   html:has(> body.app)::before, body.app::before, body.app::after { content: none; mask-image: none; }
 }
 
-/* The near stars drift, a small step each second: too slow to be seen as steps,
-   and between them a computer without a graphics card has nothing to draw. The
-   layer is a little larger, so that no edge comes in sight. */
-:root[data-motion="full"] body.app::after { animation: space-drift 240s steps(240, end) infinite alternate; }
+/* The band travels least, the nearer stars most. Move the masked layers as a
+   whole so the browser can reuse their pixels. The extra scale covers the
+   edges throughout each turn. The account and device share one motion switch. */
+:root[data-motion="full"]:has(> body.app)::before { animation: space-veil 164s ease-in-out -62s infinite alternate; }
+:root[data-motion="full"] body.app::before { animation: space-clouds 98s ease-in-out -34s infinite alternate; }
+:root[data-motion="full"] body.app::after { animation: space-drift 74s ease-in-out -30s infinite alternate, space-glow 11s ease-in-out -3s infinite alternate; }
+@keyframes space-veil {
+  from { transform: translate(-1.4%, -.8%) scale(1.04); }
+  to { transform: translate(1.4%, .8%) scale(1.04); }
+}
+@keyframes space-clouds {
+  from { transform: translate(-2.8%, 1.8%) scale(1.07); }
+  to { transform: translate(2.8%, -1.8%) scale(1.13); }
+}
 @keyframes space-drift {
-  from { transform: scale(1.06) translate(-1.5%, -1%); }
-  to { transform: scale(1.06) translate(1.5%, 1%); }
+  from { transform: translate(-3.8%, -2%) scale(1.09); }
+  to { transform: translate(3.8%, 2%) scale(1.09); }
+}
+/* The peak is the same brightness as the still sky, even on the weak setting. */
+@keyframes space-glow {
+  from { opacity: calc(.86 * var(--space)); }
+  to { opacity: var(--space); }
 }

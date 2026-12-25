@@ -63,7 +63,14 @@ export async function looks() {
     return there === 3;
   };
   const hasPicture = () => page.js("getComputedStyle(document.querySelector('.page-picture')).display!=='none'");
-  const layer = (side) => page.js(`(()=>{const s=getComputedStyle(document.body,'::${side}');return{content:s.content,opacity:Number(s.opacity),position:s.position,animation:s.animationName,image:s.maskImage,mode:s.maskMode}})()`);
+  const layer = (side) => page.js(`(()=>{const s=getComputedStyle(${side === 'veil' ? 'document.documentElement' : 'document.body'},'::${side === 'veil' ? 'before' : side}');return{content:s.content,opacity:Number(s.opacity),position:s.position,animation:s.animationName,transform:s.transform,pointer:s.pointerEvents,image:s.maskImage,mode:s.maskMode}})()`);
+  const sky = { veil: 'space-veil', before: 'space-clouds', after: 'space-drift, space-glow' };
+  const checkSky = async (moving) => {
+    for (const [side, name] of Object.entries(sky)) {
+      const now = await layer(side);
+      must(`${side} motion`, now.animation === (moving ? name : 'none') && (now.transform !== 'none') === moving, now);
+    }
+  };
 
   try {
     await sql(`UPDATE config_parameters SET current_value = '100000' ${quota}`);
@@ -266,7 +273,7 @@ export async function looks() {
         await open('/buildings');
         must('the picture of the header', await hasPicture() === picture, what);
         must('the space', await hasSpace() === space, what);
-        must('it never makes anything move', (await layer('after')).animation === 'none', what);
+        await checkSky(false);
       }
       for (const [size, format] of [['laptop', LAPTOP], ['phone', SIZES.phone]]) {
         await page.size(...format);
@@ -358,14 +365,18 @@ export async function looks() {
       must('none without', !Object.keys(found).length, found);
     });
 
-    await scene('space stays where it is, in layers that nothing can touch', async () => {
+    await scene('the sky drifts in fixed layers that never take a click', async () => {
       page.requests.length = 0;
       await open('/buildings');
-      for (const side of ['before', 'after']) {
+      await checkSky(true);
+      const initial = {};
+      for (const side of Object.keys(sky)) {
         const now = await layer(side);
-        // Only the near stars drift, and only where things may move.
-        must(side, now.content === '""' && now.position === 'fixed' && now.mode.startsWith('luminance') && now.animation === (side === 'after' ? 'space-drift' : 'none'), now);
+        must(side, now.content === '""' && now.position === 'fixed' && now.pointer === 'none' && now.mode.startsWith('luminance'), now);
+        initial[side] = now.transform;
       }
+      await sleep(400);
+      for (const side of Object.keys(sky)) must(`${side} moves`, (await layer(side)).transform !== initial[side]);
       const asked = page.requests.map(({ url }) => url).filter((url) => /space-/.test(url));
       must('few pictures, once each', asked.length <= 4 && new Set(asked).size === asked.length, asked);
       // `look.rs` works out the contrast of text with this brightness.
@@ -379,6 +390,8 @@ export async function looks() {
       await look("backdrop = 'weak'");
       await open('/buildings');
       must('weaker', Math.abs((await layer('before')).opacity - clouds / 2) < 0.01, clouds);
+      const stars = (await layer('after')).opacity;
+      must('stars stay faint while moving', stars >= 0.43 && stars <= 0.5, stars);
       page.requests.length = 0;
       await look("backdrop = 'off'");
       await open('/buildings');
@@ -412,20 +425,23 @@ export async function looks() {
     await scene('one choice for everything that moves goes before the device', async () => {
       await look("motion = 'auto', motion_asked = TRUE, reduce_motion = FALSE");
       await open('/buildings');
-      must('as the device: it moves', await motionNow() === 'full' && (await layer('after')).animation === 'space-drift', await layer('after'));
+      must('as the device: it moves', await motionNow() === 'full');
+      await checkSky(true);
       await device(STILL);
       must('the device changes its mind', await page.until("document.documentElement.dataset.motion==='reduced'", 2000), await motionNow());
-      must('it rests', (await layer('after')).animation === 'none', await layer('after'));
+      await checkSky(false);
       await open('/account/appearance');
       await choose('motion', 'always');
       must('always, at once', await page.until("document.documentElement.dataset.motion==='full'", 5000), await motionNow());
       must('kept', await kept() === 'always true false' && await remembered() === 'always', [await kept(), await remembered()]);
       await open('/buildings');
-      must('it moves on a device without animations', await motionNow() === 'full' && (await layer('after')).animation === 'space-drift', await layer('after'));
+      must('it moves on a device without animations', await motionNow() === 'full');
+      await checkSky(true);
       await device();
       await open('/account/appearance');
       await choose('motion', 'reduced');
       must('reduced, at once', await page.until("document.documentElement.dataset.motion==='reduced'", 5000), await motionNow());
+      await checkSky(false);
       must('kept as well', await kept() === 'reduced true true' && await remembered() === 'still', [await kept(), await remembered()]);
       await choose('motion', 'auto');
       must('the device again', await page.until("document.documentElement.dataset.motion==='full'", 5000) && await remembered() === '', [await motionNow(), await remembered()]);
