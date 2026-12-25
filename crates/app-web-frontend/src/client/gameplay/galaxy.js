@@ -1,6 +1,15 @@
 
   // --- Galaxy ---------------------------------------------------------------
 
+  /** The same identity and status in the system list and the selected orbit. */
+  function galaxyPlayer(slot) {
+    if (!slot.occupant) return '';
+    const tag = slot.allianceTag ? `<bdi class="slot-alliance">[${escapeHtml(slot.allianceTag)}]</bdi>` : '';
+    const you = slot.isOwn ? `<span class="status-chip good">${icon('account')}${escapeHtml(t('gameplay.galaxy.yours'))}</span>` : '';
+    const away = slot.isVacation ? tipWord(`<span class="status-chip warn">${icon('vacation')}${escapeHtml(t('gameplay.galaxy.on_vacation'))}</span>`, tipText(t('tooltips.vacation'))) : '';
+    return `<span class="slot-player">${tag}${playerName(slot.occupant)}${you}${away}</span>`;
+  }
+
   /** What a player can send to a place, as links into the fleet form. */
   function placeActions(slot, at) {
     const to = placeKey(at);
@@ -81,7 +90,6 @@
       return `<div class="slot-actions">${actionsOf(slot).map((action) => `<a class="${wide ? 'button secondary compact' : 'tool'}" href="${escapeHtml(action.path)}"${wide ? '' : `${tipText(action.label)} aria-label="${escapeHtml(t('gameplay.galaxy.action_at', { action: action.label, place: `[${at}]` }))}"`}>${icon(action.symbol)}${wide ? `<span>${escapeHtml(action.label)}</span>` : ''}</a>`).join('')}</div>`;
     };
     const debrisOf = (slot) => ({ metal: slot.debrisMetal, crystal: slot.debrisCrystal, deuterium: slot.debrisDeuterium });
-    const ownerText = (slot) => `${slot.allianceTag ? `[${slot.allianceTag}] ` : ''}${slot.occupant ?? ''}`;
 
     function drawList() {
       const rows = Array.from({ length: view.positions }, (_, index) => slotAt(index + 1));
@@ -91,7 +99,7 @@
         caption: t('gameplay.galaxy.list_caption', { place: at }), rows, empty: '', isOwn: (slot) => slot.isOwn, columns: [
           { label: t('gameplay.galaxy.position'), html: (slot) => `<button type="button" class="link-button" data-slot="${slot.position}" aria-label="${escapeHtml(t('gameplay.galaxy.show_position', { position: slot.position }))}">${slot.position}</button>` },
           { label: t('gameplay.kind.planet'), html: (slot) => (slot.planetName ? `<span class="slot-planet"${worldTip(slot)}>${globe(slot)}<span dir="auto">${escapeHtml(slot.planetName)}</span>${slot.moon ? `<span class="slot-moon"${tipText(slot.moon.name)}>${icon('moons')}<span class="sr-only">${escapeHtml(t('gameplay.galaxy.has_moon', { name: slot.moon.name }))}</span></span>` : ''}</span>` : `<span class="idle">${escapeHtml(t('gameplay.galaxy.free'))}</span>`) },
-          { label: t('gameplay.galaxy.player'), html: (slot) => (slot.occupant ? `<span dir="auto">${markBots(ownerText(slot))}</span>${slot.isOwn ? ` <span class="status-chip good">${escapeHtml(t('gameplay.galaxy.yours'))}</span>` : ''}${slot.isVacation ? ` ${vacationChip(t('gameplay.galaxy.on_vacation'))}` : ''}` : '') },
+          { label: t('gameplay.galaxy.player'), html: galaxyPlayer },
           { label: t('gameplay.kind.debris'), html: (slot) => (sum(debrisOf(slot)) ? costList(debrisOf(slot)) : '') },
           { label: t('gameplay.galaxy.actions'), html: (slot) => actionLinks(slot, false) }
         ]
@@ -107,7 +115,7 @@
       if (!position) { target.innerHTML = ''; return; }
       const slot = slotAt(position);
       const at = { galaxy: view.galaxy, system: view.system, position };
-      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2><p dir="auto">${markBots(ownerText(slot))}${slot.moon ? ` ${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}` : ''}</p><p class="idle">${worldName(slot) ? `${tipWord(escapeHtml(worldName(slot)), tipCard(worldCard(slot)))} · ` : ''}${escapeHtml(t('gameplay.galaxy.orbit', { distance: numeric(view.star.orbits[position - 1]) }))}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}</section>`;
+      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2>${galaxyPlayer(slot)}${slot.moon ? `<p>${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}</p>` : ''}<p class="idle">${worldName(slot) ? `${tipWord(escapeHtml(worldName(slot)), tipCard(worldCard(slot)))} · ` : ''}${escapeHtml(t('gameplay.galaxy.orbit', { distance: numeric(view.star.orbits[position - 1]) }))}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}</section>`;
       if (focus) {
         const card = $('.slot-card', target);
         card.focus({ preventScroll: true });
