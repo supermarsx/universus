@@ -7,6 +7,7 @@
   //   pageHead.fill({ place, facts: [[symbol, label, value]], running, action })
   //                             may come again and again; `running` is
   //                             { symbol, text, endsIn }, `action` { path, label }
+  //   pageHead.preload(head)    keep a static scene ready for a likely visit
   //   pageHead.picturesFor(head)  { src, srcset, sizes } to fetch early, or null
 
   const pageHead = (() => {
@@ -26,20 +27,64 @@
 
     /** A scene of its own, which the sheet names (`--scene` in page_head.css), stands in the place of the planet. */
     const scenes = new Map();
-    const hasScene = (page) => {
-      if (!scenes.has(page)) scenes.set(page, findScene(page));
-      return scenes.get(page);
-    };
-    const findScene = (page) => {
+    function sceneFor(page, light = 'day') {
+      const key = page + ':' + light;
+      if (scenes.has(key)) return scenes.get(key);
       const probe = document.createElement('div');
       probe.className = 'page-head';
       probe.dataset.head = page;
+      probe.dataset.light = light;
       probe.hidden = true;
       document.body.append(probe);
-      const scene = getComputedStyle(probe).getPropertyValue('--scene').trim();
+      const style = getComputedStyle(probe);
+      const normal = style.getPropertyValue('--scene').trim();
+      const large = style.getPropertyValue('--scene-large').trim();
       probe.remove();
-      return Boolean(scene) && scene !== 'none';
-    };
+      const scene = normal && normal !== 'none' ? { normal, large } : null;
+      scenes.set(key, scene);
+      return scene;
+    }
+    const hasScene = (page) => Boolean(sceneFor(page));
+
+    // Retain decoded images by the exact URL CSS uses. The browser shares
+    // pending loads and decoded data with the background. Nothing writes into
+    // the visible header, even if a different page or colony wins the race.
+    const warmed = new Map();
+    function preload(page) {
+      const limit = Math.min(8, Number(meta('hero-preload-limit')));
+      if (!Number.isInteger(limit) || limit < 1 || !page || page === 'quiet' ||
+          navigator.connection?.saveData || document.hidden || !hasPicture()) return;
+      const scene = sceneFor(page, colony.current ? daytime.look(colony.current) : 'day');
+      if (!scene) return;
+      const wide = window.matchMedia('(min-width: 60rem), (min-resolution: 1.5dppx)').matches;
+      const css = wide && scene.large ? scene.large : scene.normal;
+      const path = css.match(/^url\(["']?([^"')]+)["']?\)$/)?.[1];
+      if (!path) return;
+      let address;
+      try { address = new URL(path, window.location.origin); } catch { return; }
+      if (address.origin !== window.location.origin || address.search || address.hash ||
+          !/^\/static\/[\w-]+\.[a-f0-9]{16}\.webp$/.test(address.pathname)) return;
+      const url = address.pathname;
+      const hit = warmed.get(url);
+      if (hit) {
+        warmed.delete(url);
+        warmed.set(url, hit);
+        return;
+      }
+      while (warmed.size >= limit) {
+        const [old, image] = warmed.entries().next().value;
+        warmed.delete(old);
+        if (!image.complete) image.removeAttribute('src');
+      }
+      const image = new Image();
+      image.fetchPriority = 'low';
+      image.decoding = 'async';
+      warmed.set(url, image);
+      image.src = url;
+      image.decode().catch(() => {
+        if (warmed.get(url) === image) warmed.delete(url);
+      });
+    }
 
     function pictureHtml(page, place) {
       if (!place || !hasPicture() || hasScene(page)) return '';
@@ -123,6 +168,6 @@
       return image ? { src: image.getAttribute('src'), srcset: image.getAttribute('srcset') || '', sizes: SIZES } : null;
     }
 
-    return { show, fill, start, picturesFor };
+    return { show, fill, start, picturesFor, preload };
   })();
 

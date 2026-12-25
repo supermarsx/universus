@@ -348,6 +348,7 @@
     function lookAhead(link) {
       const found = canStay() && pageOf(link.href);
       if (!found || navigator.connection?.saveData || found.url.pathname === window.location.pathname) return;
+      pageHead.preload(found.entry.head);
       const wanted = needsOf(found.entry).filter((path) => !answers.has(path));
       const now = performance.now();
       aheadTimes = aheadTimes.filter((time) => now - time < 60000);

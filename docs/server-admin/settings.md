@@ -23,6 +23,7 @@ Only what is in this chapter up to [Not passed on by Compose](#not-passed-on-by-
 | `TERMS_URL`, `PRIVACY_POLICY_URL` | empty | Your texts: `https://...`, or a path of the site. Empty: a placeholder |
 | `MINIMUM_AGE` | empty | Minimum age. Empty means 16 |
 | `PRIVACY_POLICY_VERSION` | `privacy-v1` | Version of the privacy policy that is stored with each request and consent |
+| `HERO_PRELOAD_LIMIT` | `3` | Number of page header images the player site keeps ready per tab. Set to `0` to disable. Values above `8` are capped. Only static site images load on hover, keyboard focus or touch. Data Saver and hidden headers skip this work. |
 | `ACCESSIBILITY_EMAIL` | empty | Where players report a barrier. Every page links to it; empty: no link |
 | `VERIFICATION_WARNING_DAYS` | empty | Days before the end of the seven days to confirm an address at which players are warned, 1 to 6. Empty means 2 |
 

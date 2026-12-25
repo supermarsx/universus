@@ -108,6 +108,7 @@ impl Document<'_> {
   <meta name="api-prefix" content="/game-api">
   <meta name="icons" content="{icons}">
   <meta name="server-time" content="{now}">
+  <meta name="hero-preload-limit" content="{hero_limit}">
   <title>{title} - Universus</title>
   <link rel="icon" type="image/webp" href="{favicon}">
   <link rel="preload" href="{font}" as="font" type="font/woff2" crossorigin>
@@ -123,6 +124,7 @@ impl Document<'_> {
             icons = url("icons.svg"),
             meta = self.meta,
             now = now().as_millis(),
+            hero_limit = *HERO_PRELOAD_LIMIT,
             title = escape(self.title),
             favicon = url("world-0.webp"),
             font = url("archivo.woff2"),
@@ -132,6 +134,14 @@ impl Document<'_> {
             body = self.body,
         )
     }
+}
+
+/// Number of immutable scene images the browser retains across in-page visits.
+static HERO_PRELOAD_LIMIT: LazyLock<u8> =
+    LazyLock::new(|| hero_limit(&std::env::var("HERO_PRELOAD_LIMIT").unwrap_or_default()));
+
+fn hero_limit(setting: &str) -> u8 {
+    setting.trim().parse::<u32>().unwrap_or(3).min(8) as u8
 }
 
 fn now() -> Duration {
@@ -295,6 +305,13 @@ mod tests {
             assert_eq!(barrier_link(locale, "/fleet", None), "");
         }
         assert_eq!(percent_encoded("a b\r\né&"), "a%20b%0D%0A%C3%A9%26");
+    }
+
+    #[test]
+    fn hero_preload_is_optional_and_bounded() {
+        for (input, expected) in [("", 3), ("invalid", 3), (" 0 ", 0), ("5", 5), ("999", 8)] {
+            assert_eq!(hero_limit(input), expected);
+        }
     }
 
     /// I18-007 and GEN-008.
