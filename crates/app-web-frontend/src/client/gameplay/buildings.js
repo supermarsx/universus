@@ -73,7 +73,7 @@
     const cost = priceOf(item.quote);
     const enough = affordable(cost, stock);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, body: energyLines(key, energy),
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy),
       action: `<button type="button" class="${enough ? '' : 'secondary'}" data-build="${escapeHtml(item.buildingType)}" aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>`
     });
   }

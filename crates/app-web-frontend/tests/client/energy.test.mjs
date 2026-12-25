@@ -77,7 +77,7 @@ const outlook = (more = {}) => ({
 
 /** The mark on a card: what is seen, what is spoken, and its tooltip. */
 function markOf(html) {
-  assert.equal(html.match(/<button/g).length, 1, 'one element');
+  assert.match(html, /^<li class="resource-energy energy-mark[^>]*><button[^>]*><i energy><\/i><span>[^<]*<\/span>(<i warning><\/i>)?<\/button><\/li>$/, 'sign, figure and triangle, like a resource');
   const read = (name) => html.match(new RegExp(` ${name}="([^"]*)"`))[1].replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&');
   return { figure: plain(html), label: read('aria-label'), classes: read('class').split(' '), warns: html.includes('<i warning>'), card: JSON.parse(read('data-tip-card')) };
 }
@@ -124,11 +124,12 @@ test('under one percent or one unit an hour there is no warning, and equal figur
     { net: -1, productionFactor: 0.998, gain: 65.6, fullGain: 66.1 }, { net: -1, productionFactor: 0.991, gain: 60, fullGain: 66 }, { net: -1, productionFactor: 0.95, gain: 9.5, fullGain: 10.4 }
   ]) {
     const mark = markOf(energyLines('metal_mine', nextMine(more)));
-    assert.equal(mark.figure, '345');
+    assert.equal(mark.figure, '21');
     assert.ok(!mark.warns && !mark.classes.includes('is-short'));
     assert.deepEqual(mark.card.text, ['After this level you use 1 more energy than you have. That has hardly any effect.']);
-    // Without a mine there is nothing else to say either.
-    assert.equal(energyLines('metal_mine', { ...nextMine(more), mines: [] }), '');
+    // The first level needs energy as well, and there is no output yet.
+    const first = markOf(energyLines('metal_mine', { ...nextMine(more), mines: [] }));
+    assert.deepEqual([first.figure, first.warns, first.card.rows], ['21', false, []]);
   }
   assert.ok(markOf(energyLines('metal_mine', nextMine({ net: -5, productionFactor: 0.99, gain: 65, fullGain: 66 }))).warns);
 });
@@ -168,15 +169,15 @@ test('a level that lowers the production says so first, with a stronger mark (EC
   large.mines[0] = { ...large.mines[0], perHour: 100, fullPerHour: 100 };
   large.nextLevels[0] = { ...large.nextLevels[0], productionFactor: 0.95, gain: 0.1, fullGain: 0.9, net: -3 };
   large.mines[0].perHour = 96;
-  assert.equal(energyLines('crystal_mine', large), '');
+  assert.ok(!markOf(energyLines('crystal_mine', large)).warns);
 });
 
 test('the tooltip of a mine has its real and its full output (ECO-014)', () => {
   const { energyLines, shortageIn } = script();
   const calm = markOf(energyLines('metal_mine', nextMine({ net: 3 })));
-  assert.equal(calm.figure, '345');
-  assert.equal(calm.label, 'Uses 345 energy');
-  assert.deepEqual(calm.card.rows.map(([label, value]) => [label, value]), [['metal an hour now', '1200'], ['Energy for full output', '345']]);
+  assert.equal(calm.figure, '17');
+  assert.equal(calm.label, 'The next level needs 17 more energy');
+  assert.deepEqual(calm.card.rows.map(([label, value]) => [label, value]), [['metal an hour now', '1200'], ['Energy this mine needs now', '345']]);
   assert.deepEqual(calm.card.text, []);
   const short = outlook({ net: -10, productionFactor: 0.5, nextLevels: [], mines: [{ building: 'metal_mine', perHour: 600.2, fullPerHour: 1200.4, energy: 345 }] });
   const mark = markOf(energyLines('metal_mine', short));

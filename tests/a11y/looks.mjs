@@ -429,20 +429,23 @@ export async function looks() {
       await page.click('.energy-way');
       must('the bar leads to the ways', await page.until("document.activeElement?.id==='energy'&&document.querySelectorAll('.energy-ways>li').length>0", 15000), await page.js("[location.href,document.activeElement?.outerHTML.slice(0,200),document.querySelector('#energy')?.innerText]"));
       await shot('energy-buildings-laptop');
-      const MARK = '[data-card=metal_mine] .energy-mark';
-      const mark = () => page.js(`(()=>{const n=document.querySelector('${MARK}'),r=n.getBoundingClientRect();return{words:n.getAttribute('aria-label'),figure:n.innerText.trim(),signs:n.querySelectorAll('.icon').length,height:r.height,width:r.width,lines:[...document.querySelector('[data-card=metal_mine]').querySelectorAll('.mine-line,.order-reason')].length}})()`);
+      const MARK = '[data-card=metal_mine] .cost > .energy-mark:last-child > button';
+      const mark = () => page.js(`(()=>{const n=document.querySelector('${MARK}'),s=getComputedStyle(n),f=getComputedStyle(n,'::after'),o=document.querySelector('[data-card=metal_mine] .cost>li:first-child').getBoundingClientRect(),e=document.createElement('i');e.style.color='var(--danger)';document.body.append(e);const red=getComputedStyle(e).color;e.remove();const r=n.getBoundingClientRect();return{words:n.getAttribute('aria-label'),figure:n.innerText.trim(),signs:n.querySelectorAll('.icon').length,height:r.height,beside:o.height,reach:[parseFloat(f.width),parseFloat(f.height)],plain:s.borderTopWidth==='0px'&&s.backgroundColor==='rgba(0, 0, 0, 0)',red:s.color===red}})()`);
       const seen = await mark();
-      must('the mine has one small mark', /energy short|less an hour/.test(seen.words) && /^−[\d,]+$/.test(seen.figure) && seen.signs === 2 && !seen.lines, seen);
+      must('the price of the mine ends with one small mark', /energy short|less an hour/.test(seen.words) && /^−[\d,]+$/.test(seen.figure) && seen.signs === 2, seen);
       none('looks: axe with a shortage', await axe(page, LAPTOP));
       const told = "[...(document.querySelector('#tip')?.querySelectorAll('p:not(.tip-title)')||[])].map(n=>n.innerText)";
-      for (const [size, format] of [['desktop', SIZES.desktop], ['narrow', SIZES.narrow]]) {
+      for (const [size, format] of [['desktop', SIZES.desktop], ['phone', SIZES.phone], ['narrow', SIZES.narrow]]) {
         await page.size(...format);
         await open('/buildings');
         await page.js(`(document.querySelector('${MARK}').scrollIntoView({block:'center'}),1)`);
-        const { height, width } = await mark();
-        must(`a finger hits the mark, ${size}`, height >= 44 && width >= 44, [height, width]);
+        const closed = await mark();
+        must(`a finger hits the mark, ${size}`, closed.reach.every((each) => each >= 44), closed);
+        must(`it looks like a missing resource, ${size}`, closed.plain && closed.red && closed.height <= closed.beside + 1, closed);
         await page.click(MARK);
         must(`its tooltip has a line for each thought, ${size}`, await page.until(`(${told}).length>=4`, 3000), await page.js(told));
+        const opened = await mark();
+        must(`and it is the same when open, ${size}`, opened.plain && opened.red, opened);
         await shot(`energy-mark-${size}`);
         none(`looks: layout with the tooltip of the mark, ${size}`, await layout(page));
         await page.key('Escape');

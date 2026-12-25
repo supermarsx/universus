@@ -295,8 +295,10 @@
     const list = $('.cost', pay);
     const html = list && costList(cost, present);
     if (!list || list.dataset.shown === html) return;
-    list.outerHTML = html;
-    $('.cost', pay).dataset.shown = html;
+    list.dataset.shown = html;
+    // The mark for energy stays, with its focus and its open tooltip.
+    $$('li:not(.energy-mark)', list).forEach((item) => item.remove());
+    list.insertAdjacentHTML('afterbegin', html.replace(/^<ul[^>]*>|<\/ul>$/g, ''));
   }
 
   /** The form beside it: how many can be ordered, and why none. */

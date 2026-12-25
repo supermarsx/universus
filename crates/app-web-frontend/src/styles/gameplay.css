@@ -146,11 +146,13 @@ td .storage-line { min-width: 6.5rem; }
 .energy-ways > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); }
 .energy-ways a { display: inline-flex; align-items: center; gap: .4rem; min-height: 1.75rem; }
 .energy-ways a .icon { width: 1.25rem; height: 1.25rem; }
-/* The mark on the card of a mine. Falling output also has a border, not only another colour. */
-.energy-mark { justify-self: start; margin-inline-start: -.35rem; font-size: var(--text-s); color: var(--muted); }
-.energy-mark.is-short, .energy-mark.is-short .icon { color: var(--warn); }
-.energy-mark.is-falling, .energy-mark.is-falling .icon { color: var(--danger); }
-.energy-mark.is-falling { margin-block: 0; margin-inline-start: 0; padding-inline: .6rem; border: 1px solid var(--danger); font-weight: 700; }
+/* The energy in the price of a mine looks like the resources beside it. Its
+   button reaches over the line for a finger, but lies below the time. */
+.energy-mark .tip-word { position: relative; align-items: center; min-width: 2.75rem; min-height: 0; margin: 0; text-decoration: none; }
+.energy-mark .tip-word::after { content: ""; position: absolute; inset: 50% 0 auto;height: 2.75rem; translate: 0 -50%; }
+.energy-mark .icon + span + .icon { width: .75rem; height: .75rem; margin-inline-start: -.2rem; color: inherit; }
+.order-pay .cost .energy-mark.is-falling { font-weight: 700; }
+:is(.order-time .tip-word, .order-wait) { position: relative; z-index: 1; }
 .order-card.is-locked { background: var(--deck); border-style: dashed; }
 .order-card.is-locked .order-icon { color: var(--muted); box-shadow: none; }
 .requirements { display: grid; align-content: start; gap: .2rem; font-size: var(--text-s); }
