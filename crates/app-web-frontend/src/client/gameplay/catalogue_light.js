@@ -1,9 +1,11 @@
-  // Cards and detail dialogs share one clock. Changing the light never replaces
-  // an image, loses focus or starts another request.
+  // Cards, tooltips and detail dialogs share one clock and retain their focus.
   const catalogueLight = (() => {
     let moonPage = null;
     let stop = null;
-    const paint = ({ part }) => { document.documentElement.dataset.catalogueLight = part; };
+    const paint = (state) => {
+      document.documentElement.dataset.catalogueLight = state.part;
+      art.illuminate(state);
+    };
     function follow(place) {
       stop?.();
       paint(daytime.at(place));

@@ -3,7 +3,7 @@
 //! One digest covers the whole set. The script then needs no table with a digest
 //! for each of several hundred files, only this one and a short list of keys.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
@@ -59,6 +59,10 @@ fn list<'a>(names: impl Iterator<Item = &'a str> + Clone, digest: &str, metres: 
         .map(|(metres, key)| (key, metres))
         .collect();
     let mut forms = BTreeMap::new();
+    let portraits: BTreeSet<_> = names
+        .clone()
+        .filter(|name| name.contains("_night-"))
+        .collect();
     for name in names.clone() {
         if name.starts_with("layer-") {
             let name = served(name);
@@ -80,14 +84,34 @@ fn list<'a>(names: impl Iterator<Item = &'a str> + Clone, digest: &str, metres: 
             continue;
         }
         let (name, _size) = name.rsplit_once('-').expect("name with size");
+        // A night portrait is an alternate of its daytime key, never a new
+        // catalogue entry. Publish it only when every responsive size exists.
+        if name.ends_with("_night") {
+            continue;
+        }
         let (key, lit) = without_light(name);
         let staged = key
             .rsplit_once('-')
             .filter(|(_, stage)| matches!(*stage, "1" | "2" | "3"));
         match (staged, lit) {
-            (Some((key, _)), _) => forms.insert(key.to_owned(), 's'),
-            (None, true) => forms.insert(key.to_owned(), 'l'),
-            (None, false) => forms.insert(key.to_owned(), 'p'),
+            (Some((key, _)), _) => {
+                forms.insert(key.to_owned(), 's');
+            }
+            (None, true) => {
+                forms.insert(key.to_owned(), 'l');
+            }
+            (None, false) => {
+                forms.entry(key.to_owned()).or_insert_with(|| {
+                    let paired = [128, 256, 512]
+                        .iter()
+                        .all(|width| portraits.contains(format!("{key}_night-{width}").as_str()));
+                    if paired {
+                        'n'
+                    } else {
+                        'p'
+                    }
+                });
+            }
         };
     }
     let mut text = format!("{digest}|");
@@ -144,6 +168,46 @@ mod tests {
             count += 1;
         }
         assert!(count >= 64);
+    }
+
+    #[test]
+    fn all_buildings_include_a_distinct_night_portrait() {
+        let manifest = known();
+        for line in include_str!("../static/icons.svg")
+            .split("<symbol id=\"b-")
+            .skip(1)
+        {
+            let key = line.split_once('"').unwrap().0;
+            assert!(
+                manifest.contains(&format!("{key}:n")),
+                "{key} is missing a night portrait"
+            );
+            for width in [128, 256, 512] {
+                let bytes = |suffix: &str| {
+                    let expected = format!("{key}{suffix}-{width}");
+                    FILES.iter().find(|(name, _)| *name == expected).unwrap().1
+                };
+                assert_eq!(&bytes("_night")[8..12], b"WEBP");
+                assert!(bytes("") != bytes("_night"), "{key} at {width}px");
+            }
+        }
+    }
+
+    #[test]
+    fn night_portraits_are_optional_and_require_all_sizes() {
+        let names = [
+            "metal_mine-128",
+            "metal_mine-256",
+            "metal_mine-512",
+            "metal_mine_night-128",
+            "metal_mine_night-256",
+            "metal_mine_night-512",
+        ];
+        assert_eq!(list(names.into_iter(), "d1", ""), "d1|metal_mine:n");
+        assert_eq!(
+            list(names[..5].iter().copied(), "d1", ""),
+            "d1|metal_mine:p"
+        );
     }
 
     #[test]

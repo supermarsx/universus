@@ -20,7 +20,7 @@ test('one local clock follows the selected colony or moon and manual overrides',
   let now = 0;
   const callbacks = {};
   const dataset = {};
-  const document = { documentElement: { dataset }, addEventListener(name, call) { callbacks[name] = call; } };
+  const document = { documentElement: { dataset }, querySelectorAll: () => [], addEventListener(name, call) { callbacks[name] = call; } };
   const timers = new Set();
   const window = { setTimeout(call) { timers.add(call); return call; }, clearTimeout(call) { timers.delete(call); } };
   const colony = {};
@@ -28,8 +28,8 @@ test('one local clock follows the selected colony or moon and manual overrides',
   const files = ['daytime.js', 'gameplay/catalogue_light.js'].map((name) =>
     readFileSync(new URL('../../src/client/' + name, import.meta.url), 'utf8'));
   const context = { document, window, colony, serverNow: () => now, numeric: Number, whenLeft: (_, stop) => leaves.push(stop) };
-  const { daytime, catalogueLight } = new Function(...Object.keys(context),
-    files.join('\n') + '\nreturn { daytime, catalogueLight };')(...Object.values(context));
+  const { art, daytime, catalogueLight } = new Function(...Object.keys(context),
+    source.replace('@objects@', '00c0ffee|lunar_base:n') + files.join('\n') + '\nreturn { art, daytime, catalogueLight };')(...Object.values(context));
   const place = (offsetSeconds) => ({ day: { lengthSeconds: 1000, offsetSeconds } });
   const select = (planet) => { colony.current = planet; callbacks['universus:colony']({ detail: planet }); };
   select(place(100));
@@ -40,6 +40,7 @@ test('one local clock follows the selected colony or moon and manual overrides',
   const root = { isConnected: true };
   catalogueLight(root, place(300));
   assert.equal(dataset.catalogueLight, 'night');
+  assert.match(art.html('lunar_base'), /lunar_base_night-256/);
   catalogueLight(root, place(600));
   assert.equal(dataset.catalogueLight, 'dawn');
   select(place(100));
@@ -51,7 +52,50 @@ test('one local clock follows the selected colony or moon and manual overrides',
   assert.equal(dataset.catalogueLight, 'night');
   daytime.choose('auto');
   assert.equal(dataset.catalogueLight, 'dusk');
+  assert.doesNotMatch(art.html('lunar_base'), /_night/);
   assert.equal(timers.size, 1);
+});
+
+test('all building portraits switch in place with responsive sources and warm only visible artwork', () => {
+  const symbols = readFileSync(new URL('../../static/icons.svg', import.meta.url), 'utf8');
+  const buildings = [...symbols.matchAll(/<symbol id="b-([a-z_]+)"/g)].map((match) => match[1]);
+  assert.equal(buildings.length, 19);
+  const known = KNOWN.split('|')[0] + '|cruiser:p ' + buildings.map((key) => key + ':n').join(' ');
+  const images = [];
+  const frames = buildings.map((key, index) => {
+    const img = {
+      sizes: index ? '360px' : '64px', naturalWidth: 128,
+      getAttribute: () => index ? '360' : '64', classList: { remove() {} },
+      getBoundingClientRect: () => ({ top: index * 400, bottom: index * 400 + 200, width: 200 })
+    };
+    return { dataset: { art: key, portraitLight: 'day' }, querySelector: () => img, img };
+  });
+  const context = {
+    numeric: Number, window: { innerHeight: 700 }, document: { querySelectorAll: () => frames },
+    navigator: { connection: {} }, Image: class { constructor() { images.push(this); } }
+  };
+  const art = new Function(...Object.keys(context), source.replace('@objects@', known) + '\nreturn art;')(...Object.values(context));
+  art.illuminate({ part: 'dusk', night: .1 });
+  assert.equal(images.length, 2);
+  assert.match(images[0].srcset, /metal_mine_night-128/);
+  assert.equal(images[0].sizes, '64px');
+  art.illuminate({ part: 'dusk', night: .51 });
+  for (const { img, dataset } of frames) {
+    const key = dataset.art;
+    assert.equal(dataset.portraitLight, 'night');
+    assert.equal(img.src, `/static/object-${key}_night-${img.sizes === '64px' ? 128 : 256}.00c0ffee.webp`);
+    for (const size of [128, 256, 512]) assert.ok(img.srcset.includes(`${key}_night-${size}.00c0ffee.webp ${size}w`));
+    assert.deepEqual(files(art.html(key, { size: 320 })), [key + '_night-256']);
+  }
+  assert.deepEqual(files(art.html('cruiser')), ['cruiser-256']);
+  context.navigator.connection.saveData = true;
+  art.illuminate({ part: 'dawn', night: .95 });
+  assert.equal(images.length, 2);
+  art.illuminate({ part: 'dawn', night: .5 });
+  for (const { img, dataset } of frames) {
+    assert.equal(dataset.portraitLight, 'day');
+    assert.doesNotMatch(img.src + img.srcset, /_night/);
+  }
 });
 
 test('a building lies over the ground of its planet, both in the same light', () => {

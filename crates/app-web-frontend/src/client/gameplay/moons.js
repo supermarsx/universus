@@ -27,6 +27,7 @@
       const target = parsePlace(wanted.get('to'));
       const panel = (name, contents) => `<div id="panel-${name}" role="tabpanel" aria-labelledby="tab-${name}"${name === chosen ? '' : ' hidden'}>${contents}</div>`;
       const held = new Map([...presentUnits(moon.ships), ...presentUnits(moon.defences)]);
+      catalogueLight(root, moon);
       root.innerHTML = `
         ${moons.length > 1 ? `<ul class="moon-choice">${moons.map((item) => `<li><button type="button" class="colony-choice" data-moon="${escapeHtml(item.id)}"${item === moon ? ' aria-current="true"' : ''}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small></span></button></li>`).join('')}</ul>` : ''}
         <section class="planet-hero">${homeworld.html()}</section>
@@ -36,7 +37,6 @@
         ${panel('units', `<section class="panel"><h2>${escapeHtml(t('gameplay.overview.stationed'))}</h2>${unitTiles({ ...moon.ships, ...moon.defences }, t('gameplay.overview.none_stationed'))}</section>${queuePanel({ title: t('gameplay.shipyard.queue'), empty: t('gameplay.shipyard.queue_empty'), items: unitQueue.map(unitQueueItem) })}<section class="order-section">${units.length ? `<ul class="order-grid">${units.map((option) => unitCard(option, stock, held.get(ruleKey(option.shipType)) || 0)).join('')}</ul>` : emptyState(t('gameplay.moons.no_units'))}</section>`)}
         ${panel('phalanx', phalanx ? phalanxPanel(moon, phalanx, scans, target) : lockedPart('phalanx', t('gameplay.moons.no_phalanx'), t('gameplay.moons.phalanx_text')))}
         ${panel('gate', moon.hasJumpGate ? gatePanel(moon, moons) : lockedPart('gate', t('gameplay.moons.no_gate'), t('gameplay.moons.gate_text')))}`;
-      catalogueLight(root, moon);
       homeworld.start(root, { at: moon, kind: 'moon', parent, fleets, attacks, builds, units: unitQueue });
       $$('[data-moon]', root).forEach((button) => button.addEventListener('click', () => { root.dataset.moon = button.dataset.moon; reload(); }));
       wireTabs($('.tabs', root), (tab) => { root.dataset.tab = tab.dataset.tab; });

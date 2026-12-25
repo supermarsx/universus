@@ -40,6 +40,7 @@
 .art[data-art="solar_satellite"] { --light-at: 48% 53%; --lamp: var(--sun-bright); }
 .art[data-art="recycler"] { --light-at: 62% 35%; }
 .art[data-art="anti_ballistic_missile"] { --light-at: 32% 64%; --lamp: var(--sun-bright); }
+.order-card.facility > .art[data-art="anti_ballistic_missile"] img { object-position: 50% 5%; }
 .art[data-art="interplanetary_missile"] { --light-at: 22% 76%; --lamp: var(--sun-bright); }
 .art[data-art="rocket_launcher"] { --light-at: 36% 72%; --lamp: var(--sun-bright); }
 .art[data-art="gauss_cannon"] { --light-at: 33% 51%; --lamp: var(--sun-bright); }
@@ -78,11 +79,11 @@
 [data-catalogue-light="dusk"] .art[data-catalogue] {
   --catalogue-sky: linear-gradient(225deg, rgb(255 150 70 / .24), transparent 48%, rgb(45 32 91 / .32));
 }
-[data-catalogue-light="night"] .art[data-catalogue] {
+[data-catalogue-light="night"] .art[data-catalogue]:not([data-portrait-light]) {
   --catalogue-sky: radial-gradient(ellipse at var(--light-at, 50% 50%), transparent 5%, rgb(6 18 51 / .23) 74%),
     linear-gradient(155deg, rgb(107 163 225 / .16), rgb(3 14 43 / .34));
 }
-[data-catalogue-light="night"] .art[data-catalogue] img { filter: brightness(.85) contrast(1.08); }
+[data-catalogue-light="night"] .art[data-catalogue]:not([data-portrait-light]) img { filter: brightness(.85) contrast(1.08); }
 [data-catalogue-light="dusk"] .art[data-catalogue] img { filter: brightness(.91) saturate(1.07); }
 [data-catalogue-light="dawn"] .art[data-catalogue] img { filter: brightness(.95); }
 :root[data-motion="full"] .art[data-catalogue] img { transition: filter 1.2s ease; }

@@ -9,7 +9,7 @@
     /** `objects.rs` puts in the digest of the set and what is in it. */
     const [digest, names] = '@objects@'.split('|');
     const entries = (names || '').split(' ').filter(Boolean).map((entry) => entry.split(':'));
-    /** Key to form: `p` one picture, `l` day and night, `s` the same in three stages. */
+    /** `p` portrait, `n` paired portraits, `l` layered, `s` layered in three stages. */
     const forms = new Map(entries.map(([key, form]) => [key, form[0]]));
     /** Behind the form of a sprite stands its width in metres. */
     const widths = new Map(entries.map(([key, form]) => [key, Number(form.slice(1))]));
@@ -51,7 +51,41 @@
     }
 
     /** The browser takes the smallest that is sharp on its screen. */
-    const image = (name, size, lazy) => `<img src="${file(name, size <= 64 ? 128 : 256)}" srcset="${[128, 256, 512].map((width) => `${file(name, width)} ${width}w`).join(', ')}" sizes="${size}px" alt="" width="${size}" height="${size}"${lazy ? ' loading="lazy"' : ''} decoding="async" data-picture>`;
+    const sources = (name) => [128, 256, 512].map((width) => `${file(name, width)} ${width}w`).join(', ');
+    const fallback = (name, size) => file(name, size <= 64 ? 128 : 256);
+    const image = (name, size, lazy) => `<img src="${fallback(name, size)}" srcset="${sources(name)}" sizes="${size}px" alt="" width="${size}" height="${size}"${lazy ? ' loading="lazy"' : ''} decoding="async" data-picture>`;
+    const variant = (key, light) => light === 'night' ? `${key}_night` : key;
+    let currentLight = 'day';
+
+    /** The browser retains the previous bitmap while loading the next one.
+     * Change the responsive candidates first, without disturbing lazy loading. */
+    function illuminate({ part, night }) {
+      const next = night > .5 || (night === .5 && part === 'dusk') ? 'night' : 'day';
+      const warm = (part === 'dusk' && next === 'day') || (part === 'dawn' && next === 'night');
+      if (next === currentLight && !warm) return;
+      currentLight = next;
+      for (const frame of document.querySelectorAll('.art[data-portrait-light]')) {
+        const key = frame.dataset.art;
+        const img = frame.querySelector('img');
+        if (!img || forms.get(key) !== 'n') continue;
+        if (frame.dataset.portraitLight !== next) {
+          const name = variant(key, next);
+          frame.dataset.portraitLight = next;
+          img.classList.remove('asset-missing');
+          img.srcset = sources(name);
+          img.src = fallback(name, Number(img.getAttribute('width')));
+        }
+        // During twilight warm only the visible, already loaded portraits at
+        // the size this screen needs. Offscreen cards stay lazy.
+        if (!warm || document.hidden || navigator.connection?.saveData || !img.naturalWidth) continue;
+        const box = img.getBoundingClientRect();
+        if (box.bottom <= 0 || box.top >= window.innerHeight || !box.width) continue;
+        const preload = new Image();
+        preload.fetchPriority = 'low';
+        preload.sizes = img.sizes;
+        preload.srcset = sources(variant(key, next === 'day' ? 'night' : 'day'));
+      }
+    }
 
     /**
      * The picture of a thing at `size` pixels, or '' if there is none. Up to 48
@@ -60,14 +94,18 @@
      * nothing to a screen reader. The same input gives the same text: a page may
      * compare it.
      */
-    function html(key, { size = 88, level = 0, place = null, light = 'day', lazy = true, catalogue = false } = {}) {
+    function html(key, { size = 88, level = 0, place = null, light = forms.get(key) === 'n' ? currentLight : 'day', lazy = true, catalogue = false } = {}) {
       const form = forms.get(key);
       if (!form || !digest || size <= 48) return '';
-      if (form === 'p') return `<span class="art" data-art="${key}"${catalogue ? ' data-catalogue' : ''}>${image(key, size, lazy)}</span>`;
+      if (form === 'p' || form === 'n') {
+        const paired = form === 'n';
+        const timing = paired ? ` data-portrait-light="${light === 'night' ? 'night' : 'day'}"` : '';
+        return `<span class="art" data-art="${key}"${timing}${catalogue ? ' data-catalogue' : ''}>${image(paired ? variant(key, light) : key, size, lazy)}</span>`;
+      }
       const name = form === 's' ? `${key}-${stageOf(level)}-${light}` : `${key}-${light}`;
       return `<span class="art art-ground">${image(`${groundOf(key, place)}-${light}`, size, lazy)}${image(name, size, lazy)}</span>`;
     }
 
-    return { url, metres, html, resourceUrl, has: (key) => forms.has(key), stageOf, groundOf };
+    return { url, metres, html, illuminate, resourceUrl, has: (key) => forms.has(key), stageOf, groundOf };
   })();
 
