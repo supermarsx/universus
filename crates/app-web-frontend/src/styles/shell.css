@@ -423,7 +423,9 @@ body { padding-block-end: var(--notice-room, 0px); }
 .auth-switch { margin-block-start: 1.1rem; color: var(--muted); }
 .wide { width: 100%; }
 
-.app main:has(> .universe-shut) { flex: 1; max-width: none; padding: 0; background: linear-gradient(to right, var(--void) 32%, transparent 78%), linear-gradient(transparent 50%, var(--void)), url(static:horizon.webp) right 0 / auto 38rem no-repeat, var(--void); background-size: 100% 38rem, 100% 38rem, auto 38rem, auto; background-repeat: no-repeat; }
+/* Keep the whole text column on the theme's background, even on a narrow tablet. */
+.app main:has(> .universe-shut) { --horizon-side: right; flex: 1; max-width: none; padding: 0; background: linear-gradient(to var(--horizon-side), var(--void) 36rem, transparent max(48rem, 78%)), linear-gradient(transparent 50%, var(--void)), url(static:horizon.webp) var(--horizon-side) 0 / auto 38rem no-repeat, var(--void); background-size: 100% 38rem, 100% 38rem, auto 38rem, auto; background-repeat: no-repeat; }
+.app main:has(> .universe-shut):dir(rtl) { --horizon-side: left; }
 .universe-shut { max-width: 36rem; padding: clamp(2rem, 14vh, 9rem) clamp(1rem, 5vw, 4rem); outline: none; }
 .universe-shut > * + * { margin-block-start: 1rem; }
 
@@ -478,7 +480,7 @@ body { padding-block-end: var(--notice-room, 0px); }
   /* Room for "88,8 Mio." as well as for "88.8M". */
   .resource { column-gap: .2rem; padding-inline: .3rem; }
   .resource strong { font-stretch: 75%; }
-  .app main:has(> .universe-shut) { background: linear-gradient(transparent 30%, var(--void)), url(static:horizon-small.webp) 62% 0 / auto 23rem no-repeat, var(--void); background-size: 100% 23rem, auto 23rem, auto; background-repeat: no-repeat; }
+  .app main:has(> .universe-shut) { background: linear-gradient(transparent 30%, var(--void) 17rem), url(static:horizon-small.webp) 62% 0 / auto 23rem no-repeat, var(--void); background-size: 100% 23rem, auto 23rem, auto; background-repeat: no-repeat; }
   .universe-shut { padding-block-start: 17rem; }
   .rail { display: none; }
   .tab-bar { display: block; position: fixed; z-index: 25; inset: auto 0 0; background: var(--deck); border-top: 1px solid var(--line); padding-block-end: env(safe-area-inset-bottom); }
