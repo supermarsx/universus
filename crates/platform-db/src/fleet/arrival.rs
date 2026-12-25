@@ -33,7 +33,10 @@ use super::types::{
     LocationState, SHIP_TYPES,
 };
 use crate::cached::{Cached, Transaction};
-use crate::{alliance_attack_rule, lower_score_for_units, AttackRule, Database, DbResult};
+use crate::{
+    alliance_attack_rule, alliance_may_fight_together, lower_score_for_units, AttackRule, Database,
+    DbResult,
+};
 
 const MAX_FLEET_PROCESS_BATCH: usize = 1_000;
 const MAX_FLEET_LEASE_SECONDS: i64 = 15 * 60;
@@ -891,6 +894,22 @@ async fn resolve_fleet_arrival(
         }
         FleetMissionType::Espionage => resolve_espionage(transaction, mission, &target).await,
         FleetMissionType::AcsDefend => {
+            // Only current allies may start holding and see the host's
+            // approaching attacks. Settings changes don't cancel paid flights.
+            if restricted_players(transaction, &[mission.user_id])
+                .await?
+                .contains(&mission.user_id)
+                || (target.owner_id != mission.user_id
+                    && !alliance_may_fight_together(
+                        &**transaction,
+                        mission.user_id,
+                        target.owner_id,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?)
+            {
+                return turn_back(transaction, mission, TurnBack::Restricted).await;
+            }
             let orbit_ends_at = mission.returns_at_unix - mission.duration_seconds;
             if target.owner_id != mission.user_id {
                 // The host can supply the guests from an alliance depot.

@@ -11,11 +11,11 @@ use crate::cached::{Cached, Transaction};
 
 use super::acs::ensure_verified;
 use super::config::load_fleet_server_config;
-use super::launch::{alliance_rule_error, lock_account, lock_players};
+use super::launch::{lock_account, lock_players};
 use super::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use super::types::{map_fleet_db_error, parse_i32, FleetWriteError};
 use crate::gameplay::settle::lock_planet;
-use crate::{alliance_may_fight_together, Database, FleetSettings, GameplayWriteError};
+use crate::{Database, FleetSettings, GameplayWriteError};
 
 /// A stay shorter than this is not worth an order (FLT-011).
 const MIN_EXTENSION_SECONDS: i64 = 60;
@@ -94,6 +94,9 @@ impl Database {
             .map_err(|error| FleetWriteError::Database(error.to_string()))?
             .fleet;
         let level = planet.get("level");
+        let enabled = settings.acs_enabled
+            && settings.acs_defend_enabled
+            && settings.depot_deuterium_per_hour > 0;
         let given = given_in_last_hour(&**client, planet_id).await?;
         let rows = client
             .query(
@@ -115,21 +118,32 @@ impl Database {
             let burn =
                 burn_per_ten_hours(&**client, fleet_id, row.get("user_id"), &settings).await?;
             let holds_until = row.get::<_, i64>("holds_until");
+            let longest_extension_seconds = if enabled
+                && settings
+                    .acs_ally(&**client, user_id, row.get("user_id"))
+                    .await?
+            {
+                (row.get::<_, i64>("arrived") + settings.acs_max_hold_seconds - holds_until).max(0)
+            } else {
+                0
+            };
             guests.push(DepotGuest {
                 fleet_id,
                 username: row.get("name"),
                 at_moon: row.get("at_moon"),
                 holds_until_unix: holds_until,
-                longest_extension_seconds: (row.get::<_, i64>("arrived") + MAX_HOLD_SECONDS
-                    - holds_until)
-                    .max(0),
+                longest_extension_seconds,
                 deuterium_per_hour: holding_fuel(burn, 3_600).ok_or_else(too_much)?,
             });
         }
         Ok(Some(DepotView {
             planet_id,
             level,
-            available: depot_allowance(level, settings.depot_deuterium_per_hour, given),
+            available: if enabled {
+                depot_allowance(level, settings.depot_deuterium_per_hour, given)
+            } else {
+                0
+            },
             guests,
         }))
     }
@@ -210,20 +224,20 @@ impl Database {
         if !fleet.get::<_, bool>("holds") || holds_until <= fleet.get::<_, i64>("now") {
             return refuse("this fleet does not hold at the planet");
         }
-        if guest == user_id
-            || !alliance_may_fight_together(&*transaction, user_id, guest)
-                .await
-                .map_err(alliance_rule_error)?
-        {
+        let rules = load_fleet_server_config(&transaction, input.universe_id)
+            .await?
+            .rules;
+        if guest == user_id || !rules.acs_ally(&*transaction, user_id, guest).await? {
             return refuse("the depot supplies fleets of allies");
         }
         let holds_until = holds_until + input.hold_seconds;
         if holds_until - fleet.get::<_, i64>("arrived") > MAX_HOLD_SECONDS {
             return refuse("a fleet can hold for 48 hours in all");
         }
-        let rules = load_fleet_server_config(&transaction, input.universe_id)
-            .await?
-            .rules;
+        rules.require_joint_defence(holds_until - fleet.get::<_, i64>("arrived"))?;
+        if rules.depot_deuterium_per_hour == 0 {
+            return refuse("alliance depot supply is disabled");
+        }
         let burn = burn_per_ten_hours(&*transaction, fleet_id, guest, &rules).await?;
         let deuterium = holding_fuel(burn, input.hold_seconds).ok_or_else(too_much)?;
         let level = planet.current_level.unwrap_or_default();

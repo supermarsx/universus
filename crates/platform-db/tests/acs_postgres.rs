@@ -860,6 +860,12 @@ async fn every_participant_must_pass_the_rules_of_an_attack() {
         "DELETE FROM diplomatic_relations WHERE alliance_id = {SETTLERS}"
     ))
     .await;
+    world.setting("fleet.acs_pacts_enabled", "false").await;
+    refused(
+        world.launch(join("disabled-pact")).await,
+        "no longer allied",
+    );
+    world.setting("fleet.acs_pacts_enabled", "true").await;
     world.launch(join("fine")).await.unwrap();
     // One fleet per player.
     refused(world.launch(join("again")).await, "NotFound");
@@ -1202,6 +1208,84 @@ async fn an_invitation_is_refused_with_one_answer_for_every_reason() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn acs_policy_controls_new_orders_but_does_not_cancel_flights() {
+    let front = Front::create().await;
+    let world = &front.world;
+    let ships = &[("cruiser", 10)];
+    world.setting("fleet.acs_enabled", "false").await;
+    let lead = world
+        .launch(front.order(&world.attacker, "lead", "attack", ships))
+        .await
+        .unwrap();
+    let open = || {
+        world
+            .database
+            .open_acs_group(&world.attacker.id, world.universe_id, &lead.id)
+    };
+    assert!(
+        matches!(open().await, Err(FleetWriteError::Invalid(reason)) if reason.contains("disabled"))
+    );
+    assert_eq!(front.count("acs_groups").await, 0);
+    world.client.execute(
+        r#"UPDATE universes SET game_settings = game_settings || '{"fleet.acs_enabled":true}'::jsonb WHERE id = $1"#,
+        &[&world.universe_id]
+    ).await.unwrap();
+    let group = open().await.unwrap();
+    front.invite(group, "Wingman").await.unwrap();
+    world.setting("fleet.acs_attack_enabled", "false").await;
+    for who in ["Reserve", "Unknown"] {
+        assert!(
+            matches!(front.invite(group, who).await, Err(FleetWriteError::Invalid(reason)) if reason.contains("disabled"))
+        );
+    }
+    let join = front.joining(&front.second, "join", group, ships);
+    assert!(
+        matches!(world.database.preview_fleet(join.clone()).await, Err(FleetWriteError::Invalid(reason)) if reason.contains("disabled"))
+    );
+    refused(world.launch(join.clone()).await, "disabled");
+    world.setting("fleet.acs_attack_enabled", "true").await;
+    let launched = world.launch(join.clone()).await.unwrap();
+    world.client.execute("UPDATE universes SET game_settings = game_settings - 'fleet.acs_enabled' WHERE id = $1", &[&world.universe_id]).await.unwrap();
+    assert_eq!(world.launch(join).await.unwrap().id, launched.id);
+    assert_eq!(open().await, Ok(group));
+    front.arrive().await;
+    assert_eq!(world.tick().await.arrivals, 1);
+    front.only_report().await;
+    assert_eq!(front.count("combat_report_participants").await, 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn acs_policy_caps_holds_and_checks_allies_again_on_arrival() {
+    let front = Front::create().await;
+    let world = &front.world;
+    let mut order = front.order(&front.friend, "hold", "acs_defend", &[("cruiser", 1)]);
+    order.hold_seconds = 3600;
+    world.setting("fleet.acs_defend_enabled", "false").await;
+    refused(world.launch(order.clone()).await, "disabled");
+    world.setting("fleet.acs_defend_enabled", "true").await;
+    world.setting("fleet.acs_max_hold_seconds", "1800").await;
+    world.setting("fleet.acs_max_holding_fleets", "1").await;
+    refused(world.launch(order.clone()).await, "defence limit");
+    order.hold_seconds = 1800;
+    let guard = world.launch(order.clone()).await.unwrap();
+    order.command_id = "another".into();
+    refused(world.launch(order).await, "already hold");
+    world
+        .client
+        .execute(
+            "UPDATE users SET alliance_id = NULL WHERE id = $1",
+            &[&front.friend.user_id],
+        )
+        .await
+        .unwrap();
+    front.arrive().await;
+    assert_eq!(world.tick().await.arrivals, 1);
+    let home = front.fleet(&front.friend, &guard.id).await;
+    assert_eq!(home.status, "returning");
+    assert_eq!(home.ships["cruiser"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_group_is_full_at_its_limit() {
     let front = Front::create().await;
     let world = &front.world;
@@ -1270,6 +1354,24 @@ async fn a_depot_pays_for_a_longer_stay_once_and_within_its_limit() {
     let stock = format!("SELECT deuterium::BIGINT FROM planets WHERE id = {planet}");
     let before = world.number(&stock).await;
     let order = supply("first", 7_200);
+    world.setting("fleet.acs_max_hold_seconds", "7200").await;
+    assert!(refusal(supply("capped", 7200))
+        .await
+        .contains("defence limit"));
+    let reduced = world
+        .database
+        .alliance_depot(&host.id, world.universe_id, &planet.to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reduced.guests[0].longest_extension_seconds, 3600);
+    world.setting("fleet.acs_max_hold_seconds", "172800").await;
+    world.setting("fleet.depot_deuterium_per_hour", "0").await;
+    assert!(refusal(supply("off", 60)).await.contains("disabled"));
+    world
+        .setting("fleet.depot_deuterium_per_hour", "10000")
+        .await;
+    assert_eq!(world.number(&stock).await, before);
     let (one, two) = tokio::join!(
         world.database.supply_holding_fleet(&order),
         world.database.supply_holding_fleet(&order)

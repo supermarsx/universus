@@ -28,10 +28,7 @@ use super::types::{
 };
 use crate::bots::ensure_bot_limits;
 use crate::cached::{Cached, Transaction};
-use crate::{
-    alliance_attack_rule, alliance_may_fight_together, premium_bonuses, AllianceError, AttackRule,
-    Database,
-};
+use crate::{alliance_attack_rule, premium_bonuses, AllianceError, AttackRule, Database};
 
 const MAX_COMMAND_ID_BYTES: usize = 128;
 const ESPIONAGE_BURST_SECONDS: i64 = 60;
@@ -919,7 +916,7 @@ async fn lock_and_validate_target(
     config: &FleetServerConfig,
 ) -> Result<Option<LocationState>, FleetWriteError> {
     if mission_type == FleetMissionType::AcsJoin {
-        validate_join(transaction, input, account).await?;
+        validate_join(transaction, input, account, &config.rules).await?;
     } else if input.acs_group_id.is_some() {
         return Err(FleetWriteError::Invalid(
             "only a fleet that joins an attack names its group".to_string(),
@@ -1021,18 +1018,25 @@ async fn lock_and_validate_target(
             ));
         }
         if matches!(mission_type, FleetMissionType::AcsDefend) {
+            config.rules.require_joint_defence(input.hold_seconds)?;
             if target.owner_id != account.user_id {
                 ensure_verified(transaction, account.user_id).await?;
-                if !alliance_may_fight_together(&**transaction, account.user_id, target.owner_id)
-                    .await
-                    .map_err(alliance_rule_error)?
+                if !config
+                    .rules
+                    .acs_ally(&**transaction, account.user_id, target.owner_id)
+                    .await?
                 {
                     return Err(FleetWriteError::Invalid(
                         "ships can only hold at your own planets and those of allies".to_string(),
                     ));
                 }
             }
-            check_holding_places(transaction, target.planet_id).await?;
+            check_holding_places(
+                transaction,
+                target.planet_id,
+                config.rules.acs_max_holding_fleets,
+            )
+            .await?;
         }
     }
     Ok(location)

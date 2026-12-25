@@ -16,11 +16,53 @@ use super::types::{
     FleetMissionClaim, FleetWriteError,
 };
 use crate::cached::{Cached, Transaction};
-use crate::{alliance_may_fight_together, email_is_verified, DbResult};
+use crate::{alliance_attack_rule, email_is_verified, AttackRule, DbResult, FleetSettings};
 
-/// Fleets of others and of the owner that may hold at one planet and its moon at
-/// a time. With the garrison they make 16 on one side.
-const MAX_HOLDING_FLEETS: i64 = 15;
+// Admission rules apply to new orders only. In-flight formations still resolve
+// and can be recalled, even after a universe disables joint missions.
+impl FleetSettings {
+    pub(crate) fn require_joint_attack(&self) -> Result<(), FleetWriteError> {
+        if self.acs_enabled && self.acs_attack_enabled {
+            Ok(())
+        } else {
+            Err(FleetWriteError::Invalid(
+                "joint attacks are disabled".into(),
+            ))
+        }
+    }
+
+    pub(crate) fn require_joint_defence(&self, seconds: i64) -> Result<(), FleetWriteError> {
+        if !self.acs_enabled || !self.acs_defend_enabled {
+            return Err(FleetWriteError::Invalid("joint defence is disabled".into()));
+        }
+        if seconds > self.acs_max_hold_seconds {
+            return Err(FleetWriteError::Invalid(
+                "the stay exceeds the joint defence limit".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Disabling joint missions between pact partners never lets them attack
+    /// each other. That remains an independent diplomacy rule.
+    pub(crate) async fn acs_ally<C: tokio_postgres::GenericClient + Sync>(
+        &self,
+        client: &C,
+        player: i32,
+        other: i32,
+    ) -> Result<bool, FleetWriteError> {
+        Ok(
+            match alliance_attack_rule(client, player, other)
+                .await
+                .map_err(alliance_rule_error)?
+            {
+                AttackRule::SameAlliance => true,
+                AttackRule::Pact => self.acs_pacts_enabled,
+                AttackRule::Allowed => false,
+            },
+        )
+    }
+}
 
 /// The time at which a fleet arrives, with that of its group if it joins one.
 pub(crate) struct Schedule {
@@ -80,7 +122,9 @@ pub(crate) async fn validate_join(
     transaction: &Transaction<'_>,
     input: &FleetLaunchInput,
     account: &AccountState,
+    rules: &FleetSettings,
 ) -> Result<(), FleetWriteError> {
+    rules.require_joint_attack()?;
     let refused = |message: &str| Err(FleetWriteError::Invalid(message.to_string()));
     let Some(group_id) = input.acs_group_id else {
         return refused("a fleet that joins an attack must name the group");
@@ -124,9 +168,9 @@ pub(crate) async fn validate_join(
     if taking_part >= i64::from(group.get::<_, i32>("max_participants")) {
         return refused("the joint attack is full");
     }
-    if !alliance_may_fight_together(&**transaction, account.user_id, group.get("invited_by"))
-        .await
-        .map_err(alliance_rule_error)?
+    if !rules
+        .acs_ally(&**transaction, account.user_id, group.get("invited_by"))
+        .await?
     {
         return refused("you are no longer allied with the player who invited you");
     }
@@ -258,6 +302,7 @@ pub(crate) async fn add_member(
 pub(crate) async fn check_holding_places(
     transaction: &Transaction<'_>,
     planet_id: i32,
+    limit: i64,
 ) -> Result<(), FleetWriteError> {
     let holding = transaction
         .query_one(
@@ -269,11 +314,11 @@ pub(crate) async fn check_holding_places(
         .await
         .map_err(map_fleet_db_error)?
         .get::<_, i64>(0);
-    if holding < MAX_HOLDING_FLEETS {
+    if holding < limit {
         Ok(())
     } else {
         Err(FleetWriteError::Invalid(format!(
-            "{MAX_HOLDING_FLEETS} fleets already hold there or are on their way"
+            "{limit} fleets already hold there or are on their way"
         )))
     }
 }
