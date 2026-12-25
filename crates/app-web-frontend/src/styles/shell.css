@@ -296,6 +296,11 @@ main { flex: 1; min-width: 0; width: 100%; }
   overscroll-behavior: contain;
 }
 .notices:empty { display: none; }
+/* A refusal belongs in the player's line of sight. Keep the entire stack
+   together so the usual focus and keyboard clearance still applies. */
+@media (min-width: 48rem) {
+  .notices:has(> .danger:not([hidden])) { inset-inline: 0; margin-inline: auto; width: min(32rem, 100vw - 2rem); }
+}
 .notices.is-high { inset-block: calc(var(--deck-height) + .5rem + env(safe-area-inset-top)) auto; }
 .notices > .notice { box-shadow: 0 .75rem 2rem var(--shade); }
 .notices > .notices-more { justify-self: end; background: var(--raised); box-shadow: 0 .5rem 1.5rem var(--shade); }

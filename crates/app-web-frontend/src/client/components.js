@@ -200,6 +200,7 @@
     let more = null;
     const all = () => (region ? $$('.notice', region) : []);
     let isOpen = false;
+    let sequence = 0;
     let pointer = null;
     /** What else stands in their corner, see `keepClear`. */
     let taken = { height: 0, isHigh: false };
@@ -240,8 +241,11 @@
       const shown = all();
       const most = narrow.matches ? 1 : MOST_SHOWN;
       if (shown.length <= most) isOpen = false;
-      // The newest, but the grave ones first.
-      const first = [...shown.filter((notice) => !isGrave(notice)), ...shown.filter(isGrave)].slice(-most);
+      // Hover can put a new notice first in the DOM. A failure still needs
+      // to be visible, even where only one message fits.
+      const priority = (notice) => notice.matches('.danger') ? 2 : isGrave(notice) ? 1 : 0;
+      const first = [...shown].sort((a, b) => priority(b) - priority(a) || b.arrival - a.arrival).slice(0, most);
+      if (shown.some((notice) => notice.contains(document.activeElement) && !first.includes(notice))) isOpen = true;
       shown.forEach((notice) => { notice.hidden = !isOpen && !first.includes(notice); });
       const folded = shown.filter((notice) => notice.hidden).length;
       more.textContent = t('shell.notice.more', { count: folded });
@@ -251,6 +255,7 @@
     }
 
     function add(notice) {
+      notice.arrival = ++sequence;
       const old = all().filter((other) => other.dataset.notice === notice.dataset.notice);
       old.forEach((other) => other.remove());
       // Under a pointer that is on its way to one of them, none of them moves.
@@ -260,6 +265,13 @@
       if (all().length > MOST_KEPT) spare[0]?.remove();
       draw();
       findPlace(true);
+      // The list can already be scrolled on a short screen. Scroll only that
+      // list, leaving the page and the keyboard focus where the player put them.
+      if (notice.matches('.danger') && !region.contains(document.activeElement)) {
+        const box = region.getBoundingClientRect();
+        const at = notice.getBoundingClientRect();
+        if (at.top < box.top || at.bottom > box.bottom) region.scrollTop += at.top - box.top;
+      }
     }
 
     function remove(notice) {
@@ -343,7 +355,16 @@
     notice.className = `notice ${tone}`;
     notice.dataset.notice = id;
     // An alarm interrupts; everything else waits its turn.
-    if (tone === 'danger') notice.setAttribute('role', 'alert');
+    if (tone === 'danger') {
+      notice.setAttribute('role', 'alert');
+      notice.setAttribute('aria-atomic', 'true');
+      // A timeout can leave the result unknown. Keep the specific reason
+      // below the heading so the player knows whether it is safe to retry.
+      if (!title) {
+        if (id !== 'order') title = t('shell.notice.error');
+        else title = location.pathname === '/buildings' ? t('shell.notice.construction') : t('shell.notice.order');
+      }
+    }
     // The longer it is, the longer it takes to read.
     if (tone === 'good' && !action) notice.timeLeft = 6000 + 60 * text.length;
     notice.innerHTML = `${icon(NOTICE_ICONS[tone] || 'info')}<div>${title ? `<strong>${escapeHtml(title)}</strong>` : ''}<p>${escapeHtml(text)}</p>${action ? `<button type="button" class="secondary compact-button notice-action">${escapeHtml(action.label)}</button>` : ''}</div><button type="button" class="tool" data-dismiss aria-label="${escapeHtml(t('shell.notice.dismiss'))}">${icon('close')}</button>`;

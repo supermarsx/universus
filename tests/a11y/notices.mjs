@@ -141,6 +141,46 @@ export async function notices() {
       await page.size(...SIZES.desktop);
     });
 
+    await scene('a refused construction order is prominent, persistent and dismissible', async () => {
+      await room();
+      await fresh();
+      // The order was affordable when the page loaded. Another tab spent the stock.
+      await page.js(`(()=>{
+        const request=window.fetch;
+        window.fetch=(url,options)=>{
+          if(options?.method==='POST' && String(url).endsWith('/build')){
+            window.fetch=request;
+            return Promise.resolve(Response.json({success:false,code:'not_enough_resources',error:'Not enough resources.'},{status:409}));
+          }
+          return request(url,options);
+        };
+        return 1;
+      })()`);
+      await build(0);
+      const alert = '#notices .notice.danger[data-notice=order][role=alert]';
+      must('a construction error, with the reason', await page.js(`(()=>{
+        const n=document.querySelector('${alert}');
+        return n?.querySelector('strong')?.textContent==='Construction not confirmed' &&
+          n.querySelector('p')?.textContent.length>0 && n.getAttribute('aria-atomic')==='true';
+      })()`));
+      await away();
+      await sleep(8500);
+      for (const size of ['desktop', 'phone', 'narrow']) {
+        await page.size(...SIZES[size]);
+        await sleep(150);
+        const found = await page.js(`(()=>{
+          const n=document.querySelector('${alert}'),r=n.getBoundingClientRect();
+          const b=n.querySelector('[data-dismiss]'),d=b.getBoundingClientRect();
+          return {shown:r.height>0,inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,
+            middle:Math.abs(r.left+r.right-innerWidth)<24,button:d.width>=44&&d.height>=44&&b.contains(document.elementFromPoint(d.x+d.width/2,d.y+d.height/2))};
+        })()`);
+        must(`${size}: the whole message stays in reach`, Object.values(found).every(Boolean), found);
+        await shot(`construction-${size}`);
+      }
+      await page.click(`${alert} [data-dismiss]`);
+      must('the player can dismiss the failure', await page.js(`!document.querySelector('${alert}')`));
+    });
+
     await scene('good news goes by itself, the rest stays', async () => {
       await room();
       await fresh();

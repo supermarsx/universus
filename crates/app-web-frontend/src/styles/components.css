@@ -111,7 +111,7 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--gap); align-items: start; }
 
 /* Notices: their place is in shell.css. */
-.notice { display: grid; grid-template-columns: auto 1fr auto; gap: .2rem .75rem; align-items: start; padding: .6rem .5rem .6rem .85rem; background: var(--raised); border: 1px solid var(--line); border-inline-start: 3px solid var(--tone); border-radius: var(--radius); }
+.notice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .2rem .75rem; align-items: start; padding: .75rem .5rem .75rem .85rem; background: var(--raised); border: 1px solid var(--line-strong); border-inline-start: .3rem solid var(--tone); border-radius: var(--radius); overflow-wrap: anywhere; }
 .notice > .icon { color: var(--tone); margin-block-start: .1rem; }
 .notice strong { display: block; }
 .notice .notice-action { margin-block-start: .35rem; }
@@ -119,11 +119,31 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
   .notice > div:has(.notice-action) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); }
   .notice .notice-action { grid-area: 1 / 2 / 3; align-self: center; margin-block-start: 0; }
 }
-.notice .tool { width: 1.75rem; height: 1.75rem; min-height: 0; }
+.notice .tool { width: 2.75rem; height: 2.75rem; min-height: 0; align-self: center; }
 .notice { --tone: var(--ice); }
 .notice.good { --tone: var(--good); }
 .notice.warn { --tone: var(--warn); }
-.notice.danger { --tone: var(--danger); }
+.notice:is(.warn, .danger) { border-color: var(--tone); }
+.notice:is(.warn, .danger) strong { color: var(--tone); font-size: var(--text-l); line-height: 1.25; margin-block-end: .25rem; }
+.notice.danger {
+  --tone: var(--danger);
+  color: var(--text);
+  background: linear-gradient(110deg, var(--danger-tint), transparent 75%), var(--deck);
+  border-inline-start-width: .4rem;
+  padding-block: 1rem;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.notice.danger > .icon { width: 1.75rem; height: 1.75rem; margin: 0; }
+.notice.danger .tool { background-color: var(--raised); border: 1px solid var(--line-strong); }
+.notice.danger .tool:hover { border-color: var(--tone); color: var(--tone); }
+/* The words and the button are in place from the first frame. */
+:root[data-motion="full"] .notice.danger > .icon { animation: notice-arrival .32s ease-out; }
+@keyframes notice-arrival { from { transform: scale(.78); } to { transform: scale(1); } }
+@media (max-width: 24rem) {
+  .notice.danger { padding: .75rem .4rem .75rem .6rem; column-gap: .5rem; }
+  .notice.danger > .icon { width: 1.25rem; height: 1.25rem; }
+}
 
 /* Chips. Text says what they mean; colour repeats it. */
 .level-chip, .rank-badge, .count-badge, .status-chip, .rarity {

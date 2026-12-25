@@ -68,6 +68,9 @@
   "shell.universe_closed.title": "This universe is closed",
   "shell.universe_closed.text": "The game in this universe is over. You can still reach your account and your data.",
   "shell.notice.dismiss": "Dismiss message",
+  "shell.notice.error": "Error",
+  "shell.notice.construction": "Construction not confirmed",
+  "shell.notice.order": "Order not confirmed",
   "shell.notice.more": {
     "one": "{count} more message",
     "other": "{count} more messages"

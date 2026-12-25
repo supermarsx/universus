@@ -68,6 +68,9 @@
   "shell.universe_closed.title": "Dieses Universum ist geschlossen",
   "shell.universe_closed.text": "Das Spiel in diesem Universum ist vorbei. Dein Konto und deine Daten erreichst du weiterhin.",
   "shell.notice.dismiss": "Meldung schließen",
+  "shell.notice.error": "Fehler",
+  "shell.notice.construction": "Bauauftrag nicht bestätigt",
+  "shell.notice.order": "Auftrag nicht bestätigt",
   "shell.notice.more": {
     "one": "{count} weitere Meldung",
     "other": "{count} weitere Meldungen"
