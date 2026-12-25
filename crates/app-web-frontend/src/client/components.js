@@ -48,14 +48,14 @@
     darkMatter: () => t('shell.resource.dark_matter')
   };
 
-  /** A price, for example `{ metal: 60, crystal: 15 }`. With `stock`, amounts that are missing are marked. */
-  function costList(cost, stock = null) {
+  /** A price, for example `{ metal: 60, crystal: 15 }`. With `stock`, amounts that are missing are marked. `more` is HTML of further items. */
+  function costList(cost, stock = null, more = '') {
     const items = Object.entries(RESOURCE_LABELS).filter(([name]) => numeric(cost[name]) > 0).map(([name, label]) => {
       const missing = stock ? numeric(cost[name]) - numeric(stock[name]) : 0;
       const note = missing > 0 ? `<span class="sr-only">${escapeHtml(t('shell.cost.missing', { amount: Math.ceil(missing) }))}</span>` : '';
       return `<li class="resource-${name}${missing > 0 ? ' is-short' : ''}">${icon(name)}<span class="sr-only">${escapeHtml(label())}</span>${formatNumber(cost[name])}${missing > 0 ? icon('warning') : ''}${note}</li>`;
     });
-    return `<ul class="cost">${items.join('')}</ul>`;
+    return `<ul class="cost">${items.join('')}${more}</ul>`;
   }
 
   /**

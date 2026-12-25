@@ -81,9 +81,9 @@
   }
 
   /**
-   * On the card of a mine: one small mark with a figure, everything else in its
-   * tooltip. It is the energy the mine uses, or with a warning what is missing
-   * after the next level. Empty for other buildings.
+   * The last item in the price of a mine, in the form of the others: the energy
+   * the next level needs, or with a warning what is missing after it. Everything
+   * else is in its tooltip. Empty for other buildings.
    */
   function energyLines(key, outlook) {
     if (!outlook) return '';
@@ -98,7 +98,8 @@
       net = outlook.net;
       lines = [t('forecast.short.title', { amount: short.energy }), t('forecast.short.percent', { percent: short.percent })];
     }
-    if (!tone && !mine) return '';
+    const needs = next && next.gain !== null ? numeric(outlook.net) - numeric(next.net) : 0;
+    if (!tone && needs <= 0) return '';
     const rows = [];
     if (mine) {
       rows.push([t('forecast.mine.now', { name: RESOURCE_LABELS[MINE_OF[key]]() }), formatNumber(Math.round(numeric(mine.perHour))), short ? 'warn' : '']);
@@ -106,8 +107,8 @@
       rows.push([t('forecast.mine.energy'), formatNumber(mine.energy)]);
     }
     const title = { '': RESOURCE_LABELS.energy(), short: t('forecast.energy_low'), falling: t('forecast.next.title') }[tone];
-    const label = tone ? lines[0] : t('forecast.mine.uses', { energy: numeric(mine.energy) });
-    return `<button type="button" class="tip-word wait-mark energy-mark${tone ? ' is-short' : ''}${tone === 'falling' ? ' is-falling' : ''}" aria-label="${escapeHtml(label)}"${tipCard({ icon: tone ? 'warning' : 'energy', title, text: lines, rows })}>${icon('energy')}${tone ? icon('warning') : ''}<span>${escapeHtml(tone ? signed(net) : formatNumber(mine.energy))}</span></button>`;
+    const label = tone ? lines[0] : t('forecast.mine.needs', { energy: needs });
+    return `<li class="resource-energy energy-mark${tone ? ' is-short' : ''}${tone === 'falling' ? ' is-falling' : ''}"><button type="button" class="tip-word" aria-label="${escapeHtml(label)}"${tipCard({ icon: tone ? 'warning' : 'energy', title, text: lines, rows })}>${icon('energy')}<span>${escapeHtml(tone ? signed(net) : formatNumber(needs))}</span>${tone ? icon('warning') : ''}</button></li>`;
   }
 
   /** Beside the name of a planet in a list. Nothing while its figures are not known. */
