@@ -37,14 +37,16 @@ fn compose_file() -> String {
     image: universus-cli1-takeover-database:local
     command: ["true"]
   rust-api-gateway:
-    image: universus-cli1-takeover-database:local
+    image: universus-cli1-takeover-gateway:local
+    build: {{context: ./database}}
     command: {}
     init: true
     ports: ["{API}:3000"]
     depends_on:
       database-migrate: {{condition: service_completed_successfully}}
   rust-web-frontend:
-    image: universus-cli1-takeover-database:local
+    image: universus-cli1-takeover-site:local
+    build: {{context: ./database}}
     container_name: {DOOR}
     command: {}
     init: true
@@ -144,9 +146,11 @@ impl Drop for Game {
                 "--remove-orphans",
             ],
         );
-        for tag in ["local", "before-update"] {
-            let image = format!("{PROJECT}-database:{tag}");
-            let _ = self.run("docker", &["image", "rm", &image]);
+        for name in ["database", "gateway", "site"] {
+            for tag in ["local", "before-update"] {
+                let image = format!("{PROJECT}-{name}:{tag}");
+                let _ = self.run("docker", &["image", "rm", &image]);
+            }
         }
         let _ = self.run("docker", &["network", "rm", NETWORK]);
         let _ = std::fs::remove_dir_all(&self.0);
@@ -246,7 +250,7 @@ fn a_takeover_and_the_next_deploy_change_no_way_in() {
     assert_eq!(game.ways_in(), before, "after a deploy without a yes");
 
     // Neither stopping nor deleting touches what somebody else started.
-    game.must(env!("CARGO_BIN_EXE_universus"), &["stop"]);
+    game.must(env!("CARGO_BIN_EXE_universus"), &["stop", "--yes"]);
     let running = game.must(
         "docker",
         &["ps", "--filter", &label, "--format", "{{.Names}}"],
