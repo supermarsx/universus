@@ -44,7 +44,7 @@ export async function looks() {
     fs.writeFileSync(path.join(SHOTS, `${title}.png`), Buffer.from(data, 'base64'));
   };
   const open = async (address) => { await page.go(GAME + address); await page.until("!document.querySelector('[data-view]')||document.querySelector('[data-view]').getAttribute('aria-busy')==='false'"); await sleep(400); };
-  const box = (selector) => page.js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)return null;const r=n.getBoundingClientRect();return{top:r.top,height:r.height}})()`);
+  const box = (selector) => page.js(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)return null;const r=n.getBoundingClientRect();return r.toJSON()})()`);
   // These scenes go through both answers of a device by themselves, whatever
   // MOTION and TRANSPARENCY say.
   const device = (wishes = {}, media = '') => page.device({ 'prefers-reduced-motion': 'no-preference', 'prefers-reduced-transparency': 'no-preference', ...wishes }, media);
@@ -83,6 +83,11 @@ export async function looks() {
         const views = new Map();
         for (const address of PICTURED) {
           await open(address);
+          if (address === '/buildings') {
+            const amount = await box('.resource-darkMatter strong');
+            const icon = await box('.resource-darkMatter .icon');
+            must('dark matter balance clears the image', amount.width > 0 && (amount.top >= icon.bottom || amount.left >= icon.right), { amount, icon });
+          }
           const head = await box('.page-head');
           must(`${address}: height`, head.height >= height[0] && head.height <= height[1], head);
           const said = await page.js("(()=>{const n=document.querySelector('.page-head');return{h1:document.querySelectorAll('h1').length,title:n.querySelector('h1').innerText,place:n.querySelector('.page-place').innerText,facts:n.querySelectorAll('.page-facts>div').length,picture:!!n.querySelector('img')||getComputedStyle(n.querySelector('.page-picture'),'::before').backgroundImage!=='none'}})()");
@@ -121,7 +126,7 @@ export async function looks() {
     await scene('a page that changes in place brings its header with it', async () => {
       await open('/buildings');
       await page.js('(window.sameDocument=true,1)');
-      const headNow = () => page.js("(()=>{const n=document.querySelector('.page-head'),i=n.querySelector('img');return{head:n.dataset.head,title:n.querySelector('h1').innerText,facts:n.querySelectorAll('.page-facts>div').length,place:n.querySelector('.page-place').innerText,picture:i&&new URL(i.currentSrc||i.src).pathname,help:n.querySelector('#page-help a')?.getAttribute('href'),same:window.sameDocument===true}})()");
+      const headNow = () => page.js("(()=>{const n=document.querySelector('.page-head'),i=n.querySelector('img');return{head:n.dataset.head,title:n.querySelector('h1').innerText,facts:n.querySelectorAll('.page-facts>div').length,place:n.querySelector('.page-place').innerText,picture:i?new URL(i.currentSrc||i.src).pathname:n.dataset.head==='quiet'?null:getComputedStyle(n.querySelector('.page-picture'),'::before').backgroundImage,help:n.querySelector('#page-help a')?.getAttribute('href'),same:window.sameDocument===true}})()");
       const first = await headNow();
       const follow = async (address, head) => {
         await page.js(`(document.querySelector('.rail a[href="${address}"]').click(),1)`);
@@ -130,7 +135,7 @@ export async function looks() {
         return headNow();
       };
       const fleet = await follow('/fleet', 'fleet');
-      must('the planet is seen from orbit', fleet.same && fleet.picture && fleet.picture !== first.picture && fleet.title !== first.title && fleet.facts >= 2 && fleet.place === first.place && fleet.help !== first.help, [first, fleet]);
+      must('the fleet scene replaces the planet', fleet.same && fleet.picture?.includes('fleet-') && fleet.picture !== first.picture && fleet.title !== first.title && fleet.facts >= 2 && fleet.place === first.place && fleet.help !== first.help, [first, fleet]);
       const quiet = await follow('/messages', 'quiet');
       must('nothing is left on a quiet page', quiet.same && !quiet.picture && !quiet.facts && !quiet.place, quiet);
       const back = await follow('/buildings', 'buildings');

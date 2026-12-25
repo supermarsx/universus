@@ -48,8 +48,6 @@
     padding: .2rem .12rem;
   }
   .resource > .resource-picture { width: 1.75rem; height: 1.75rem; }
-  .resource.resource-darkMatter > .resource-picture { grid-row: 1; }
-  .resource.resource-darkMatter strong { grid-row: 2; }
   .resource small { max-width: 100%; }
 }
 @keyframes resource-light {

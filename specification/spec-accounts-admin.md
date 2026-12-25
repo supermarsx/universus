@@ -110,7 +110,7 @@ Every action must really change the database and write one audit entry naming th
 - **ACT-008** [OLD, PLAN] Recall a fleet of a player. Rules as FLT-016. Staff can also retry a fleet that is stuck, send it home, and refund an order that failed. (The last sentence is `NEW`.)
 - **ACT-009** [OLD, PLAN] Move a planet with its moon to a free position. It is refused while fleets are on the way to or from it.
 - **ACT-010** [PLAN] Work through a queue of reports: assign, decide, tell the reporter. Two moderators cannot decide the same case.
-- **ACT-011** [OLD, PLAN] View the game as a player ("impersonation"), read-only. Every write is refused by the server, a banner is shown, the session ends after 15 minutes, and the player is told afterwards. It needs a right of its own, a reason and a step-up; the link that opens it is valid for 60 seconds. (15 minutes and the last sentence are `NEW`.)
+- **ACT-011** [OLD, PLAN] View the game as a player ("impersonation"), read-only. Every write is refused by the server, a banner is shown, the session ends after 15 minutes, and the player is told afterwards. Only a Superadmin or a Super Game Master with access to that universe may start or continue a view. It needs a right of its own, a reason and a step-up; the link that opens it is valid for 60 seconds. (15 minutes and the last sentence are `NEW`.)
 - **ACT-012** [PLAN] In that view, private messages, payment data and security settings are hidden.
 - **ACT-013** [OLD] Change settings with Use Default (SET-001 to SET-008).
 - **ACT-014** [PLAN] Start and end maintenance per universe with a text in each language.

@@ -16,8 +16,10 @@ Open Vacation and press Start vacation. It is not possible while you have fleets
 
 > It lasts at least 48 hours. You cannot end it earlier, so do not use it for one night.
 
+You can schedule a start and an optional automatic return in your local time. If fleets, missiles or deliveries are still travelling, the game retries while there is enough time for the minimum stay. Clear the schedule to cancel the planned dates.
+
 ## Coming back
 
-After that time, press End vacation whenever you like. Vacation never begins or ends by itself.
+After that time, press End vacation whenever you like.
 
 [All chapters](README.md)

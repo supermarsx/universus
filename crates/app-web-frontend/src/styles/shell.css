@@ -133,7 +133,7 @@ body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
   padding: .3rem .65rem;
   line-height: 1.25;
 }
-.resource.resource-darkMatter :is(strong, .icon) { grid-row: 1 / 3; }
+@media (min-width: 48rem) { .resource.resource-darkMatter :is(strong, .icon) { grid-row: 1 / 3; } }
 .resource + .resource { border-inline-start: 1px solid var(--line); }
 .resource .icon { grid-area: icon; width: 1.375rem; height: 1.375rem; color: var(--tone); }
 .resource strong { grid-area: amount; font-weight: 620; font-stretch: 95%; white-space: nowrap; }
