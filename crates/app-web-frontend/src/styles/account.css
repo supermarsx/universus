@@ -48,14 +48,20 @@ fieldset .field-check + .field-check { margin-block-start: var(--space-2); }
   .channel-table :is(th, td):nth-child(7) { width: 10rem; }
 }
 .channel-table :is(th, td):not(:first-child) { text-align: center; }
-.channel-table select { width: auto; min-height: 2rem; padding-block: .2rem; }
+.channel-table.stack td select { width: auto; min-width: 0; max-width: 100%; min-height: 2rem; padding-block: .2rem; }
 .channel-table tbody th small { display: block; }
-@media (max-width: 40rem) {
-  /* As many to a line as fit whole: some languages have long names for them. */
-  .channel-table.stack tr { grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr)); gap: var(--space-2) .25rem; }
-  .channel-table.stack td { align-content: end; overflow-wrap: normal; }
+/* Seven columns need room after the rail and padding, especially with larger
+   type. Stack them according to the width of the panel in text units. */
+.panel:has(> .channel-table) { container: channels / inline-size; }
+@container channels (width < 52rem) {
+  .channel-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .channel-table, .channel-table :is(caption, tbody, th, td) { display: block; }
+  .channel-table.stack tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.5rem), 1fr)); gap: var(--space-2) .25rem; padding: .5rem 0; }
+  .channel-table.stack tbody tr > :is(th, td) { width: auto; min-width: 0; border: 0; padding: .15rem .25rem; text-align: start; overflow-wrap: anywhere; align-content: end; }
+  .channel-table tbody th, .channel-table.stack td:has(select) { grid-column: 1 / -1; }
+  .channel-table td::before { content: attr(data-label); display: block; color: var(--muted); font-size: .75rem; }
   .channel-table td input { width: 1.5rem; min-height: 1.5rem; }
-  .channel-table td:has(select) { grid-column: 1 / -1; }
+  .channel-table td select { padding-inline: .25rem 1.75rem; }
 }
 
 /* Each picture has the colours of its own theme. */

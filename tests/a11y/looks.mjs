@@ -163,6 +163,45 @@ export async function looks() {
       must('all whole', !wrong.length, wrong.length);
     });
 
+    await scene('double-sized text leaves phone titles whole and notification choices in their panel', async () => {
+      try {
+        for (const address of ['/buildings', '/achievements', '/overview']) {
+          await open(address);
+          if (address === '/overview') await speak('fr-FR');
+          await page.js("document.documentElement.style.fontSize='200%'");
+          for (const format of [SIZES.phone, SIZES.narrow]) {
+            await page.size(...format);
+            const title = await page.js(`(async()=>{
+              await document.fonts.ready;
+              const h=document.querySelector('.page-head h1'),words=h.innerText.split(/\\s+/);
+              const r=document.createRange(),node=h.firstChild;
+              return {text:h.innerText,wide:h.scrollWidth-h.clientWidth,broken:words.filter(word=>{
+                const start=node.data.indexOf(word);
+                r.setStart(node,start); r.setEnd(node,start+word.length);
+                return r.getClientRects().length>1;
+              })};
+            })()`);
+            must(`${address} at ${format[0]}`, title.wide <= 1 && !title.broken.length, title);
+          }
+        }
+        await page.size(...SIZES.desktop);
+        await open('/account/notifications');
+        await page.js("document.documentElement.style.fontSize='200%'");
+        for (const format of [SIZES.desktop, SIZES['zoom-200'], SIZES.narrow]) {
+          await page.size(...format);
+          const overflow = await page.js(`[...document.querySelectorAll('.channel-table')].map(table=>{
+            const panel=table.closest('.panel');
+            return panel.scrollWidth-panel.clientWidth;
+          })`);
+          must(`notification channels at ${format[0]}`, overflow.length && overflow.every(px => px <= 1), overflow);
+        }
+      } finally {
+        await page.size(...LAPTOP);
+        await open('/buildings');
+        if (await page.js("document.documentElement.lang!=='en-US'")) await speak('en-US');
+      }
+    });
+
     await scene('an order with a long name is in the header, with its level and its end', async () => {
       await sql(`INSERT INTO construction_queue (planet_id, location_type, building_type, level, start_time, end_time, metal_cost, crystal_cost, deuterium_cost, status, paid)
         VALUES (${planet}, 'planet', 'deuterium_synthesizer', 7, now(), now() + INTERVAL '27 hours', 2562, 854, 0, 'queued', TRUE)`);

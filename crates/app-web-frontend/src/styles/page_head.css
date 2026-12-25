@@ -97,6 +97,20 @@
   .page-head:not([data-head="quiet"]) h1 { padding-inline-end: 1.5rem; }
 }
 
+/* A short line with enlarged type needs the room normally given to the
+   picture and the rule beside the title. Keep the chosen text height. */
+.page-head { container: page-title / inline-size; }
+@container page-title (width < 18rem) {
+  .page-head .page-words { max-width: none; padding-inline: .25rem; }
+  .page-head .page-picture { --head-dark: 100%; }
+  .page-head .page-words h1 { font-stretch: 75%; overflow-wrap: anywhere; hyphens: auto; }
+  .page-head[data-head="quiet"] .page-words h1 { display: block; }
+  .page-head:not([data-head="quiet"]) .page-words h1 { padding-inline-end: 0; }
+  .page-head:not([data-head="quiet"]) #page-help { position: static; justify-self: end; padding: var(--space-1); }
+  .page-head .page-facts { flex-wrap: wrap; }
+  .page-head .page-facts > div { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+}
+
 /* The picture is no see-through surface and stays, but the words stand on one
    solid colour that ends beside them. */
 @media (prefers-reduced-transparency: reduce) {
