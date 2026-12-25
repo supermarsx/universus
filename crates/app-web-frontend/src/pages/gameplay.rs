@@ -212,22 +212,24 @@ mod tests {
             let icon = format!("id=\"{}-{key}\"", &kind[..1]);
             assert!(icons.contains(&icon), "{icon}");
         }
-        for (list, class, extra) in [
-            ("FLYING", UnitClass::Ship, Some("solar_satellite")),
-            ("DEFENCES", UnitClass::Defence, None),
-            ("MISSILES", UnitClass::Missile, None),
+        for (list, class) in [
+            ("FLYING", UnitClass::Ship),
+            ("DEFENCES", UnitClass::Defence),
+            ("MISSILES", UnitClass::Missile),
         ] {
             let listed = CLIENT_JS
                 .split(&format!("const {list} = ["))
                 .nth(1)
                 .and_then(|rest| rest.split(']').next())
                 .unwrap();
-            let mut listed: Vec<_> = listed
+            let listed: Vec<_> = listed
                 .split(", ")
                 .map(|key| key.trim_matches('\''))
                 .collect();
-            listed.extend(extra);
-            let rules: Vec<_> = Unit::of_class(class).map(Unit::key).collect();
+            let rules: Vec<_> = Unit::of_class(class)
+                .filter(|unit| class != UnitClass::Ship || unit.spec().is_mobile())
+                .map(Unit::key)
+                .collect();
             assert_eq!(listed, rules, "{list}");
         }
     }

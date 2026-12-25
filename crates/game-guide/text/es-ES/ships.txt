@@ -24,5 +24,5 @@ Cada nivel del motor adecuado hace más rápida la nave: un {combustion_bonus} p
 ## #choose Cuáles construir primero
 - Para llevar cosas: <small_cargo> y, más adelante, <large_cargo>, que lleva cinco veces más y necesita menos combustible para ello.
 - Para mirar: <espionage_probe>.
-- Para recoger escombros: <recycler>. Ninguna otra nave puede hacerlo.
+- Para recoger escombros: <recycler> o <salvager>.
 - Para luchar pronto: <light_fighter>, en gran número. Después <cruiser>, que está pensado para derribarlos.

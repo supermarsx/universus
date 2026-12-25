@@ -8,7 +8,7 @@
 
   /** The first defender is the target itself, the others are allies who hold there. */
   const isGarrison = (side, index) => side === 'defenders' && index === 0;
-  const unitsFor = (side, index) => (isGarrison(side, index) ? [...FLYING, 'solar_satellite', ...DEFENCES] : FLYING);
+  const unitsFor = (side, index) => (isGarrison(side, index) ? [...FLYING, 'solar_satellite', 'excavator', ...DEFENCES] : FLYING);
   const emptyFleet = () => ({ units: {}, weapons: 0, shielding: 0, armour: 0, admiral: false, engineer: false });
 
   /** A fleet with what the player has at a place, without what cannot be there. */

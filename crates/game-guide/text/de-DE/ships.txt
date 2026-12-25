@@ -24,5 +24,5 @@ Jede Stufe des passenden Antriebs macht das Schiff schneller: {combustion_bonus}
 ## #choose Was du zuerst baust
 - Zum Transportieren: <small_cargo>, später <large_cargo>. Der trägt fünfmal so viel und braucht dafür weniger Treibstoff.
 - Zum Nachsehen: <espionage_probe>.
-- Zum Einsammeln von Trümmern: <recycler>. Kein anderes Schiff kann das.
+- Zum Einsammeln von Trümmern: <recycler> oder <salvager>.
 - Zum frühen Kämpfen: <light_fighter> in großer Zahl. Danach <cruiser>, dafür gemacht, genau diese abzuschießen.

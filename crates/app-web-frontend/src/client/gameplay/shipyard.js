@@ -2,7 +2,7 @@
   // --- Shipyard and defences --------------------------------------------------
 
   const loadShipyard = (root) => loadUnits(root, {
-    show: [...FLYING, 'solar_satellite'], held: (planet) => planet.ships,
+    show: [...FLYING, 'solar_satellite', 'excavator'], held: (planet) => planet.ships,
     title: () => t('gameplay.shipyard.ships'), empty: () => t('gameplay.shipyard.queue_empty'),
     action: () => ({ path: '/fleet', label: t('gameplay.overview.send_fleet') })
   });

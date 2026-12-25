@@ -18,6 +18,9 @@
 .art[data-art="lunar_base"] { --light-at: 53% 49%; }
 .art[data-art="sensor_phalanx"] { --light-at: 51% 30%; }
 .art[data-art="jump_gate"] { --light-at: 55% 41%; }
+.art[data-art="salvager"] { --light-at: 73% 48%; --lamp: var(--sun-bright); }
+.art[data-art="surveyor"] { --light-at: 16% 36%; }
+.art[data-art="excavator"] { --light-at: 48% 48%; --lamp: var(--sun-bright); }
 .art[data-art="small_cargo"] { --light-at: 89% 19%; }
 .art[data-art="large_cargo"] { --light-at: 80% 16%; }
 .art[data-art="light_fighter"] { --light-at: 80% 22%; }

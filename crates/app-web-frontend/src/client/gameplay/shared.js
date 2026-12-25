@@ -16,7 +16,7 @@
   const aboutTech = (value) => described(`gameplay.tech_about.${ruleKey(value)}`);
   const aboutUnit = (value) => described(`gameplay.unit_about.${ruleKey(value)}`);
 
-  const FLYING = ['small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'deathstar', 'recycler', 'espionage_probe', 'colony_ship'];
+  const FLYING = ['small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'deathstar', 'recycler', 'espionage_probe', 'colony_ship', 'salvager', 'surveyor'];
   const DEFENCES = ['rocket_launcher', 'light_laser', 'heavy_laser', 'gauss_cannon', 'ion_cannon', 'plasma_turret', 'small_shield_dome', 'large_shield_dome'];
   const MISSILES = ['anti_ballistic_missile', 'interplanetary_missile'];
   const camel = (key) => key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());

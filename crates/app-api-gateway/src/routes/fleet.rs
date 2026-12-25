@@ -456,6 +456,8 @@ fn canonical_ship_type(value: &str) -> Option<&'static str> {
         "destroyer" => Some("destroyer"),
         "deathstar" => Some("deathstar"),
         "recycler" => Some("recycler"),
+        "salvager" => Some("salvager"),
+        "surveyor" => Some("surveyor"),
         "espionageprobe" => Some("espionage_probe"),
         "colonyship" => Some("colony_ship"),
         _ => None,
@@ -515,6 +517,9 @@ mod tests {
         assert_eq!(canonical_ship_type("smallCargo"), Some("small_cargo"));
         assert_eq!(canonical_ship_type("battle_cruiser"), Some("battlecruiser"));
         assert_eq!(canonical_ship_type("solarSatellite"), None);
+        assert_eq!(canonical_ship_type("excavator"), None);
+        assert_eq!(canonical_ship_type("salvager"), Some("salvager"));
+        assert_eq!(canonical_ship_type("surveyor"), Some("surveyor"));
     }
 
     #[test]

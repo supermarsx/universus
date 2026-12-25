@@ -149,7 +149,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 - **SHP-003** [OLD, PLAN] Ships and defences are ordered in a quantity, paid in full at the start, and delivered one after another. Prerequisites are checked as for buildings.
 - **SHP-004** [CODE] A planet or moon holds at most one small and one large shield dome, counting those in the queue. A second is refused.
 - **SHP-005** [PLAN] Cancelling an order refunds the units not yet finished. Finished units stay.
-- **SHP-006** [CODE] Hull points are a tenth of structure. A solar satellite fights as a ship but cannot fly.
+- **SHP-006** [CODE] Hull points are a tenth of structure. Solar satellites and excavators fight at their planet and cannot fly. Each active excavator adds 1% to mine output for up to 10 energy at full production. The active count is capped at the sum of mine levels or 25, whichever is smaller.
 - **SHP-007** [PLAN] A queued unit must appear on the planet when its time is reached, whether or not the player is online.
 - **SHP-008** [NEW] Missiles need a silo. Each level holds 10 slots; an anti-ballistic missile uses one and an interplanetary missile two. Missiles take no part in fleet battles. An interplanetary missile attack hits defences on a planet in the same galaxy, and each anti-ballistic missile stops one incoming missile. The range is 5 systems per level of impulse drive less 1, within the galaxy, and the flight takes 30 s plus 60 s per system, divided by the speeds of the universe and its fleets; all four are settings. The rules that protect a player from an attack fleet protect from missiles too. Damage is the weapon strength with weapons technology against the hull with armour technology; shields and domes do not absorb. The chosen defence is hit first, then the others in the order of the table. Destroyed defences are not rebuilt and leave no debris. Moons cannot be targets. Missiles cannot be recalled: if the target is gone, has a new owner or is in vacation, they are lost without effect.
 - **SHP-009** [NEW] One order may contain at most 100,000 units, and a location at most 10 waiting unit orders. Both are settings (`ships.max_units_per_order`, `ships.max_waiting_orders`).
@@ -173,6 +173,9 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 | espionage_probe | ship | 0 | 1,000 | 0 | 1,000 | 0.01 | 0.01 | 0 | shipyard 3, combustion_drive 3, espionage_technology 2 |
 | colony_ship | ship | 10,000 | 20,000 | 10,000 | 30,000 | 100 | 50 | 7,500 | shipyard 4, impulse_drive 3 |
 | solar_satellite | ship | 0 | 2,000 | 500 | 2,000 | 1 | 1 | 0 | shipyard 1 |
+| salvager | ship | 65,000 | 35,000 | 18,000 | 100,000 | 380 | 1,450 | 12,000 | shipyard 10, hyperspace_drive 6, armour_technology 8 |
+| surveyor | ship | 8,000 | 13,000 | 4,000 | 21,000 | 90 | 160 | 6,500 | shipyard 6, impulse_drive 5, astrophysics 3 |
+| excavator | ship | 3,500 | 1,500 | 800 | 5,000 | 12 | 2 | 0 | shipyard 4, energy_technology 4, laser_technology 3 |
 | rocket_launcher | defence | 2,000 | 0 | 0 | 2,000 | 20 | 80 | 0 | shipyard 1 |
 | light_laser | defence | 1,500 | 500 | 0 | 2,000 | 25 | 100 | 0 | shipyard 2, energy_technology 1, laser_technology 3 |
 | heavy_laser | defence | 6,000 | 2,000 | 0 | 8,000 | 100 | 250 | 0 | shipyard 4, energy_technology 3, laser_technology 6 |
@@ -209,6 +212,8 @@ Base speed rises by 10% per level of combustion drive, 20% per level of impulse 
 | recycler | hyperspace | 15 | 6,000 | 900 |
 | espionage_probe | combustion | 0 | 100,000,000 | 1 |
 | colony_ship | impulse | 0 | 2,500 | 1,000 |
+| salvager | hyperspace | 0 | 6,500 | 780 |
+| surveyor | impulse | 0 | 18,000 | 130 |
 <!-- end:engines -->
 
 ### Rapid fire (generated)
@@ -230,13 +235,15 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 | deathstar | espionage_probe 1,250, solar_satellite 1,250, small_cargo 250, large_cargo 250, colony_ship 250, recycler 250, light_fighter 200, heavy_fighter 100, cruiser 33, battleship 30, bomber 25, battlecruiser 15, destroyer 5, rocket_launcher 200, light_laser 200, heavy_laser 100, ion_cannon 100, gauss_cannon 50 |
 | recycler | espionage_probe 5, solar_satellite 5 |
 | colony_ship | espionage_probe 5, solar_satellite 5 |
+| salvager | espionage_probe 5, solar_satellite 5 |
+| surveyor | espionage_probe 5, solar_satellite 5 |
 <!-- end:rapidfire -->
 
 ## 7. Fleets
 
 - **FLT-001** [OLD] Missions: attack, joint attack, joint defence, transport, deploy, espionage, colonise, harvest, expedition, destroy moon. Trade deliveries are created by the marketplace only.
 - **FLT-002** [CODE] Allowed targets: attack, espionage, joint missions and transport need a planet or moon; deploy needs the player's own planet or moon; colonise an empty position; harvest a debris field; expedition position 16; destroy moon a moon.
-- **FLT-003** [CODE] Required ship: espionage a probe, colonise a colony ship, harvest a recycler, destroy moon a deathstar.
+- **FLT-003** [CODE] Espionage requires a probe, colonisation a colony ship, harvesting a recycler or salvager, and moon destruction a deathstar. A surveyor increases expedition metal finds by 25% once per expedition, within available cargo and the configured maximum.
 - **FLT-004** [CODE] Hostile missions against oneself or an ally are refused. So are those refused by protection (PLN-010), vacation (VAC-004) and blocks set by an admin.
 - **FLT-005** [CODE] Distance: other galaxy `20000 * difference`; other system `2700 + 95 * difference`; other position `1000 + 5 * difference`; same position 5.
 - **FLT-006** [CODE] A ship uses the fastest engine its owner's research allows. The fleet moves at the speed of its slowest ship. Research levels are read at launch.
@@ -285,7 +292,7 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 
 - **DEB-001** [D4, CODE] Destroyed ships leave 30% of their metal and crystal as debris, by default. Defences, missiles and deuterium leave none, nor do ships that a space dock or an Admiral saved. Solar satellites count as ships.
 - **DEB-002** [OLD] There is one debris field per position. Later battles add to it.
-- **DEB-003** [PLAN] Only recyclers collect. Escorts add no harvest capacity.
+- **DEB-003** [CODE] Recyclers and salvagers collect debris. Escorts add no harvest capacity. Surviving attacking salvagers can recover 10% of new metal and crystal debris after dock reservations and loot, limited by their remaining cargo space.
 - **DEB-004** [PLAN] Several harvests arriving together never collect more than the field holds. A recycler fleet that finds nothing returns and says so.
 - **DEB-005** [OLD] The galaxy view shows the size of a field to everyone in the universe.
 

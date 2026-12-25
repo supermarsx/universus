@@ -23,7 +23,8 @@
     ? { espionage_probe: Math.min(USUAL_PROBES, numeric(present.espionage_probe)) } : {});
   /** What is missing among the chosen ships, or nothing. */
   function missingShips(mission, chosen, present) {
-    const needs = MISSIONS[mission]?.needs;
+    const needs = mission === 'harvest' && (numeric(chosen.salvager) || (!numeric(present.recycler) && numeric(present.salvager)))
+      ? 'salvager' : MISSIONS[mission]?.needs;
     if (needs && !numeric(chosen[needs]) && !numeric(present[needs])) return t('gameplay.fleet.needs_ship_none', { name: unitName(needs) });
     if (!sum(chosen)) return t('gameplay.fleet.pick_ships');
     return needs && !numeric(chosen[needs]) ? t('gameplay.fleet.needs_ship', { name: unitName(needs) }) : '';
@@ -134,7 +135,8 @@
   function flightResult(result) {
     if (!result) return '';
     const link = (path, label) => `<a href="${path}">${escapeHtml(label)}</a>`;
-    if (result.combatReportId) return link(`/reports?battle=${id(result.combatReportId)}`, t('gameplay.fleet.open_battle'));
+    if (result.combatReportId) return link(`/reports?battle=${id(result.combatReportId)}`, t('gameplay.fleet.open_battle'))
+      + (result.salvaged ? ' · ' + escapeHtml(unitName('salvager') + ' ' + amountsText(result.salvaged)) : '');
     if (result.espionageReportId) return link(`/reports?spy=${id(result.espionageReportId)}`, t('gameplay.fleet.open_spy'));
     const text = {
       probes_lost: () => t('gameplay.result.probes_lost'), returned_unresolved: () => t('gameplay.result.returned_unresolved'),

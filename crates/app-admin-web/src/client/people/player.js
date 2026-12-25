@@ -1,7 +1,7 @@
   // --- One player ---------------------------------------------------------------
 
   const RESOURCES = ['metal', 'crystal', 'deuterium'];
-  const SHIPS = ['small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'deathstar', 'recycler', 'espionage_probe', 'colony_ship', 'solar_satellite'];
+  const SHIPS = ['small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'deathstar', 'recycler', 'espionage_probe', 'colony_ship', 'salvager', 'surveyor', 'solar_satellite', 'excavator'];
   const DEFENCES = ['rocket_launcher', 'light_laser', 'heavy_laser', 'gauss_cannon', 'ion_cannon', 'plasma_turret', 'small_shield_dome', 'large_shield_dome', 'anti_ballistic_missile', 'interplanetary_missile'];
   const BUILDINGS = ['metal_mine', 'crystal_mine', 'deuterium_synthesizer', 'solar_plant', 'fusion_reactor', 'metal_storage', 'crystal_storage', 'deuterium_tank', 'robotics_factory', 'shipyard', 'research_lab', 'nanite_factory', 'terraformer', 'missile_silo', 'alliance_depot', 'space_dock', 'lunar_base', 'sensor_phalanx', 'jump_gate'];
   const MUTE_CHOICES = [3600, DAY, 7 * DAY, 30 * DAY];
@@ -131,7 +131,7 @@
   }
 
   function changeUnits(row, site, kind) {
-    const offered = [...SHIPS, ...DEFENCES].filter((key) => key in site && !(kind === 'moon' && key === 'solar_satellite'));
+    const offered = [...SHIPS, ...DEFENCES].filter((key) => key in site && !(kind === 'moon' && ['solar_satellite', 'excavator'].includes(key)));
     return change(`/api/admin/users/${row.id}/units`, {
       title: t('people.units.title'),
       target: `${player(row.id, row.username)} &middot; ${siteName(site, kind === 'moon')}`,

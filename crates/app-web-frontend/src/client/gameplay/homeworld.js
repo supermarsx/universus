@@ -105,7 +105,7 @@
     if (rockets.length) add('missiles', counted(rockets), '/missiles', 'ground', drawn(rockets));
     return things;
   }
-  const SHIPS_BY_SIZE = ['espionage_probe', 'light_fighter', 'heavy_fighter', 'small_cargo', 'large_cargo', 'recycler', 'colony_ship', 'cruiser', 'bomber', 'battlecruiser', 'battleship', 'destroyer', 'deathstar'];
+  const SHIPS_BY_SIZE = ['espionage_probe', 'light_fighter', 'heavy_fighter', 'small_cargo', 'large_cargo', 'surveyor', 'recycler', 'colony_ship', 'cruiser', 'bomber', 'battlecruiser', 'battleship', 'destroyer', 'salvager', 'deathstar'];
 
   /**
    * The box around the pieces of a group, and where each piece is within it.
