@@ -200,3 +200,43 @@ async fn neither_delivery_route_crosses_universes_and_refunds_void_unused_codes(
         0
     );
 }
+
+#[tokio::test]
+async fn legacy_workers_cannot_post_gifts_to_buyers_but_personal_orders_still_settle() {
+    let shop = Shop::open(Provider::Stripe).await;
+    let start = shop.balance().await;
+    sign_up(&shop.database, &shop.client, "Receiver").await;
+    for (key, delivery) in [
+        ("legacy-direct", PaymentDelivery::Player("Receiver".into())),
+        ("legacy-code", PaymentDelivery::Code),
+    ] {
+        let order = place(&shop, key, delivery).await.unwrap().order;
+        for kind in ["purchase", "purchase_refund", "purchase_dispute"] {
+            let error = shop
+                .client
+                .execute(
+                    "INSERT INTO dark_matter_ledger(user_id,amount,kind,reference)
+             VALUES ($1,500,$2,$3)",
+                    &[&shop.user_id, &kind, &format!("{}:1", order.reference)],
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.code(),
+                Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
+            );
+            assert_eq!(
+                error.as_db_error().unwrap().message(),
+                "wrong recipient for a payment gift"
+            );
+        }
+    }
+    assert_eq!(shop.balance().await, start);
+    let (personal, payment) = shop.buy("legacy-self").await;
+    assert_eq!(shop.balance().await, start + 500);
+    shop.refund(&personal, personal.amount).await;
+    shop.deliver(&shop.bank.refunded(&personal, &payment, 1, personal.amount))
+        .await
+        .unwrap();
+    assert_eq!(shop.balance().await, start);
+}
