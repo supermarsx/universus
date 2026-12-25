@@ -232,7 +232,20 @@ async fn abandonment_counts_rebuilt_levels_only_once() {
     )
     .await
     .unwrap();
+    assert!(
+        matches!(db.gameplay_enqueue_building(&order).await, Err(platform_db::GameplayWriteError::Conflict(reason)) if reason=="demolition_busy")
+    );
+    world.client.batch_execute("UPDATE construction_queue SET start_time = now()-interval '1 hour', end_time = now() WHERE is_demolition").await.unwrap();
+    finish_orders(world).await;
     assert_eq!(score(world, owner).await[1], home);
+    let recount = db.recount_scores(Some(world.universe_id)).await.unwrap();
+    assert!(
+        !recount
+            .differences
+            .iter()
+            .any(|entry| entry.user_id == owner.user_id && entry.category == "economy"),
+        "{recount:?}"
+    );
     db.gameplay_enqueue_building(&order).await.unwrap();
     finish_orders(world).await;
     scene.abandon().await.unwrap();
@@ -1022,6 +1035,7 @@ async fn an_existing_database_keeps_its_history() {
         "294_order_at_one_place.sql",
         "326_universe_game_settings.sql",
         "331_building_demolition.sql",
+        "332_queued_demolition.sql",
     ] {
         let path = format!(
             "{}/../../database/sql/steps/{step}",

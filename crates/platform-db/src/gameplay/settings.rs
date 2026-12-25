@@ -230,7 +230,7 @@ impl Database {
     }
 }
 
-async fn read_order_context(
+pub(super) async fn read_order_context(
     transaction: &Transaction<'_>,
     user_id: i32,
     planet_id: i32,

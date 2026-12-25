@@ -31,7 +31,7 @@ use crate::{premium_bonuses, Database, DbResult};
 /// order includes everything before it.
 const OPEN_ORDERS: &str = "
     SELECT q.id::TEXT AS id, q.planet_id::TEXT AS planet_id,
-           q.building_type AS item_type, q.level AS target_level,
+           q.building_type AS item_type, q.level AS target_level, q.is_demolition,
            NULL::BIGINT AS quantity, NULL::BIGINT AS delivered,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
@@ -48,7 +48,7 @@ const OPEN_ORDERS: &str = "
     ORDER BY q.planet_id, q.status = 'waiting', q.ordered_at NULLS FIRST, q.id";
 const OPEN_MOON_ORDERS: &str = "
     SELECT q.id::TEXT AS id, m.planet_id::TEXT AS planet_id,
-           q.building_type AS item_type, q.level AS target_level,
+           q.building_type AS item_type, q.level AS target_level, q.is_demolition,
            NULL::BIGINT AS quantity, NULL::BIGINT AS delivered,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
@@ -143,7 +143,7 @@ impl Database {
         let open = transaction
             .query(
                 &format!(
-                    "SELECT building_type, level FROM construction_queue
+                    "SELECT building_type, level, is_demolition FROM construction_queue
                      WHERE {here} AND status IN ('queued', 'processing', 'waiting')",
                     here = site.orders()
                 ),
@@ -151,6 +151,12 @@ impl Database {
             )
             .await
             .map_err(map_write_db_error)?;
+        if open
+            .iter()
+            .any(|order| order.get::<_, bool>("is_demolition"))
+        {
+            return Err(GameplayWriteError::Conflict("demolition_busy".into()));
+        }
         // The same order sent twice, not a further level.
         if open.iter().any(|order| {
             order.get::<_, String>("building_type") == input.item_type
@@ -336,7 +342,7 @@ pub(crate) async fn open_building_levels(
         .query(
             &format!(
                 "SELECT building_type, COUNT(*)::INTEGER AS levels FROM construction_queue
-                 WHERE {here} AND status IN ('queued', 'processing', 'waiting')
+                 WHERE {here} AND NOT is_demolition AND status IN ('queued', 'processing', 'waiting')
                  GROUP BY building_type",
                 here = site.orders()
             ),
@@ -399,7 +405,7 @@ pub(crate) async fn spent_on_buildings(
                  FROM (SELECT DISTINCT ON (building_type, level)
                               metal_cost, crystal_cost, deuterium_cost
                        FROM construction_queue
-                       WHERE {here} AND status = 'completed'
+                       WHERE {here} AND status = 'completed' AND NOT is_demolition
                          AND level <= (SELECT CASE building_type {columns} END
                                        FROM {table} s WHERE s.id = $1)
                        ORDER BY building_type, level, id DESC) standing",

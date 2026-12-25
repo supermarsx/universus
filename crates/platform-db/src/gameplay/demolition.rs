@@ -9,13 +9,15 @@ use crate::{Database, DbResult};
 
 use super::commands::{keep_answer, take_key, OrderCommand};
 use super::defenses::check_unit_capacity;
-use super::moon::moon_building_levels;
+use super::queue::{map_queue_insert_error, Hopeless, Order};
 use super::score::change_score;
-use super::settle::{map_planet_row, materialize_planet, planet_select_sql};
+use super::settings::GameplayOrderContext;
+use super::settle::materialize_planet;
 use super::site::{lock_site, Site};
 use super::types::{
     map_write_db_error, parse_id, GameplayCompletionKind as Kind, GameplayWriteError as Error,
 };
+use super::types::{GameplayPlanetRow, GameplayQueueRow};
 
 fn refusal(key: &str) -> Error {
     Error::Conflict(key.to_owned())
@@ -26,6 +28,7 @@ async fn busy(
     client: &(impl tokio_postgres::GenericClient + Sync),
     site: Site,
     user_id: i32,
+    except: Option<i32>,
 ) -> Result<bool, Error> {
     let research = match site {
         Site::Planet(_) => {
@@ -43,7 +46,7 @@ async fn busy(
     client
         .query_opt(
             &format!(
-                "SELECT EXISTS (SELECT 1 FROM construction_queue WHERE {here}
+                "SELECT EXISTS (SELECT 1 FROM construction_queue WHERE {here} AND id IS DISTINCT FROM $3
                            AND status IN ('queued', 'processing', 'waiting'))
              OR EXISTS (SELECT 1 FROM shipyard_queue WHERE {here}
                            AND status IN ('queued', 'processing', 'waiting'))
@@ -52,7 +55,7 @@ async fn busy(
                 here = site.orders(),
                 table = site.table()
             ),
-            &[&site.id(), &user_id],
+            &[&site.id(), &user_id, &except],
         )
         .await
         .map_err(map_write_db_error)?
@@ -79,13 +82,14 @@ impl Database {
         let rules = load_balance_for_user(&**client, user_id)
             .await
             .map_err(|error| error.to_string())?;
-        let working = busy(&**client, site, user_id)
+        let working = busy(&**client, site, user_id, None)
             .await
             .map_err(|error| format!("{error:?}"))?;
         Ok((rules.building_demolition_enabled, working))
     }
 
-    /// The remaining level. A moon route may omit the parent planet (empty
+    /// Reserve the building slot without changing the level or charging stock.
+    /// A moon route may omit the parent planet (empty
     /// string). A supplied parent must match. A command id is mandatory.
     pub async fn gameplay_demolish_building(
         &self,
@@ -95,7 +99,7 @@ impl Database {
         building: &str,
         expected_level: i32,
         command_id: &str,
-    ) -> Result<i32, Error> {
+    ) -> Result<GameplayQueueRow, Error> {
         let site = match moon_id {
             Some(moon) => Site::Moon(parse_id(moon)?),
             None => Site::Planet(parse_id(planet_id)?),
@@ -134,11 +138,24 @@ impl Database {
             // when the pool has a single slot.
             transaction.rollback().await.map_err(map_write_db_error)?;
             drop(client);
-            return self
-                .order_answer(Some(&command))
-                .await?
-                .and_then(|v| i32::try_from(v.as_i64()?).ok())
-                .ok_or(error);
+            let answer = self.order_answer(Some(&command)).await?.ok_or(error)?;
+            // Instant demolitions predating the queue stored just the resulting
+            // level. Never schedule another removal when such a request retries.
+            if let Some(level) = answer.as_i64().and_then(|n| i32::try_from(n).ok()) {
+                return Ok(GameplayQueueRow {
+                    id: String::new(),
+                    planet_id: planet_id.into(),
+                    item_type: building.into(),
+                    is_demolition: true,
+                    target_level: Some(level),
+                    quantity: None,
+                    delivered: None,
+                    finishes_in_seconds: 0,
+                    status: "completed".into(),
+                });
+            }
+            return serde_json::from_value(answer)
+                .map_err(|error| Error::Database(error.to_string()));
         }
         // Keep account restrictions and vacation changes serialized with
         // this irreversible operation, before taking the site lock.
@@ -167,12 +184,6 @@ impl Database {
                     .ok_or(Error::NotFound)?;
             }
         }
-        let rules = load_balance_for_user(&*transaction, user_id)
-            .await
-            .map_err(|error| Error::Retryable(error.to_string()))?;
-        if !rules.building_demolition_enabled {
-            return Err(refusal("demolition_disabled"));
-        }
         if stock.current_level != Some(expected_level) {
             return Err(Error::StaleState);
         }
@@ -186,88 +197,187 @@ impl Database {
                 .await
                 .map_err(map_write_db_error)?;
         }
-        if busy(&*transaction, site, user_id).await? {
-            return Err(refusal("demolition_busy"));
-        }
+        let context = check(&transaction, user_id, site, building, expected_level, None).await?;
+        let item = Building::parse(building).map_err(|e| Error::Invalid(e.to_string()))?;
+        let seconds = super::quotes::demolition_seconds(&context, item)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let (planet, moon, location) = site.order_location();
         let remaining = expected_level - 1;
-        // Check the tentative state inside this transaction. A refusal rolls
-        // back the level, the settlement and the command id together.
-        transaction
-            .execute(
-                &format!("UPDATE {} SET {column} = $2 WHERE id = $1", site.table()),
-                &[&site.id(), &remaining],
-            )
-            .await
-            .map_err(map_write_db_error)?;
-        let levels = match site {
-            Site::Moon(id) => {
-                let (_, levels) = moon_building_levels(&transaction, id).await?;
-                if building == "lunar_base" {
-                    let used = levels.values().copied().sum::<i32>();
-                    if remaining == 0 && used > 0 {
-                        return Err(refusal("demolition_dependency"));
-                    }
-                    if used > moon_fields(remaining, used, &rules.moon).total {
-                        return Err(refusal("demolition_fields"));
-                    }
-                }
-                levels
-            }
-            Site::Planet(id) => {
-                check_planet(&transaction, user_id, id, building, remaining).await?
-            }
+        let row = transaction.query_one(
+            "INSERT INTO construction_queue (planet_id, moon_id, location_type, building_type,
+                    level, is_demolition, start_time, end_time, metal_cost, crystal_cost,
+                    deuterium_cost, energy_required, status, paid)
+             VALUES ($1, $2, $3, $4, $5, TRUE, now(), now() + $6::DOUBLE PRECISION * INTERVAL '1 second',
+                     0, 0, 0, 0, 'queued', FALSE)
+             RETURNING id::TEXT AS id",
+            &[&planet, &moon, &location, &building, &remaining, &(seconds as f64)]
+        ).await.map_err(map_queue_insert_error)?;
+        let queued = GameplayQueueRow {
+            id: row.get("id"),
+            planet_id: context.planet.id,
+            item_type: building.into(),
+            target_level: Some(remaining),
+            is_demolition: true,
+            quantity: None,
+            delivered: None,
+            finishes_in_seconds: seconds,
+            status: "queued".into(),
         };
-        for other in Building::ALL {
-            if levels.get(other.key()).copied().unwrap_or_default() == 0 {
-                continue;
-            }
-            if other.requirements().iter().any(|need| {
-                matches!(need, Requirement::Building(required, level)
-                    if required.key() == building && *level > remaining)
-            }) {
+        let answer =
+            serde_json::to_value(&queued).map_err(|error| Error::Database(error.to_string()))?;
+        keep_answer(&transaction, &command, answer).await?;
+        transaction.commit().await.map_err(map_write_db_error)?;
+        Ok(queued)
+    }
+}
+
+/// A demolition cannot rely on its initial snapshot. Stock can arrive, staff
+/// can change levels, and a battle can leave new wrecks before the timer ends.
+async fn check(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    site: Site,
+    building: &str,
+    expected: i32,
+    except: Option<i32>,
+) -> Result<GameplayOrderContext, Error> {
+    let rules = load_balance_for_user(&**transaction, user_id)
+        .await
+        .map_err(|error| Error::Retryable(error.to_string()))?;
+    if !rules.building_demolition_enabled {
+        return Err(refusal("demolition_disabled"));
+    }
+    if busy(&**transaction, site, user_id, except).await? {
+        return Err(refusal("demolition_busy"));
+    }
+    let context = match site {
+        Site::Planet(id) => super::settings::read_order_context(transaction, user_id, id).await?,
+        Site::Moon(id) => {
+            super::moon::read_context(transaction, user_id, id)
+                .await?
+                .ok_or(Error::NotFound)?
+                .orders
+        }
+    };
+    let planet = &context.planet;
+    if planet.buildings.get(building).copied() != Some(expected) {
+        return Err(Error::StaleState);
+    }
+    let remaining = expected - 1;
+    match site {
+        Site::Moon(_) if building == "lunar_base" => {
+            let used = planet.used_fields() - 1;
+            if remaining == 0 && used > 0 {
                 return Err(refusal("demolition_dependency"));
             }
+            if used > moon_fields(remaining, used, &rules.moon).total {
+                return Err(refusal("demolition_fields"));
+            }
         }
-        // A level seeded outside the queue never earned points. A rebuilt
-        // level earned its latest paid price, even if rules changed since.
-        if let Some(row) = transaction
-            .query_opt(
-                &format!(
-                    "SELECT metal_cost, crystal_cost, deuterium_cost FROM construction_queue
-             WHERE {} AND status = 'completed' AND building_type = $2 AND level = $3
-             ORDER BY id DESC LIMIT 1",
-                    site.orders()
-                ),
-                &[&site.id(), &building, &expected_level],
-            )
-            .await
-            .map_err(map_write_db_error)?
-        {
-            let spent = (0..3)
-                .map(|i| i128::from(row.get::<_, i64>(i)))
-                .sum::<i128>();
-            change_score(&transaction, user_id, Kind::Building, -spent).await?;
-        }
-        keep_answer(&transaction, &command, remaining.into()).await?;
-        transaction.commit().await.map_err(map_write_db_error)?;
-        Ok(remaining)
+        Site::Moon(_) => {}
+        Site::Planet(id) => check_planet(transaction, planet, id, building, remaining).await?,
     }
+    for other in Building::ALL {
+        if context.building_level(*other) > 0
+            && other.requirements().iter().any(|need| {
+                matches!(need, Requirement::Building(required, level)
+                if required.key() == building && *level > remaining)
+            })
+        {
+            return Err(refusal("demolition_dependency"));
+        }
+    }
+    Ok(context)
+}
+
+/// Only a successful completion changes a level or its score. A safety refusal
+/// closes the order normally as failed, without retrying an unsafe operation.
+pub(super) async fn complete_demolition(
+    transaction: &Transaction<'_>,
+    order: &Order,
+) -> Result<Result<i64, Hopeless>, Error> {
+    let (site, user_id, building) = (order.site, order.user_id, order.item.as_str());
+    let Some(column) = site.building_column(building) else {
+        return Ok(Err("unknown building".into()));
+    };
+    let Some(expected_level) = order
+        .level
+        .filter(|n| *n >= 0)
+        .and_then(|n| n.checked_add(1))
+    else {
+        return Ok(Err("invalid demolition level".into()));
+    };
+    match check(
+        transaction,
+        user_id,
+        site,
+        building,
+        expected_level,
+        Some(order.id),
+    )
+    .await
+    {
+        Ok(_) => {}
+        Err(Error::Conflict(reason)) => return Ok(Err(reason)),
+        Err(Error::StaleState | Error::NotFound) => {
+            return Ok(Err("building level changed".into()))
+        }
+        Err(error) => return Err(error),
+    }
+    transaction
+        .execute(
+            &format!("UPDATE {} SET {column} = $2 WHERE id = $1", site.table()),
+            &[&site.id(), &(expected_level - 1)],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    if let Site::Planet(id) = site {
+        materialize_planet(transaction, user_id, id, None).await?;
+    }
+    // As with staff reductions, retire the upgrade from the set of standing
+    // levels used by score recounts. Keep the original costs and timestamp.
+    // The demolition itself completes as a separate, zero-cost order.
+    let removed = transaction
+        .query_opt(
+            &format!(
+                "UPDATE construction_queue SET status = 'cancelled'
+                 WHERE id = (
+                     SELECT id FROM construction_queue
+                     WHERE {} AND status = 'completed' AND NOT is_demolition
+                       AND building_type = $2 AND level = $3
+                     ORDER BY id DESC LIMIT 1
+                 )
+                 RETURNING metal_cost, crystal_cost, deuterium_cost",
+                site.orders()
+            ),
+            &[&site.id(), &building, &expected_level],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    let Some(row) = removed else {
+        // A level seeded outside the queue never earned points.
+        return Ok(Ok(0));
+    };
+    let spent = (0..3)
+        .map(|i| i128::from(row.get::<_, i64>(i)))
+        .sum::<i128>();
+    change_score(transaction, user_id, Kind::Building, -spent)
+        .await
+        .map(Ok)
 }
 
 async fn check_planet(
     transaction: &Transaction<'_>,
-    user_id: i32,
+    planet: &GameplayPlanetRow,
     id: i32,
     building: &str,
     remaining: i32,
-) -> Result<std::collections::BTreeMap<String, i32>, Error> {
-    let row = transaction
-        .query_one(&format!("{} WHERE id = $1", planet_select_sql()), &[&id])
-        .await
-        .map_err(map_write_db_error)?;
-    let planet = map_planet_row(&row);
+) -> Result<(), Error> {
     match building {
-        "terraformer" if planet.used_fields() > planet.total_fields() => {
+        "terraformer"
+            if planet.used_fields() - 1
+                > super::types::total_fields(planet.fields_base, remaining) =>
+        {
             return Err(refusal("demolition_fields"))
         }
         "missile_silo" => {
@@ -311,15 +421,7 @@ async fn check_planet(
                 return Err(refusal("demolition_storage"));
             }
         }
-        "metal_mine"
-        | "crystal_mine"
-        | "deuterium_synthesizer"
-        | "solar_plant"
-        | "fusion_reactor" => {
-            // Recompute current energy after settling previous production at the old rates.
-            materialize_planet(transaction, user_id, id, None).await?;
-        }
         _ => {}
     }
-    Ok(planet.buildings)
+    Ok(())
 }

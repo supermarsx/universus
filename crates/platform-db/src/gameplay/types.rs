@@ -148,12 +148,14 @@ pub struct GameplayProfileMetaRow {
     pub alliance_tag: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GameplayQueueRow {
     pub id: String,
     pub planet_id: String,
     pub item_type: String,
     pub target_level: Option<i32>,
+    /// Only a demolition can have a target of level zero.
+    pub is_demolition: bool,
     pub quantity: Option<i64>,
     /// Units already on the planet; `None` for buildings and research.
     pub delivered: Option<i64>,
@@ -181,6 +183,7 @@ pub struct GameplayCancelledOrder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameplayFailedOrder {
     pub kind: GameplayCompletionKind,
+    pub is_demolition: bool,
     pub id: String,
     pub user_id: String,
     pub planet_id: String,
@@ -203,6 +206,7 @@ pub struct GameplayFailedOrder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameplayDelayedOrder {
     pub kind: GameplayCompletionKind,
+    pub is_demolition: bool,
     pub id: String,
     pub user_id: String,
     pub planet_id: String,
@@ -273,6 +277,7 @@ pub enum GameplayCompletionKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameplayCompletion {
     pub kind: GameplayCompletionKind,
+    pub is_demolition: bool,
     pub queue_id: String,
     pub user_id: String,
     /// For an order on a moon, the planet below it.

@@ -102,6 +102,16 @@ pub fn building_quote(
     ))
 }
 
+/// Half the time to rebuild the level being removed, including all current
+/// speed settings and bonuses. Always leave at least 30 seconds to cancel.
+pub fn demolition_seconds(
+    context: &GameplayOrderContext,
+    building: Building,
+) -> Result<i64, CatalogError> {
+    let (_, seconds) = level_price(context, building, context.building_level(building))?;
+    Ok(((seconds + 1) / 2).max(30))
+}
+
 /// Price and seconds of one level, whether it can be ordered now or not.
 pub(super) fn level_price(
     context: &GameplayOrderContext,

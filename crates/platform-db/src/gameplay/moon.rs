@@ -179,7 +179,7 @@ impl Database {
     }
 }
 
-async fn read_context(
+pub(super) async fn read_context(
     transaction: &Transaction<'_>,
     user_id: i32,
     moon_id: i32,

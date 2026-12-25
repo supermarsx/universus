@@ -43,7 +43,7 @@ impl Database {
         };
         self.query_gameplay_queue(
             "SELECT q.id::TEXT AS id, q.planet_id::TEXT AS planet_id,
-                    q.research_type AS item_type, q.level AS target_level,
+                    q.research_type AS item_type, q.level AS target_level, FALSE AS is_demolition,
                     NULL::BIGINT AS quantity, NULL::BIGINT AS delivered,
                     GREATEST(0, CEIL(EXTRACT(EPOCH FROM
                         q.end_time - COALESCE(q.paused_at, now()::TIMESTAMP))))::BIGINT
@@ -160,7 +160,7 @@ impl Database {
                          now() + ($9::DOUBLE PRECISION * INTERVAL '1 second'),
                          $5, $6, $7, $8, 'queued', $10)
                  RETURNING id::TEXT AS id, planet_id::TEXT AS planet_id,
-                           research_type AS item_type, level AS target_level,
+                           research_type AS item_type, level AS target_level, FALSE AS is_demolition,
                            NULL::BIGINT AS quantity, NULL::BIGINT AS delivered,
                            GREATEST(0, CEIL(EXTRACT(EPOCH FROM end_time - now())))::BIGINT
                              AS finishes_in_seconds,
@@ -246,7 +246,7 @@ pub(crate) async fn other_laboratories(
              WHERE p.user_id = $1 AND p.id <> $2 AND p.research_lab > 0
                AND NOT EXISTS (
                    SELECT 1 FROM construction_queue q
-                   WHERE q.planet_id = p.id AND q.building_type = 'research_lab'
+                   WHERE q.planet_id = p.id AND (q.building_type = 'research_lab' OR q.is_demolition)
                      AND q.status IN ('queued', 'processing', 'waiting')
                )
              ORDER BY p.research_lab DESC, p.id",

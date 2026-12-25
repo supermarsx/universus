@@ -26,7 +26,7 @@ use crate::{Database, DbResult};
 /// waiting order includes everything before it.
 const OPEN_ORDERS: &str = "
     SELECT q.id::TEXT AS id, q.planet_id::TEXT AS planet_id,
-           q.unit_type AS item_type, NULL::INTEGER AS target_level,
+           q.unit_type AS item_type, NULL::INTEGER AS target_level, FALSE AS is_demolition,
            q.quantity::BIGINT AS quantity, q.delivered_quantity AS delivered,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
@@ -43,7 +43,7 @@ const OPEN_ORDERS: &str = "
     ORDER BY q.planet_id, q.status = 'waiting', q.ordered_at NULLS FIRST, q.id";
 const OPEN_MOON_ORDERS: &str = "
     SELECT q.id::TEXT AS id, m.planet_id::TEXT AS planet_id,
-           q.unit_type AS item_type, NULL::INTEGER AS target_level,
+           q.unit_type AS item_type, NULL::INTEGER AS target_level, FALSE AS is_demolition,
            q.quantity::BIGINT AS quantity, q.delivered_quantity AS delivered,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)

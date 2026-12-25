@@ -103,6 +103,13 @@ impl GameplayCompletionKind {
         }
     }
 
+    const fn demolition(self) -> &'static str {
+        match self {
+            Self::Building => "q.is_demolition",
+            _ => "FALSE",
+        }
+    }
+
     /// The queue as `q`, with the planet it belongs to as `p` and, for an order
     /// on a moon, that moon as `m`. Orders without a standing site drop out.
     const fn source(self) -> &'static str {
@@ -135,6 +142,7 @@ pub(crate) struct Order {
     pub(crate) user_id: i32,
     pub(crate) item: String,
     pub(crate) level: Option<i32>,
+    is_demolition: bool,
     pub(crate) quantity: i64,
     pub(crate) delivered: i64,
     /// Units whose time has come, including the delivered ones.
@@ -515,7 +523,7 @@ impl Database {
             let rows = client
                 .query(
                     &format!(
-                        "SELECT {ORDER_KEY}, {item} AS item, q.attempts,
+                        "SELECT {ORDER_KEY}, {item} AS item, q.attempts, {demolition} AS is_demolition,
                                 COALESCE(q.failure_reason, 'unknown') AS reason,
                                 EXTRACT(EPOCH FROM q.next_attempt_at)::BIGINT AS next_attempt_at
                          FROM {source}
@@ -524,6 +532,7 @@ impl Database {
                            AND ($2::BIGINT[] IS NULL
                                 OR COALESCE(m.universe_id, p.universe_id) = ANY($2))
                          ORDER BY {due_at}, q.id LIMIT $1",
+                        demolition = kind.demolition(),
                         source = kind.source(),
                         due_at = kind.due_at(),
                     ),
@@ -535,6 +544,7 @@ impl Database {
                 let key = OrderKey::from_row(kind, row);
                 GameplayDelayedOrder {
                     kind,
+                    is_demolition: row.get("is_demolition"),
                     id: key.id.to_string(),
                     user_id: key.user_id.to_string(),
                     planet_id: key.planet_id.to_string(),
@@ -567,13 +577,15 @@ impl Database {
                                 {quantity} AS quantity, {delivered} AS delivered,
                                 q.metal_cost, q.crystal_cost, q.deuterium_cost, q.status,
                                 COALESCE(q.failure_reason, 'unknown') AS reason,
-                                q.refund_state = 'paid' AS refunded,
+                                COALESCE(q.refund_state = 'paid', FALSE) AS refunded,
+                                {demolition} AS is_demolition,
                                 EXTRACT(EPOCH FROM q.completed_at)::DOUBLE PRECISION AS failed_at
                          FROM {source}
-                         WHERE q.status = 'failed' AND q.refund_state IS NOT NULL
+                         WHERE q.status = 'failed' AND (q.refund_state IS NOT NULL OR {demolition})
                            AND ($2::BIGINT[] IS NULL
                                 OR COALESCE(m.universe_id, p.universe_id) = ANY($2))
                          ORDER BY q.completed_at DESC, q.id DESC LIMIT $1",
+                        demolition = kind.demolition(),
                         source = kind.source()
                     ),
                     &[&limit, &universes],
@@ -597,12 +609,14 @@ impl Database {
                     status: row.get("status"),
                     cost: order_cost(&row),
                     paid: true,
+                    is_demolition: row.get("is_demolition"),
                 };
                 let [metal, crystal, deuterium] = order.refund();
                 failed.push((
                     row.get::<_, Option<f64>>("failed_at").unwrap_or_default(),
                     GameplayFailedOrder {
                         kind,
+                        is_demolition: order.is_demolition,
                         id: order.id.to_string(),
                         user_id: order.user_id.to_string(),
                         planet_id: order.planet_id.to_string(),
@@ -670,6 +684,7 @@ async fn settle_order(
             start_next_order(&transaction, key.kind, order.site, Some(order.id)).await?;
             Settled::Completed(GameplayCompletion {
                 kind: key.kind,
+                is_demolition: order.is_demolition,
                 queue_id: order.id.to_string(),
                 user_id: order.user_id.to_string(),
                 planet_id: order.planet_id.to_string(),
@@ -691,6 +706,9 @@ async fn deliver_due_units(
     order: &mut Order,
 ) -> Result<Result<i64, Hopeless>, GameplayWriteError> {
     let units = order.due - order.delivered;
+    if order.is_demolition {
+        return super::demolition::complete_demolition(transaction, order).await;
+    }
     let applied = match order.kind {
         GameplayCompletionKind::Building => complete_building(transaction, order).await?,
         GameplayCompletionKind::Research => complete_research(transaction, order).await?,
@@ -1006,16 +1024,18 @@ async fn lock_order_since(
     let Some(row) = row else {
         return Ok(None);
     };
-    let paid = match key.kind {
-        GameplayCompletionKind::Building => transaction
-            .query_one(
-                "SELECT paid FROM construction_queue WHERE id = $1",
-                &[&key.id],
-            )
-            .await
-            .map_err(map_write_db_error)?
-            .get("paid"),
-        GameplayCompletionKind::Research | GameplayCompletionKind::Shipyard => true,
+    let (paid, is_demolition) = match key.kind {
+        GameplayCompletionKind::Building => {
+            let flags = transaction
+                .query_one(
+                    "SELECT paid, is_demolition FROM construction_queue WHERE id = $1",
+                    &[&key.id],
+                )
+                .await
+                .map_err(map_write_db_error)?;
+            (flags.get("paid"), flags.get("is_demolition"))
+        }
+        GameplayCompletionKind::Research | GameplayCompletionKind::Shipyard => (true, false),
     };
     Ok(Some({
         let (finished, due, quantity) = (
@@ -1039,6 +1059,7 @@ async fn lock_order_since(
             status: row.get("status"),
             cost: order_cost(&row),
             paid,
+            is_demolition,
         }
     }))
 }
@@ -1470,6 +1491,9 @@ async fn notice_facts(
         )
         .await?;
     facts["item"] = order.item.as_str().into();
+    if order.is_demolition {
+        facts["isDemolition"] = true.into();
+    }
     facts["planetId"] = order.planet_id.into();
     match order.level {
         Some(level) => facts["level"] = level.into(),
@@ -1588,6 +1612,13 @@ pub(crate) async fn has_open_order(
     item: Option<&str>,
 ) -> Result<bool, GameplayWriteError> {
     let [item_column, ..] = kind.columns();
+    // A demolition occupies the site, even when it removes a different
+    // building than the laboratory or shipyard the caller wants to use.
+    let demolition = if kind == GameplayCompletionKind::Building {
+        " OR q.is_demolition"
+    } else {
+        ""
+    };
     let here = match (kind, site) {
         (GameplayCompletionKind::Research, Site::Planet(_)) => PLANET_RESEARCH,
         (GameplayCompletionKind::Research, Site::Moon(_)) => return Ok(false),
@@ -1600,7 +1631,7 @@ pub(crate) async fn has_open_order(
                      SELECT 1 FROM {table} q
                      WHERE {here}
                        AND q.status IN ('queued', 'processing', 'waiting')
-                       AND ($2::TEXT IS NULL OR {item_column} = $2)
+                       AND ($2::TEXT IS NULL OR {item_column} = $2{demolition})
                  ) AS open",
                 table = kind.table()
             ),
@@ -1694,6 +1725,7 @@ pub(crate) fn map_queue_row(row: &tokio_postgres::Row) -> GameplayQueueRow {
         planet_id: row.get("planet_id"),
         item_type: row.get("item_type"),
         target_level: row.get("target_level"),
+        is_demolition: row.get("is_demolition"),
         quantity: row.get("quantity"),
         delivered: row.get("delivered"),
         finishes_in_seconds: row.get("finishes_in_seconds"),
