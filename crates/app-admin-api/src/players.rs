@@ -1,7 +1,7 @@
 //! Players: finding them, and changing what they have (ACT-001, ACT-006 to
 //! ACT-009, ACT-011).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -104,11 +104,33 @@ struct SearchQuery {
     limit: Option<i64>,
 }
 
-fn summary_json(player: &PlayerSummary) -> Value {
+async fn view_targets(
+    state: &AppState,
+    staff: &Staff,
+    players: &[PlayerSummary],
+) -> Result<BTreeSet<i32>, StaffError> {
+    let candidates: Vec<_> = players
+        .iter()
+        .filter(|player| {
+            player.id != staff.access.user_id
+                && staff
+                    .access
+                    .allows_in(Permission::UserImpersonate, player.universe_id)
+        })
+        .map(|player| player.id)
+        .collect();
+    state
+        .database
+        .staff_view_targets(&staff.actor, &candidates)
+        .await
+}
+
+fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>) -> Value {
     json!({
         "id": player.id,
         "username": player.username,
         "universeId": player.universe_id,
+        "canViewGame": eligible.contains(&player.id),
         "allianceTag": player.alliance_tag,
         "totalScore": player.total_score,
         "banned": player.is_banned,
@@ -141,7 +163,12 @@ async fn search(
         limit: query.limit.unwrap_or(50),
     };
     match state.database.search_players(&scope, &filter).await {
-        Ok(players) => ok(json!({"players": players.iter().map(summary_json).collect::<Vec<_>>()})),
+        Ok(players) => match view_targets(&state, &staff, &players).await {
+            Ok(eligible) => ok(
+                json!({"players": players.iter().map(|player| summary_json(player, &eligible)).collect::<Vec<_>>()}),
+            ),
+            Err(refused) => staff_error(refused),
+        },
         Err(refused) => staff_error(refused),
     }
 }
@@ -173,7 +200,11 @@ async fn detail(
         .await;
     match opened {
         Ok(player) => {
-            let mut answer = summary_json(&player.summary);
+            let mut answer =
+                match view_targets(&state, &staff, std::slice::from_ref(&player.summary)).await {
+                    Ok(eligible) => summary_json(&player.summary, &eligible),
+                    Err(refused) => return staff_error(refused),
+                };
             for (name, value) in [
                 ("darkMatter", json!(player.dark_matter)),
                 ("fleetsInFlight", json!(player.fleets_in_flight)),

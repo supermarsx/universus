@@ -1078,6 +1078,61 @@ async fn msg_006_only_reported_messages_open_and_every_opening_is_recorded() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn act_011_view_action_matches_universe_and_rank_on_list_and_detail() {
+    let site = Site::open().await;
+    let player = site.player("Target").await;
+    let moderator = site.staff("Moderator", "mod").await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let peer = site.staff("Peer", "superadmin").await;
+    let universe = site
+        .number(&format!(
+            "SELECT universe_id FROM users WHERE id={}",
+            player.id
+        ))
+        .await;
+    let scoped = |universe: i64| {
+        format!(
+            "INSERT INTO staff_role_grants(user_id,role_id,universe_id,reason)
+         SELECT {}, id, {universe}, 'test' FROM roles WHERE name='super_game_master'",
+            moderator.id
+        )
+    };
+    site.run(&scoped(universe + 1)).await;
+    let helper = site.sign_in(moderator.id).await;
+    site.db.open_staff_session(&helper.session).await;
+    for (actor, target, allowed) in [
+        (&helper, &player, false),
+        (&boss, &player, true),
+        (&boss, &boss, false),
+        (&boss, &peer, false),
+    ] {
+        let list = site
+            .read(&format!("/api/admin/users?search={}", target.id), actor)
+            .await;
+        let row = list["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == target.id)
+            .unwrap();
+        let detail = site
+            .read(&format!("/api/admin/users/{}", target.id), actor)
+            .await;
+        assert_eq!(row["canViewGame"], allowed);
+        assert_eq!(detail["canViewGame"], allowed);
+    }
+    site.run(&scoped(universe)).await;
+    let helper = site.sign_in(moderator.id).await;
+    site.db.open_staff_session(&helper.session).await;
+    let list = site.read("/api/admin/users?search=Target", &helper).await;
+    assert_eq!(list["players"][0]["canViewGame"], true);
+    let detail = site
+        .read(&format!("/api/admin/users/{}", player.id), &helper)
+        .await;
+    assert_eq!(detail["canViewGame"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn act_001_personal_data_is_for_those_who_may_see_it_and_viewing_is_recorded() {
     let site = Site::open().await;
     let support = site.staff("Support", "support").await;

@@ -220,7 +220,7 @@
   "people.gift.effect": "Der Spieler bekommt: {what}.",
   "people.gift.confirm": "Vergeben",
   "people.gift.done": "Vergeben.",
-  "people.view": "Spiel ansehen",
+  "people.view": "Spielersicht (nur lesen)",
   "people.view.effect": "Du siehst das Spiel wie dieser Spieler und kannst nichts ändern. Der Spieler kann sehen, dass das Team hineingesehen hat. Es wird im Prüfprotokoll gespeichert.",
   "people.view.start": "Ansicht starten",
   "people.view.ready": "Ansicht ist bereit",

@@ -80,26 +80,26 @@
   });
 
   /** Starts a look at the game and hands over the link, which works once. */
-  async function viewGame({ id, username: name, universeId }) {
+  async function viewGame({ id, username: name, universeId, shardId = pageShard() }) {
     const view = await change(`/api/admin/users/${id}/view`, {
-      title: t('people.view'), target: player(id, name), effect: t('people.view.effect'), confirm: t('people.view.start'), tone: ''
+      title: t('people.view'), target: player(id, name, shardId), shardId, effect: t('people.view.effect'), confirm: t('people.view.start'), tone: ''
     });
     if (!view) return;
     countAgain();
     const site = meta('game-url');
     const dialog = document.createElement('dialog');
     dialog.setAttribute('aria-labelledby', 'view-title');
-    dialog.innerHTML = `<h2 id="view-title">${say('people.view.ready')}</h2><p>${player(id, name)}</p><p>${say(site ? 'people.view.link' : 'people.view.no_site')}</p>
+    dialog.innerHTML = `<h2 id="view-title">${say('people.view.ready')}</h2><p>${player(id, name, shardId)}</p><p>${say(site ? 'people.view.link' : 'people.view.no_site')}</p>
       <div class="dialog-actions"><button type="button" class="secondary" data-end>${say('people.view.end')}</button>${site ? `<a class="button" target="_blank" rel="noopener noreferrer" data-open href="${escapeHtml(`${site}/staff-view#${new URLSearchParams({ code: view.code, universe: String(universeId) })}`)}">${say('people.view.open')}</a>` : ''}</div>`;
     document.body.append(dialog);
     $('[data-open]', dialog)?.addEventListener('click', () => window.setTimeout(() => dialog.close(), 0));
-    $('[data-end]', dialog).addEventListener('click', async (event) => withButtonLock(event.currentTarget, async () => { if (await endView(view.viewId)) dialog.close(); }));
+    $('[data-end]', dialog).addEventListener('click', async (event) => withButtonLock(event.currentTarget, async () => { if (await endView(view.viewId, shardId)) dialog.close(); }));
     dialog.addEventListener('close', () => { dialog.remove(); showRunningView(); }, { once: true });
     openDialog(dialog);
   }
 
-  async function endView(viewId) {
-    const ended = await captureApi(`/api/admin/views/${Number(viewId)}/end`, { method: 'POST', body: jsonBody({ commandId: crypto.randomUUID() }) });
+  async function endView(viewId, shardId) {
+    const ended = await captureApi(`/api/admin/views/${Number(viewId)}/end`, { method: 'POST', headers: shardOf({ shardId }), body: jsonBody({ commandId: crypto.randomUUID() }) });
     countAgain();
     if (ended.ok || ended.code === 'view_over') {
       done(t('people.view.ended'));
@@ -225,7 +225,7 @@
       catch (error) { return failure(root, error, load); }
       const own = row.id === ownId;
       const tools = own ? '' : [
-        can('user:impersonate') ? button('view', t('people.view')) : '',
+        row.canViewGame ? button('view', t('people.view')) : '',
         can('user:warn') ? button('warn', t('people.warn')) : '',
         can('user:mute') ? button('mute', t('people.mute')) : '',
         can('payments:refund') ? button('dark-matter', t('people.dark_matter')) : '',

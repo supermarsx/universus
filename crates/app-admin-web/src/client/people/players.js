@@ -74,20 +74,31 @@
       return pagedList(list, {
         label: t('people.list'),
         load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/users${search({ ...filter, afterId: from, limit })}`, { headers }), 'players'),
-        draw: (rows) => rows.forEach((row) => shardOfPlayer.set(row.id, row.shardId)) || dataTable({
-          caption: t('people.list'),
-          rows,
-          empty: t('people.none'),
-          columns: [
-            { label: t('people.name'), html: (row) => `${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}"${chosen.has(row.id) ? ' checked' : ''}> ` : ''}${player(row.id, row.username, row.shardId)}` },
-            { label: t('people.id'), value: (row) => String(row.id), number: true },
-            { label: t('people.universe'), value: (row) => String(row.universeId), number: true },
-            { label: t('people.alliance'), html: (row) => row.allianceTag ? written(row.allianceTag) : nothing },
-            { label: t('people.score'), value: (row) => formatNumber(row.totalScore), number: true },
-            { label: t('people.registered'), html: (row) => time(row.registeredAtUnix) },
-            { label: t('people.state'), html: playerChips }
-          ]
-        })
+        draw: (rows) => {
+          rows.forEach((row) => shardOfPlayer.set(row.id, row.shardId));
+          wireActions(list, { view: (pressed) => {
+            const row = rows.find((item) => item.id === Number(pressed.dataset.id) && (item.shardId || undefined) === pressed.dataset.value);
+            if (row?.canViewGame) return viewGame(row);
+          } });
+          return dataTable({
+            caption: t('people.list'),
+            rows,
+            empty: t('people.none'),
+            columns: [
+              { label: t('people.name'), html: (row) => `${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}"${chosen.has(row.id) ? ' checked' : ''}> ` : ''}${player(row.id, row.username, row.shardId)}` },
+              { label: t('people.id'), value: (row) => String(row.id), number: true },
+              { label: t('people.universe'), value: (row) => String(row.universeId), number: true },
+              { label: t('people.alliance'), html: (row) => row.allianceTag ? written(row.allianceTag) : nothing },
+              { label: t('people.score'), value: (row) => formatNumber(row.totalScore), number: true },
+              { label: t('people.registered'), html: (row) => time(row.registeredAtUnix) },
+              { label: t('people.state'), html: playerChips },
+              ...(rows.some((row) => row.canViewGame) ? [{
+                label: t('people.action'),
+                html: (row) => row.canViewGame ? button('view', t('people.view'), { id: row.id, value: row.shardId || '', about: row.username }) : nothing
+              }] : [])
+            ]
+          });
+        }
       });
     };
     form.addEventListener('submit', (event) => { event.preventDefault(); chosen.clear(); drawBar(); show(); });

@@ -232,7 +232,7 @@
   "people.gift.effect": "El jugador recibe: {what}.",
   "people.gift.confirm": "Dar",
   "people.gift.done": "Dado.",
-  "people.view": "Ver partida",
+  "people.view": "Ver como jugador (solo lectura)",
   "people.view.effect": "Ves el juego como lo ve este jugador y no puedes cambiar nada. El jugador puede ver que el equipo lo ha consultado. Se conserva en el registro de auditoría.",
   "people.view.start": "Iniciar vista",
   "people.view.ready": "La vista está lista",

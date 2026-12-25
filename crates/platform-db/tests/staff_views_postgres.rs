@@ -111,11 +111,22 @@ async fn check_scope(remote: bool) {
     let access = staff.staff_access(&session).await.unwrap().unwrap();
     assert!(access.allows_in(Permission::UserImpersonate, universe + 1));
     assert!(!access.allows_in(Permission::UserImpersonate, universe));
+    assert!(here
+        .staff_view_targets(&actor, &[player])
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         start(&here, &actor, player).await,
         Err(StaffError::PermissionDenied)
     );
     client.execute(grant, &[&id, &universe]).await.unwrap();
+    assert_eq!(
+        here.staff_view_targets(&actor, &[id, player])
+            .await
+            .unwrap(),
+        [player].into()
+    );
     let code = start(&here, &actor, player).await.unwrap();
     let view = here
         .open_staff_view(&code, shards.as_ref())

@@ -232,7 +232,7 @@
   "people.gift.effect": "Le joueur reçoit\u00a0: {what}.",
   "people.gift.confirm": "Donner",
   "people.gift.done": "C’est donné.",
-  "people.view": "Voir la partie",
+  "people.view": "Vue du joueur (lecture seule)",
   "people.view.effect": "Vous voyez le jeu comme ce joueur et ne pouvez rien modifier. Le joueur peut voir que l’équipe a consulté sa partie. La consultation est conservée dans le journal d’audit.",
   "people.view.start": "Démarrer la consultation",
   "people.view.ready": "La consultation est prête",

@@ -6,6 +6,8 @@
 //! accepts the token for a fixed list of reads. The admin API has no key to sign
 //! tokens with, so it hands out a code that the gateway takes once.
 
+use std::collections::BTreeSet;
+
 use platform_auth::LiveSession;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -204,6 +206,34 @@ fn opened(row: &tokio_postgres::Row) -> OpenedStaffView {
 }
 
 impl Database {
+    /// Advisory visibility of the view action, in one query per page. The
+    /// actual command rechecks rank, rights, session, proof and reason.
+    pub async fn staff_view_targets(
+        &self,
+        actor: &StaffActor,
+        players: &[i32],
+    ) -> Result<BTreeSet<i32>, StaffError> {
+        if players.is_empty() || actor.session_id().is_none() {
+            return Ok(BTreeSet::new());
+        }
+        let staff_id = actor.user_id().ok_or(StaffError::SessionRequired)?;
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        let _hold = actor.vouched_in(&*transaction).await?;
+        let rows = transaction
+            .query(
+                "SELECT id FROM users
+             WHERE id = ANY($1::INTEGER[]) AND id <> $2
+               AND universe_id > 0 AND privacy_erased_at IS NULL
+               AND staff_can($2, universe_id, 'user:impersonate')
+               AND staff_outranks($2, id, universe_id)",
+                &[&players, &staff_id],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(rows.iter().map(|row| row.get(0)).collect())
+    }
+
     /// A code for the view this admin session just started. It works once,
     /// within a minute, and only its digest is stored.
     pub async fn issue_staff_view_code(

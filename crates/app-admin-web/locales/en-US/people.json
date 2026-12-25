@@ -220,7 +220,7 @@
   "people.gift.effect": "The player gets: {what}.",
   "people.gift.confirm": "Give",
   "people.gift.done": "Given.",
-  "people.view": "View game",
+  "people.view": "View as player (read-only)",
   "people.view.effect": "You see the game as this player does and can change nothing. The player can see that staff looked. It is kept in the audit log.",
   "people.view.start": "Start view",
   "people.view.ready": "View is ready",

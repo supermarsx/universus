@@ -232,7 +232,7 @@
   "people.gift.effect": "O jogador recebe: {what}.",
   "people.gift.confirm": "Dar",
   "people.gift.done": "Dado.",
-  "people.view": "Ver jogo",
+  "people.view": "Ver como jogador (só de leitura)",
   "people.view.effect": "Vês o jogo tal como este jogador e não podes alterar nada. O jogador pode ver que a equipa consultou a conta. Fica no registo de auditoria.",
   "people.view.start": "Iniciar visualização",
   "people.view.ready": "A visualização está pronta",

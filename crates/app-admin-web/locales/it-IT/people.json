@@ -188,7 +188,7 @@
   "people.gift.effect": "Il giocatore riceve: {what}.",
   "people.gift.confirm": "Dai",
   "people.gift.done": "Dato.",
-  "people.view": "Vedi gioco",
+  "people.view": "Vista giocatore (sola lettura)",
   "people.view.effect": "Vedi il gioco come questo giocatore e non puoi modificare nulla. Il giocatore può vedere che lo staff ha guardato. Viene conservato nel registro di controllo.",
   "people.view.start": "Avvia vista",
   "people.view.ready": "La vista è pronta",
