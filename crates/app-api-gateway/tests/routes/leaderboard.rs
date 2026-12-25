@@ -24,6 +24,7 @@ async fn rankings_need_a_player_and_a_database() {
         "/api/leaderboard",
         "/api/leaderboard/players",
         "/api/leaderboard/alliances",
+        "/api/leaderboard/global",
         "/api/leaderboard/history",
         "/api/users/leaderboard",
         "/api/users/1/profile",

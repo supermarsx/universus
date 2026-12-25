@@ -24,6 +24,7 @@ const UNAVAILABLE: &str = "Rankings are unavailable";
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/leaderboard", ActorPolicy::Player),
     rule!("GET", "/api/leaderboard/alliances", ActorPolicy::Player),
+    rule!("GET", "/api/leaderboard/global", ActorPolicy::Player),
     rule!("GET", "/api/leaderboard/history", ActorPolicy::Player),
     rule!("GET", "/api/leaderboard/players", ActorPolicy::Player),
 ];
@@ -33,6 +34,7 @@ pub fn router() -> Router {
         .route("/api/leaderboard", get(players_handler))
         .route("/api/leaderboard/players", get(players_handler))
         .route("/api/leaderboard/alliances", get(alliances_handler))
+        .route("/api/leaderboard/global", get(global_handler))
         .route("/api/leaderboard/history", get(history_handler))
 }
 
@@ -49,6 +51,66 @@ struct HistoryParameters {
 }
 
 type Parameters = Result<Query<RankingParameters>, QueryRejection>;
+
+async fn global_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Extension(accounts): Extension<AccountRepository>,
+    parameters: Parameters,
+) -> Response {
+    let Ok(Query(parameters)) = parameters else {
+        return bad_request("Invalid ranking parameters");
+    };
+    let (category, page) = match parse(&parameters) {
+        Ok(query) => query,
+        Err(error) => return error.into_response(),
+    };
+    let (database, viewer, universe_id) = match player(&user.user_id, db).await {
+        Ok(player) => player,
+        Err(error) => return error.into_response(),
+    };
+    let ranking = database.global_player_ranking(
+        accounts.several_shards(),
+        universe_id,
+        viewer,
+        category,
+        page,
+    );
+    match tokio::time::timeout(std::time::Duration::from_secs(8), ranking).await {
+        Ok(Ok(page)) => success(json!({
+            "scope": "global",
+            "category": category.key(),
+            "page": page.page,
+            "pageSize": PAGE_SIZE,
+            "pages": (page.total + PAGE_SIZE - 1) / PAGE_SIZE,
+            "total": page.total,
+            "ownRank": page.own_rank,
+            "entries": page.entries,
+        })),
+        Ok(Err(error)) => unavailable("global ranking", &error).into_response(),
+        Err(_) => service_unavailable(UNAVAILABLE),
+    }
+}
+
+fn parse(parameters: &RankingParameters) -> Result<(ScoreCategory, Option<i64>), Rejection> {
+    let category = match parameters.category.as_deref() {
+        None => ScoreCategory::Total,
+        Some(key) => ScoreCategory::parse(key)
+            .ok_or_else(|| Rejection::from(bad_request("Unknown ranking category")))?,
+    };
+    let page = match parameters.page.as_deref() {
+        None => Some(1),
+        Some("own") => None,
+        Some(number) => Some(
+            number
+                .parse::<i64>()
+                .ok()
+                .filter(|page| *page >= 1)
+                .ok_or_else(|| Rejection::from(bad_request("Invalid page")))?,
+        ),
+    };
+    Ok((category, page))
+}
 
 async fn players_handler(
     AuthUser(user): AuthUser,
@@ -105,22 +167,7 @@ pub(super) async fn ranking(
     accounts: &AccountRepository,
     parameters: &RankingParameters,
 ) -> Result<(ScoreCategory, RankingPage), Rejection> {
-    let category = match parameters.category.as_deref() {
-        None => ScoreCategory::Total,
-        Some(key) => ScoreCategory::parse(key)
-            .ok_or_else(|| Rejection::from(bad_request("Unknown ranking category")))?,
-    };
-    let page = match parameters.page.as_deref() {
-        None => Some(1),
-        Some("own") => None,
-        Some(number) => Some(
-            number
-                .parse::<i64>()
-                .ok()
-                .filter(|page| *page >= 1)
-                .ok_or_else(|| Rejection::from(bad_request("Invalid page")))?,
-        ),
-    };
+    let (category, page) = parse(parameters)?;
     let (database, viewer, universe_id) = player(subject, db).await?;
     let query = RankingQuery {
         universe_id,

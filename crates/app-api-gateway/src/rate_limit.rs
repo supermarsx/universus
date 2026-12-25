@@ -81,6 +81,7 @@ const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     (&Method::GET, "/api/leaderboard", "rankings", 60, 60),
     (&Method::GET, "/api/leaderboard/players", "rankings", 60, 60),
     (&Method::GET, "/api/leaderboard/alliances", "rankings", 60, 60),
+    (&Method::GET, "/api/leaderboard/global", "rankings", 60, 60),
     (&Method::GET, "/api/leaderboard/history", "rankings", 60, 60),
     (&Method::GET, "/api/users/leaderboard", "rankings", 60, 60),
     (&Method::GET, "/api/users/:user_id/profile", "rankings", 60, 60),

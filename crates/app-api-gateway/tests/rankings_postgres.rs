@@ -254,3 +254,47 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
     let fame = read(&app, "/api/achievements/hall-of-fame", &ben).await["data"].clone();
     assert_eq!(fame[0]["winners"][0]["name"], "Ada");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn global_leaderboard_only_shows_public_ranked_players_in_online_universes() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let boss = sign_in(&db, "Boss", "superadmin").await;
+    give_scores(&db, &[(ada.id, 5), (boss.id, 999)]).await;
+    run(&db,
+        "INSERT INTO universes (name, speed, state) VALUES ('Cygnus', 1, 'online'), ('Old', 1, 'closed');
+         INSERT INTO users (username, email, password_hash, universe_id)
+         SELECT 'pilot_' || n, n || '@example.test', 'x', world.id FROM generate_series(1,54) n
+         JOIN universes world ON world.name = CASE WHEN n = 54 THEN 'Old' ELSE 'Cygnus' END;
+         INSERT INTO player_scores (user_id, total_score)
+         SELECT id, 100 + substr(username, 7)::BIGINT FROM users WHERE username LIKE 'pilot_%'
+         ON CONFLICT (user_id) DO UPDATE SET total_score = EXCLUDED.total_score;
+         UPDATE users SET privacy_erasure_pending = true WHERE username = 'pilot_53';
+         UPDATE users SET privacy_restriction_active = true WHERE username = 'pilot_52';
+         INSERT INTO account_suspensions (user_id, reason) SELECT id, 'permanent' FROM users WHERE username = 'pilot_51';"
+    ).await;
+    let uri = "/api/leaderboard/global";
+    let result = read(&app, uri, &ada).await;
+    let board = &result["data"];
+    assert_eq!(board["scope"], "global");
+    assert_eq!(board["total"], 51);
+    assert_eq!(board["ownRank"], 51);
+    assert_eq!(board["pages"], 2);
+    assert_eq!(board["entries"].as_array().unwrap().len(), 50);
+    assert_eq!(
+        board["entries"][0],
+        json!({"name":"pilot_50","universeName":"Cygnus","rank":1,"points":150})
+    );
+    let own = read(&app, &format!("{uri}?page=own"), &ada).await;
+    assert_eq!(own["data"]["page"], 2);
+    assert_eq!(own["data"]["entries"][0]["name"], "Ada");
+    let economy = read(&app, &format!("{uri}?category=economy"), &ada).await;
+    assert_eq!(economy["data"]["ownRank"], 1);
+    let local = read(&app, "/api/leaderboard", &ada).await;
+    assert_eq!(local["data"]["total"], 1);
+    for invalid in ["category=bad", "page=0"] {
+        let (status, _) = call(&app, "GET", &format!("{uri}?{invalid}"), &ada, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+}

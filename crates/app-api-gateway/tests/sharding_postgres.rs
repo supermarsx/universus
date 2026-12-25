@@ -1725,6 +1725,18 @@ async fn a_stopped_shard_fails_quickly_and_for_its_own_players_only() {
         assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(quick.elapsed() < Duration::from_secs(4));
 
+        // A global board must never publish incomplete ranks. Local boards
+        // still work for players on the healthy shard.
+        for (uri, status) in [
+            ("/api/leaderboard/global", StatusCode::SERVICE_UNAVAILABLE),
+            ("/api/leaderboard", StatusCode::OK),
+        ] {
+            let answer = shards
+                .send("GET", uri, Some(&alice.access()), json!({}))
+                .await;
+            assert_eq!(answer.status, status, "{uri}: {}", answer.body);
+        }
+
         // Sign-in and the rest of the site go on for the first shard.
         shards.login("alice@example.test", PASSWORD).await.access();
         let refresh = shards
@@ -2066,4 +2078,47 @@ async fn shards_work_without_the_right_to_create_tables() {
         .unwrap()
         .unwrap();
     assert_eq!(place.shard_id(), "shard-2");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn global_leaderboard_merges_shards_with_identical_player_numbers() {
+    let shards = Shards::open().await;
+    let alice = shards.register("Alice", UNIVERSES[0]).await;
+    let bruno = shards.register("Bruno", UNIVERSES[1]).await;
+    assert_eq!(alice.user_id(), bruno.user_id());
+    for (db, id) in shards.dbs.iter().zip(UNIVERSES) {
+        db.client()
+            .await
+            .batch_execute(&format!(
+                "INSERT INTO player_scores (user_id, total_score) SELECT id, 1 FROM users
+             ON CONFLICT (user_id) DO UPDATE SET total_score = 1;
+             UPDATE player_scores SET total_reached_at = '2026-01-01' WHERE user_id = {};
+             INSERT INTO users (username,email,password_hash,universe_id)
+             SELECT 'pilot_' || n, n || '@example.test', 'x', {id}
+             FROM generate_series(1,130) n WHERE {id} > 1;
+             INSERT INTO player_scores (user_id, total_score)
+             SELECT id, 50 FROM users WHERE username LIKE 'pilot_%'
+             ON CONFLICT (user_id) DO UPDATE SET total_score = 50;",
+                alice.user_id()
+            ))
+            .await
+            .unwrap();
+    }
+    for (user, rank) in [(alice, 131), (bruno, 132)] {
+        let answer = shards
+            .send(
+                "GET",
+                "/api/leaderboard/global?page=own",
+                Some(&user.access()),
+                json!({}),
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let board = &answer.body["data"];
+        assert_eq!(board["total"], 132);
+        assert_eq!(board["page"], 3);
+        assert_eq!(board["ownRank"], rank);
+        assert_eq!(board["entries"][30]["name"], "Alice");
+        assert_eq!(board["entries"][31]["name"], "Bruno");
+    }
 }

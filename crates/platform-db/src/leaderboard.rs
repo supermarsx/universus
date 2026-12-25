@@ -5,7 +5,10 @@
 //! Names and scores always come from here, and an order that is not current any
 //! more is not used, so the answer is the same with and without a cache.
 
+mod global;
 mod recount;
+
+pub use global::*;
 
 pub use recount::*;
 
