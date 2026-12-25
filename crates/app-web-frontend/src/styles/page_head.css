@@ -65,12 +65,21 @@
 .page-head[data-head="marketplace"] { --scene: url(static:marketplace-960.webp); --scene-large: url(static:marketplace-1920.webp); }
 .page-head[data-head="shop"] { --scene: url(static:shop-960.webp); --scene-large: url(static:shop-1920.webp); }
 .page-head[data-head="matrix-shop"] { --scene: url(static:matrix-shop-960.webp); --scene-large: url(static:matrix-shop-1920.webp); }
+.page-head[data-head="settings-notifications"] { --scene: url(static:settings-notifications-960.webp); --scene-large: url(static:settings-notifications-1920.webp); }
+.page-head[data-head="settings-appearance"] { --scene: url(static:settings-appearance-960.webp); --scene-large: url(static:settings-appearance-1920.webp); }
+.page-head[data-head="settings-security"] { --scene: url(static:settings-security-960.webp); --scene-large: url(static:settings-security-1920.webp); }
+.page-head[data-head="settings-2fa"] { --scene: url(static:settings-2fa-960.webp); --scene-large: url(static:settings-2fa-1920.webp); }
+.page-head[data-head="settings-password"] { --scene: url(static:settings-password-960.webp); --scene-large: url(static:settings-password-1920.webp); }
+.page-head[data-head="settings-email"] { --scene: url(static:settings-email-960.webp); --scene-large: url(static:settings-email-1920.webp); }
+.page-head[data-head="settings-phone"] { --scene: url(static:settings-phone-960.webp); --scene-large: url(static:settings-phone-1920.webp); }
+.page-head[data-head="settings-assistants"] { --scene: url(static:settings-assistants-960.webp); --scene-large: url(static:settings-assistants-1920.webp); }
+.page-head[data-head="settings-privacy"] { --scene: url(static:settings-privacy-960.webp); --scene-large: url(static:settings-privacy-1920.webp); }
 .page-head[data-head="settings"] { --scene: url(static:settings-960.webp); --scene-large: url(static:settings-1920.webp); }
-.page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head="settings"], [data-head="vacation"]) { --scene-x: 70%; }
+.page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="vacation"]) { --scene-x: 70%; }
 .page-head[data-head="vacation"] { --scene-height: 53%; }
 /* The local light changes the exposure of orbital shots and interior displays. */
 .page-head[data-light="night"] .page-picture img,
-.page-head[data-light="night"]:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head="settings"], [data-head="leaderboard"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"]) .page-picture::before {
+.page-head[data-light="night"]:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="leaderboard"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"]) .page-picture::before {
   --exposure: brightness(.71) contrast(1.13) saturate(.79) hue-rotate(10deg);
 }
 .page-head[data-head="galaxy"][data-light="night"] .page-picture::before {
@@ -79,7 +88,7 @@
 .page-picture img, .page-picture::before { filter: var(--exposure, none); }
 :root[data-motion="full"] .page-picture img { transition: filter 1.2s ease; }
 /* Keep the subject above the fold on panoramic screens. Only luminance changes. */
-:root[data-motion="full"] .page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head="settings"], [data-head="vacation"], [data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
+:root[data-motion="full"] .page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="vacation"], [data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="notifications"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
   animation: scene-light 9s ease-in-out infinite alternate;
 }
 @keyframes scene-light { from { filter: var(--exposure, brightness(1)) brightness(.97); } to { filter: var(--exposure, brightness(1)) brightness(1.055); } }

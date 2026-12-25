@@ -1520,6 +1520,20 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         ])
         .months_if(Category::Financial, "created_at", "state <> 'requested'")
         .codes(&["state", "last_error"]),
+    table("payment_gifts", "Delivery of a paid Dark Matter gift.")
+        .people(&["recipient_id"])
+        .personal(&["code_hash"])
+        .held("SELECT user_id FROM payment_orders WHERE id = row_of.order_id")
+        .query(
+            "paymentGifts",
+            "SELECT jsonb_build_object('mode', gift.mode, 'redeemedAt', gift.redeemed_at,
+                     'role', CASE WHEN orders.user_id = $1 THEN 'buyer' ELSE 'recipient' END)
+             FROM payment_gifts AS gift JOIN payment_orders AS orders ON orders.id = gift.order_id
+             WHERE orders.user_id = $1 OR gift.recipient_id = $1 ORDER BY gift.order_id",
+        )
+        .erase(&[Erase::Kept("Financial delivery records follow the order. The code itself is never stored.")])
+        .keep_with("payment_orders")
+        .codes(&["mode"]),
     table("payment_orders", "Orders of Dark Matter.")
         .people(&["user_id"])
         .staff(&["reviewed_by"])

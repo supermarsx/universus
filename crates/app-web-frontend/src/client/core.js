@@ -185,6 +185,7 @@
     if (code === 'account_banned') message = banText(payload || {});
     else if (texts[`shell.error.${code}`]) message = t(`shell.error.${code}`);
     else if (texts[`refusals.${code}`]) message = refusalText(code, payload || {});
+    else if (code === 'attack_due' && serverText) message = serverText;
     else if (status === 502) message = t('shell.error.gateway_down');
     else if (status === 503) message = t('shell.error.service_down');
     else if (status === 501) message = t('shell.error.not_built');

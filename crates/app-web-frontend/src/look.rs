@@ -56,7 +56,28 @@ struct Theme {
     ice: &'static str,
 }
 
-const THEMES: [Theme; 6] = [
+const fn palette(style: &'static str, colors: [&'static str; 13]) -> Theme {
+    let [void, deck, surface, raised, hover, line, strong, text, muted, sun, bright, on_sun, ice] =
+        colors;
+    Theme {
+        style,
+        void,
+        deck,
+        surface,
+        raised,
+        hover,
+        line,
+        strong,
+        text,
+        muted,
+        sun,
+        bright,
+        on_sun,
+        ice,
+    }
+}
+
+const THEMES: [Theme; 24] = [
     // The same as in tokens.css, for the pictures of the themes.
     Theme {
         style: "command",
@@ -154,10 +175,136 @@ const THEMES: [Theme; 6] = [
         on_sun: "#251a02",
         ice: "#8fc6f5",
     },
+    palette(
+        "spring-dark",
+        [
+            "#07130f", "#0a1a14", "#102219", "#172d22", "#1e372c", "#2a4a39", "#729987", "#f2fff6",
+            "#b0ceba", "#9ef2b4", "#d3ffe4", "#06200d", "#ffb8d5",
+        ],
+    ),
+    palette(
+        "spring-light",
+        [
+            "#f2fcf5", "#ffffff", "#f9fffa", "#e3f5e9", "#d5eddc", "#b3d5bf", "#507e60", "#0c271a",
+            "#304d3c", "#125434", "#073d20", "#ffffff", "#80204d",
+        ],
+    ),
+    palette(
+        "summer-dark",
+        [
+            "#04111b", "#051926", "#0a2132", "#102b3c", "#18354a", "#27445d", "#799ab5", "#fff8ed",
+            "#b8cbda", "#ffc18a", "#ffddae", "#271500", "#82e8ff",
+        ],
+    ),
+    palette(
+        "summer-light",
+        [
+            "#fff9ee", "#ffffff", "#f5fcff", "#edeef2", "#e2ebf3", "#bcd7de", "#4b737e", "#152837",
+            "#304654", "#813100", "#652100", "#ffffff", "#004f6a",
+        ],
+    ),
+    palette(
+        "autumn-dark",
+        [
+            "#170c08", "#1e1009", "#27170f", "#322016", "#422b1f", "#533327", "#a48a76", "#fff3e1",
+            "#dac1a8", "#ffb784", "#ffdfa3", "#2b0d01", "#f1d399",
+        ],
+    ),
+    palette(
+        "autumn-light",
+        [
+            "#fff6e8", "#fffdfa", "#fffaf1", "#f8eadb", "#f4e1ce", "#dabfa5", "#936447", "#341708",
+            "#5d3721", "#792508", "#591100", "#ffffff", "#604009",
+        ],
+    ),
+    palette(
+        "winter-dark",
+        [
+            "#061121", "#09182b", "#101e36", "#162a42", "#1c354e", "#294863", "#779abf", "#f4faff",
+            "#b9cde6", "#ade3ff", "#e4f7ff", "#081832", "#c1c6ff",
+        ],
+    ),
+    palette(
+        "winter-light",
+        [
+            "#f2f8ff", "#ffffff", "#f7fbff", "#e8f2ff", "#dce9ff", "#c0d4ed", "#4d7296", "#0b2241",
+            "#31496b", "#004576", "#002e54", "#ffffff", "#343889",
+        ],
+    ),
+    palette(
+        "oled-dark",
+        [
+            "#000000", "#000000", "#000000", "#101010", "#1b1b1b", "#343434", "#838383", "#ffffff",
+            "#bcbcbc", "#ffffff", "#e6e6e6", "#000000", "#dadada",
+        ],
+    ),
+    palette(
+        "oled-light",
+        [
+            "#ffffff", "#ffffff", "#ffffff", "#f3f3f3", "#e5e5e5", "#c8c8c8", "#666666", "#000000",
+            "#393939", "#111111", "#000000", "#ffffff", "#303030",
+        ],
+    ),
+    palette(
+        "terminal-dark",
+        [
+            "#010704", "#020e07", "#051a0b", "#0b2412", "#103017", "#1e4827", "#549b62", "#dcffe4",
+            "#9adbaa", "#63ff88", "#baffcb", "#031d09", "#9bfdd6",
+        ],
+    ),
+    palette(
+        "terminal-light",
+        [
+            "#f0fff2", "#f9fff9", "#f4fff6", "#ddf6e3", "#ceebd6", "#add5b6", "#417856", "#001b0b",
+            "#22492f", "#00481b", "#003309", "#ffffff", "#004840",
+        ],
+    ),
+    palette(
+        "underground-dark",
+        [
+            "#100e11", "#19151a", "#20191f", "#2b2229", "#372d35", "#493943", "#a4889c", "#fdf3ee",
+            "#d3bbc7", "#ff9ac3", "#ffcce3", "#270b1a", "#b9dfd0",
+        ],
+    ),
+    palette(
+        "underground-light",
+        [
+            "#fff3f7", "#ffffff", "#fffafa", "#f5e8ed", "#f1dee6", "#e2baca", "#90586f", "#21161b",
+            "#523942", "#880035", "#660025", "#ffffff", "#174942",
+        ],
+    ),
+    palette(
+        "heroes-dark",
+        [
+            "#06091b", "#090f27", "#101a36", "#192447", "#212e52", "#313f69", "#8694bb", "#fff6ed",
+            "#b7c9ed", "#ffa398", "#ffd0c7", "#290208", "#a2d4ff",
+        ],
+    ),
+    palette(
+        "heroes-light",
+        [
+            "#fff9ef", "#ffffff", "#f7f9ff", "#e9efff", "#dce8ff", "#adc3ee", "#4863a0", "#0b1434",
+            "#303f61", "#8f0719", "#630413", "#ffffff", "#0d348c",
+        ],
+    ),
+    palette(
+        "pop-dark",
+        [
+            "#120923", "#190e32", "#221538", "#2f1e46", "#392754", "#4b3470", "#9b82c1", "#fff9e7",
+            "#d8bdef", "#ffe243", "#fff8a0", "#21142d", "#ffabe7",
+        ],
+    ),
+    palette(
+        "pop-light",
+        [
+            "#fffbe1", "#ffffff", "#fffef2", "#fff3b9", "#fde788", "#e9bb2f", "#6b5590", "#1d092f",
+            "#48234c", "#8c0046", "#520026", "#ffffff", "#10267a",
+        ],
+    ),
 ];
 
 /// For people who need more contrast: black, white and no shades between.
-const HIGH_CONTRAST: &str = "--void:#000000;--deck:#000000;--surface:#000000;--raised:#14141a;\
+const HIGH_CONTRAST: &str = "color-scheme:dark;--sun:#ffffff;--sun-bright:#ffffff;--on-sun:#000000;--metal:#e4e4ee;--crystal:#a7dbff;--deuterium:#abfada;--energy:#ffdf91;--dark-matter:#e6cafa;--void:#000000;--deck:#000000;--surface:#000000;--raised:#14141a;\
 --hover:#22222c;--line:#8f8f9c;--line-strong:#ffffff;--text:#ffffff;--muted:#dedee6;--ice:#cfd8ff;\
 --edge:#ffffff80;--tint:#ffffff1a;--lit:none;--danger:#ffb3ab;--warn:#ffdc8a;--good:#a8f0c6;";
 
@@ -181,7 +328,31 @@ impl Theme {
         THEMES.iter().find(|theme| theme.style == style)
     }
 
+    fn light(&self) -> bool {
+        self.style.ends_with("-light")
+    }
+
+    fn finish(&self) -> &'static str {
+        match self.style.split('-').next().unwrap_or("") {
+            "spring" => "--radius:14px;--sky:radial-gradient(ellipse at 87% 12%,var(--glow),transparent 40%),radial-gradient(ellipse at 16% 90%,var(--tint),transparent 40%);",
+            "summer" => "--radius:10px;--sky:linear-gradient(166deg,var(--glow),transparent 45%,var(--tint));",
+            "autumn" => "--radius:6px;--sky:radial-gradient(ellipse at bottom left,var(--glow),transparent 65%);",
+            "winter" => "--radius:5px;--sky:repeating-linear-gradient(120deg,var(--tint) 0 1px,transparent 1px 5rem);",
+            "oled" => "--lit:none;--glow:transparent;--radius:8px;",
+            "terminal" => "--radius:0px;--wide:100%;--sky:repeating-linear-gradient(0deg,var(--tint) 0 1px,transparent 1px 4px),repeating-linear-gradient(90deg,transparent 0 3rem,var(--tint) 3rem calc(3rem + 1px));",
+            "underground" => "--radius:2px;--sky:repeating-linear-gradient(118deg,var(--tint) 0 2px,transparent 2px 3rem);",
+            "heroes" => "--radius:3px;--wide:120%;--sky:linear-gradient(135deg,var(--glow),transparent 40%,var(--tint));",
+            "pop" => "--radius:12px;--wide:122%;--edge:var(--line-strong);--sky:radial-gradient(circle,var(--tint) 1.5px,transparent 1.7px) 0 0/9px 9px;",
+            _ => "",
+        }
+    }
+
     fn tokens(&self) -> String {
+        let scheme = if self.light() {
+            "color-scheme:light;--shade:#10122555;--lit:none;--good:#005430;--warn:#654000;--danger:#8e1622;--metal:#36364c;--crystal:#064575;--deuterium:#005145;--energy:#633c00;--dark-matter:#552078;--good-tint:#00634015;--warn-tint:#93540018;--danger-tint:#ad112419;"
+        } else {
+            ""
+        };
         let Self {
             void,
             deck,
@@ -202,7 +373,7 @@ impl Theme {
             "--void:{void};--deck:{deck};--surface:{surface};--raised:{raised};--hover:{hover};\
              --line:{line};--line-strong:{strong};--text:{text};--muted:{muted};--sun:{sun};\
              --sun-bright:{bright};--on-sun:{on_sun};--ice:{ice};--limb:{sun}66;--glow:{sun}1f;\
-             --tint:{ice}14;--edge:{ice}2e;--more:{ice}38;"
+             --tint:{ice}14;--edge:{ice}2e;--more:{ice}38;{scheme}"
         )
     }
 }
@@ -343,6 +514,14 @@ impl Look {
         };
         if let Some(theme) = Theme::find(&self.style) {
             root(&theme.tokens());
+            if !self.high_contrast {
+                root(theme.finish());
+                if theme.light() {
+                    root("--space-strength:.32;");
+                } else if theme.style == "terminal-dark" {
+                    root("--space-strength:.75;");
+                }
+            }
         }
         if self.high_contrast {
             root(HIGH_CONTRAST);
@@ -367,7 +546,11 @@ impl Look {
         }
         // Left to the device, or a word this version does not know.
         let is_left = !matches!(self.backdrop.as_str(), "normal" | "weak" | "off");
-        if self.backdrop == "off" || self.high_contrast || is_left && saves_data {
+        if self.style.starts_with("oled-")
+            || self.backdrop == "off"
+            || self.high_contrast
+            || is_left && saves_data
+        {
             css.push_str(NO_SPACE);
         } else if is_left {
             let _ = writeln!(css, "{LESS_TRANSPARENCY}{{{NO_SPACE}}}");
@@ -631,7 +814,16 @@ mod tests {
                 .iter()
                 .flat_map(|far| colours.map(|near| (*far, near)))
             {
-                let space = mix(near, &mix(far, &ground, band), clouds);
+                let strength = if theme.style.starts_with("oled-") {
+                    0.0
+                } else if theme.light() {
+                    0.32
+                } else if theme.style == "terminal-dark" {
+                    0.75
+                } else {
+                    1.0
+                };
+                let space = mix(near, &mix(far, &ground, band * strength), clouds * strength);
                 // The map of the galaxy has the colour of the deck there.
                 for dark_colour in [theme.void, theme.deck] {
                     let ground = mix(dark_colour, &space, dark);
@@ -661,7 +853,11 @@ mod tests {
             assert!(css.contains(part), "{part}");
         }
         for theme in &THEMES {
-            let ground = mix(theme.void, "#ffffff", 0.82);
+            let ground = mix(
+                theme.void,
+                if theme.light() { "#000000" } else { "#ffffff" },
+                0.82,
+            );
             for text in [theme.text, theme.muted, theme.sun, theme.ice] {
                 let ratio = contrast(text, &ground);
                 assert!(ratio >= 4.5, "{} {text}: {ratio}", theme.style);

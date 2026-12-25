@@ -4,6 +4,40 @@
   const COSMETIC_ICONS = { ship_skin: 'fleet', building_skin: 'buildings', avatar: 'account', badge: 'star', theme: 'matrix', decoration: 'planet' };
   const cosmeticKind = (kind) => named(`commerce.kind.${kind}`, kind);
 
+  function categoryPicker(items, name) {
+    const kinds = COSMETIC_KINDS.filter((kind) => items.some((item) => item.kind === kind));
+    if (kinds.length < 2) return '';
+    return '<div class="category-picker" role="group" aria-label="' + escapeHtml(t('commerce.tab.' + name)) + '">' +
+      ['all', ...kinds].map((kind) => {
+        const count = kind === 'all' ? items.length : items.filter((item) => item.kind === kind).length;
+        return '<button type="button" class="secondary compact-button" data-kind="' + kind + '" aria-pressed="false">' +
+          escapeHtml(kind === 'all' ? t('commerce.kind.all') : cosmeticKind(kind)) + ' <span>' + formatNumber(count) + '</span></button>';
+      }).join('') + '</div>';
+  }
+
+  function wireCategories(root, name, items) {
+    const panel = $('#panel-' + name, root);
+    const buttons = $$('[data-kind]', panel);
+    if (!buttons.length) return;
+    const field = name === 'mine' ? 'collection' : 'kind';
+    const kinds = new Map(items.map((item) => [item.code, item.kind]));
+    const show = (choice) => {
+      buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.kind === choice)));
+      $$('[data-category], [data-card]', panel).forEach((item) => {
+        item.hidden = choice !== 'all' && (item.dataset.category || kinds.get(item.dataset.card)) !== choice;
+      });
+    };
+    const initial = query().get(field);
+    show(buttons.some((button) => button.dataset.kind === initial) ? initial : 'all');
+    buttons.forEach((button) => button.addEventListener('click', () => {
+      show(button.dataset.kind);
+      const url = new URL(window.location.href);
+      if (button.dataset.kind === 'all') url.searchParams.delete(field);
+      else url.searchParams.set(field, button.dataset.kind);
+      window.history.replaceState(window.history.state, '', url);
+    }));
+  }
+
   function cosmeticCard(item) {
     const isLocked = !item.owned && !item.unlocked;
     const sale = item.sale;
@@ -35,19 +69,22 @@
       const chosen = wantedTab(root, tabs);
       const keys = root._matrixKeys ||= { buy: orderKeys(), redeem: orderKeys() };
       pageHead.fill({ facts: [['darkMatter', t('commerce.balance'), formatNumber(account.darkMatter)], ['shop', t('commerce.tab.mine'), formatNumber(mine.length)]] });
-      const wornKinds =COSMETIC_KINDS.filter((kind) => mine.some((item) => item.kind === kind));
+      const wornKinds = COSMETIC_KINDS.filter((kind) => mine.some((item) => item.kind === kind));
       root.innerHTML = `${purchaseNotice(policy.value)}${tabStrip(t('page.matrix-shop'), tabs, chosen)}
-        ${tabPanel('cosmetics', chosen, `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(account.darkMatter)}</p></div><p>${escapeHtml(t('commerce.cosmetics_text'))}</p></section><section class="order-section"><h2 class="sr-only">${escapeHtml(t('commerce.tab.cosmetics'))}</h2><ul class="order-grid">${COSMETIC_KINDS.flatMap((kind) => cosmetics.filter((item) => item.kind === kind)).map(cosmeticCard).join('')}</ul></section>`)}
-        ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('commerce.tab.mine'), mine.length)}<p>${escapeHtml(t('commerce.wear.text'))}</p>${mine.length ? wornKinds.map((kind) => `<h3>${escapeHtml(cosmeticKind(kind))}</h3><ul class="plain-list">${mine.filter((item) => item.kind === kind).map((item) => `<li><span class="shop-line">${shopArt(item.code, 'cosmetic')}<span><strong>${escapeHtml(cosmeticName(item))}</strong> ${rarityChip(item.rarity)}<small>${momentOf(item.obtainedAt)}</small></span></span>${item.worn ? `<span class="button-row">${statusChip(t('commerce.wear.on'), 'good')}<button type="button" class="secondary compact-button" data-off="${escapeHtml(item.kind)}">${escapeHtml(t('commerce.wear.take_off'))}</button></span>` : `<button type="button" class="secondary compact-button" data-wear="${escapeHtml(item.code)}">${escapeHtml(t('commerce.wear.use'))}</button>`}</li>`).join('')}</ul>`).join('') : emptyState(t('commerce.wear.none'))}</section>`)}
+        ${tabPanel('cosmetics', chosen, `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(account.darkMatter)}</p></div><p>${escapeHtml(t('commerce.cosmetics_text'))}</p></section><section class="order-section"><h2 class="sr-only">${escapeHtml(t('commerce.tab.cosmetics'))}</h2>${categoryPicker(cosmetics, 'cosmetics')}<ul class="order-grid">${COSMETIC_KINDS.flatMap((kind) => cosmetics.filter((item) => item.kind === kind)).map(cosmeticCard).join('')}</ul></section>`)}
+        ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('commerce.tab.mine'), mine.length)}<p>${escapeHtml(t('commerce.wear.text'))}</p>${categoryPicker(mine, 'mine')}${mine.length ? wornKinds.map((kind) => `<div data-category="${kind}"><h3>${escapeHtml(cosmeticKind(kind))}</h3><ul class="plain-list">${mine.filter((item) => item.kind === kind).map((item) => `<li><span class="shop-line">${shopArt(item.code, 'cosmetic')}<span><strong>${escapeHtml(cosmeticName(item))}</strong> ${rarityChip(item.rarity)}<small>${momentOf(item.obtainedAt)}</small></span></span>${item.worn ? `<span class="button-row">${statusChip(t('commerce.wear.on'), 'good')}<button type="button" class="secondary compact-button" data-off="${escapeHtml(item.kind)}">${escapeHtml(t('commerce.wear.take_off'))}</button></span>` : `<button type="button" class="secondary compact-button" data-wear="${escapeHtml(item.code)}">${escapeHtml(t('commerce.wear.use'))}</button>`}</li>`).join('')}</ul></div>`).join('') : emptyState(t('commerce.wear.none'))}</section>`)}
         ${tabPanel('matrix', chosen, matrixPanel(progress))}
         ${tabPanel('codes', chosen, `<div class="columns"><section class="panel"><h2>${escapeHtml(t('commerce.code.redeem'))}</h2><p>${escapeHtml(t('commerce.code.text'))}</p><form method="post" id="redeem-form" class="rename-form" novalidate>${fieldHtml({ fieldId: 'redeem-code', name: 'code', label: t('commerce.code.name'), max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="submit">${escapeHtml(t('commerce.code.use'))}</button><p class="form-feedback" role="status"></p></form><div id="code-prices"></div></section>
           <section class="panel">${panelHead(t('commerce.promo.title'), promotions.length)}${promotions.length ? `<ul class="plain-list">${promotions.map((promotion) => `<li><span class="shop-line">${promotion.reward ? rewardArt(promoReward(promotion)) : shopArt(':code')}<span><strong><code>${escapeHtml(promotion.promoCode)}</code></strong> ${escapeHtml(discountText(promotion))}${promotion.description ? `<small dir="auto">${escapeHtml(promotion.description)}</small>` : ''}<small>${isMoment(promotion.endsAt) ? `${escapeHtml(t('commerce.sale.until'))} ${momentOf(promotion.endsAt)}` : escapeHtml(t('commerce.promo.no_end'))}</small></span></span></li>`).join('')}</ul>` : emptyState(t('commerce.promo.none'))}</section>
           <section class="panel">${panelHead(t('commerce.sale.list'), sales.length)}${sales.length ? `<ul class="plain-list">${sales.map(saleRow).join('')}</ul>` : emptyState(t('commerce.sale.none'))}</section></div>`)}`;
-      if (policy.value?.needsTwoFactor) $('[data-cosmetic]', root).forEach(button => { button.disabled = true; });
+      if (policy.value?.needsTwoFactor) $$('[data-cosmetic]', root).forEach(button => { button.disabled = true; });
       keepTab(root);
+      wireCategories(root, 'cosmetics', cosmetics);
+      wireCategories(root, 'mine', mine);
       $$('[data-cosmetic]', root).forEach((button) => button.addEventListener('click', () => openCosmetic(cosmetics.find((item) => item.code === button.dataset.cosmetic), account.darkMatter, keys.buy, reload)));
       wireDeeds(root, '[data-wear]', async ({ dataset }) => { await send(`${at}/my-cosmetics/wear`, { cosmetic: dataset.wear }); return t('commerce.wear.done'); }, reload);
       wireDeeds(root, '[data-off]', async ({ dataset }) => { await send(`${at}/my-cosmetics/take-off`, { kind: dataset.off }); return t('commerce.wear.taken_off'); }, reload);
+      wireMatrixDetails(root, progress, [...cosmetics, ...mine, ...(policy.value?.items || [])]);
       wireDeeds(root, '[data-claim]', async ({ dataset }) => { await send(`${at}/matrix/claim`, { level: numeric(dataset.claim) }); return t('commerce.matrix.claimed'); }, reload);
       wireDeeds(root, '[data-visit-matrix]', async () => { await send(`${at}/matrix/visit`); return t('commerce.matrix.visited'); }, reload);
       const redeem = $('#redeem-form', root);
@@ -87,12 +124,72 @@
   }
   const saleRow = (sale) => `<li><span class="shop-line">${rewardArt(sale)}<span><strong>${escapeHtml(priceTarget(sale))}</strong>${saleNote({ regular: sale.regularPrice ? escapeHtml(priceText(sale, sale.regularPrice)) : '', endsAt: sale.endsAt, stockLeft: sale.stockLeft })}</span></span><strong>${escapeHtml(priceText(sale, sale.price))}</strong></li>`;
 
+  const matrixSource = (item) => `<span>${escapeHtml(t(`commerce.matrix.source_${item.source}`, { count: numeric(item.points), per: numeric(item.per) }))} <small>${escapeHtml(t('commerce.matrix.earned', { points: numeric(item.earned) }))}</small></span>`;
+  const matrixLevel = (level) => t('commerce.matrix.level', { level: numeric(level) });
+  const matrixBar = (points, total) => total ? `<progress max="${total}" value="${Math.min(points, total)}" aria-label="${escapeHtml(t('commerce.matrix.points_of', { points, total }))}"></progress>` : '';
+
   function matrixPanel(progress) {
     const next = numeric(progress.nextLevelAt);
     const points = numeric(progress.points);
-    const source = (item) => t(`commerce.matrix.source_${item.source}`, { count: numeric(item.points), per: numeric(item.per) });
-    return `<section class="panel matrix-head"><div class="panel-heading"><h2>${escapeHtml(t('commerce.matrix.level', { level: numeric(progress.level) }))}</h2>${progress.visitedToday ? statusChip(t('commerce.matrix.visited_today'), 'good') : `<button type="button" data-visit-matrix>${escapeHtml(t('commerce.matrix.visit'))}</button>`}</div><p>${escapeHtml(next ? t('commerce.matrix.points_of', { points, total: next }) : t('commerce.matrix.points', { points }))}</p>${next ? `<progress max="${next}" value="${Math.min(points, next)}" aria-label="${escapeHtml(t('commerce.matrix.points_of', { points, total: next }))}"></progress>` : ''}<h3>${escapeHtml(t('commerce.matrix.sources'))}</h3><ul class="fact-list">${progress.sources.map((item) => `<li>${icon('matrix')}<span>${escapeHtml(source(item))} <small>${escapeHtml(t('commerce.matrix.earned', { points: numeric(item.earned) }))}</small></span></li>`).join('')}</ul></section>
-      <section class="panel">${panelHead(t('commerce.matrix.track'))}<ol class="matrix-track">${progress.levels.map((level) => `<li class="${level.reached ? 'is-reached' : ''}"><span class="rank-badge">${formatNumber(level.level)}</span><span class="shop-line">${rewardArt(level.reward)}<span><strong>${escapeHtml(rewardName(level.reward))}</strong><small>${escapeHtml(t('commerce.matrix.points', { points: numeric(level.points) }))}</small></span></span>${level.claimed ? statusChip(t('commerce.matrix.taken'), 'good') : level.reached && level.reward ? `<button type="button" class="compact-button" data-claim="${numeric(level.level)}" aria-label="${escapeHtml(t('commerce.matrix.claim_named', { name: rewardName(level.reward) }))}">${escapeHtml(t('commerce.matrix.claim'))}</button>` : level.reached ? '' : icon('lock')}</li>`).join('')}</ol></section>`;
+    const total = next ? t('commerce.matrix.points_of', { points, total: next }) : t('commerce.matrix.points', { points });
+    const row = (level) => {
+      const name = rewardName(level.reward);
+      const claimable = level.reached && level.reward && !level.claimed;
+      const state = level.claimed ? statusChip(t('commerce.matrix.taken'), 'good') : level.reached ? '' : icon('lock');
+      return `<li class="${level.reached ? 'is-reached' : ''}">
+        <button type="button" class="matrix-link" data-matrix-level="${numeric(level.level)}" aria-haspopup="dialog">
+          <span class="rank-badge" aria-hidden="true">${formatNumber(level.level)}</span>
+          <span class="shop-line">${rewardArt(level.reward)}<span><span class="sr-only">${escapeHtml(matrixLevel(level.level))} </span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(t('commerce.matrix.points', { points: numeric(level.points) }))}</small></span></span>${state}
+        </button>
+        ${claimable ? `<button type="button" class="compact-button" data-claim="${numeric(level.level)}" aria-label="${escapeHtml(t('commerce.matrix.claim_named', { name }))}">${escapeHtml(t('commerce.matrix.claim'))}</button>` : ''}
+      </li>`;
+    };
+    return `<section class="panel matrix-head">
+      <div class="panel-heading"><h2><button type="button" class="matrix-link" data-matrix-points aria-haspopup="dialog">${escapeHtml(matrixLevel(progress.level))} ${icon('info')}</button></h2>${progress.visitedToday ? statusChip(t('commerce.matrix.visited_today'), 'good') : `<button type="button" data-visit-matrix>${escapeHtml(t('commerce.matrix.visit'))}</button>`}</div>
+      <button type="button" class="matrix-link matrix-meter" data-matrix-points aria-haspopup="dialog">${escapeHtml(total)}${matrixBar(points, next)}</button>
+      <h3>${escapeHtml(t('commerce.matrix.sources'))}</h3>
+      <ul class="fact-list">${progress.sources.map((item) => `<li><button type="button" class="matrix-link" data-matrix-source="${escapeHtml(item.source)}" aria-haspopup="dialog">${icon('matrix')}${matrixSource(item)}</button></li>`).join('')}</ul></section>
+      <section class="panel">${panelHead(t('commerce.matrix.track'))}<ol class="matrix-track">${progress.levels.map(row).join('')}</ol></section>`;
+  }
+
+  function matrixRewardDetails(reward, items) {
+    if (!reward) return `<p>${escapeHtml(rewardName(null))}</p>`;
+    const item = items.find((entry) => entry.code === reward.code) || reward;
+    const cosmetic = reward.type === 'cosmetic';
+    const details = cosmetic ? [cosmeticAbout(item), item.kind && cosmeticKind(item.kind), item.target && unitName(item.target)] : effectLines(item.effects);
+    const hours = numeric(item.durationHours);
+    if (!cosmetic && hours) details.push(hours % 24 ? t('commerce.lasts_hours', { count: hours }) : t('commerce.lasts_days', { count: hours / 24 }));
+    return `<div class="shop-preview">${rewardArt(reward)}<div><h3>${escapeHtml(rewardName({ ...item, type: reward.type }))}</h3>
+      ${item.rarity ? rarityChip(item.rarity) : ''}${details.filter(Boolean).map((text) => `<p>${escapeHtml(text)}</p>`).join('')}
+      <p class="field-hint">${escapeHtml(t(cosmetic ? 'commerce.matrix.cosmetic' : 'commerce.matrix.booster'))}</p></div></div>`;
+  }
+
+  function matrixDetails(progress, selection, items) {
+    const level = progress.levels.find((entry) => String(entry.level) === selection.matrixLevel);
+    const points = numeric(progress.points);
+    const target = numeric(level ? level.points : progress.nextLevelAt);
+    const fact = (key, value) => `<div><dt>${escapeHtml(t(`commerce.matrix.${key}`))}</dt><dd>${formatNumber(value)}</dd></div>`;
+    const sources = progress.sources.filter((item) => !selection.matrixSource || item.source === selection.matrixSource);
+    const status = level?.claimed ? 'taken' : level?.reached ? level.reward ? 'ready' : 'reached' : !target && progress.levels.length ? 'complete' : '';
+    return `<div class="dialog-heading"><h2 id="matrix-title">${escapeHtml(matrixLevel(level?.level ?? progress.level))}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
+      ${level ? matrixRewardDetails(level.reward, items) : ''}
+      <p>${escapeHtml(t('commerce.matrix.about'))}</p>
+      <dl>${fact('total', points)}${target ? fact('threshold', target) + fact('remaining', Math.max(0, target - points)) : ''}</dl>
+      ${matrixBar(points, target)}${status ? statusChip(t(`commerce.matrix.${status}`), 'good') : ''}
+      <h3>${escapeHtml(t('commerce.matrix.sources'))}</h3>
+      <ul>${sources.map((item) => `<li>${matrixSource(item)}<p class="field-hint">${escapeHtml(t(`commerce.matrix.${item.source}_rule`))}</p></li>`).join('')}</ul>`;
+  }
+
+  function wireMatrixDetails(root, progress, items) {
+    $$('[data-matrix-points], [data-matrix-source], [data-matrix-level]', root).forEach((button) => button.addEventListener('click', () => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'matrix-details';
+      dialog.setAttribute('aria-labelledby', 'matrix-title');
+      dialog.innerHTML = matrixDetails(progress, button.dataset, items);
+      document.body.append(dialog);
+      dialog.addEventListener('close', () => dialog.remove(), { once: true });
+      openDialog(dialog);
+    }));
   }
 
   function openCosmetic(item, balance, keys, reload) {

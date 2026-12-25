@@ -32,9 +32,8 @@ pub struct NavigationItem {
 }
 
 /// Sections in display order, with the key of their heading.
-const SECTIONS: [(&str, &str); 5] = [
+const SECTIONS: [(&str, &str); 4] = [
     ("game", "shell.section.game"),
-    ("alliance", "shell.section.alliance"),
     ("social", "shell.section.social"),
     ("shop", "shell.section.shop"),
     ("account", "shell.section.account"),
@@ -59,6 +58,7 @@ fn nav_entries() -> Vec<&'static RouteEntry> {
         // The .html duplicates and second addresses of a page are left out.
         if entry.access == AccessLevel::Authenticated
             && !entry.path.ends_with(".html")
+            && !entry.path.starts_with("/alliance/")
             && (!entry.path.starts_with("/account/") || entry.path == "/account/settings")
             && !entries.iter().any(|known| known.title == entry.title)
         {
@@ -69,6 +69,9 @@ fn nav_entries() -> Vec<&'static RouteEntry> {
 }
 
 fn is_current(entry: &RouteEntry, path: &str) -> bool {
+    if entry.path == "/alliance" {
+        return path == "/alliance" || path.starts_with("/alliance/");
+    }
     if entry.path == "/account/settings" {
         return pages::account::ROUTES.iter().any(|tab| tab.path == path);
     }
@@ -485,7 +488,16 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "/alliance/manage" => return "manage",
         "/alliance/find" => return "find",
         "/matrix-shop" => return "matrix-shop",
-        page if page.starts_with("/account/") => return "settings",
+        "/account/notifications" => return "settings-notifications",
+        "/account/appearance" => return "settings-appearance",
+        "/account/security" => return "settings-security",
+        "/account/2fa" => return "settings-2fa",
+        "/account/password" => return "settings-password",
+        "/account/email" => return "settings-email",
+        "/account/phone" => return "settings-phone",
+        "/account/assistants" => return "settings-assistants",
+        "/account/privacy" => return "settings-privacy",
+        "/account/settings" => return "settings",
         _ => {}
     }
     const PICTURED: [&str; 17] = [
@@ -684,7 +696,7 @@ mod tests {
         assert_eq!(head_of("/vacation"), "vacation");
         assert_eq!(head_of("/alliance/wars"), "wars");
         assert_eq!(head_of("/matrix-shop"), "matrix-shop");
-        assert_eq!(head_of("/account/2fa"), "settings");
+        assert_eq!(head_of("/account/2fa"), "settings-2fa");
     }
 
     #[test]
@@ -697,7 +709,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(current("/fleet.html"), ["/fleet"]);
-        assert_eq!(current("/alliance/dashboard"), ["/alliance"]);
+        for entry in pages::social::ROUTES {
+            if entry.path.starts_with("/alliance") {
+                assert_eq!(current(entry.path), ["/alliance"]);
+            }
+        }
         for tab in pages::account::ROUTES {
             assert_eq!(current(tab.path), ["/account/settings"]);
         }

@@ -72,3 +72,12 @@ a:hover { color: var(--sun-bright); }
   /* Not a very short one: every size would still have its old value for a frame. */
   transition: none !important;
 }
+
+/* Only incoming content fades. Never delay navigation or move click targets. */
+:root[data-motion="full"] :is(#content > [data-view], [role="tabpanel"]:not([hidden]), [data-category]:not([hidden]), .shop-card:not([hidden]), dialog[open]) {
+  animation: reveal-content 180ms ease-out;
+}
+:root[data-motion="full"] :is(button, .button, .tabs a, .rail a, input, select, textarea) {
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
+}
+@keyframes reveal-content { from { opacity: .48; } to { opacity: 1; } }

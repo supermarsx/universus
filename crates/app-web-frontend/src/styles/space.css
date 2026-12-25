@@ -40,19 +40,19 @@ body.app main .page-head[data-head="quiet"] h1:dir(rtl) { background: linear-gra
   }
   html:has(> body.app)::before {
     /* A distant band */
-    opacity: calc(.35 * var(--space));
+    opacity: calc(.35 * var(--space) * var(--space-strength, 1));
     background: linear-gradient(100deg, var(--sun), var(--line-strong) 55%, var(--sun));
     mask-image: url(static:space-veil-1920.webp);
   }
   body.app::before {
     /* Clouds */
-    opacity: calc(.5 * var(--space));
+    opacity: calc(.5 * var(--space) * var(--space-strength, 1));
     background: linear-gradient(115deg, var(--ice), var(--line-strong) 45%, var(--sun));
     mask-image: url(static:space-nebula-1920.webp);
   }
   /* The far galaxy is among the warm stars. */
   body.app::after {
-    opacity: calc(1 * var(--space));
+    opacity: calc(1 * var(--space) * var(--space-strength, 1));
     background: linear-gradient(to top right, var(--text) 55%, var(--sun-bright));
     mask-image: url(static:space-stars-1920.webp), url(static:space-stars-warm-1920.webp);
     mask-composite: add;
@@ -95,6 +95,6 @@ body.app main .page-head[data-head="quiet"] h1:dir(rtl) { background: linear-gra
 }
 /* The peak is the same brightness as the still sky, even on the weak setting. */
 @keyframes space-glow {
-  from { opacity: calc(.86 * var(--space)); }
-  to { opacity: var(--space); }
+  from { opacity: calc(.86 * var(--space) * var(--space-strength, 1)); }
+  to { opacity: calc(var(--space) * var(--space-strength, 1)); }
 }

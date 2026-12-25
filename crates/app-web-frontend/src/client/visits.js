@@ -297,6 +297,9 @@
       drawShell(url, entry);
       const content = $('#content');
       content.innerHTML = entry.body;
+      if (document.documentElement?.dataset.motion === 'full') {
+        $('.page-picture')?.animate?.([{ opacity: .4 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+      }
       content.dataset.route = url.pathname;
       pageAds.show(url.pathname, entry.ads);
       const drawn = startView();

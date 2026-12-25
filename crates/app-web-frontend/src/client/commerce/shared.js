@@ -28,6 +28,12 @@
       codes.forEach((code, index) => tiles.set(code,
         `<span aria-hidden="true" class="art shop-art shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}"></span>`));
     }
+    // Each theme pair shares one photograph in the three-column contact sheet.
+    ['spring', 'summer', 'autumn', 'winter', 'oled', 'terminal', 'underground', 'heroes', 'pop'].forEach((family, index) => {
+      const photo = `<span aria-hidden="true" class="art shop-art shop-themes shop-x${index % 3} shop-y${Math.floor(index / 3)}"></span>`;
+      tiles.set(family + '-dark', photo);
+      tiles.set(family + '-light', photo);
+    });
     return (code, category = 'booster') => tiles.get(code) || tiles.get(`:${category}`) || tiles.get(':booster');
   })();
 

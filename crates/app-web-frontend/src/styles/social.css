@@ -328,3 +328,12 @@ a + .status-chip { margin-inline-start: var(--space-2); }
 @media (max-width: 40rem) {
   table.stack td:has(select) { grid-column: span 2; }
 }
+
+.category-picker { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block: var(--space-3); }
+.category-picker button { gap: var(--space-2); border-radius: 2rem; }
+.category-picker button[aria-pressed="true"] { color: var(--on-sun); background: var(--sun); border-color: var(--sun); }
+.shop-themes { background-image: url(static:shop-themes.webp); background-size: 300% 300%; }
+.shop-themes.shop-x1 { --shop-x: 50%; }
+.shop-themes.shop-x2 { --shop-x: 100%; }
+.shop-themes.shop-y1 { --shop-y: 50%; }
+.shop-themes.shop-y2 { --shop-y: 100%; }
