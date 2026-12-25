@@ -16,6 +16,44 @@ function made(known = KNOWN) {
 }
 const files = (html) => [...html.matchAll(/src="\/static\/object-([^."]+)\.00c0ffee\.webp"/g)].map(([, name]) => name);
 
+test('one local clock follows the selected colony or moon and manual overrides', () => {
+  let now = 0;
+  const callbacks = {};
+  const dataset = {};
+  const document = { documentElement: { dataset }, addEventListener(name, call) { callbacks[name] = call; } };
+  const timers = new Set();
+  const window = { setTimeout(call) { timers.add(call); return call; }, clearTimeout(call) { timers.delete(call); } };
+  const colony = {};
+  const leaves = [];
+  const files = ['daytime.js', 'gameplay/catalogue_light.js'].map((name) =>
+    readFileSync(new URL('../../src/client/' + name, import.meta.url), 'utf8'));
+  const context = { document, window, colony, serverNow: () => now, numeric: Number, whenLeft: (_, stop) => leaves.push(stop) };
+  const { daytime, catalogueLight } = new Function(...Object.keys(context),
+    files.join('\n') + '\nreturn { daytime, catalogueLight };')(...Object.values(context));
+  const place = (offsetSeconds) => ({ day: { lengthSeconds: 1000, offsetSeconds } });
+  const select = (planet) => { colony.current = planet; callbacks['universus:colony']({ detail: planet }); };
+  select(place(100));
+  assert.equal(dataset.catalogueLight, 'day');
+  now = 410000;
+  [...timers][0]();
+  assert.equal(dataset.catalogueLight, 'dusk');
+  const root = { isConnected: true };
+  catalogueLight(root, place(300));
+  assert.equal(dataset.catalogueLight, 'night');
+  catalogueLight(root, place(600));
+  assert.equal(dataset.catalogueLight, 'dawn');
+  select(place(100));
+  assert.equal(dataset.catalogueLight, 'dawn');
+  assert.equal(leaves.length, 1);
+  daytime.choose('night');
+  assert.equal(dataset.catalogueLight, 'night');
+  leaves[0]();
+  assert.equal(dataset.catalogueLight, 'night');
+  daytime.choose('auto');
+  assert.equal(dataset.catalogueLight, 'dusk');
+  assert.equal(timers.size, 1);
+});
+
 test('a building lies over the ground of its planet, both in the same light', () => {
   const art = made();
   const planet = { planetType: 'ocean' };

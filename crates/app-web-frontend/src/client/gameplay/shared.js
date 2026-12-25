@@ -73,8 +73,8 @@
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
   function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, body = '', mark = '', action = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol }) {
-    const panoramic = symbol.startsWith('b-');
-    const picture = key ? art.html(key, { level, place, size: panoramic ? 360 : 88 }) : '';
+    const panoramic = /^[btu]-/.test(thing);
+    const picture = key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic }) : '';
     return `<li class="order-card${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay">${costList(cost, stock, mark)}${seconds || (stock && !locked) ? `<div class="order-line">${seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''}${stock && !locked ? priceLine(cost, stock, units, key) : ''}</div>` : ''}</div>` : ''}${action ? `<div class="order-action">${cost && stock && !locked ? '<p class="order-shortfall" data-shortfall></p>' : ''}${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;

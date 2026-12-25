@@ -96,7 +96,6 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
   .order-card.has-art:not(.facility) > .order-head h3 { font-stretch: normal; }
   .order-card.has-art:not(.facility) > .art { grid-column: 1 / -1; justify-self: center; width: 7rem; }
 }
-.order-card.is-locked .art { opacity: .55; filter: saturate(.5); }
 /* The name of a thing opens its window. It looks like the text it was; the margin keeps the line as high. */
 button.thing-link { display: inline; min-height: 1.5rem; margin-block: -.2rem; padding: 0; background: none; border: 0; color: inherit; font-weight: inherit; line-height: inherit; text-align: start; overflow-wrap: inherit; }
 button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; text-underline-offset: .2em; }
@@ -486,7 +485,7 @@ td .storage-line { min-width: 6.5rem; }
 }
 .unit-form button { white-space: nowrap; }
 
-/* Building illustrations have a landscape frame. The price and action stay
+/* Catalogue illustrations have a landscape frame. The price and action stay
    together at the foot of the card even when a translated name wraps. */
 .order-card.facility {
   --inset: var(--space-4);
@@ -504,6 +503,10 @@ td .storage-line { min-width: 6.5rem; }
 .order-card.facility > .art img { height: 100%; object-fit: cover; border-radius: 0; }
 .order-card.facility > .order-pay { align-self: stretch; margin-block-start: auto; }
 .order-card.facility > .order-action { align-self: stretch; margin-block-start: 0; }
-.order-card.facility .order-action button { width: 100%; }
-.order-card.facility.is-locked .art { opacity: .8; filter: saturate(.68); }
-.order-card.facility .art::after { background: linear-gradient(transparent 84%, var(--deck)); }
+.order-card.facility .order-action > button { width: 100%; }
+.order-card.facility .unit-form { container-type: inline-size; }
+@container (max-width: 20rem) {
+  .order-card.facility .unit-form button[type="submit"] { grid-column: 1 / -1; }
+  .order-card.facility .unit-form [data-most] { grid-column: 2 / -1; }
+}
+.order-card.facility .art::after { background: linear-gradient(transparent 84%, var(--deck)), var(--catalogue-sky, none); }

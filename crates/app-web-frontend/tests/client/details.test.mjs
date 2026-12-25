@@ -51,6 +51,25 @@ test('every name on a card or line is a button, and only the name of a thing', (
   assert.ok(!orderCard({ symbol: 'research', title: 'Booster', key: 'booster' }).includes('data-thing'));
 });
 
+test('all catalogue cards and details share the same local light and large artwork', () => {
+  const examples = ['b-metal_mine', 'b-lunar_base', 't-laser_technology', 'u-cruiser', 'u-gauss_cannon', 'u-interplanetary_missile'];
+  const { orderCard, open } = page('0123|' + examples.map((item) => item.slice(2) + ':p').join(' ') + ' metal:p dark_matter:p');
+  for (const symbol of examples) {
+    const key = symbol.slice(2);
+    const card = orderCard({ symbol, key, title: key, locked: true });
+    assert.match(card, /has-art facility/);
+    assert.match(card, /data-catalogue><img [^>]+sizes="360px"/);
+    assert.equal(card.match(/<img /g).length, 1);
+    assert.match(open(symbol, key), /data-catalogue><img [^>]+sizes="320px"/);
+  }
+  for (const name of ['metal', 'darkMatter']) {
+    const portrait = open('r-' + name, name);
+    assert.match(portrait, /<img /);
+    assert.doesNotMatch(portrait, /data-catalogue/);
+  }
+  assert.doesNotMatch(orderCard({ symbol: 'b-metal_mine', thing: '', key: 'metal_mine', title: 'Boost' }), /facility|data-catalogue/);
+});
+
 test('every kind of thing says what it is', () => {
   const { open } = page();
   assert.ok(open('b-metal_mine', 'Metal mine').includes(texts['gameplay.building_about.metal_mine']));

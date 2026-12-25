@@ -24,7 +24,7 @@
    */
   function thingPicture(symbol, { level = 0, place = null } = {}) {
     const key = symbol === 'r-darkMatter' ? 'dark_matter' : symbol.slice(2);
-    return art.html(key, { size: 320, level, place, lazy: false })
+    return art.html(key, { size: 320, level, place, lazy: false, catalogue: /^[btu]-/.test(symbol) })
       || `<span class="thing-design">${icon(symbol[0] === 'r' ? key : symbol)}</span>`;
   }
 

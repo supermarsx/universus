@@ -60,10 +60,10 @@
      * nothing to a screen reader. The same input gives the same text: a page may
      * compare it.
      */
-    function html(key, { size = 88, level = 0, place = null, light = 'day', lazy = true } = {}) {
+    function html(key, { size = 88, level = 0, place = null, light = 'day', lazy = true, catalogue = false } = {}) {
       const form = forms.get(key);
       if (!form || !digest || size <= 48) return '';
-      if (form === 'p') return `<span class="art" data-art="${key}">${image(key, size, lazy)}</span>`;
+      if (form === 'p') return `<span class="art" data-art="${key}"${catalogue ? ' data-catalogue' : ''}>${image(key, size, lazy)}</span>`;
       const name = form === 's' ? `${key}-${stageOf(level)}-${light}` : `${key}-${light}`;
       return `<span class="art art-ground">${image(`${groundOf(key, place)}-${light}`, size, lazy)}${image(name, size, lazy)}</span>`;
     }
