@@ -259,6 +259,31 @@ test('fleets that left together stand side by side, within the part that is seen
   }
 });
 
+test('departing fleets leave the ships link reachable at the cropped edge of a phone', () => {
+  const { freeSpot, groupBox } = page();
+  for (const width of [280, 350]) {
+    const height = 208;
+    const stage = height * 8 / 3;
+    const room = 28 / height;
+    const least = [28 / stage, room];
+    const edge = (stage - width) / 2 / stage;
+    const hold = (at) => ({ ...at, x: Math.max(edge + least[0] / 2, at.x), y: Math.min(1 - room / 2, Math.max(room / 2, at.y)) });
+    const ships = groupBox([{ x: edge + 0.02, y: 0.4, size: 0.06 }, { x: edge + 0.08, y: 0.68, size: 0.06 }], least);
+    for (const x of [0.1, edge + 0.04, edge + 0.1]) {
+      const taken = [];
+      for (let fleet = 0; fleet < 2; fleet += 1) {
+        const at = freeSpot({ x, y: 0.62, size: 0.075 }, taken, room, hold, [ships]);
+        const box = groupBox([at], least);
+        assert.ok(box.left >= edge - 1e-9);
+        assert.ok(box.left >= ships.left + ships.width || box.top >= ships.top + ships.height || box.top + box.height <= ships.top);
+        assert.equal(at.size, 0.075, 'the symbol retains its size');
+        taken.push(at);
+      }
+      assert.notDeepEqual(taken[0], taken[1]);
+    }
+  }
+});
+
 test('the pictures lie below what stands in front of them', () => {
   assert.match(read('src/styles/homeworld.css'), /\.scene-pictures \{ isolation: isolate; \}/);
 });

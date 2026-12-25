@@ -151,17 +151,24 @@
    * A place for a fleet that no other fleet stands on: two that left together
    * would cover each other. `taken` are the places of the others, `room` is how
    * much each needs, in heights of the picture, and `hold` keeps a place within
-   * the part that is seen. Looks above and below first, then to the sides.
+   * the part that is seen. Keep the whole touch target clear of the links
+   * already drawn, even when the sprite itself is smaller.
    */
-  function freeSpot(spot, taken, room, hold = (at) => at) {
+  function freeSpot(spot, taken, room, hold = (at) => at, links = []) {
     const clear = (at) => taken.every((other) => Math.max(Math.abs(at.x - other.x) * 8 / 3, Math.abs(at.y - other.y)) >= room * 0.999);
+    const origin = hold(spot);
+    let spare;
     for (const column of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
       for (const row of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
-        const at = hold({ ...spot, x: spot.x + column * room * 0.375, y: spot.y + row * room });
-        if (clear(at)) return at;
+        const at = hold({ ...spot, x: origin.x + column * room * 0.375, y: origin.y + row * room });
+        if (!clear(at)) continue;
+        spare ??= at;
+        if (links.every(({ left, top, width, height }) =>
+          at.x + room * 0.1875 <= left || at.x - room * 0.1875 >= left + width ||
+          at.y + room / 2 <= top || at.y - room / 2 >= top + height)) return at;
       }
     }
-    return hold(spot);
+    return spare ?? origin;
   }
 
   /**
@@ -383,6 +390,7 @@
       const sway = at.day?.lengthSeconds ? Math.sin(now / numeric(at.day.lengthSeconds) * 2 * Math.PI) : 0;
       const outside = view.ringed ? 2.05 : 1.12;
       const fleetSpots = [];
+      const links = [];
       // The moon or planet in the sky. It comes first in the list of things.
       let body = null;
       for (const thing of shown) {
@@ -395,6 +403,7 @@
           const [x, y] = orbit ? around(view, 152 + sway * 14, outside + 0.24 + size / numeric(view.discRadius) / 2) : [view.sunRight ? 0.30 + sway * 0.05 : 0.70 - sway * 0.05, 0.10 + size / 2];
           body = held(x, y, size);
           set(node, body);
+          links.push(groupBox([body]));
         } else if (thing.name === 'debris') {
           sprites.forEach((sprite, index) => {
             const roll = (salt) => { const value = Math.sin((index + 1) * 78.233 + salt * 37.719) * 43758.5453; return value - Math.floor(value); };
@@ -418,11 +427,13 @@
           const from = thing.fleet.way === 'leaving' ? [0.10, 0.62] : [0.06, 0.16];
           const share = thing.fleet.at;
           const spot = { x: from[0] + (toX - from[0]) * share, y: from[1] + (toY - from[1]) * share, size: 0.075 };
-          spots.push(freeSpot(spot, fleetSpots, Math.max(spot.size, least[1]), ({ x, y, size }) => held(x, y, size)));
+          const room = Math.max(spot.size, least[1]);
+          spots.push(freeSpot(spot, fleetSpots, room, ({ x, y, size }) => ({ ...held(x, y, room), size }), links));
           fleetSpots.push(spots[0]);
         }
         if (!spots.length) continue;
         const { pieces, ...box } = groupBox(spots, least);
+        if (!thing.fleet) links.push(box);
         const link = $('a', node);
         set(link, box);
         // Where groups overlap, the smaller one stays within reach.
