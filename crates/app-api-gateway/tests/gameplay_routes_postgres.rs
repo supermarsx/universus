@@ -1349,3 +1349,35 @@ async fn demolition_requires_an_explicit_level_and_obeys_the_admin_switch() {
     let stale = json!({"buildingType":"metalMine","expectedLevel":3,"commandId":"demo-route-2"});
     api.conflict(route, Some(stale)).await;
 }
+
+#[tokio::test]
+async fn production_percentages_reduce_energy_use_and_persist() {
+    let api = Api::create().await;
+    api.client.batch_execute("UPDATE planets SET metal_mine=10,crystal_mine=0,deuterium_synthesizer=0,solar_plant=12").await.unwrap();
+    let route = "/api/planets/:planet/production-settings";
+    let resources = "/api/planets/:planet/resources";
+    let before = api.data("GET", resources, None).await;
+    let mut rates = api.data("GET", route, None).await;
+    assert_eq!(rates.as_object().unwrap().len(), 6);
+    assert!(rates.as_object().unwrap().values().all(|v| v == 100));
+    rates["commandId"] = json!("mine-throttle");
+    rates["metalMine"] = json!(55);
+    assert_eq!(
+        api.send("POST", route, Some(rates.clone())).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    rates["metalMine"] = json!(50);
+    for _ in 0..2 {
+        assert_eq!(
+            api.data("POST", route, Some(rates.clone())).await["metalMine"],
+            50
+        );
+    }
+    assert_eq!(api.data("GET", route, None).await["metalMine"], 50);
+    let after = api.data("GET", resources, None).await;
+    assert!(number(&after["energy"], "net") > number(&before["energy"], "net"));
+    assert!(
+        number(&after["productionPerHour"], "metal")
+            < number(&before["productionPerHour"], "metal")
+    );
+}

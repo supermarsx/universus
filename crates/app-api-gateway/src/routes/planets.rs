@@ -261,6 +261,16 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/planets/:planet_id/energy", ActorPolicy::Player),
     rule!(
         "GET",
+        "/api/planets/:planet_id/production-settings",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/planets/:planet_id/production-settings",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "GET",
         "/api/planets/:planet_id/resources",
         ActorPolicy::Player
     ),
@@ -283,6 +293,10 @@ pub fn router() -> Router {
         .route(
             "/api/planets/:planet_id/resources",
             get(get_planet_resources_handler),
+        )
+        .route(
+            "/api/planets/:planet_id/production-settings",
+            get(production_settings).post(set_production_settings),
         )
         .route(
             "/api/planets/:planet_id/buildings",
@@ -367,6 +381,80 @@ async fn get_planet_handler(
         }
         Ok(None) => not_found("Planet not found"),
         Err(_) => repository_unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProductionSettings {
+    command_id: String,
+    metal_mine: i32,
+    crystal_mine: i32,
+    deuterium_synthesizer: i32,
+    solar_plant: i32,
+    fusion_reactor: i32,
+    solar_satellite: i32,
+}
+
+async fn production_settings(
+    Path(planet_id): Path<String>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    match database
+        .gameplay_resource_projection_for_user(&user.user_id, &planet_id)
+        .await
+    {
+        Ok(Some(projection)) => success(
+            projection
+                .percentages
+                .into_iter()
+                .map(|(key, value)| (camel_case(&key), value))
+                .collect::<BTreeMap<_, _>>(),
+        ),
+        Ok(None) => not_found("Planet not found"),
+        Err(_) => repository_unavailable(),
+    }
+}
+
+async fn set_production_settings(
+    Path(planet_id): Path<String>,
+    user: AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    payload: Result<Json<ProductionSettings>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid production settings");
+    };
+    let Some(db) = database.as_ref() else {
+        return repository_unavailable();
+    };
+    let percentages = BTreeMap::from([
+        ("metal_mine".into(), input.metal_mine),
+        ("crystal_mine".into(), input.crystal_mine),
+        ("deuterium_synthesizer".into(), input.deuterium_synthesizer),
+        ("solar_plant".into(), input.solar_plant),
+        ("fusion_reactor".into(), input.fusion_reactor),
+        ("solar_satellite".into(), input.solar_satellite),
+    ]);
+    match db
+        .gameplay_set_production_percentages(
+            &user.0.user_id,
+            &planet_id,
+            &percentages,
+            &input.command_id,
+        )
+        .await
+        .map_err(map_write_error)
+    {
+        Ok(()) => production_settings(Path(planet_id), user, Extension(database)).await,
+        Err(GatewayGameplayError::BadRequest(message)) => bad_request(&message),
+        Err(GatewayGameplayError::NotFound) => not_found("Planet not found"),
+        Err(GatewayGameplayError::Conflict(message)) => conflict(&message),
+        Err(GatewayGameplayError::Unavailable) => repository_unavailable(),
     }
 }
 
