@@ -27,6 +27,10 @@
       const known = $$('.rail a, #account-menu a, .deck .brand').some((item) => item.pathname === path);
       if (!known && !path.startsWith(apiPrefix + '/guide/')) return;
       event.preventDefault();
+      if (!pendingVisit && !url.hash && path + url.search === location.pathname + location.search) {
+        link.closest('dialog[open]')?.close();
+        return;
+      }
       visitStaffPage(url, 'push');
     });
     window.addEventListener('popstate', () => {

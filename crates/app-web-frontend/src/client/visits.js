@@ -334,6 +334,13 @@
       if ((link.target && link.target !== '_self') || link.hasAttribute('download') || link.getAttribute('href').startsWith('#')) return;
       if (!canStay() || !pageOf(link.href)) return;
       event.preventDefault();
+      // The active navigation item may omit a filter or selected subtab.
+      // Preserve the live form and scroll position on a repeat visit.
+      if (link.pathname === window.location.pathname &&
+          (link.search === window.location.search || (!link.search && link.matches('.nav-link[aria-current="page"]')))) {
+        link.closest('dialog[open]')?.close();
+        return;
+      }
       open(link.href);
     }
 

@@ -254,8 +254,13 @@ test('tabs that share one panel keep it in sight', () => {
   };
   const tabs = [tab('one'), tab('two'), tab('three')];
   const { wireTabs } = functions(['components.js'], ['wireTabs'], { document: { addEventListener() {}, getElementById: () => panel }, $$: () => tabs, $: () => null });
-  wireTabs({ scrollLeft: 0, getBoundingClientRect: () => ({ right: 0 }) });
+  let changes = 0;
+  wireTabs({ scrollLeft: 0, getBoundingClientRect: () => ({ right: 0 }) }, () => { changes++; });
+  tabs[0].heard.click();
+  assert.equal(changes, 0);
   tabs[1].heard.click();
+  tabs[1].heard.click();
+  assert.equal(changes, 1);
   assert.equal(panel.hidden, false);
 });
 

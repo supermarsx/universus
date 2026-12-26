@@ -612,6 +612,10 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .level-scroll .cost { justify-content: flex-end; gap: .45rem; }
 .level-scroll button { min-width: 2.5rem; white-space: nowrap; }
 @media (max-width: 40rem) {
-  .level-scroll tbody th { position: sticky; left: 0; background: var(--raised); }
+  .level-scroll tbody th { position: sticky; inset-inline-start: 0; background: var(--raised); }
   .level-scroll .cost { display: grid; }
+}
+@media (min-width: 46rem) {
+  .building-window > .art { float: inline-start; margin-block: .75rem 1rem; margin-inline: 0 1.25rem; }
+  .building-window > h3 { clear: both; padding-block-start: .5rem; }
 }

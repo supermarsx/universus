@@ -124,6 +124,10 @@
   function wireTabs(list, onChange = () => {}) {
     const tabs = $$('[role="tab"]', list);
     const select = (tab, focus) => {
+      if (tab.getAttribute('aria-selected') === 'true') {
+        if (focus) tab.focus();
+        return;
+      }
       tabs.forEach((item) => {
         const chosen = item === tab;
         item.setAttribute('aria-selected', String(chosen));
