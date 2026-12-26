@@ -351,6 +351,7 @@
       if (isJson && (KEPT_REFUSALS.includes(response.status) || (response.ok && payload?.success !== false))) heard(text, response.status, asked);
       return readAnswer({ ok: response.ok, status: response.status, wait: numeric(response.headers.get('retry-after')) }, payload, changes);
     } catch (error) {
+      if (sessionChanged()) return startAgain();
       if (error.status !== undefined) throw error;
       const code = controller.signal.aborted
         ? (changes ? 'timeout_change' : 'gateway_timeout')
@@ -494,6 +495,7 @@
   function finish(target) {
     if (!target) return;
     target.dataset.loaded = 'true';
+    if (typeof viewMemory !== 'undefined') viewMemory.finished(target);
     target.setAttribute('aria-busy', 'false');
     restoreFocus(target);
     stopTyping(target);
@@ -542,8 +544,9 @@
   function failure(target, error, retry) {
     if (!target) return;
     target.setAttribute('aria-busy', 'false');
-    delete target.dataset.loaded;
     stopTyping(target);
+    if (typeof viewMemory !== 'undefined' && viewMemory.failed(target, error)) return;
+    delete target.dataset.loaded;
     if (error?.status === 501) {
       target.innerHTML = `<div class="empty-state" role="status">${escapeHtml(t('shell.error.not_built'))}</div>`;
       return restoreFocus(target);

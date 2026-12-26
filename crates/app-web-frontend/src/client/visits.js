@@ -20,7 +20,80 @@
     stops.forEach((stop) => { try { stop(); } catch (error) { console.error(error); } });
   }
 
+  // Only game boards can survive navigation, in this signed-in document.
+  // Never serialize form entries, payment pages or account data to storage.
+  const viewMemory = (() => {
+    const boards = new Set(['overview', 'buildings', 'research', 'shipyard', 'defences',
+      'fleet', 'galaxy', 'moons', 'missiles', 'leaderboard', 'achievements', 'matrix-shop']);
+    const saved = new Map();
+    const key = root => JSON.stringify([root.dataset.view, location.pathname, location.search, root.dataset.selectedPlanet || '']);
+    const allowed = root => page?.root === root && !signedOut && !meta('staff-view') &&
+      boards.has(root.dataset.view) &&
+      !root.querySelector('input[type="password"], input[autocomplete="one-time-code"]');
+    signedOutHandlers.add(() => {
+      saved.clear();
+      if (page?.isOutdated) {
+        showAge(page, 0);
+        page.root.replaceChildren();
+      }
+    });
+
+    function leavingView() {
+      if (!page) return;
+      clearTimeout(page.retryTimer);
+      const { root, lastBoard } = page;
+      if (!lastBoard || !allowed(root) || page.edited ||
+          root.dataset.loaded !== 'true' || page.isOutdated || root.querySelectorAll('*').length > 4500) return;
+      saved.delete(lastBoard.key);
+      saved.set(lastBoard.key, { at: lastBoard.at, copy: root.cloneNode(true) });
+      if (saved.size > 6) saved.delete(saved.keys().next().value);
+    }
+
+    function finished(root) {
+      if (!allowed(root)) return;
+      page.lastBoard = { key: key(root), at: performance.now() };
+      page.failedRefresh = false;
+      if (!page.renewing && page.retryTimer) showAge(page, 0);
+    }
+
+    function failed(root, error) {
+      if (page?.root !== root) return false;
+      if ([401, 403, 410].includes(error?.status) || error?.code === 'read_only_view') {
+        saved.clear();
+        answers.clear();
+        page.lastBoard = null;
+        page.failedRefresh = false;
+        showAge(page, 0);
+        return false;
+      }
+      if (!allowed(root)) return false;
+      const id = key(root);
+      if (![0, 502, 503, 504].includes(error?.status)) {
+        saved.delete(id);
+        page.lastBoard = null;
+        page.failedRefresh = false;
+        showAge(page, 0);
+        return false;
+      }
+      const current = page.lastBoard?.key === id && root.dataset.loaded === 'true';
+      const last = current ? page.lastBoard : saved.get(id);
+      if (!last || (!current && performance.now() - last.at > 1800000)) return false;
+      if (!current) {
+        const copy = last.copy.cloneNode(true);
+        root.replaceChildren(...copy.childNodes);
+        root.dataset.loaded = 'true';
+        page.lastBoard = { key: id, at: last.at };
+      }
+      delete root._focus;
+      page.failedRefresh = true;
+      showAge(page, Math.max(1, performance.now() - last.at));
+      return true;
+    }
+    return { finished, failed, leavingView };
+  })();
+
   function leavePage() {
+    viewMemory.leavingView();
     tips.close();
     pagesLeft += 1;
     stopPage();
@@ -52,7 +125,9 @@
    * asked for again at the same time. `trusted` were asked for just now.
    */
   function showView(target, trusted = []) {
+    if (sessionChanged()) return startAgain();
     const pass = answers.begin(trusted);
+    target.pass = pass;
     let drawn;
     try { drawn = Promise.resolve(target.view.load(target.root)); }
     catch (error) { drawn = Promise.reject(error); }
@@ -65,14 +140,20 @@
   }
 
   async function renewView(target, pass) {
-    if (!pass.renewals.size) return showAge(target, 0);
+    if (target !== page || signedOut || target.pass !== pass) return;
+    if (!pass.renewals.size) {
+      if (!target.failedRefresh) showAge(target, 0);
+      return;
+    }
     const results = await Promise.all(pass.renewals.values());
-    if (target !== page || signedOut) return undefined;
-    const refused = results.filter(({ error }) => [401, 403, 410].includes(error?.status));
-    if (!refused.length && results.some(({ error }) => error)) return showAge(target, pass.oldest);
+    if (target !== page || signedOut || target.pass !== pass) return;
+    const refused = results.find(({ error }) => [401, 403, 410].includes(error?.status) || error?.code === 'read_only_view');
+    // Do not wait for another request to remove data that is no longer allowed.
+    if (refused) return failure(target.root, refused.error, () => showView(target));
+    if (target.failedRefresh || target.root.dataset.loaded !== 'true') return;
+    if (results.some(({ error }) => error)) return showAge(target, Math.max(1, pass.oldest));
     showAge(target, 0);
-    refused.forEach(({ path }) => answers.drop(path));
-    if (!refused.length && !results.some(({ isChanged }) => isChanged)) return undefined;
+    if (!results.some(({ isChanged }) => isChanged)) return undefined;
     const trusted = results.filter(({ error }) => !error).map(({ path }) => path);
     if (target.view.live) {
       // What is typed since goes on in the new form.
@@ -94,17 +175,28 @@
 
   /** Marks a page whose answers could not be renewed. Nothing can be ordered from it. */
   function showAge(target, age) {
+    clearTimeout(target.retryTimer);
+    target.retryTimer = null;
     target.isOutdated = age > 0;
+    if (!age) target.retryDelay = 0;
     $('#content > .old-state')?.remove();
     if (!age) return;
     const note = document.createElement('div');
     note.className = 'callout old-state';
     note.setAttribute('role', 'status');
     note.innerHTML = `<p>${escapeHtml(t('shell.view.old', { time: formatDateTime(serverNow() - age) }))}</p><button type="button" class="secondary compact-button">${escapeHtml(t('shell.view.retry'))}</button>`;
-    $('button', note).addEventListener('click', () => { if (page === target) showView(target); });
+    const retry = () => {
+      if (page !== target || signedOut || !target.isOutdated || target.renewing) return;
+      clearTimeout(target.retryTimer);
+      answers.changed();
+      showView(target);
+    };
+    $('button', note).addEventListener('click', retry);
+    target.retryDelay = Math.min(60000, (target.retryDelay || 7500) * 2);
+    target.retryTimer = window.setTimeout(retry, target.retryDelay);
     $('#content').prepend(note);
   }
-  window.addEventListener('online', () => { if (page?.isOutdated) showView(page); });
+  window.addEventListener('online', () => { if (page?.isOutdated && !page.renewing) { answers.changed(); showView(page); } });
 
   // An order given while the page still shows kept answers waits for the new
   // ones. It goes on by itself only if what the player saw there is the same.
@@ -124,6 +216,10 @@
     if (!control || !target.root.contains(control) || control.matches(HARMLESS)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (target.isOutdated) {
+      notify({ tone: 'warn', id: 'check', text: t('shell.view.old_refused') });
+      return;
+    }
     if (target.isHolding) return;
     const { selector, index } = describeFocus(target.root, control);
     const seen = imprint(control);
@@ -214,9 +310,16 @@
       const id = String(event.detail.id);
       if (root.dataset.selectedPlanet === id) return;
       const first = root.dataset.selectedPlanet === undefined;
-      root.dataset.selectedPlanet = id;
       page.edited = false;
-      // Without a choice the view took the first colony, as the shell did.
+      // Detach the old board so even a late answer cannot paint another colony.
+      if (!first) {
+        viewMemory.leavingView();
+        showAge(page, 0);
+        freshRoot(page);
+        page.lastBoard = null;
+        page.failedRefresh = false;
+      }
+      page.root.dataset.selectedPlanet = id;
       if (!first) showView(page);
     });
     realtime.on(onNews);
