@@ -749,3 +749,17 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 }
 @media (pointer: coarse) { .queue-item .queue-stock { min-height: 2.75rem; } }
 @media (max-width: 40rem) { .queue-projection { grid-row: 3; } }
+
+#panel-colonies { container-type: inline-size; }
+.colony-system { margin-block: .7rem; }
+.colony-system h3 { font-size: .95rem; color: var(--sun-bright); }
+.colony-site { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .75rem; align-items: center; padding-block: .7rem; border-block: 1px solid var(--line); }
+.colony-site + .colony-site { border-top: 0; }
+.colony-site li, .colony-caption, .colony-neighbor, .colony-site li > span { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.colony-site li, .colony-neighbor { padding-block: .2rem; font-size: var(--text-s); overflow-wrap: anywhere; }
+.colony-site li > span { color: var(--muted); min-width: 8rem; }
+.colony-site li time { margin-inline-start: auto; font-variant-numeric: tabular-nums; color: var(--ice); }
+.colony-caption { font-weight: 600; overflow-wrap: anywhere; }
+.colony-caption .globe { width: 2rem; height: 2rem; }
+.colony-system summary { padding-top: .55rem; cursor: pointer; font-size: var(--text-s); }
+@container (max-width: 40rem) { .colony-site { grid-template-columns: minmax(0, 1fr); } }

@@ -94,6 +94,7 @@ const READABLE: &[&str] = &[
     "/api/fleet/:fleet_id/events",
     "/api/missiles",
     "/api/galaxy",
+    "/api/galaxy/colonies",
     "/api/galaxy/:galaxy/:system",
     "/api/galaxy/:galaxy/:system/:position",
     "/api/debris",

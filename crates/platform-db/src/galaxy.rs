@@ -90,6 +90,54 @@ impl Database {
         })
     }
 
+    /// One snapshot for all owned sites. Only public map details cross ownership.
+    pub async fn galaxy_colonies(&self, universe: i64, player: i32) -> DbResult<serde_json::Value> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let row = client.query_one(
+            "WITH mine AS (
+                SELECT id, galaxy, system FROM planets WHERE universe_id=$1 AND user_id=$2
+             ), sites AS (
+                SELECT id AS planet, NULL::INTEGER AS moon FROM mine
+                UNION ALL
+                SELECT NULL, m.id FROM moons m JOIN mine ON mine.id=m.planet_id
+                 WHERE m.user_id=$2 AND m.universe_id=$1 AND m.destroyed_at IS NULL
+             ), orders AS (
+                SELECT s.*, 'buildings' AS kind, q.building_type AS item, q.status, q.paused_at,
+                       q.end_time, q.id, q.is_demolition AS demolition, q.level AS amount
+                  FROM sites s JOIN construction_queue q ON q.planet_id=s.planet OR q.moon_id=s.moon
+                 WHERE q.status IN ('queued','processing','waiting')
+                UNION ALL
+                SELECT s.*, 'shipyard', q.unit_type, q.status, q.paused_at, q.end_time, q.id,
+                       FALSE, q.quantity-q.delivered_quantity
+                  FROM sites s JOIN shipyard_queue q ON q.planet_id=s.planet OR q.moon_id=s.moon
+                 WHERE q.status IN ('queued','processing','waiting')
+                UNION ALL
+                SELECT s.*, 'research', q.research_type, q.status, q.paused_at, q.end_time, q.id,
+                       FALSE, q.level
+                  FROM sites s JOIN research_queue q ON q.planet_id=s.planet OR s.planet=ANY(q.linked_planet_ids)
+                 WHERE q.user_id=$2 AND q.status IN ('queued','processing','waiting')
+             )
+             SELECT jsonb_build_object(
+               'neighbors', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                 'galaxy',p.galaxy,'system',p.system,'position',p.position,'planetName',p.name,
+                 'occupant',u.username,'allianceTag',a.tag,'isVacation',u.vacation_mode,
+                 'moon',m.name) ORDER BY p.position)
+               FROM (SELECT DISTINCT galaxy,system FROM mine) home
+               JOIN planets p USING(galaxy,system)
+               JOIN users u ON u.id=p.user_id
+               LEFT JOIN alliances a ON a.id=u.alliance_id
+               LEFT JOIN moons m ON m.planet_id=p.id AND m.destroyed_at IS NULL
+               WHERE p.universe_id=$1 AND p.user_id<>$2),'[]'::jsonb),
+               'orders', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                 'planet',planet,'moon',moon,'kind',kind,'item',item,'amount',amount,'demolition',demolition,
+                 'status',CASE WHEN paused_at IS NOT NULL THEN 'paused' ELSE status END,
+                 'ends',extract(epoch FROM end_time)::BIGINT) ORDER BY status='waiting',id)
+                FROM orders),'[]'::jsonb))",
+            &[&universe, &player],
+        ).await.map_err(|error| error.to_string())?;
+        Ok(row.get(0))
+    }
+
     pub async fn galaxy_summary(
         &self,
         universe_id: i64,

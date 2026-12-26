@@ -93,6 +93,7 @@ struct SystemView {
 
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/galaxy", ActorPolicy::Player),
+    rule!("GET", "/api/galaxy/colonies", ActorPolicy::Player),
     rule!("GET", "/api/galaxy/:galaxy/:system", ActorPolicy::Player),
     rule!(
         "GET",
@@ -104,6 +105,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/galaxy", get(galaxy_overview_handler))
+        .route("/api/galaxy/colonies", get(colony_handler))
         .route("/api/galaxy/:galaxy/:system", get(system_view_handler))
         .route(
             "/api/galaxy/:galaxy/:system/:position",
@@ -155,6 +157,24 @@ pub(super) fn map_fault(error: String) -> Response {
 
 pub(super) fn answer(result: Result<Response, Rejection>) -> Response {
     result.unwrap_or_else(axum::response::IntoResponse::into_response)
+}
+
+async fn colony_handler(
+    Extension(database): Extension<Option<Database>>,
+    AuthUser(user): AuthUser,
+) -> Response {
+    answer(
+        async {
+            let map = MapReader::new(database, &user).await?;
+            let snapshot = map
+                .database
+                .galaxy_colonies(map.universe_id, map.player_id)
+                .await
+                .map_err(map_fault)?;
+            Ok(success(snapshot))
+        }
+        .await,
+    )
 }
 
 async fn galaxy_overview_handler(

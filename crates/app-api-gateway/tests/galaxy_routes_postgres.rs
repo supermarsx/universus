@@ -89,6 +89,27 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
         .unwrap()
         .get::<_, i32>(0);
 
+    db.client()
+        .await
+        .execute(
+            "INSERT INTO construction_queue (planet_id,building_type,level,start_time,end_time,
+               metal_cost,crystal_cost,deuterium_cost,energy_required,status,paid)
+             SELECT id,'metal_mine',1,now(),now()+interval '1 hour',60,15,0,0,'queued',TRUE
+             FROM planets WHERE user_id=$1",
+            &[&bertil.id],
+        )
+        .await
+        .unwrap();
+    let (_, own_board) = call(&app, "GET", "/api/galaxy/colonies", &bertil, None).await;
+    assert_eq!(own_board["data"]["orders"][0]["item"], "metal_mine");
+    assert_eq!(own_board["data"]["orders"][0]["status"], "queued");
+    let (status, board) = call(&app, "GET", "/api/galaxy/colonies", &ada, None).await;
+    assert_eq!(status, StatusCode::OK, "{board}");
+    let nearby = board["data"]["neighbors"].as_array().unwrap();
+    assert_eq!(nearby.len(), 2);
+    assert_eq!(nearby[0]["occupant"], "Admin");
+    assert_eq!(nearby[1]["occupant"], "Bertil");
+    assert_eq!(board["data"]["orders"], json!([]));
     let system = "/api/galaxy/1/1";
     let names = |body: &Value| {
         body["data"]["slots"]
@@ -166,7 +187,9 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
     assert_eq!(slot["worldKind"], kind);
     assert_eq!(own["data"][0]["worldKind"], kind);
     assert_eq!(foreign["day"], own["data"][0]["day"]);
-    assert_eq!(foreign["day"].as_object().unwrap().len(), 2);
+    assert_eq!(foreign["day"].as_object().unwrap().len(), 4);
+    assert_eq!(foreign["day"]["moon"], false);
+    assert!(foreign["day"]["tidallyLocked"].is_boolean());
 
     let (_, seen_by_clara) = call(&app, "GET", system, &clara, None).await;
     assert_eq!(names(&seen_by_clara), ["Clara"]);

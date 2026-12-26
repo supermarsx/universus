@@ -64,7 +64,7 @@
           <div class="field own-target"><label for="galaxy-own">${escapeHtml(t('gameplay.galaxy.own'))}</label><select id="galaxy-own"><option value="">${escapeHtml(t('gameplay.fleet.choose'))}</option>${planets.map((item) => `<option value="${placeKey(item)}">${escapeHtml(item.name)} ${place(item)}</option>`).join('')}</select></div>
           <p class="field-hint" id="galaxy-status" role="status"></p>
         </form>
-        <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.galaxy'))}">${tab('system', t('gameplay.galaxy.system_map'), true)}${tab('stars', t('gameplay.galaxy.galaxy_map'), false)}${tab('debris', t('gameplay.galaxy.debris'), false)}</div>
+        <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.galaxy'))}">${tab('system', t('gameplay.galaxy.system_map'), true)}${tab('stars', t('gameplay.galaxy.galaxy_map'), false)}${tab('colonies', t('gameplay.galaxy.colonies'), false)}${tab('debris', t('gameplay.galaxy.debris'), false)}</div>
         <div id="panel-system" role="tabpanel" aria-labelledby="tab-system"><div class="map-frame"><canvas id="system-map" aria-hidden="true"></canvas></div><div id="slot-choice" aria-live="polite"></div><section class="panel" id="system-list"></section></div>
         <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p>
           <div class="inline-form">
@@ -72,6 +72,7 @@
             <div><button type="button" id="star-choice">${escapeHtml(t('gameplay.galaxy.go'))}</button></div>
           </div>
           <div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
+        <div id="panel-colonies" role="tabpanel" aria-labelledby="tab-colonies" hidden></div>
         <div id="panel-debris" role="tabpanel" aria-labelledby="tab-debris" hidden></div>`;
       const map = galaxyPage(root, { planets, moons, galaxies, rules, here: { ...here } });
       root._map = map;
@@ -239,13 +240,87 @@
         systemTab.click();
       }
     });
+    const board = $('#panel-colonies', root);
+    let revision = 0;
+    async function drawColonies() {
+      const current = ++revision;
+      if (!board.firstElementChild) board.textContent = t('gameplay.loading');
+      const result = await captureApi('/api/galaxy/colonies');
+      if (current !== revision || !board.isConnected || tab !== 'colonies') return;
+      if (!result.ok) {
+        board.innerHTML = `<p class="notice warn" role="alert">${escapeHtml(result.error)}</p><button type="button" data-renew>${escapeHtml(t('shell.view.refresh'))}</button>`;
+        return;
+      }
+      board.innerHTML = colonyBoard(planets, moons, galaxies, result.value);
+      if (!result.value.orders.some(order => order.status !== 'waiting' && order.status !== 'paused' && order.ends * 1000 <= serverNow())) startCountdowns(board, soon(() => {
+        if (board.isConnected && tab === 'colonies' && current === revision) drawColonies();
+      }));
+      else startCountdowns(board);
+    }
+    board.addEventListener('click', event => {
+      if (event.target.closest('[data-renew]')) return drawColonies();
+      const button = event.target.closest('[data-orbit]');
+      if (!button) return;
+      Object.assign(here, parsePlace(button.dataset.orbit));
+      $('#tab-system', root).click();
+      go();
+    });
     wireTabs($('.tabs', root), (chosen) => {
       tab = chosen.dataset.tab;
+      form.hidden = tab === 'colonies';
+      if (tab === 'colonies') drawColonies();
+      else window.clearInterval(board._countdown);
       if (tab === 'system') systemMap.resize();
       if (tab === 'stars') { drawStars(); starMap.resize(); }
       if (tab === 'debris') drawDebris(null).catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
     });
     return { open, stop: () => { systemMap.stop(); starMap.stop(); } };
+  }
+
+  function colonyBoard(planets, moons, galaxies, snapshot) {
+    const heading = (kind) => t(`page.${kind}`);
+    const orbit = (body) => `<button type="button" class="link-button" data-orbit="${escapeHtml(placeKey(body))}">${place(body)}</button>`;
+    function queue(body, lunar, kind) {
+      const rows = snapshot.orders.filter(order => order.kind === kind && String(lunar ? order.moon : order.planet) === String(body.id));
+      const first = rows[0];
+      const label = `<span>${icon(kind)}${escapeHtml(heading(kind))}</span>`;
+      if (!first) return `<li>${label}<small>${escapeHtml(t('gameplay.idle'))}</small></li>`;
+      const name = kind === 'research' ? techName : kind === 'shipyard' ? unitName : buildingName;
+      const item = order => (order.demolition ? '↓ ' : '') + name(order.item) + (kind === 'shipyard'
+        ? ' × ' + formatNumber(order.amount) : ' · ' + t('gameplay.level', { level: numeric(order.amount) }));
+      const clock = first.status === 'paused' ? escapeHtml(t('gameplay.paused')) : first.status === 'waiting'
+        ? escapeHtml(t('shell.queue.waiting')) : `<time data-ends="${numeric(first.ends) * 1000}"></time>`;
+      return `<li>${label}<strong tabindex="0"${tipText(rows.map(item).join(' → '))}>${escapeHtml(item(first))}${rows.length > 1 ? ' +' + (rows.length - 1) : ''}</strong>${clock}</li>`;
+    }
+    function site(body, lunar) {
+      const title = lunar ? `<a href="/moons?moon=${id(body.id)}"><bdi>${escapeHtml(body.name)}</bdi></a>` : `<bdi>${escapeHtml(body.name)}</bdi>`;
+      const specs = [!lunar && worldName(body), t('gameplay.kilometres', { amount: numeric(body.diameter) }),
+        !lunar && t('gameplay.overview.temperature_range', { min: numeric(body.temperatureMin), max: numeric(body.temperatureMax) }),
+        t('gameplay.moons.fields', { used: numeric(body.fieldsUsed), total: numeric(body.fieldsMax) })].filter(Boolean);
+      return `<div class="colony-site"><div><div class="colony-caption">${lunar ? icon('moons') : globe(body)}${title}${orbit(body)}</div>
+        <small>${escapeHtml(specs.join(' · '))}</small></div>
+        <ul class="plain-list">${(lunar ? ['buildings','shipyard'] : ['buildings','research','shipyard']).map(kind => queue(body, lunar, kind)).join('')}</ul></div>`;
+    }
+    const sorted = [...planets].sort((a,b) => a.galaxy-b.galaxy || a.system-b.system || a.position-b.position);
+    const systems = new Map();
+    for (const body of sorted) {
+      const key = body.galaxy + ':' + body.system;
+      if (!systems.has(key)) systems.set(key, []);
+      systems.get(key).push(body);
+    }
+    return `<div class="panel-heading"><h2>${escapeHtml(t('gameplay.galaxy.colonies'))}</h2><button type="button" class="secondary compact-button" data-renew>${escapeHtml(t('shell.view.refresh'))}</button></div>`
+      + [...systems].map(([key, bodies]) => {
+        const { galaxy, system } = bodies[0];
+        const star = galaxies.find(g => g.galaxy === galaxy)?.stars?.[system - 1];
+        const neighbors = snapshot.neighbors.filter(other => other.galaxy === galaxy && other.system === system);
+        return `<section class="panel colony-system"><h3>${escapeHtml(key)} · ${star ? escapeHtml(star + ' · ' + t(`gameplay.galaxy.star_${star.toLowerCase()}`)) : '—'}</h3>
+          ${bodies.map(body => {
+            const moon = moons.find(m => String(m.planetId) === String(body.id));
+            return site(body, false) + (moon ? site(moon, true) : '');
+          }).join('')}
+          <details${neighbors.length <= 4 ? ' open' : ''}><summary>${escapeHtml(t('gameplay.galaxy.neighbors'))} · ${neighbors.length}</summary>
+          ${neighbors.map(other => `<div class="colony-neighbor">${orbit(other)}${galaxyPlayer(other)}<bdi>${escapeHtml(other.planetName)}</bdi>${other.moon ? icon('moons') + '<bdi>' + escapeHtml(other.moon) + '</bdi>' : ''}</div>`).join('')}</details></section>`;
+      }).join('');
   }
 
   // --- Maps -------------------------------------------------------------------
