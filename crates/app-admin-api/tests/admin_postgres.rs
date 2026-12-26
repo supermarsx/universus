@@ -1523,6 +1523,79 @@ async fn act_014_and_015_universes_are_created_maintained_and_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn invitation_links_are_issued_once_and_listed_without_secrets() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let route = "PATCH /api/admin/universes/1";
+    let launch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 86400;
+    let before = site.read("/api/admin/universes", &boss).await;
+    assert_eq!(before["universes"][0]["showSelectorWhenSingle"], true);
+    site.change(
+        route,
+        &boss,
+        json!({
+            "change":"access", "launchAt":launch, "preregistrationOpen":true,
+            "invitationOnly":true, "showSelectorWhenSingle":false
+        }),
+    )
+    .await;
+    let issue = command(json!({"change":"issueInvitation","expiresAt":launch,"maxUses":3}));
+    assert_eq!(site.call(route, &helper, Some(issue.clone())).await.0, 403);
+    let (status, result) = site.call(route, &boss, Some(issue.clone())).await;
+    assert_eq!(status, 200, "{result}");
+    let token = result["data"]["token"].as_str().unwrap();
+    assert!(token.len() >= 32);
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "universe.invitation.issue");
+    assert!(!audit.after.to_string().contains(token));
+    let (status, replay) = site.call(route, &boss, Some(issue)).await;
+    assert_ne!(status, 200);
+    assert!(!replay.to_string().contains(token));
+    let listed = site.read("/api/admin/universes", &boss).await;
+    assert!(!listed.to_string().contains(token));
+    let universe = &listed["universes"][0];
+    assert_eq!(universe["launchAt"], launch);
+    assert_eq!(universe["invitationOnly"], true);
+    assert_eq!(universe["preregistrationOpen"], true);
+    assert_eq!(universe["showSelectorWhenSingle"], false);
+    assert_eq!(universe["invitations"].as_array().unwrap().len(), 1);
+    let invite = &universe["invitations"][0];
+    assert_eq!(invite["id"], result["data"]["issuedInvitationId"]);
+    assert_eq!(invite["maxUses"], 3);
+    assert_eq!(invite["expiresAt"], launch);
+    assert_eq!(invite["uses"], 0);
+    assert_eq!(invite["revoked"], false);
+    assert!(invite.get("tokenHash").is_none());
+    site.change(
+        route,
+        &boss,
+        json!({"change":"revokeInvitation","id":invite["id"]}),
+    )
+    .await;
+    assert_eq!(
+        site.read("/api/admin/universes", &boss).await["universes"][0]["invitations"][0]["revoked"],
+        true
+    );
+    site.refused(
+        route,
+        &boss,
+        json!({"change":"issueInvitation","expiresAt":1,"maxUses":3}),
+    )
+    .await;
+    site.refused(
+        route,
+        &boss,
+        json!({"change":"issueInvitation","expiresAt":launch,"maxUses":0}),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn adm_018_the_dashboard_counts_what_is_there() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;

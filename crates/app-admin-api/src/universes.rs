@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{missing_step, AdminPolicy, RoutePolicy, Staff};
-use crate::commands::{change, run};
+use crate::commands::change;
 use crate::response::{error, ok, staff_error};
 use crate::state::AppState;
 
@@ -67,30 +67,43 @@ async fn places(State(state): State<AppState>, Extension(staff): Extension<Staff
 /// row, it says where a new universe can go.
 async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>) -> Response {
     let takes_new = crate::shards::takes_universes(&state).await.is_ok();
-    match state.database.list_universes().await {
-        Ok(universes) => ok(
-            json!({"servers": [{"takesNew": takes_new}], "universes": universes
-            .iter()
-            .filter(|universe| {
-                staff.access.allows_in(Permission::UniverseManage, universe.id)
-            })
-            .map(|universe| json!({
-                "id": universe.id,
-                "name": universe.name,
-                "state": universe.state.as_str(),
-                "speed": universe.speed,
-                "fleetSpeedMultiplierMilli": universe.fleet_speed_multiplier_milli,
-                "registrationOpen": universe.registration_open,
-                "seed": universe.seed,
-                "players": universe.player_count,
-                "announcement": universe.announcement,
-                "maintenanceNotice": universe.maintenance_notice,
-                "mergedInto": universe.merged_into,
-            }))
-            .collect::<Vec<_>>()}),
-        ),
-        Err(cause) => staff_error(StaffError::Database(cause)),
+    let universes = match state.database.list_universes().await {
+        Ok(rows) => rows,
+        Err(cause) => return staff_error(StaffError::Database(cause)),
+    };
+    let mut rows = Vec::new();
+    for universe in universes.iter().filter(|universe| {
+        staff
+            .access
+            .allows_in(Permission::UniverseManage, universe.id)
+    }) {
+        let invitations = match state.database.universe_invitations(universe.id).await {
+            Ok(rows) => rows,
+            Err(cause) => return staff_error(StaffError::Database(cause)),
+        };
+        rows.push(json!({
+            "launchAt": universe.launch_at,
+            "preregistrationOpen": universe.preregistration_open,
+            "invitationOnly": universe.invitation_only,
+            "showSelectorWhenSingle": universe.show_selector_when_single,
+            "invitations": invitations.iter().map(|inv| json!({
+                "id": inv.id, "expiresAt": inv.expires_at, "maxUses": inv.max_uses,
+                "uses": inv.uses, "revoked": inv.revoked,
+            })).collect::<Vec<_>>(),
+            "id": universe.id,
+            "name": universe.name,
+            "state": universe.state.as_str(),
+            "speed": universe.speed,
+            "fleetSpeedMultiplierMilli": universe.fleet_speed_multiplier_milli,
+            "registrationOpen": universe.registration_open,
+            "seed": universe.seed,
+            "players": universe.player_count,
+            "announcement": universe.announcement,
+            "maintenanceNotice": universe.maintenance_notice,
+            "mergedInto": universe.merged_into,
+        }));
     }
+    ok(json!({"servers": [{"takesNew": takes_new}], "universes":rows}))
 }
 
 #[derive(Deserialize)]
@@ -152,6 +165,19 @@ enum UpdateBody {
     Registration {
         open: bool,
     },
+    Access {
+        launch_at: Option<i64>,
+        preregistration_open: bool,
+        invitation_only: bool,
+        show_selector_when_single: bool,
+    },
+    IssueInvitation {
+        expires_at: i64,
+        max_uses: i32,
+    },
+    RevokeInvitation {
+        id: i64,
+    },
     Announcement {
         text: LocalizedText,
     },
@@ -168,7 +194,8 @@ async fn update(
     Path(universe_id): Path<i64>,
     Json(body): Json<Value>,
 ) -> Response {
-    run(&state.database, &staff.actor, body, |body: UpdateBody| {
+    let mut issued = None;
+    let result = change(&state.database, &staff.actor, body, |body: UpdateBody| {
         Ok(StaffChange::ChangeUniverse {
             universe_id,
             change: match body {
@@ -185,6 +212,33 @@ async fn update(
                     fleet_speed_multiplier_milli,
                 },
                 UpdateBody::Registration { open } => UniverseChange::Registration(open),
+                UpdateBody::Access {
+                    launch_at,
+                    preregistration_open,
+                    invitation_only,
+                    show_selector_when_single,
+                } => UniverseChange::Access {
+                    launch_at,
+                    preregistration_open,
+                    invitation_only,
+                    show_selector_when_single,
+                },
+                UpdateBody::IssueInvitation {
+                    expires_at,
+                    max_uses,
+                } => {
+                    // Only the digest enters the command fingerprint. A retry with
+                    // the same command ID cannot issue or reveal a second secret.
+                    let token = platform_auth::generate_opaque_refresh_token();
+                    let token_hash = platform_auth::refresh_token_digest(&token).to_vec();
+                    issued = Some(token);
+                    UniverseChange::IssueInvitation {
+                        expires_at,
+                        max_uses,
+                        token_hash,
+                    }
+                }
+                UpdateBody::RevokeInvitation { id } => UniverseChange::RevokeInvitation { id },
                 UpdateBody::Announcement { text } => UniverseChange::Announcement(text),
                 UpdateBody::State { state, text } => UniverseChange::State {
                     next: UniverseState::parse(&state).ok_or(StaffError::Invalid("state"))?,
@@ -193,5 +247,15 @@ async fn update(
             },
         })
     })
-    .await
+    .await;
+    match result {
+        Ok(mut answer) => {
+            // A rehearsal only describes the action. It never issues a link.
+            if let Some(token) = issued.filter(|_| answer["issuedInvitationId"].is_i64()) {
+                answer["token"] = json!(token);
+            }
+            ok(answer)
+        }
+        Err(refused) => staff_error(refused),
+    }
 }

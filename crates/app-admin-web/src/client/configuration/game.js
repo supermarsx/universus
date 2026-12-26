@@ -282,6 +282,62 @@
     { name: 'stuck', title: t('configuration.stuck.title'), needs: ['fleet:manage'], load: showStuckFleets }
   ]));
 
+  const accessFields = () => [
+    { name: 'launchAt', label: t('configuration.universes.launch'), type: 'time', optional: true },
+    { name: 'preregistrationOpen', label: t('configuration.universes.early'), type: 'check',
+      check: (enabled) => enabled && !document.getElementById('edit-launchAt').value ? t('configuration.universes.need_launch') : '' },
+    { name: 'invitationOnly', label: t('configuration.universes.invite_only'), type: 'check' },
+    { name: 'showSelectorWhenSingle', label: t('configuration.universes.selector'), type: 'check' }
+  ];
+
+  function invitationStatus(invite) {
+    if (invite.revoked) return t('configuration.mcp.revoked');
+    if (invite.uses >= invite.maxUses) return t('configuration.universes.exhausted');
+    if (invite.expiresAt * 1000 <= Date.now()) return t('configuration.mcp.over');
+    return null;
+  }
+
+  function invitationList(universe) {
+    const rows = universe.invitations || [];
+    if (!rows.length) return '';
+    const caption = t('configuration.universes.invitations');
+    return `<details><summary>${escapeHtml(caption)} (${rows.length})</summary>${dataTable({ caption, rows, empty: '', columns: [
+      { label: caption, value: (row) => `#${row.id}` },
+      { label: t('configuration.mcp.expires'), value: (row) => formatDateTime(row.expiresAt * 1000) },
+      { label: t('configuration.universes.uses'), value: (row) => `${formatNumber(row.uses)} / ${formatNumber(row.maxUses)}` },
+      { label: t('configuration.actions'), html: (row) => {
+        const status = invitationStatus(row);
+        return status ? escapeHtml(status) : actButton('revoke-invitation', `${universe.id}:${row.id}`, t('configuration.mcp.revoke'), `#${row.id}`, 'danger');
+      } }
+    ] })}</details>`;
+  }
+
+  function invitationLink(site, id, token) {
+    return `${site.replace(/\/$/, '')}/register?universe=${id}#${new URLSearchParams({ invite: token })}`;
+  }
+
+  function revealInvitation(universe, { token, issuedInvitationId }) {
+    const site = meta('game-url') || '';
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-labelledby', 'invite-title');
+    dialog.innerHTML = `<h2 id="invite-title">${escapeHtml(universe.name)} · #${escapeHtml(issuedInvitationId)}</h2>
+      <p id="invite-help">${escapeHtml(t('configuration.universes.once'))}${site ? '' : ' ' + escapeHtml(t('configuration.universes.relative'))}</p>
+      <div class="field"><label for="invite-link">${escapeHtml(t('configuration.universes.link'))}</label>
+      <textarea id="invite-link" aria-describedby="invite-help" rows="4" readonly autocomplete="off" spellcheck="false" dir="ltr"></textarea></div>
+      <div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('configuration.close'))}</button>
+      <button type="button" data-copy>${escapeHtml(t('configuration.copy'))}</button></div>`;
+    const link = $('textarea', dialog);
+    link.value = invitationLink(site, universe.id, token);
+    $('[data-copy]', dialog).addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(link.value); notify({ tone: 'good', text: t('configuration.copied') }); }
+      catch { link.focus(); link.select(); }
+    });
+    $('[data-close]', dialog).addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => { link.value = ''; dialog.remove(); }, { once: true });
+    document.body.append(dialog);
+    openDialog(dialog);
+  }
+
   function showUniverses(target) {
     return loadPanel(target, readUniverses, (universes, seen, reload) => {
       target.innerHTML = `${section(t('configuration.universes.title'), '', {
@@ -296,14 +352,17 @@
         [t('configuration.universes.speed'), escapeHtml(formatNumber(universe.speed))],
         [t('configuration.universes.fleet_speed'), escapeHtml(fromUnits(universe.fleetSpeedMultiplierMilli, 3, true))],
         [t('configuration.universes.registration'), escapeHtml(t(universe.registrationOpen ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed'))],
+        ...accessFields().map((field) => [field.label, escapeHtml(showValue(field, universe[field.name]))]),
         [t('configuration.universes.seed'), escapeHtml(String(universe.seed))]
       ])}${universe.announcement?.['en-US'] ? `<p class="callout">${escapeHtml(universe.announcement['en-US'])}</p>` : ''}${universe.mergedInto ? `<p>${escapeHtml(t('configuration.universes.merged_into', { id: universe.mergedInto }))}</p>` : `<div class="button-row">${[
         ...NEXT_STATES[universe.state].map((state) => actButton(`state-${state}`, universe.id, t(`configuration.universes.to.${state}`), universe.name, state === 'closed' ? 'danger' : 'secondary')),
         actButton('speed', universe.id, t('configuration.universes.change_speed'), universe.name),
+        actButton('access', universe.id, t('configuration.universes.access'), universe.name),
+        actButton('issue-invitation', universe.id, t('configuration.universes.issue'), universe.name),
         actButton('registration', universe.id, t(universe.registrationOpen ? 'configuration.universes.close_registration' : 'configuration.universes.open_registration'), universe.name),
         actButton('announce', universe.id, t('configuration.universes.announce'), universe.name),
         actButton('seed', universe.id, t('configuration.universes.change_seed'), universe.name)
-      ].join('')}</div>`}`)).join('')}`;
+      ].join('')}</div>${invitationList(universe)}`}`)).join('')}`;
       const find = (id) => universes.find((universe) => String(universe.id) === id);
       const change = (id, options) => {
         const universe = find(id);
@@ -362,6 +421,32 @@
           const word = (open) => t(open ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed');
           const open = !find(id).registrationOpen;
           return change(id, { title: name, rows: [[name, word(!open), word(open)]], current: async () => ({ [name]: word((await now(id)()).registrationOpen) }), body: () => ({ change: 'registration', open }) });
+        },
+        access: (id) => change(id, {
+          title: t('configuration.universes.access'), text: t('configuration.universes.access_text'),
+          fields: accessFields(), values: find(id), current: now(id),
+          body: (values) => ({ change: 'access', ...values })
+        }),
+        'issue-invitation': async (id) => {
+          const issued = await change(id, {
+            title: t('configuration.universes.issue'), isNew: true,
+            fields: [
+              { name: 'expiresAt', type: 'time', label: t('configuration.mcp.expires'),
+                check: (value) => value * 1000 <= Date.now() ? t('configuration.universes.future') : '' },
+              { name: 'maxUses', type: 'whole', min: 1, max: 10000, label: t('configuration.universes.limit') }
+            ],
+            values: { expiresAt: Math.floor(Date.now() / 60000) * 60 + 7 * 86400, maxUses: 1 },
+            body: (values) => ({ change: 'issueInvitation', ...values })
+          });
+          if (issued?.token) revealInvitation(find(id), issued);
+        },
+        'revoke-invitation': (key) => {
+          const [id, invite] = key.split(':');
+          return change(id, {
+            title: t('configuration.mcp.revoke'), danger: true,
+            rows: [[`#${invite}`, t('configuration.mcp.usable'), t('configuration.mcp.revoked')]],
+            body: () => ({ change: 'revokeInvitation', id: Number(invite) })
+          });
         },
         announce: (id) => change(id, {
           title: t('configuration.universes.announce'), text: t('configuration.universes.announce_text'),
