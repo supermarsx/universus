@@ -84,6 +84,7 @@ See [Backups](backups.md).
 | `AUTH_ACTION_TOKEN_KEY` | required | Signs the links in mails and the addresses of planet pictures. `openssl rand -base64 48` |
 | `AUTH_SECOND_FACTOR_KEYS` | required | Encrypts second factors: `id:key`, with a key from `openssl rand -base64 32`. **Without it players and staff with a second factor cannot sign in** |
 | `COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64` | required | Recognises addresses without storing them. `openssl rand -base64 32` |
+| `AUTH_PASSWORD_PEPPER_BASE64` | empty | Optional Base64 secret shared by all gateways. Generate once with `openssl rand -base64 32` and back it up separately from the database. Losing or replacing it requires password resets for accounts hashed with it. |
 | `AUTH_PASSWORDS_AT_ONCE` | empty | Passwords checked side by side, 1 to 256; each takes 19 MiB and a processor for a moment. Empty: as many as processors and free memory allow |
 | `COOKIE_SECURE` | `true` | Cookies only over https. Leave it |
 | `UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE` | `false` | Allows plain http on your own machine, with `docker-compose.local.yml`. Never on a server |
@@ -284,6 +285,7 @@ See [Privacy](privacy.md).
 | `ADS_INTERVAL_SECS` | `600` | Seconds between two rounds that forget who saw which ad |
 | `STAFF_INTERVAL_SECS` | `60` | Seconds between two rounds that give planets their production back after a ban, and tell players whose account staff looked at |
 | `PLANET_WORKER_THREADS` | empty | Processors for one planet picture. Empty: half of them |
+| `PLANET_IMAGE_CACHE_MIB` | `64` | Memory limit per API gateway in MiB for rendered planet and moon images. Set to 0 to disable the memory cache. Maximum 1024. |
 | `PLANET_IMAGES_MAX_MB` | `2048` | Largest size of all stored pictures. Those not used for longest go first |
 
 ## Live updates

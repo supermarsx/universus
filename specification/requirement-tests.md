@@ -187,8 +187,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ESP-007 | `db/fleet_rules::espionage_launches_are_limited_per_minute_and_per_target`, `gw/fleet_routes::too_many_espionage_launches_are_told_when_to_come_back` |
 | DEB-001 | `combat/invariants::every_battle_keeps_the_books_balanced`, `db/fleet_rules::a_space_dock_keeps_ships_out_of_the_debris` |
 | DEB-002 | `db/fleet_rules::debris_makes_a_moon_once` (part) |
-| DEB-003 | `db/fleet_rules::only_recyclers_collect_and_never_more_than_there_is` |
-| DEB-004 | `db/fleet_rules::only_recyclers_collect_and_never_more_than_there_is` |
+| DEB-003 | `db/fleet_rules::recyclers_collect_without_escort_holds_and_never_more_than_there_is`, `db/fleet_rules::specialist_salvagers_take_only_new_wreckage_and_can_harvest_again` |
+| DEB-004 | `db/fleet_rules::recyclers_collect_without_escort_holds_and_never_more_than_there_is` |
 | DEB-005 | `db/galaxy::uni_003_players_see_only_their_own_universe` |
 
 ## Combat, joint attacks, vacation
@@ -230,7 +230,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ACS-012 | `db/acs::an_invitation_is_refused_with_one_answer_for_every_reason` (part) |
 | VAC-001 | `db/gameplay::in_vacation_everything_stands_still`, `gw/gameplay_routes::vacation_is_switched_through_the_routes` |
 | VAC-002 | `db/gameplay::in_vacation_everything_stands_still` |
-| VAC-003 | `db/gameplay::vacation_protects_and_waits_for_fleets`, `db/missiles::own_missiles_in_flight_hold_up_a_vacation_and_incoming_ones_do_not` |
+| VAC-003 | `db/gameplay::vacation_protects_and_waits_for_fleets`, `db/missiles::own_missiles_block_vacation_and_incoming_missiles_delay_it` |
 | VAC-004 | `db/fleet_rules::a_vacation_turns_hostile_fleets_back_and_lets_deliveries_in` |
 | VAC-005 | `db/gameplay::in_vacation_everything_stands_still`, `db/moons::vacation_stops_everything_on_a_moon` |
 | VAC-006 | `sch/accounts::scheduled_vacation_starts_and_returns_without_a_player_request`, `db/galaxy::uni_003_players_see_only_their_own_universe`, `adm/admin::act_004_a_banned_player_produces_nothing` |
@@ -558,7 +558,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | A11-003 | `tests/a11y/keyboard.mjs` (part: a report is not read) |
 | A11-004 | `tests/a11y/walk.mjs` (part: what axe finds) |
 | A11-005 | `site/look::every_theme_can_be_read`, `tests/a11y/walk.mjs` (part: not on pictures) |
-| A11-006 | `pages/pages::public_pages_open_for_everyone`, `tests/a11y/walk.mjs` (part: labels) |
+| A11-006 | `pages/pages::public_pages_open_for_everyone_and_entry_pages_resume_play`, `tests/a11y/walk.mjs` (part: labels) |
 | A11-007 | `tests/a11y/keyboard.mjs` |
 | A11-008 | `crates/app-web-frontend/tests/client/warnings.test.mjs` (part: the announcement of an attack) |
 | A11-009 | `tests/a11y/walk.mjs`, `tests/a11y/keyboard.mjs` |
