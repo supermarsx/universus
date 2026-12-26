@@ -324,48 +324,34 @@
   49% { opacity: .92; }
   55% { opacity: .44; }
 }
-/* The interceptor climbs through clouds. Its square image is top-aligned in
-   the 3:2 card, so the nozzle and the image pivot need the same crop. */
+/* Light only the photographed exhaust. Each soft ellipse follows the
+   nozzle axis, with no displacement of the missile, sky or trail. */
 .art[data-art="anti_ballistic_missile"] {
-  --light-at: 48.5% 40.4%; --cycle: 6.4s; --phase: -.8s;
-  --rise: -1.4%; --trace-inset: 0;
-  --trace: radial-gradient(ellipse 7% 7% at var(--light-at), white, var(--fx-fire-1) 37%, transparent),
-    radial-gradient(ellipse 17% 15% at 39% 48%, var(--fx-core-4), var(--fx-fire-4) 47%, transparent),
-    radial-gradient(ellipse 19% 16% at 25% 60%, var(--fx-fire-1), transparent),
-    radial-gradient(ellipse 16% 15% at 13% 73%, var(--fx-arc-9), transparent);
-  --trace-edge: polygon(46% 37%, 52% 43%, 30% 60%, 14% 73%, 2% 91%, 9% 74%, 19% 60%);
+  --light-at: 48.5% 40.4%; --exhaust-angle: -39deg; --cycle: 3.8s; --phase: -.8s;
+  --trace: radial-gradient(ellipse 4% 4.5% at 46% 40.4%, var(--fx-core-4), transparent),
+    radial-gradient(ellipse 13% 5.2% at 36.5% 40.4%, var(--fx-fire-1) 20%, transparent);
 }
+/* At 5% object-position the square loses 2.5% of the card height at the top. */
 .order-card.facility > .art[data-art="anti_ballistic_missile"] { --trace-inset: -2.5% 0 -47.5%; }
-.order-card.facility > .art[data-art="anti_ballistic_missile"] img {
-  object-position: 50% 5%; --image-pivot: 50% 72.5%; --rise: -2.1%;
-}
+.order-card.facility > .art[data-art="anti_ballistic_missile"] img { object-position: 50% 5%; }
 .art[data-art="interplanetary_missile"] {
-  --light-at: 32.4% 54%; --cycle: 8.3s; --phase: -4.4s; --rise: -.78%;
-  --trace: radial-gradient(ellipse 6% 8% at var(--light-at), white, var(--fx-arc-2) 32%, transparent),
-    radial-gradient(ellipse 14% 9% at 25% 57%, var(--fx-core-2), var(--fx-arc-5) 34%, transparent),
-    radial-gradient(ellipse 24% 14% at 11% 64%, var(--fx-core-5), var(--fx-fire-4) 58%, transparent),
-    radial-gradient(ellipse 20% 27% at 0% 71%, var(--fx-fire-3), transparent);
-  --trace-edge: polygon(31% 50%, 33% 58%, 0 89%, 0 46%, 16% 51%);
+  --light-at: 32.4% 54%; --exhaust-angle: -16.5deg; --cycle: 4.6s; --phase: -2.3s;
+  --trace: radial-gradient(ellipse 5.5% 6.5% at 29% 54%, var(--fx-arc-2), transparent),
+    radial-gradient(ellipse 13% 7.5% at 18% 54%, var(--fx-core-4), var(--fx-fire-1) 33%, transparent);
 }
-:root[data-motion="full"] .art[data-effects-ready]:is([data-art="anti_ballistic_missile"], [data-art="interplanetary_missile"])::before {
-  z-index: 1;
-  animation: missile-climb var(--cycle) ease-in-out var(--phase) infinite,
-    missile-burn var(--cycle) ease-out var(--phase) infinite;
+.art:is([data-art="anti_ballistic_missile"], [data-art="interplanetary_missile"]) {
+  --trace-origin: var(--light-at); --effect: missile-exhaust; --trace-direction: normal;
 }
-:root[data-motion="full"] .art[data-effects-ready]:is([data-art="anti_ballistic_missile"], [data-art="interplanetary_missile"]) > img {
-  transform-origin: var(--image-pivot, center);
-  animation: missile-climb var(--cycle) ease-in-out var(--phase) infinite;
+.art:is([data-art="anti_ballistic_missile"], [data-art="interplanetary_missile"])::before {
+  rotate: var(--exhaust-angle);
 }
-@keyframes missile-climb {
-  0%, 100% { transform: scale(1); }
-  48% { transform: translate(1.65%, var(--rise)) scale(1.055); }
-}
-@keyframes missile-burn {
-  0%, 12%, 68%, 100% { opacity: .1; }
-  20% { opacity: .85; }
-  25%, 43% { opacity: .45; }
-  34%, 49% { opacity: .73; }
-  56% { opacity: .27; }
+@keyframes missile-exhaust {
+  0%, 100% { opacity: .08; }
+  21% { opacity: .36; }
+  32% { opacity: .19; }
+  46% { opacity: .29; }
+  72% { opacity: .1; }
+  85% { opacity: .16; }
 }
 .art[data-art="rocket_launcher"] { --light-at: 19.3% 21.1%; --lamp: var(--sun-bright); }
 .art[data-art="gauss_cannon"] { --light-at: 72% 28%; --lamp: var(--sun-bright); }
