@@ -11,7 +11,7 @@ use platform_auth::AuthConfig;
 use tower::ServiceExt;
 
 /// Address and shown title.
-const PUBLIC: [(&str, &str); 15] = [
+const PUBLIC: [(&str, &str); 16] = [
     ("/help", "Help"),
     ("/help/battles", "Battles"),
     ("/", "Space strategy in your browser"),
@@ -26,6 +26,7 @@ const PUBLIC: [(&str, &str); 15] = [
     ("/appeal", "Appeal against a ban"),
     ("/terms", "Terms of use"),
     ("/privacy-policy", "Privacy policy"),
+    ("/impressum", "Legal notice"),
     ("/status", "Status of the game"),
 ];
 
@@ -207,11 +208,16 @@ fn check_document(path: &str, title: &str, language: &str, html: &str) {
 }
 
 #[tokio::test]
-async fn public_pages_open_for_everyone() {
+async fn public_pages_open_for_everyone_and_entry_pages_resume_play() {
     let site = site();
     for (path, title) in PUBLIC {
         for role in [None, Some("player")] {
             let answer = open(&site, path, role, "en-US").await;
+            if role.is_some() && matches!(path, "/" | "/index.html" | "/login" | "/register") {
+                assert_eq!(answer.status, StatusCode::SEE_OTHER, "{path}");
+                assert_eq!(answer.location.as_deref(), Some("/overview"), "{path}");
+                continue;
+            }
             assert_eq!(answer.status, StatusCode::OK, "{path}");
             check_document(path, title, "en-US", &answer.html);
         }

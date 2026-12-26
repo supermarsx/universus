@@ -6,16 +6,16 @@
 //! reaches neither logs nor other sites.
 
 use axum::extract::{Extension, OriginalUri, Query};
-use axum::http::Uri;
+use axum::http::{header, HeaderMap, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{AccessLevel, RouteEntry};
 use crate::i18n::{Language, Locale};
-use crate::layout::{
-    back_button, brand, escape, foot_line, icon, install_line, language_menu, Document,
-};
+use crate::layout::{back_button, brand, escape, footer, icon, install_line, Document};
 use crate::static_files::url;
 use crate::AppState;
 
@@ -48,6 +48,7 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     public("/staff-view", "Staff View"),
     public("/terms", "Terms"),
     public("/privacy-policy", "Privacy Policy"),
+    public("/impressum", "Legal Notice"),
     public("/status", "Status"),
 ];
 
@@ -157,7 +158,7 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
   {FEEDBACK}
 </form>
 {PROVIDERS}
-<p class="auth-switch">{{{{public.login.no_account}}}} <a href="/register">{{{{public.login.register}}}}</a></p>"#
+<a class="button secondary wide auth-switch" href="/register">{{{{public.login.register}}}}</a>"#
     )
 }
 
@@ -358,26 +359,157 @@ pub(crate) async fn status_page(
     Html(render_public_page(&state, locale, "/status", body))
 }
 
-/// Stands where the operator's own terms and privacy policy belong.
-pub(crate) async fn draft_page(
+type Disclosures = BTreeMap<String, String>;
+
+/// Public information only. No session or other browser headers go upstream.
+async fn disclosures(state: &AppState) -> Option<Disclosures> {
+    #[derive(Deserialize)]
+    struct Answer {
+        success: bool,
+        data: Disclosures,
+    }
+    let answer = state
+        .http_client
+        .get(format!("{}/api/auth/legal", state.api_gateway_url))
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<Answer>()
+        .await
+        .ok()?;
+    answer.success.then_some(answer.data)
+}
+
+/// Accept a local document or an HTTPS publication. Neither policy can point
+/// to itself or the other redirect on this site, even via dot segments.
+fn policy_target(value: &str, headers: &HeaderMap) -> Option<String> {
+    if value.contains('\\') || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let local = value.starts_with('/') && !value.starts_with("//");
+    let url = if local {
+        reqwest::Url::parse("https://site.invalid/")
+            .ok()?
+            .join(value)
+            .ok()?
+    } else {
+        if value.strip_prefix("https://")?.starts_with('/') {
+            return None;
+        }
+        reqwest::Url::parse(value).ok()?
+    };
+    if !url.username().is_empty() || url.password().is_some() || !url.has_host() {
+        return None;
+    }
+    let same_site = local
+        || headers
+            .get(header::HOST)
+            .and_then(|host| host.to_str().ok())
+            .and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
+            .is_some_and(|host| {
+                host.host()
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(url.host_str().unwrap_or_default().trim_end_matches('.'))
+            });
+    if same_site
+        && matches!(
+            url.path().trim_end_matches('/'),
+            "/terms" | "/privacy-policy"
+        )
+    {
+        return None;
+    }
+    if local {
+        // Normalising /folder/..//host must not produce a network-path reference.
+        let target = url.as_str().strip_prefix("https://site.invalid")?;
+        (!target.starts_with("//")).then(|| target.to_owned())
+    } else {
+        Some(url.to_string())
+    }
+}
+
+fn legal_details(locale: &Locale, details: &Disclosures) -> String {
+    let mut rows = String::new();
+    for (label, fields) in [
+        ("public.legal.operator", &["operator", "address"][..]),
+        ("shell.contact", &["email", "phone"]),
+        ("public.legal.representative", &["representative"]),
+        ("public.legal.register", &["register"]),
+        ("public.legal.vat", &["vat"]),
+        ("public.legal.authority", &["authority"]),
+        ("public.legal.dpo", &["dpo"]),
+        ("public.legal.adr", &["adr"]),
+        ("public.legal.accessibility", &["accessibility"]),
+        ("public.legal.withdrawal", &["withdrawal"]),
+        ("public.legal.report", &["report"]),
+        ("public.legal.regulated", &["regulated"]),
+        ("public.legal.notice", &["notice"]),
+    ] {
+        let value = fields
+            .iter()
+            .filter_map(|field| details.get(*field))
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !value.is_empty() {
+            rows.push_str(&format!(
+                r#"<div><dt>{}</dt><dd dir="auto">{}</dd></div>"#,
+                escape(locale.text(label)),
+                escape(&value)
+            ));
+        }
+    }
+    if rows.is_empty() {
+        format!(
+            r#"<p class="callout">{}</p>"#,
+            escape(locale.text("public.legal.pending"))
+        )
+    } else {
+        format!(r#"<dl class="legal-details">{rows}</dl>"#)
+    }
+}
+
+pub(crate) async fn legal_page(
     Extension(state): Extension<Arc<AppState>>,
     Language(locale): Language,
     OriginalUri(uri): OriginalUri,
-) -> Html<String> {
-    let path = if uri.path() == "/terms" {
-        "/terms"
+    headers: HeaderMap,
+) -> Response {
+    let path = uri.path();
+    let details = disclosures(&state).await.unwrap_or_default();
+    if path == "/impressum" {
+        let body = r#"<main id="content" class="public-page" tabindex="-1">
+          <h1>{{page.impressum}}</h1>
+          @disclosures
+          <p class="legal-links">
+            <a href="https://consumer-redress.ec.europa.eu/" rel="noreferrer">{{public.legal.adr}}</a>
+            <a href="https://www.livroreclamacoes.pt/" rel="noreferrer">{{shell.complaints}}</a>
+          </p>
+        </main>"#;
+        // Interpolate the untrusted plain text after all template processing.
+        let page = public_document(&state, locale, path, "auth-page", body);
+        return Html(page.replace("@disclosures", &legal_details(locale, &details)))
+            .into_response();
+    }
+    let (key, topics) = if path == "/terms" {
+        ("termsUrl", "public.draft.terms_topics")
     } else {
-        "/privacy-policy"
+        ("privacyUrl", "public.draft.privacy_topics")
     };
-    let topics = if path == "/terms" {
-        "public.draft.terms_topics"
-    } else {
-        "public.draft.privacy_topics"
-    };
+    if let Some(target) = details
+        .get(key)
+        .and_then(|value| policy_target(value, &headers))
+    {
+        return ([(header::CACHE_CONTROL, "no-store")], Redirect::to(&target)).into_response();
+    }
     let body = format!(
         r#"<div class="callout" role="note"><p><strong>{{{{public.draft.title}}}}</strong></p><p>{{{{public.draft.text}}}}</p></div><p>{{{{{topics}}}}}</p><p class="auth-switch"><a href="/register">{{{{public.home.register}}}}</a></p>"#
     );
-    Html(render_public_page(&state, locale, path, &body))
+    Html(render_public_page(&state, locale, path, &body)).into_response()
 }
 
 fn new_password_fields() -> String {
@@ -566,7 +698,12 @@ fn public_document(
     template: &str,
 ) -> String {
     let header = r##"<a class="skip-link" href="#content">{{shell.skip}}</a>
-<header class="public-header">@back@brand@languages<nav aria-label="{{shell.nav.account}}"><a href="/login">{{shell.login}}</a><a class="button secondary" href="/register">{{shell.register}}</a></nav></header>"##;
+<header class="public-header">@back@brand@account</header>"##;
+    let account = if matches!(path, "/" | "/login" | "/register" | "/oauth/register") {
+        String::new()
+    } else {
+        locale.render(r#"<nav aria-label="{{shell.nav.account}}"><a href="/login">{{shell.login}}</a><a class="button secondary" href="/register">{{shell.register}}</a></nav>"#)
+    };
     // A tab for staff is no app.
     let is_app = path != "/staff-view";
     let install = if is_app {
@@ -580,12 +717,9 @@ fn public_document(
             .render(header)
             .replace("@back", &back_button(locale))
             .replace("@brand", &brand("/"))
-            .replace(
-                "@languages",
-                &language_menu(locale, path, state.developer_pages)
-            ),
+            .replace("@account", &account),
         locale.render(template),
-        foot_line(locale, path, &install),
+        footer(locale, path, state.developer_pages, &install),
     );
     let mut meta = if is_app {
         crate::install::head(state, locale)
@@ -621,13 +755,104 @@ mod tests {
     use tower::ServiceExt;
 
     async fn page(request: axum::http::request::Builder) -> (StatusCode, String) {
-        let response = test_router()
+        let mut state = test_state();
+        state.api_gateway_url = NO_GATEWAY.to_owned();
+        let response = crate::build_router_with_state(state)
             .oneshot(request.body(Body::empty()).unwrap())
             .await
             .unwrap();
         let status = response.status();
         let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[test]
+    fn policy_redirects_stay_local_or_use_https_without_loops() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "game.example:443".parse().unwrap());
+        for target in [
+            "http://elsewhere.test/terms",
+            "javascript:alert(1)",
+            "//elsewhere.test",
+            "/a/..//elsewhere.test",
+            "/\\elsewhere.test",
+            "/terms#topic",
+            "/privacy-policy?lang=en",
+            "https://GAME.example/a/../terms",
+            "https://game.example./privacy-policy",
+            "https://user:pass@docs.example/info",
+            "https://docs.example/\r\nlocation:bad",
+        ] {
+            assert_eq!(policy_target(target, &headers), None, "{target}");
+        }
+        for target in ["/help/legal?lang=en", "https://docs.example/terms"] {
+            assert_eq!(policy_target(target, &headers).as_deref(), Some(target));
+        }
+    }
+
+    #[tokio::test]
+    async fn legal_pages_fetch_public_data_without_credentials_and_escape_it_once() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let upstream = axum::Router::new().route("/api/auth/legal", axum::routing::get(|headers: HeaderMap| async move {
+            assert!(!headers.contains_key(header::AUTHORIZATION));
+            assert!(!headers.contains_key(header::COOKIE));
+            axum::Json(serde_json::json!({"success": true, "data": {
+                "operator": "<b>Games & Co</b> {{shell.login}}",
+                "address": "First line\nSecond line", "email": "support@example.org", "phone": "+1234",
+                "notice": "<script>alert(1)</script>", "vat": "   ", "unexpected": "private",
+                "termsUrl": "https://docs.example/terms",
+                "privacyUrl": "/help/privacy"
+            }}))
+        }));
+        let server = tokio::spawn(
+            axum::Server::from_tcp(listener)
+                .unwrap()
+                .serve(upstream.into_make_service()),
+        );
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{address}");
+        let site = crate::build_router_with_state(state);
+        for (path, target) in [
+            ("/terms", Some("https://docs.example/terms")),
+            ("/privacy-policy", Some("/help/privacy")),
+            ("/impressum", None),
+        ] {
+            let response = site
+                .clone()
+                .oneshot(
+                    Request::get(path)
+                        .header(header::HOST, "game.example")
+                        .header(header::COOKIE, "universus_token=fake")
+                        .header(header::AUTHORIZATION, "Bearer fake")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            if let Some(target) = target {
+                assert_eq!(response.status(), StatusCode::SEE_OTHER);
+                assert_eq!(response.headers()[header::LOCATION], target);
+                assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+                continue;
+            }
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            let page = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(page.contains("&lt;b&gt;Games &amp; Co&lt;/b&gt; {{shell.login}}"));
+            assert!(page.contains("First line\nSecond line"));
+            assert!(page.contains("support@example.org\n+1234"));
+            assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+            assert!(
+                !page.contains("<script>alert")
+                    && !page.contains("VAT ID")
+                    && !page.contains(">private<")
+            );
+            assert!(page.contains("https://consumer-redress.ec.europa.eu/"));
+            assert!(page.contains("https://www.livroreclamacoes.pt/"));
+        }
+        server.abort();
     }
 
     #[tokio::test]
@@ -647,6 +872,10 @@ mod tests {
             ("/conditions", r#"data-auth-form="conditions""#),
             ("/terms", "Placeholder"),
             ("/privacy-policy", "Placeholder"),
+            (
+                "/impressum",
+                "The operator has not yet published these details.",
+            ),
             ("/status", r#"data-view="status""#),
         ] {
             let (status, html) = page(Request::get(path)).await;

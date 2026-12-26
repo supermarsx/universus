@@ -214,6 +214,11 @@ pub fn build_router_with_state(state: AppState) -> Router {
     });
 
     let public_routes = Router::new()
+        .route("/", get(pages::public::home_page))
+        .route("/index.html", get(pages::public::home_page))
+        .route("/login", get(pages::public::login_page))
+        .route("/register", get(pages::public::register_page))
+        .route_layer(middleware::from_fn(session::resume_player))
         .route("/health", get(health_handler))
         .route("/ready", get(ready_handler))
         .route(
@@ -224,10 +229,6 @@ pub fn build_router_with_state(state: AppState) -> Router {
             "/ws",
             get(proxy::realtime_handler).layer(renew_session.clone()),
         )
-        .route("/", get(pages::public::home_page))
-        .route("/index.html", get(pages::public::home_page))
-        .route("/login", get(pages::public::login_page))
-        .route("/register", get(pages::public::register_page))
         .route("/forgot-password", get(pages::public::forgot_password_page))
         .route("/reset-password", get(pages::public::reset_password_page))
         .route("/verify-email", get(pages::public::email_link_page))
@@ -244,8 +245,9 @@ pub fn build_router_with_state(state: AppState) -> Router {
             get(pages::assistant::authorize),
         )
         .route("/conditions", get(pages::public::conditions_page))
-        .route("/terms", get(pages::public::draft_page))
-        .route("/privacy-policy", get(pages::public::draft_page))
+        .route("/terms", get(pages::public::legal_page))
+        .route("/privacy-policy", get(pages::public::legal_page))
+        .route("/impressum", get(pages::public::legal_page))
         .route("/appeal", get(pages::public::appeal_page))
         .route("/status", get(pages::public::status_page))
         .route(look::ROUTE, get(look::style_sheet))
