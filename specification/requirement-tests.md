@@ -61,7 +61,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | REL-002 | By hand: a rule for the release |
 | REL-003 | Open: the final check has not been run |
 | REL-004 | Open: the final check has not been run |
-| REL-005 | Open: the release notes are written with the release |
+| REL-005 | By hand: [Release notes and outstanding reviews](release-notes.md) |
 | REL-006 | By hand: a rule for the release |
 
 ## Universe, planets, economy
@@ -571,7 +571,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | A11-016 | `tests/a11y/walk.mjs` (part: the job `accessibility` has not run in CI yet) |
 | A11-017 | Open: no person has tried it with a screen reader |
 | A11-018 | `tests/a11y/pictures.mjs` (part: the kept pictures were made on Windows only) |
-| A11-019 | `pages/barrier::every_page_links_to_the_address_for_barriers` (part: the text for developers is missing) |
+| A11-019 | `pages/barrier::every_page_links_to_the_address_for_barriers` and [developer checklist](spec-i18n-a11y.md#developer-and-release-checklist). Release audits require individual results. |
 | A11-020 | `tests/a11y/tooltips.mjs` (part: the player site) |
 | A11-021 | `tests/a11y/tooltips.mjs`, `crates/app-web-frontend/tests/client/tooltip.test.mjs` |
 | A11-022 | By hand: the places were read one by one |

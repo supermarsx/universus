@@ -56,3 +56,14 @@ The target is a technical standard. Whether an accessibility law applies needs *
 - **A11-017** [OLD] A person tests the main journeys with a screen reader, by keyboard and with a colour-blindness simulation before release. If nobody has done so, the release notes say so.
 - **A11-018** [OLD] Page pictures are compared in German, Portuguese and English.
 - **A11-019** [OLD] The rules for developers are documented, the audit is repeated for each release, and players can report a barrier from every page.
+
+## Developer and release checklist
+
+Use this checklist for every release and whenever a shared control changes.
+
+1. Give each view one primary heading. Use native buttons, links and labelled inputs. Preserve logical source order and visible keyboard focus. Return focus to the opener after closing a dialog. Keep headers and the fixed footer clear of focused controls.
+2. Expose status messages to assistive technology without moving focus. Connect field errors to inputs and describe the remedy. Convey every state using words or a shape as well as colour. Keep a text or table equivalent beside charts, battle replays and maps.
+3. Disable nonessential motion under reduced motion, including outgoing transitions. Keep effects below three flashes per second. Verify the animation control works with a keyboard and persists across navigation.
+4. Test signup, sign-in, planet management, a fleet order, battle reports, chat, payment review and settings from 320 CSS pixels upward. Repeat at 200% zoom, in high contrast and with long translations. Check that the barrier-report link can be reached from every page.
+5. Run the browser checks with axe enabled. Separately complete the same journeys with only a keyboard, with a screen reader and with a colour-vision simulator. Check focus changes, announcement order, tooltips, validation, cancellation and reconnection.
+6. Record revision, browser, viewport, operating system, assistive technology and versions, operator, date, findings and retest outcome in the release evidence. List unperformed manual checks in the release notes. Keep a failing item open until it has been retested.
