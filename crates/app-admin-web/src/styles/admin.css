@@ -195,10 +195,10 @@ td .details > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .admin-bottom { position: fixed; inset: auto 0 0; z-index: 25; }
 .admin-bottom .tab-bar { position: static; }
 .admin-bottom .site-footer { gap: .25rem .75rem; padding: .3rem .75rem; }
-.admin-bottom .session-clock { display: flex; align-items: center; gap: .4rem; margin-inline-start: auto; }
-.session-clock .icon { width: 1rem; height: 1rem; }
-.session-clock time { color: var(--text); font-size: 1rem; font-weight: 620; }
-.session-clock.is-ending, .session-clock.is-ending time { color: var(--warn); }
+.admin-bottom .session-clock { display: flex; align-items: center; gap: .3rem; margin-inline-start: auto; font-size: .75rem; color: var(--muted); }
+.session-clock .icon { width: .85rem; height: .85rem; }
+.session-clock time { font-size: .8125rem; font-weight: 530; font-variant-numeric: tabular-nums; }
+.admin-bottom .session-clock.is-ending { color: var(--warn); }
 body.app.admin { padding-block-end: calc(var(--admin-bottom, 3rem) + var(--notice-room, 0px)); }
 .app.admin .notices { --notice-edge: calc(var(--admin-bottom, 3rem) + .5rem); }
 .app.admin .rail-links { max-height: calc(100dvh - var(--deck-height) - var(--admin-bottom, 3rem)); }

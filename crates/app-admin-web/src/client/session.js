@@ -63,6 +63,16 @@
     return {
       learn,
       used: () => { used = serverNow(); },
+      // A regular staff request already records use. Once the fixed end is
+      // closer than the idle deadline, only explicit reauthentication helps.
+      needsUse: now => now - used >= 30000 && now < used + idle - USE_NOTED && used + idle - USE_NOTED < last,
+      acknowledge(state, asked) {
+        if (asked < used) return;
+        // Never move the absolute deadline later on a passive session read.
+        last = Math.min(last, asked + numeric(state.endsInSeconds) * 1000);
+        idle = numeric(state.idleSeconds) * 1000;
+        used = asked;
+      },
       end: () => (idle ? Math.min(used + idle - USE_NOTED, last) : 0),
       /** Whether using the session is not enough to go on. */
       isLast: () => last - serverNow() <= SESSION_WARNING
@@ -102,6 +112,35 @@
     });
   }
   startSessionClock();
+
+  /** Real input in an open, visible admin tab can refresh idle time. No
+   * interval or delayed callback can keep a desk session alive on its own. */
+  function watchStaffInput() {
+    if (!sessionTimes.end()) return;
+    let pending = false;
+    let retryAt = 0;
+    async function record(event) {
+      if (!event.isTrusted || event.repeat || signedOut || document.hidden || pending) return;
+      if (event.type === 'pointermove' && !event.movementX && !event.movementY) return;
+      const asked = serverNow();
+      if (asked < retryAt || !sessionTimes.needsUse(asked)) return;
+      pending = true;
+      retryAt = asked + 30000;
+      try {
+        const state = await api('/api/admin/session');
+        if (signedOut) return;
+        if (!state.open) return sessionEnded();
+        sessionTimes.acknowledge(state, asked);
+      } catch (error) {
+        // Leave the original deadline intact on network failures.
+        if (!signedOut && STEP_CODES.has(error.code)) sessionEnded();
+      } finally { pending = false; }
+    }
+    const inputs = ['pointermove', 'pointerdown', 'keydown', 'wheel'];
+    inputs.forEach(name => document.addEventListener(name, record, { passive: true, capture: true }));
+    signedOutHandlers.add(() => inputs.forEach(name => document.removeEventListener(name, record, true)));
+  }
+  watchStaffInput();
 
   /** Goes on with the admin session. At its fixed end that takes password and code. */
   async function continueSession() {
