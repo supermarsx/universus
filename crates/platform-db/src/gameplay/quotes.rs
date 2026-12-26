@@ -137,24 +137,33 @@ pub fn research_quote(
     ensure_requirements(context, technology.requirements())?;
     refuse_vacation(context)?;
     let target_level = next_level(context.research_level(technology))?;
-    let cost = technology.cost(target_level)?;
+    let (cost, seconds) = research_level_price(context, technology, target_level)?;
+    Ok(queue_input(
+        user_id,
+        &context.planet,
+        technology.key(),
+        Some(target_level),
+        None,
+        cost,
+        seconds,
+    ))
+}
+
+/// What one research level would cost with the current labs and bonuses.
+/// Eligibility checks belong to the order, never to the comparison table.
+pub fn research_level_price(
+    context: &GameplayOrderContext,
+    technology: Technology,
+    level: i32,
+) -> Result<(Cost, i64), CatalogError> {
+    let cost = technology.cost(level)?;
     let duration = context.research_seconds(research_time(
         cost.metal as f64,
         cost.crystal as f64,
         context.laboratory_level(technology),
         context.universe_speed,
     ));
-    let planet = &context.planet;
-    let cost = context.research_price(cost);
-    Ok(queue_input(
-        user_id,
-        planet,
-        technology.key(),
-        Some(target_level),
-        None,
-        cost,
-        whole_seconds(duration)?,
-    ))
+    Ok((context.research_price(cost), whole_seconds(duration)?))
 }
 
 /// Quote for ships, defences and missiles. Room for domes and missiles is

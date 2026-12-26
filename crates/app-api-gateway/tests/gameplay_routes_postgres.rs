@@ -842,6 +842,10 @@ async fn saved_prices_and_times_apply_to_quotes_and_orders() {
     ] {
         api.set(key, "2.0").await;
         let (new_building, new_research) = (building().await, research().await);
+        let first = &new_research["levels"][1];
+        assert_eq!(first["cost"]["crystal"], new_research["crystal"]);
+        assert_eq!(first["cost"]["deuterium"], new_research["deuterium"]);
+        assert_eq!(first["seconds"], new_research["timeSeconds"]);
         for (field, kind) in [
             ("metal", "cost_multiplier"),
             ("crystal", "cost_multiplier"),
@@ -1116,6 +1120,10 @@ async fn vacation_is_switched_through_the_routes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_research_costs_together_are_those_of_each_technology_alone() {
     let api = Api::create().await;
+    api.client
+        .batch_execute("UPDATE research SET computer_technology = 2")
+        .await
+        .unwrap();
     let levels = api.data("GET", "/api/research", None).await;
     let together = api.data("GET", "/api/research/costs", None).await;
     let (levels, together) = (levels.as_array().unwrap(), together.as_array().unwrap());
@@ -1124,10 +1132,38 @@ async fn all_research_costs_together_are_those_of_each_technology_alone() {
     for (level, cost) in levels.iter().zip(together) {
         let id = level["techId"].as_str().unwrap();
         assert_eq!(cost["techId"], id);
+        let comparison = cost["levels"].as_array().unwrap();
+        let current = number(level, "level") as usize;
+        assert_eq!(comparison.len(), current + 6, "{id}");
+        let technology = game_economy::Technology::parse(id).unwrap();
+        for (index, row) in comparison.iter().enumerate() {
+            assert_eq!(row["level"], index);
+            assert_eq!(row["effects"], json!({}));
+            if index == 0 {
+                assert_eq!(row["seconds"], 0);
+                assert_eq!(row["cost"], json!(game_economy::Cost::default()));
+            } else {
+                let price = technology.cost(index as i32).unwrap();
+                assert_eq!(row["cost"], json!(price), "{id} level {index}");
+                assert!(number(row, "seconds") >= 1);
+            }
+        }
+        if technology == game_economy::Technology::GravitonTechnology {
+            assert!(cost["code"].is_string());
+            assert_eq!(comparison[2]["cost"]["energy"], 900_000);
+            assert_eq!(comparison[2]["seconds"], 1);
+        }
         let path = format!("/api/research/{id}/cost");
         let (status, alone) = api.send("POST", &path, None).await;
         if status == StatusCode::OK {
             assert_eq!(*cost, alone["data"], "{id}");
+            let next = &comparison[current + 1];
+            assert_eq!(next["level"], cost["nextLevel"]);
+            assert_eq!(next["seconds"], cost["timeSeconds"]);
+            assert_eq!(next["cost"]["energy"], cost["energyRequired"]);
+            for key in ["metal", "crystal", "deuterium"] {
+                assert_eq!(next["cost"][key], cost[key]);
+            }
             kinds[0] += 1;
         } else {
             assert_eq!(cost["code"], alone["code"], "{id}");
@@ -1137,6 +1173,24 @@ async fn all_research_costs_together_are_those_of_each_technology_alone() {
         }
     }
     assert!(kinds[0] > 0 && kinds[1] > 0, "both kinds: {kinds:?}");
+
+    // Older, representable prices remain visible when the next order would
+    // exceed the duration limit. The refusal must not poison the whole batch.
+    api.client
+        .batch_execute("UPDATE research SET energy_technology = 30")
+        .await
+        .unwrap();
+    let costs = api.data("GET", "/api/research/costs", None).await;
+    let costs = costs.as_array().unwrap();
+    assert_eq!(costs.len(), together.len());
+    let energy = costs
+        .iter()
+        .find(|row| row["techId"] == "energy_technology")
+        .unwrap();
+    assert!(energy["code"].is_string());
+    let rows = energy["levels"].as_array().unwrap();
+    assert!((2..31).contains(&rows.len()));
+    assert_eq!(rows[1]["cost"]["crystal"], 800);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

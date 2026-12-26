@@ -2,7 +2,7 @@ use axum::extract::{rejection::JsonRejection, Path, Query};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use game_economy::{Building, Requirement, Technology, Unit};
+use game_economy::{Building, Cost, Requirement, Technology, Unit};
 use platform_db::{
     rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayQueueRow,
     OrderPlace,
@@ -52,6 +52,15 @@ struct ResearchCost {
     time_seconds: i64,
     /// Includes laboratories linked by the research network.
     laboratory_level: i32,
+    levels: Vec<ResearchLevelPrice>,
+}
+
+#[derive(Debug, Serialize)]
+struct ResearchLevelPrice {
+    level: i32,
+    cost: Cost,
+    seconds: i64,
+    effects: std::collections::BTreeMap<&'static str, f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -240,6 +249,10 @@ async fn research_costs_handler(
                         if let Some(fields) = refusal.as_object_mut() {
                             fields.remove("success");
                             fields.insert("techId".to_string(), technology.key().into());
+                            fields.insert(
+                                "levels".to_string(),
+                                stored(research_levels(&context, *technology)),
+                            );
                         }
                         refusal
                     }
@@ -247,6 +260,30 @@ async fn research_costs_handler(
             )
             .collect::<Vec<_>>(),
     )
+}
+
+/// Match the building comparison: level zero through five levels ahead,
+/// stopping at the first price or duration the order system cannot represent.
+fn research_levels(
+    context: &GameplayOrderContext,
+    technology: Technology,
+) -> Vec<ResearchLevelPrice> {
+    let last = context.research_level(technology).saturating_add(5);
+    (0..=last)
+        .map_while(|level| {
+            let (cost, seconds) = if level == 0 {
+                (Cost::new(0, 0, 0), 0)
+            } else {
+                platform_db::quotes::research_level_price(context, technology, level).ok()?
+            };
+            Some(ResearchLevelPrice {
+                level,
+                cost,
+                seconds,
+                effects: Default::default(),
+            })
+        })
+        .collect()
 }
 
 fn research_cost(
@@ -265,6 +302,7 @@ fn research_cost(
         energy_required: quote.input.energy_required,
         time_seconds: quote.input.duration_seconds,
         laboratory_level: context.laboratory_level(technology),
+        levels: research_levels(context, technology),
     })
 }
 
