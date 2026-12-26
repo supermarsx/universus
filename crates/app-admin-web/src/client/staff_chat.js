@@ -1,12 +1,10 @@
   // Private to the staff site. Channel numbers are local to a shard, so keep
   // the universe in every selection, draft, command and request.
   registerView('staff-chat', async root => {
-    const base = '/api/admin/chat/channels';
     const label = key => escapeHtml(t(key));
     const keyOf = channel => `${channel.universeId}/${channel.id}`;
     const headers = universeId => ({ 'X-Universus-Universe': String(universeId) });
     const nameOf = channel => channel.isGeneral ? t('admin.chat.general') : channel.name;
-    const endpoint = channel => `${base}/${channel.id}/lines`;
     const drafts = new Map();
     const commands = new Map();
     let channels = [];
@@ -19,7 +17,7 @@
     let sending = false;
     loading(root, t('admin.chat.loading'));
     let initial;
-    try { initial = await staffApi(base); } catch (error) { return failure(root, error); }
+    try { initial = await staffApi('/api/admin/chat/channels'); } catch (error) { return failure(root, error); }
     if (!root.isConnected) return;
     root.innerHTML = `<div class="panel staff-chat">
       <div class="staff-chat-bar">
@@ -116,14 +114,14 @@
       busy = true;
       try {
         if (refresh) {
-          const updated = await staffApi(base);
+          const updated = await staffApi('/api/admin/chat/channels');
           if (!root.isConnected) return;
           list(updated, current && keyOf(current));
         }
         const target = current;
         if (!target) return;
         for (;;) {
-          const result = await staffApi(endpoint(target) + '?after=' + last, { headers: headers(target.universeId) });
+          const result = await staffApi(`/api/admin/chat/channels/${target.id}/lines?after=${last}`, { headers: headers(target.universeId) });
           if (!root.isConnected || current !== target) return;
           const before = last;
           append(result.lines, own);
@@ -148,10 +146,11 @@
       if (commands.get(key)?.value !== value) commands.set(key, { value, id: crypto.randomUUID() });
       const commandId = commands.get(key).id;
       try {
-        const response = await staffApi(target ? endpoint(target) : base, {
-          method: 'POST', headers: headers(universeId),
-          body: jsonBody(target ? { text: value, commandId } : { name: value, universeId, commandId })
-        });
+        const request = { headers: headers(universeId), body: jsonBody(target
+          ? { text: value, commandId } : { name: value, universeId, commandId }) };
+        const response = target
+          ? await staffApi(`/api/admin/chat/channels/${target.id}/lines`, { method: 'POST', ...request })
+          : await staffApi('/api/admin/chat/channels', { method: 'POST', ...request });
         commands.delete(key);
         if (!root.isConnected) return;
         if (target) {
@@ -162,7 +161,7 @@
         } else {
           form.elements.channel.value = '';
           $('details', root).open = false;
-          const updated = await staffApi(base);
+          const updated = await staffApi('/api/admin/chat/channels');
           if (!root.isConnected) return;
           list(updated, keyOf(response.channel));
           await read();
