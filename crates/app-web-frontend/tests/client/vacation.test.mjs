@@ -14,7 +14,7 @@ async function open(state = {}, fleets = [], language = 'en-US') {
   const form = { elements, addEventListener(type, handler) { this[type] = handler; } };
   let pending;
   const scope = {
-    language, $: () => form, t: (key, values) => key + (values ? JSON.stringify(values) : ''), escapeHtml: String,
+    language, $$: () => [], $: () => form, t: (key, values) => key + (values ? JSON.stringify(values) : ''), escapeHtml: String,
     loading() {}, finish() {}, failure: (_, error) => { throw error; },
     isFlying: () => true, numeric: Number, icon: String, moment: String, shortMoment: String,
     formatDateTime: String, formatDuration: String, refusal: () => ' aria-disabled="true"', serverNow: () => now * 1000,
@@ -36,7 +36,9 @@ async function open(state = {}, fleets = [], language = 'en-US') {
     await pending;
   };
   const choose = index => form.click({ target: { closest: () => ({ dataset: { vacationLength: String(index) } }) } });
-  return { root, elements, calls, submit, choose, local: vacationLocal, parse: vacationTime };
+  const start = key => form.click({ target: { closest: () => ({ dataset: { vacationStart: key } }) } });
+  const edit = field => form.input({ target: elements[field] });
+  return { root, elements, calls, submit, choose, start, edit, local: vacationLocal, parse: vacationTime };
 }
 
 test('duration buttons fill only the local return field and wait for an explicit save', async () => {
@@ -196,4 +198,45 @@ test('local dates use the offset at the event and reject missing hours', async (
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;
   }
+});
+
+test('start shortcuts use local days, move preset returns, and preserve hand-edited dates', async () => {
+  const { root, elements, calls, start, choose, edit, submit, local } = await open();
+  assert.equal((root.innerHTML.match(/data-vacation-start=/g) || []).length, 5);
+  start('2');
+  assert.equal(elements.startAt.value, local(now + 2 * 86400));
+  choose(0);
+  start('7');
+  assert.equal(elements.endAt.value, local(now + 10 * 86400));
+  elements.endAt.value = local(now + 16 * 86400);
+  edit('endAt');
+  start('random');
+  assert.ok(Array.from({ length: 7 }, (_, i) => local(now + (i + 1) * 86400)).includes(elements.startAt.value));
+  assert.equal(elements.endAt.value, local(now + 16 * 86400));
+  assert.deepEqual(calls, []);
+  start('1');
+  await submit('save');
+  assert.deepEqual(calls[0], ['/api/account/vacation/schedule', 'PUT', { startAt: now + 86400, endAt: now + 16 * 86400 }]);
+});
+
+test('Now waits for a confirmed start, editing the start restores ordinary scheduling', async () => {
+  const { root, elements, calls, start, submit, edit, local } = await open();
+  start('now');
+  assert.deepEqual(calls, []);
+  root.confirmed = false;
+  await submit('save');
+  assert.ok(root.confirmation);
+  assert.deepEqual(calls, []);
+  root.confirmed = true;
+  elements.startAt.value = local(now + 3600);
+  edit('startAt');
+  await submit('save');
+  assert.equal(calls[0][0], '/api/account/vacation/schedule');
+  start('now');
+  await submit('save');
+  assert.deepEqual(calls[1], ['/api/account/vacation/start', 'POST', {}]);
+  const active = await open({ active: true, earliestEndAt: now });
+  assert.doesNotMatch(active.root.innerHTML, /data-vacation-start/);
+  const pending = await open({ pendingReason: 'incoming_attack', pendingUntil: now + 600 });
+  assert.doesNotMatch(pending.root.innerHTML, /data-vacation-start="now"/);
 });

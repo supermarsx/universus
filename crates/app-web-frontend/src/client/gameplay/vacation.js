@@ -2,6 +2,10 @@
   // --- Vacation -------------------------------------------------------------
 
   const VACATION_MINIMUM = 48 * 60 * 60;
+  const VACATION_STARTS = [
+    ['now', 'account.vacation.now'], ['1', 'account.vacation.tomorrow'], ['2', 'account.vacation.two_days'],
+    ['7', 'account.vacation.week'], ['random', 'account.vacation.random']
+  ];
   const VACATION_LENGTHS = [['day', 3], ['week', 1], ['week', 4], ['month', 2]];
 
   /** datetime-local has no offset. Use the offset on the chosen date, including summer time. */
@@ -71,6 +75,8 @@
     const input = (name, label, value, minimum) => `<div class="field"><label for="vacation-${name}">${text(label)}</label>
       <input type="datetime-local" name="${name}" id="vacation-${name}" aria-describedby="vacation-zone" min="${vacationLocal(Math.ceil(minimum / 60) * 60)}" value="${vacationLocal(value)}"></div>`;
     const now = serverNow() / 1000;
+    const starts = VACATION_STARTS.filter(([key]) => key !== 'now' || !pending).map(([key, label]) =>
+      `<button type="button" class="secondary compact-button" data-vacation-start="${key}" aria-pressed="false" aria-controls="vacation-startAt">${text(label)}</button>`);
     const lengths = VACATION_LENGTHS.map(([unit, count], index) => {
       const label = new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay: 'long' }).format(count);
       return `<button type="button" class="secondary compact-button" data-vacation-length="${index}" aria-controls="vacation-endAt">${escapeHtml(label)}</button>`;
@@ -83,6 +89,10 @@
       ${end ? `<p>${text('gameplay.vacation.planned_end')} ${moment(end)}</p>` : ''}
       <form method="post" novalidate>
         <p id="vacation-zone">${text('gameplay.vacation.zone', { zone })}</p>
+        ${active ? '' : `<div class="vacation-lengths vacation-starts" role="group" aria-labelledby="vacation-start-label">
+          <p id="vacation-start-label" class="field-hint">${text('account.vacation.choose_start')}</p>
+          <div class="button-row">${starts.join('')}</div>
+        </div>`}
         <div class="field-grid">
           ${active ? '' : input('startAt', 'gameplay.vacation.start_time', start, now + 1)}
           ${input('endAt', active ? 'gameplay.vacation.end_time' : 'gameplay.vacation.optional_end', end, active ? Math.max(now + 1, state.earliestEndAt) : now + VACATION_MINIMUM)}
@@ -118,27 +128,58 @@
         ${!state.active && flying ? `<p class="plan-hint is-error">${icon('warning')}<span>${escapeHtml(t('gameplay.vacation.fleets', { count: flying }))} <a href="/fleet">${escapeHtml(t('page.fleet'))}</a></span></p>` : ''}
         </div></section>${vacationSchedule(state, over)}`;
       const form = $('.vacation-schedule form', root);
-      form.addEventListener('click', (event) => {
-        const button = event.target.closest('[data-vacation-length]');
-        if (!button) return;
-        const now = serverNow() / 1000;
+      let immediate = false;
+      let duration = null;
+      let presetReturn = '';
+      function selectStart(key) {
+        immediate = key === 'now';
+        for (const button of $$('[data-vacation-start]', form)) button.setAttribute('aria-pressed', String(button.dataset.vacationStart === key));
+        const save = $('[value="save"]', form);
+        save.textContent = t(immediate ? 'gameplay.vacation.start' : 'gameplay.vacation.save');
+        const manual = $('#vacation-switch', form);
+        if (manual) manual.hidden = immediate;
+      }
+
+      function setLength(index, now) {
         const start = state.active ? null : vacationTime(form.elements.startAt, state.scheduledStartAt);
         if (start !== null && !(start > now)) {
           feedback(form, t('refusals.invalid_vacation_schedule'), true);
           form.elements.startAt.focus();
           return;
         }
-        const end = vacationReturn(start ?? now, ...VACATION_LENGTHS[button.dataset.vacationLength]);
         const field = form.elements.endAt;
-        field.value = vacationLocal(end);
+        field.value = vacationLocal(vacationReturn(start ?? now, ...VACATION_LENGTHS[index]));
         field.dispatchEvent(new Event('input', { bubbles: true }));
+        duration = index;
+        presetReturn = field.value;
         feedback(form, `${t('gameplay.vacation.end_time')} ${formatDateTime(vacationTime(field, state.scheduledEndAt) * 1000)}`);
+      }
+
+      form.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-vacation-start], [data-vacation-length]');
+        if (!button) return;
+        const now = serverNow() / 1000;
+        const key = button.dataset.vacationStart;
+        if (!key) return setLength(button.dataset.vacationLength, now);
+        if (state.active || (key === 'now' && vacationDelay(state))) return;
+        const field = form.elements.startAt;
+        const days = key === 'random' ? 1 + Math.floor(Math.random() * 7) : Number(key);
+        field.value = key === 'now' ? '' : vacationLocal(vacationReturn(now, 'day', days));
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        selectStart(key);
+        if (duration !== null && form.elements.endAt.value === presetReturn) setLength(duration, now);
+        const label = immediate ? t('account.vacation.now') : formatDateTime(vacationTime(field, state.scheduledStartAt) * 1000);
+        feedback(form, `${t('account.vacation.choose_start')} ${label}`);
       });
-      form.addEventListener('input', () => feedback(form, ''));
+      form.addEventListener('input', event => {
+        if (event.target === form.elements.startAt) selectStart(null);
+        if (event.target === form.elements.endAt) duration = null;
+        feedback(form, '');
+      });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         const action = event.submitter?.value || 'save';
-        const manual = action === 'manual';
+        const manual = action === 'manual' || (action === 'save' && immediate);
         if (manual && ((state.active && !over) || vacationDelay(state))) return;
         const plan = action === 'clear' || (manual && state.active)
           ? { startAt: null, endAt: null }
