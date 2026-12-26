@@ -15,6 +15,7 @@ pub(crate) fn style_sheet() -> String {
         game_guide::site::STYLE,
         include_str!("styles/admin.css"),
         include_str!("styles/staff_chat.css"),
+        include_str!("styles/players.css"),
     ]
     .concat()
     .replace("static:", "")
