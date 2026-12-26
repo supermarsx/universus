@@ -1,5 +1,5 @@
 /* Positions follow the emitters in the card paintings and the larger dialog. */
-.art[data-art="metal_mine"] { --light-at: 52% 80%; --lamp: var(--sun-bright); }
+.art[data-art="metal_mine"] { --light-at: 66% 49%; --lamp: var(--ice); }
 .art[data-art="crystal_mine"] { --light-at: 50% 49%; }
 .art[data-art="deuterium_synthesizer"] { --light-at: 49% 28%; }
 .art[data-art="solar_plant"] { --light-at: 64.4% 6.2%; --beam: 2% 3%; --lamp: var(--danger); }
@@ -14,22 +14,161 @@
 .art[data-art="terraformer"] { --light-at: 48% 45%; }
 .art[data-art="missile_silo"] { --light-at: 46% 38%; }
 .art[data-art="alliance_depot"] { --light-at: 38% 30%; }
-.art[data-art="space_dock"] { --light-at: 66% 12%; }
+.art[data-art="space_dock"] { --light-at: 63.5% 16%; }
 .art[data-art="lunar_base"] { --light-at: 53% 49%; }
 .art[data-art="sensor_phalanx"] { --light-at: 51% 30%; }
 .art[data-art="jump_gate"] { --light-at: 55% 41%; }
-.art[data-art="salvager"] { --light-at: 95% 33%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; --lamp: var(--sun-bright); }
-.art[data-art="surveyor"] { --light-at: 93% 44%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
-.art[data-art="excavator"] { --light-at: 95% 32%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; --lamp: var(--sun-bright); }
-.art[data-art="small_cargo"] { --light-at: 93% 38%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
-.art[data-art="large_cargo"] { --light-at: 96% 31%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; }
-.art[data-art="light_fighter"] { --light-at: 88% 31%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
-.art[data-art="heavy_fighter"] { --light-at: 95% 27%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; }
-.art[data-art="cruiser"] { --light-at: 96% 36%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; }
-.art[data-art="battleship"] { --light-at: 98% 37%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
-.art[data-art="battlecruiser"] { --light-at: 97% 29%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; }
-.art[data-art="bomber"] { --light-at: 66% 22%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; }
-.art[data-art="destroyer"] { --light-at: 97% 36%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; }
+/* Ship photos fill the same 3:2 frame on cards and in dialogs. Only the
+   exhaust length changes, with each nozzle fixed to its own stern. */
+.art[data-art="salvager"] {
+  --light-at: 95.6% 27%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 5.2% 3.6% at var(--light-at), white, var(--fx-arc-3) 26%, transparent),
+    radial-gradient(ellipse 5.4% 4% at 93.5% 36.5%, white, var(--fx-arc-5) 25%, transparent);
+  --effect: tug-burn; --cycle: 7.6s;
+}
+.art[data-art="small_cargo"] {
+  --light-at: 93% 29.5%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 4% 3.3% at var(--light-at), white, var(--fx-arc-7) 25%, transparent),
+    radial-gradient(ellipse 4.3% 3.5% at 95% 39.2%, white, var(--fx-arc-1) 28%, transparent);
+  --effect: freighter-burn; --cycle: 5.7s;
+}
+.art[data-art="large_cargo"] {
+  --light-at: 97.4% 28%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 3.9% 3.1% at 97.4% 19.8%, white, var(--fx-arc-3) 24%, transparent),
+    radial-gradient(ellipse 4.6% 3.6% at var(--light-at), white, var(--fx-arc-3) 28%, transparent),
+    radial-gradient(ellipse 3.9% 3.1% at 97.1% 36.5%, white, var(--fx-arc-3) 24%, transparent);
+  --effect: freighter-burn; --cycle: 8.2s;
+}
+.art[data-art="light_fighter"] {
+  --light-at: 88.4% 30.8%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 6.6% 4.6% at var(--light-at), white, var(--fx-arc-5) 29%, transparent),
+    radial-gradient(ellipse 7% 1.8% at 91% 30.5%, var(--fx-core-2), transparent);
+  --effect: fighter-throttle; --cycle: 4.8s;
+}
+.art[data-art="heavy_fighter"] {
+  --light-at: 94.8% 26.6%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 5.6% 5.7% at var(--light-at), white, var(--fx-arc-7) 20%, transparent),
+    radial-gradient(ellipse 4.7% 4.9% at 74.4% 13.7%, var(--fx-core-2), var(--fx-arc-3) 24%, transparent);
+  --effect: fighter-pair; --cycle: 6.1s;
+}
+.art[data-art="cruiser"] {
+  --light-at: 96.6% 35.6%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 4.9% 4.2% at var(--light-at), white, var(--fx-arc-3) 23%, transparent),
+    radial-gradient(ellipse 5.8% 1.1% at 98.1% 35%, var(--fx-core-2), transparent);
+  --effect: fighter-throttle; --cycle: 7.4s;
+}
+.art[data-art="battlecruiser"] {
+  --light-at: 97% 32.2%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 4% 2.4% at 96% 26.1%, white, var(--fx-arc-1) 29%, transparent),
+    radial-gradient(ellipse 4.2% 2.7% at var(--light-at), white, var(--fx-arc-3) 29%, transparent);
+  --effect: fighter-throttle; --cycle: 8.4s;
+}
+.art[data-art="destroyer"] {
+  --light-at: 97.5% 38.3%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 3.7% 3.3% at 97.2% 32.1%, white, var(--fx-arc-5) 27%, transparent),
+    radial-gradient(ellipse 4% 3.6% at var(--light-at), white, var(--fx-arc-5) 25%, transparent);
+  --effect: tug-burn; --cycle: 9.2s;
+}
+.art[data-art="bomber"] {
+  --light-at: 66.3% 22.4%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 4.4% 4.1% at var(--light-at), white, var(--fx-arc-3) 26%, transparent),
+    radial-gradient(ellipse 3.7% 3.5% at 58.5% 19.2%, var(--fx-core-2), var(--fx-arc-1) 24%, transparent);
+  --effect: fighter-pair; --cycle: 7.9s;
+}
+.art[data-art="recycler"] {
+  --light-at: 97.4% 36.8%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 5.7% 4.5% at 97.8% 22.9%, var(--fx-core-2), var(--fx-arc-1) 24%, transparent),
+    radial-gradient(ellipse 5.7% 4.9% at var(--light-at), var(--fx-core-2), var(--fx-arc-1) 25%, transparent);
+  --effect: tug-burn; --cycle: 6.8s;
+}
+@keyframes tug-burn {
+  0%, 100% { opacity: .14; transform: scaleX(.73); }
+  31% { opacity: .59; transform: scaleX(1.09); }
+  48% { opacity: .39; transform: scaleX(.95); }
+  67% { opacity: .51; transform: scaleX(1.05); }
+}
+@keyframes freighter-burn {
+  0%, 100% { opacity: .13; transform: scaleX(.72); }
+  54% { opacity: .56; transform: scaleX(1.2); }
+  71% { opacity: .42; transform: scaleX(1.03); }
+}
+@keyframes fighter-throttle {
+  0%, 79%, 100% { opacity: .1; transform: scaleX(.64); }
+  24% { opacity: .65; transform: scaleX(1.27); }
+  40% { opacity: .45; transform: scaleX(1); }
+  51% { opacity: .55; transform: scaleX(1.1); }
+}
+/* Widely spaced nozzles must not drift toward one another. */
+@keyframes fighter-pair {
+  0%, 85%, 100% { opacity: .1; }
+  27% { opacity: .62; }
+  40% { opacity: .38; }
+  54% { opacity: .52; }
+}
+
+/* Narrow louvres and arrays reflect a moving band of light. */
+.art[data-art="battleship"] {
+  --light-at: 74% 53%;
+  --trace-edge: polygon(65.5% 51%, 81% 47%, 81% 54%, 66% 61%);
+  --trace: linear-gradient(98deg, transparent 43%, var(--fx-fire-10) 49%, var(--fx-core-4) 50%, transparent 54%) 70% 0 / 200% 100%;
+  --effect: hangar-light; --cycle: 8s;
+}
+.art[data-art="colony_ship"] {
+  --light-at: 52% 43%;
+  --trace-edge: polygon(35% 41%, 65% 32.6%, 65% 43%, 35% 53%);
+  --trace: linear-gradient(80deg, transparent 40%, var(--fx-core-8) 50%, transparent 57%) 85% 0 / 200% 100%;
+  --effect: habitat-glint; --cycle: 10.1s;
+}
+.art[data-art="solar_satellite"] {
+  --light-at: 57% 19%;
+  --trace-edge: polygon(8% 18%, 30% 11%, 93% 16%, 70% 30%, 28% 48%);
+  --trace: linear-gradient(69deg, transparent 43%, var(--fx-core-9) 49%, white 50%, transparent 56%) 100% 0 / 200% 100%;
+  --effect: array-glint; --cycle: 10.8s;
+}
+.art[data-art="espionage_probe"] {
+  --light-at: 30% 53%;
+  --trace-edge: ellipse(6.6% 10.6% at var(--light-at));
+  --trace: linear-gradient(102deg, transparent 47%, var(--fx-arc-6) 49.6%, var(--fx-core-2) 50%, transparent 51%) 89% 0 / 200% 100%;
+  --effect: lens-scan; --cycle: 6.4s;
+}
+@keyframes hangar-light { from { background-position: 45% 0; opacity: .16; } 52% { opacity: .43; } to { background-position: 8% 0; opacity: .12; } }
+@keyframes habitat-glint { from { background-position: 88% 0; opacity: .04; } 46% { opacity: .28; } to { background-position: 20% 0; opacity: .04; } }
+@keyframes array-glint { from { background-position: 100% 0; opacity: .03; } 54% { opacity: .4; } to { background-position: 0 0; opacity: .03; } }
+@keyframes lens-scan { 0%, 15% { background-position: 84% 0; opacity: .03; } 44% { opacity: .61; } 79%, 100% { background-position: 55% 0; opacity: .03; } }
+
+.art[data-art="surveyor"] {
+  --light-at: 63.7% 9.4%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 4% 5.9% at var(--light-at), white, var(--fx-arc-2) 21%, transparent);
+  --effect: dish-signal; --cycle: 5.9s;
+}
+.art[data-art="excavator"] {
+  --light-at: 10.4% 55%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 5.1% 6.7% at var(--light-at), var(--fx-core-8), var(--fx-fire-6) 25%, transparent),
+    radial-gradient(ellipse 2.4% 3.2% at 8% 60%, var(--fx-fire-10), transparent);
+  --effect: drill-sparks; --cycle: 4.7s;
+}
+.art[data-art="deathstar"] {
+  --light-at: 51% 68.5%;
+  --trace: radial-gradient(ellipse 2.5% 1.8% at var(--light-at), var(--fx-core-6), var(--fx-fire-6) 31%, transparent),
+    radial-gradient(ellipse 1.4% 1% at 47.6% 68.6%, var(--fx-fire-10), transparent),
+    radial-gradient(ellipse 1.4% 1% at 54% 68.6%, var(--fx-fire-10), transparent);
+  --effect: station-windows; --cycle: 9.5s;
+}
+@keyframes dish-signal {
+  0%, 19%, 48%, 100% { opacity: .03; transform: scale(.55); }
+  26%, 39% { opacity: .72; transform: scale(1.05); }
+  33% { opacity: .16; transform: scale(.72); }
+}
+@keyframes drill-sparks {
+  0%, 18%, 45%, 73%, 100% { opacity: 0; transform: scale(.6); }
+  23%, 36% { opacity: .62; transform: scale(.96); }
+  28%, 64% { opacity: .22; transform: scale(.82); }
+}
+@keyframes station-windows {
+  0%, 100% { opacity: .11; transform: translateX(-8%); }
+  27%, 73% { opacity: .51; }
+  52% { opacity: .39; transform: translateX(8%); }
+}
 .art[data-art="light_laser"] { --light-at: 58% 26%; }
 .art[data-art="heavy_laser"] {
   --light-at: 59% 26%;
@@ -50,11 +189,6 @@
   49% { opacity: .92; }
   55% { opacity: .44; }
 }
-.art[data-art="deathstar"] { --light-at: 51% 68%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; --lamp: var(--danger); }
-.art[data-art="espionage_probe"] { --light-at: 81% 43%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; }
-.art[data-art="colony_ship"] { --light-at: 97% 29%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; }
-.art[data-art="solar_satellite"] { --light-at: 57% 66%; --beam: 12% 7%; --effect: ship-light; --cycle: 7s; --lamp: var(--sun-bright); }
-.art[data-art="recycler"] { --light-at: 98% 30%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; }
 .art[data-art="anti_ballistic_missile"] { --light-at: 32% 64%; --lamp: var(--sun-bright); }
 .order-card.facility > .art[data-art="anti_ballistic_missile"] img { object-position: 50% 5%; }
 .art[data-art="interplanetary_missile"] { --light-at: 22% 76%; --lamp: var(--sun-bright); }
@@ -117,7 +251,6 @@
 .art[data-art="jump_gate"] {
   --beam: 25% 24%; --effect: focus-light;
 }
-@keyframes ship-light { 0%, 100% { opacity: .04; } 40% { opacity: .2; } 65% { opacity: .11; } }
 @keyframes instrument-light { from { opacity: .04; } to { opacity: .34; } }
 @keyframes furnace { 0%, 100% { opacity: .09; } 33% { opacity: .48; } 51% { opacity: .18; } 70% { opacity: .32; } }
 @keyframes core-trace {
@@ -356,7 +489,7 @@
 }
 /* Let the night photography supply the ambient light. */
 :root[data-motion="full"] .art[data-portrait-light="night"]::before {
-  background: radial-gradient(ellipse 6% 7% at var(--light-at), rgb(255 246 221 / .36), transparent);
+  background: radial-gradient(ellipse 6% 7% at var(--light-at), rgb(235 244 255 / .32), transparent);
   animation: instrument-light var(--cycle, 6s) ease-in-out var(--phase, -1s) infinite alternate;
 }
 

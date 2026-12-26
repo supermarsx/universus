@@ -67,6 +67,7 @@
 .page-head[data-head="marketplace"] { --scene: url(static:marketplace-960.webp); --scene-large: url(static:marketplace-1920.webp); }
 .page-head[data-head="shop"] { --scene: url(static:shop-960.webp); --scene-large: url(static:shop-1920.webp); }
 .page-head[data-head="matrix-shop"] { --scene: url(static:matrix-shop-960.webp); --scene-large: url(static:matrix-shop-1920.webp); }
+.page-head[data-head="matrix-shop"][data-light="night"] { --scene: url(static:matrix-shop-night-960.webp); --scene-large: url(static:matrix-shop-night-1920.webp); }
 .page-head[data-head="settings-notifications"] { --scene: url(static:settings-notifications-960.webp); --scene-large: url(static:settings-notifications-1920.webp); }
 .page-head[data-head="settings-appearance"] { --scene: url(static:settings-appearance-960.webp); --scene-large: url(static:settings-appearance-1920.webp); }
 .page-head[data-head="settings-security"] { --scene: url(static:settings-security-960.webp); --scene-large: url(static:settings-security-1920.webp); }
@@ -90,7 +91,7 @@
 .page-head[data-head="marketplace"][data-light="night"] { --scene: url(static:marketplace-night-960.webp); --scene-large: url(static:marketplace-night-1920.webp); }
 /* The local light changes the exposure of orbital shots and interior displays. */
 .page-head[data-light="night"] .page-picture img,
-.page-head[data-light="night"]:is([data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="leaderboard"], [data-head="achievements"], [data-head="simulator"]) .page-picture::before {
+.page-head[data-light="night"]:is([data-head="shop"], [data-head^="settings"], [data-head="leaderboard"], [data-head="achievements"], [data-head="simulator"]) .page-picture::before {
   --exposure: brightness(.71) contrast(1.13) saturate(.79) hue-rotate(10deg);
 }
 .page-head[data-head="galaxy"][data-light="night"] .page-picture::before {
