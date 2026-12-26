@@ -14,7 +14,7 @@
     /** Only by a press of a button, and only to a page or program, never a script. */
     const leave = (url) => {
       if (!/^https?:\/\//.test(url)) throw new Error(t('assistant.invalid'));
-      window.location.assign(url);
+      return visitDestination(url);
     };
     if (asked.problem) {
       root.innerHTML = `<section class="panel"><p class="callout" role="alert">${text('assistant.invalid')}</p>
@@ -52,7 +52,7 @@
       if (!chosen.length) return feedback(form, t('assistant.choose'), true);
       submitForm(form, t('assistant.sending'), async () => {
         const answer = await withIdentity(() => agree(chosen), window.location.pathname);
-        if (answer) leave(answer.redirectUrl);
+        if (answer) await leave(answer.redirectUrl);
         else feedback(form, '');
       });
     });

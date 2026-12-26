@@ -1,4 +1,7 @@
 {
+  "shell.leave_game": "Sair do Universus?",
+  "shell.outside": "Vais abrir {host}. Confirma o endereço. Nunca partilhes a tua palavra-passe do Universus nem os teus códigos de recuperação ou de acesso.",
+  "shell.visit": "Continuar",
   "shell.skip": "Saltar para o conteúdo",
   "shell.login": "Iniciar sessão",
   "shell.register": "Criar conta",

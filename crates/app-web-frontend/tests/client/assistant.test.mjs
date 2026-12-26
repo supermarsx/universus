@@ -69,9 +69,11 @@ async function open({ request = 'client_id=x', asked = ASKED, approve = () => ({
       seen.sent.push(body);
       return approve(seen.sent.length);
     },
+    location: new URL('https://game.example/assistants/connect'),
+    document: { addEventListener() {} },
     window: { location: { pathname: '/assistants/connect', assign: (url) => seen.left.push(url) } }
   };
-  await new Function(...Object.keys(helpers), `${source}\nreturn loadAssistant;`)(...Object.values(helpers))(root);
+  await new Function(...Object.keys(helpers), `${read('../destinations')}\n${source}\nreturn loadAssistant;`)(...Object.values(helpers))(root);
   seen.html = root.innerHTML;
   seen.allow = async () => { listeners['form:submit']({ preventDefault() {} }); await seen.done; };
   seen.refuse = () => listeners['[data-cancel]:click']();
@@ -118,7 +120,7 @@ test('what lets the app act is asked apart and never ticked beforehand', async (
 
 test('refusing goes back without asking the API', async () => {
   const seen = await open();
-  seen.refuse();
+  await seen.refuse();
   assert.deepEqual([seen.sent, seen.left], [[], [ASKED.cancelUrl]]);
 });
 

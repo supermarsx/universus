@@ -95,8 +95,7 @@
         }));
         keys.done();
         $('[type="submit"]', form).disabled = true;
-        if (answer.redirectUrl) window.location.assign(answer.redirectUrl);
-        else window.location.assign(`/shop?order=${id(answer.order.id)}`);
+        if (!answer.redirectUrl || !await visitDestination(answer.redirectUrl)) window.location.assign(`/shop?order=${id(answer.order.id)}`);
       }
     });
 
@@ -235,7 +234,7 @@
       pay?.addEventListener('click', () => withButtonLock(pay, async () => {
         try {
           const answer = await send(`/api/payments/orders/${id(order.id)}/checkout`, { locale: language });
-          if (answer.redirectUrl) window.location.assign(answer.redirectUrl); else again();
+          if (!answer.redirectUrl || !await visitDestination(answer.redirectUrl)) again();
         } catch (error) { tellRefusal(error); again(); }
       }));
       wireDeeds(root, '[data-stop]', async () => {

@@ -260,7 +260,7 @@
   /** Sends the browser to a provider. It comes back to /oauth/callback. */
   async function openProvider(path, provider, next) {
     const { url } = await api(path, { method: 'POST', body: jsonBody({ provider, next }) });
-    window.location.assign(url);
+    await visitDestination(url);
   }
 
   let signInOptions = null;

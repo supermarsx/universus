@@ -1,4 +1,7 @@
 {
+  "shell.leave_game": "Universus verlassen?",
+  "shell.outside": "Du öffnest gleich {host}. Prüfe die Adresse. Gib niemals dein Universus-Passwort, deine Wiederherstellungscodes oder deine Anmeldecodes weiter.",
+  "shell.visit": "Weiter",
   "shell.skip": "Zum Inhalt springen",
   "shell.login": "Anmelden",
   "shell.register": "Konto erstellen",
