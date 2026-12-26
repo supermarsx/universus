@@ -241,7 +241,9 @@ pub async fn notify(
             "SELECT types.id, types.default_priority,
                     COALESCE(types.is_active, TRUE) AS is_active,
                     types.is_mandatory,
-                    COALESCE(preferences.enabled, TRUE) AS enabled,
+                    COALESCE(preferences.enabled,
+                        notification_in_app(notification_default_preset($1), types.type_name,
+                                            types.category, types.is_mandatory)) AS enabled,
                     COALESCE(preferences.min_priority, 1) AS min_priority,
                     types.outbound_category,
                     types.email_allowed AND COALESCE(preferences.email_enabled, FALSE)
@@ -433,9 +435,13 @@ pub enum MarkReadOutcome {
     NotFound,
 }
 
+pub(crate) const PRESETS: [&str; 5] = ["standard", "essentials", "balanced", "everything", "quiet"];
+
 /// One notification type with the settings that apply to a player.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationPreferenceRow {
+    pub inherited: bool,
+    pub default_preset: String,
     pub type_name: String,
     pub category: String,
     pub description: Option<String>,
@@ -687,13 +693,19 @@ impl Database {
         let rows = client
             .query(
                 "SELECT types.type_name, types.category, types.description, types.is_mandatory,
-                        types.is_mandatory OR COALESCE(preferences.enabled, TRUE) AS enabled,
-                        COALESCE(preferences.sound_enabled, FALSE) AS sound_enabled,
+                        defaults.preset AS default_preset,
+                        preferences.enabled IS NULL AND preferences.sound_enabled IS NULL AS inherited,
+                        types.is_mandatory OR COALESCE(preferences.enabled,
+                            notification_in_app(defaults.preset, types.type_name,
+                                                types.category, types.is_mandatory)) AS enabled,
+                        COALESCE(preferences.sound_enabled,
+                            notification_sound(defaults.preset, types.type_name)) AS sound_enabled,
                         COALESCE(preferences.desktop_enabled, FALSE) AS desktop_enabled,
                         COALESCE(preferences.email_enabled, FALSE) AS email_enabled,
                         COALESCE(preferences.sms_enabled, FALSE) AS sms_enabled,
                         COALESCE(preferences.min_priority, 1) AS min_priority
                  FROM notification_types AS types
+                 CROSS JOIN notification_default_preset($1) AS defaults(preset)
                  LEFT JOIN notification_preferences AS preferences
                         ON preferences.notification_type_id = types.id
                        AND preferences.user_id = $1
@@ -704,6 +716,42 @@ impl Database {
             .await
             .map_err(|error| error.to_string())?;
         Ok(rows.iter().map(map_notification_preference_row).collect())
+    }
+
+    /// One statement replaces only the two in-game channels. Clearing them
+    /// resumes live inheritance, including after an administrator changes policy.
+    pub async fn apply_notification_preset(
+        &self,
+        user_id: i32,
+        preset: &str,
+    ) -> Result<(), NotificationPreferenceError> {
+        if preset != "default" && !PRESETS.contains(&preset) {
+            return Err(NotificationPreferenceError::Invalid(
+                "unknown notification preset",
+            ));
+        }
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| NotificationPreferenceError::Database(error.to_string()))?;
+        client
+            .execute(
+                "INSERT INTO notification_preferences
+                 (user_id, notification_type_id, enabled, sound_enabled)
+             SELECT $1, id,
+                    CASE WHEN $2::TEXT <> 'default'
+                         THEN notification_in_app($2, type_name, category, is_mandatory) END,
+                    CASE WHEN $2::TEXT <> 'default' THEN notification_sound($2, type_name) END
+             FROM notification_types ORDER BY id
+             ON CONFLICT (user_id, notification_type_id) DO UPDATE SET
+                 enabled = EXCLUDED.enabled, sound_enabled = EXCLUDED.sound_enabled,
+                 updated_at = now()",
+                &[&user_id, &preset],
+            )
+            .await
+            .map_err(|error| NotificationPreferenceError::Database(error.to_string()))?;
+        Ok(())
     }
 
     pub async fn update_notification_preference(
@@ -746,7 +794,7 @@ impl Database {
                     INSERT INTO notification_preferences AS current
                         (user_id, notification_type_id, enabled, sound_enabled,
                          desktop_enabled, email_enabled, sms_enabled, min_priority)
-                    SELECT $1, id, COALESCE($3::BOOLEAN, TRUE), COALESCE($4::BOOLEAN, FALSE),
+                    SELECT $1, id, $3::BOOLEAN, $4::BOOLEAN,
                            COALESCE($5::BOOLEAN, FALSE), COALESCE($6::BOOLEAN, FALSE),
                            COALESCE($7::BOOLEAN, FALSE), COALESCE($8::INTEGER, 1)
                     FROM notification_types WHERE type_name = $2
@@ -761,12 +809,18 @@ impl Database {
                     RETURNING *
                  )
                  SELECT types.type_name, types.category, types.description, types.is_mandatory,
-                        types.is_mandatory OR COALESCE(saved.enabled, TRUE) AS enabled,
-                        COALESCE(saved.sound_enabled, FALSE) AS sound_enabled,
+                        defaults.preset AS default_preset,
+                        saved.enabled IS NULL AND saved.sound_enabled IS NULL AS inherited,
+                        types.is_mandatory OR COALESCE(saved.enabled,
+                            notification_in_app(defaults.preset, types.type_name,
+                                                types.category, types.is_mandatory)) AS enabled,
+                        COALESCE(saved.sound_enabled,
+                            notification_sound(defaults.preset, types.type_name)) AS sound_enabled,
                         COALESCE(saved.desktop_enabled, FALSE) AS desktop_enabled,
                         saved.email_enabled, saved.sms_enabled,
                         COALESCE(saved.min_priority, 1) AS min_priority
                  FROM saved
+                 CROSS JOIN notification_default_preset($1) AS defaults(preset)
                  JOIN notification_types AS types ON types.id = saved.notification_type_id",
                 &[
                     &user_id,
@@ -869,6 +923,8 @@ fn map_notification_row(row: &Row) -> NotificationRow {
 
 fn map_notification_preference_row(row: &Row) -> NotificationPreferenceRow {
     NotificationPreferenceRow {
+        inherited: row.get("inherited"),
+        default_preset: row.get("default_preset"),
         type_name: row.get("type_name"),
         category: row.get("category"),
         description: row.get("description"),

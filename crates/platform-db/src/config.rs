@@ -459,6 +459,7 @@ impl BalanceValues {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SettingRule {
     data_type: String,
+    notification_preset: bool,
     legal_document: bool,
     is_integer: bool,
     min_milli: Option<i64>,
@@ -476,6 +477,8 @@ impl SettingRule {
         };
         Ok(Self {
             data_type: row.get("data_type"),
+            notification_preset: row.get::<_, &str>("parameter_key")
+                == "notifications.default_preset",
             legal_document: matches!(
                 row.get::<_, &str>("parameter_key"),
                 "legal.terms_text" | "legal.privacy_text" | "legal.footer_links"
@@ -509,6 +512,13 @@ impl SettingRule {
                 "false" | "0" => Ok("false".to_string()),
                 _ => Err("must be true or false".to_string()),
             },
+            "string" if self.notification_preset => {
+                if crate::notifications::PRESETS.contains(&value) {
+                    Ok(value.to_string())
+                } else {
+                    Err("unknown notification preset".into())
+                }
+            }
             "string" if self.legal_document => {
                 let text = value.replace("\r\n", "\n").replace('\r', "\n");
                 if text.chars().count() > 50_000 {
@@ -1100,6 +1110,7 @@ mod tests {
     fn number(is_integer: bool, min: Option<i64>, max: Option<i64>) -> SettingRule {
         SettingRule {
             data_type: "number".to_string(),
+            notification_preset: false,
             legal_document: false,
             is_integer,
             min_milli: min,

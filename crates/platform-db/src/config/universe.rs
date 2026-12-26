@@ -19,6 +19,7 @@ fn keys() -> Vec<&'static str> {
             crate::account_age::TRADE,
             crate::account_age::CHAT,
             crate::account_age::ATTACK,
+            "notifications.default_preset",
             "buildings.queue_forecasts",
             "buildings.compare_forecasts",
             "buildings.forecast_notice",

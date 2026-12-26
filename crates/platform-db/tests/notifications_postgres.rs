@@ -159,6 +159,125 @@ async fn notify_belongs_to_the_transaction_of_its_caller() {
 }
 
 #[tokio::test]
+async fn presets_inherit_live_scoped_defaults_and_preserve_unrelated_channels() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let owner = player(&database, "Owner").await;
+    let other = player(&database, "Other").await;
+    let client = db.client().await;
+    client
+        .execute(
+            "UPDATE config_parameters SET current_value = 'quiet'
+         WHERE parameter_key = 'notifications.default_preset'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let rows = database.list_notification_preferences(owner).await.unwrap();
+    assert!(rows.iter().all(|r| r.inherited
+        && r.default_preset == "quiet"
+        && r.in_app == r.mandatory
+        && !r.sound));
+    assert_eq!(
+        database
+            .create_notification(&fleet_returned(owner))
+            .await
+            .unwrap(),
+        NotifyOutcome::Suppressed
+    );
+    let saved = database
+        .update_notification_preference(
+            owner,
+            "fleet_returned",
+            NotificationPreferenceChange {
+                browser: Some(true),
+                email: Some(true),
+                sms: Some(true),
+                min_priority: Some(3),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(saved.inherited && !saved.in_app && !saved.sound);
+    client.execute(
+        "UPDATE universes SET game_settings = jsonb_build_object('notifications.default_preset', 'balanced')
+         WHERE id = (SELECT universe_id FROM users WHERE id = $1)", &[&owner]
+    ).await.unwrap();
+    assert!(matches!(
+        database
+            .create_notification(&fleet_returned(other))
+            .await
+            .unwrap(),
+        NotifyOutcome::Stored(_)
+    ));
+    for preset in [
+        "everything",
+        "quiet",
+        "standard",
+        "essentials",
+        "balanced",
+        "default",
+    ] {
+        database
+            .apply_notification_preset(owner, preset)
+            .await
+            .unwrap();
+        let rows = database.list_notification_preferences(owner).await.unwrap();
+        assert!(!rows.is_empty());
+        for r in rows {
+            assert_eq!(r.inherited, preset == "default");
+            assert_eq!(r.default_preset, "balanced");
+            let urgent = matches!(r.type_name.as_str(), "under_attack" | "order_failed");
+            let essential = urgent
+                || r.mandatory
+                || r.category == "system"
+                || matches!(
+                    r.type_name.as_str(),
+                    "combat_report" | "joint_attack_invitation" | "private_message"
+                );
+            assert_eq!(
+                r.in_app,
+                match preset {
+                    "quiet" => r.mandatory,
+                    "essentials" => essential,
+                    _ => true,
+                }
+            );
+            assert_eq!(
+                r.sound,
+                preset == "everything" || (matches!(preset, "balanced" | "default") && urgent)
+            );
+            if r.type_name == "fleet_returned" {
+                assert!(r.email && r.sms && r.browser && r.min_priority == 3);
+            }
+        }
+    }
+    assert!(database
+        .apply_notification_preset(owner, "invalid")
+        .await
+        .is_err());
+    let saved = database
+        .update_notification_preference(owner, "under_attack", in_app(false))
+        .await
+        .unwrap();
+    assert!(!saved.inherited && !saved.in_app && saved.sound);
+    client
+        .execute(
+            "UPDATE universes SET game_settings = game_settings - 'notifications.default_preset'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(database
+        .list_notification_preferences(owner)
+        .await
+        .unwrap()
+        .iter()
+        .all(|r| !r.sound && r.in_app == r.mandatory));
+}
+
+#[tokio::test]
 async fn preferences_decide_what_is_stored() {
     let db = TestDatabase::create().await;
     let database = db.database();
