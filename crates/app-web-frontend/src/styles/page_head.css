@@ -202,3 +202,9 @@
 }
 
 .page-head:is([data-head="notifications"], [data-head="leaderboard"]) .page-place:empty { display: none; }
+
+/* The depot was photographed against an unlit hangar. Lift the apron without
+   warming the floodlights or brightening the text overlay. */
+.page-head[data-head="depot"][data-light="night"] .page-picture::before {
+  --exposure: brightness(1.7) saturate(.9);
+}

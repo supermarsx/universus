@@ -701,3 +701,7 @@
   animation: plasma-shot var(--cycle) linear infinite;
 }
 @keyframes plasma-shot { 0%, 47%, 58%, 100% { opacity: 1; } 49%, 54% { opacity: 0; } }
+
+.art[data-art="alliance_depot"][data-portrait-light="night"] img {
+  filter: brightness(1.62) saturate(.92);
+}
