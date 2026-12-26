@@ -1135,6 +1135,10 @@ scene('game pages', async () => {
   const spacing = () => page.js("getComputedStyle(document.querySelector('.game-skin h2')).letterSpacing");
   check('own CSS shows', await spacing() === '7px' && await offers(), await spacing());
   await page.look('game own css');
+  await page.click('.footer-legal > summary');
+  if (!await page.until("!!document.querySelector('.footer-legal[open] .own-css-off button')?.offsetWidth")) {
+    throw Error('The custom style switch is missing from the footer menu');
+  }
   await page.click('form[action="/look/own/off"] button');
   check('and is turned off from the page', await page.until("getComputedStyle(document.querySelector('.game-skin h2')).letterSpacing!=='7px'") && !await offers(), await spacing());
   await page.ready();
