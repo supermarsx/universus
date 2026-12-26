@@ -1725,10 +1725,9 @@ async fn a_stopped_shard_fails_quickly_and_for_its_own_players_only() {
         assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(quick.elapsed() < Duration::from_secs(4));
 
-        // A global board must never publish incomplete ranks. Local boards
-        // still work for players on the healthy shard.
+        // Both ranking views work independently of other universes.
         for (uri, status) in [
-            ("/api/leaderboard/global", StatusCode::SERVICE_UNAVAILABLE),
+            ("/api/leaderboard/global", StatusCode::OK),
             ("/api/leaderboard", StatusCode::OK),
         ] {
             let answer = shards
@@ -2081,7 +2080,7 @@ async fn shards_work_without_the_right_to_create_tables() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn global_leaderboard_merges_shards_with_identical_player_numbers() {
+async fn positions_isolate_shards_with_identical_player_numbers() {
     let shards = Shards::open().await;
     let alice = shards.register("Alice", UNIVERSES[0]).await;
     let bruno = shards.register("Bruno", UNIVERSES[1]).await;
@@ -2104,7 +2103,7 @@ async fn global_leaderboard_merges_shards_with_identical_player_numbers() {
             .await
             .unwrap();
     }
-    for (user, rank) in [(alice, 131), (bruno, 132)] {
+    for (user, rank, page, name) in [(alice, 1, 1, "Alice"), (bruno, 131, 3, "Bruno")] {
         let answer = shards
             .send(
                 "GET",
@@ -2115,10 +2114,12 @@ async fn global_leaderboard_merges_shards_with_identical_player_numbers() {
             .await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         let board = &answer.body["data"];
-        assert_eq!(board["total"], 132);
-        assert_eq!(board["page"], 3);
+        assert_eq!(board["total"], rank);
+        assert_eq!(board["page"], page);
         assert_eq!(board["ownRank"], rank);
-        assert_eq!(board["entries"][30]["name"], "Alice");
-        assert_eq!(board["entries"][31]["name"], "Bruno");
+        assert_eq!(
+            board["entries"].as_array().unwrap().last().unwrap()["name"],
+            name
+        );
     }
 }

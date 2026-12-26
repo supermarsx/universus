@@ -1,7 +1,7 @@
 # Rankings, achievements and seasons
 > How points are counted, and what else there is to win.
 
-The Global tab compares players across online universes. Choose a points category and use Show my place to find your position.
+Positions ranks players in your universe. Choose a points category and use Show my place to find your position.
 
 ## #points Points
 You get one point for every {per_point} resources you spend on something that is finished: buildings, research, ships and defenses. It does not matter which resource.

@@ -61,34 +61,23 @@ async fn global_handler(
     let Ok(Query(parameters)) = parameters else {
         return bad_request("Invalid ranking parameters");
     };
-    let (category, page) = match parse(&parameters) {
-        Ok(query) => query,
-        Err(error) => return error.into_response(),
-    };
-    let (database, viewer, universe_id) = match player(&user.user_id, db).await {
-        Ok(player) => player,
-        Err(error) => return error.into_response(),
-    };
-    let ranking = database.global_player_ranking(
-        accounts.several_shards(),
-        universe_id,
-        viewer,
-        category,
-        page,
-    );
-    match tokio::time::timeout(std::time::Duration::from_secs(8), ranking).await {
-        Ok(Ok(page)) => success(json!({
-            "scope": "global",
+    // Keep existing bookmarks but use the same universe and cache as the Players tab.
+    match ranking(Board::Players, &user.user_id, db, &accounts, &parameters).await {
+        Ok((category, page)) => success(json!({
+            "scope": "universe",
             "category": category.key(),
             "page": page.page,
             "pageSize": PAGE_SIZE,
             "pages": (page.total + PAGE_SIZE - 1) / PAGE_SIZE,
             "total": page.total,
             "ownRank": page.own_rank,
-            "entries": page.entries,
+            "entries": page.entries.iter().map(|entry| json!({
+                "rank": entry.rank,
+                "name": entry.name,
+                "points": entry.scores.get(category),
+            })).collect::<Vec<_>>(),
         })),
-        Ok(Err(error)) => unavailable("global ranking", &error).into_response(),
-        Err(_) => service_unavailable(UNAVAILABLE),
+        Err(error) => error.into_response(),
     }
 }
 

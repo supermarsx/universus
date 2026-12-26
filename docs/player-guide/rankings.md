@@ -1,6 +1,6 @@
 # Rankings, achievements and seasons
 
-The Global tab compares players across online universes. Choose a points category and use Show my place to find your position.
+Positions ranks players in your universe. Choose a points category and use Show my place to find your position.
 
 ## Points
 

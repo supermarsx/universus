@@ -256,7 +256,7 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn global_leaderboard_only_shows_public_ranked_players_in_online_universes() {
+async fn positions_ignore_higher_scores_in_other_universes() {
     let db = TestDatabase::create().await;
     let app = router(&db);
     let ada = sign_in(&db, "Ada", "player").await;
@@ -277,17 +277,17 @@ async fn global_leaderboard_only_shows_public_ranked_players_in_online_universes
     let uri = "/api/leaderboard/global";
     let result = read(&app, uri, &ada).await;
     let board = &result["data"];
-    assert_eq!(board["scope"], "global");
-    assert_eq!(board["total"], 51);
-    assert_eq!(board["ownRank"], 51);
-    assert_eq!(board["pages"], 2);
-    assert_eq!(board["entries"].as_array().unwrap().len(), 50);
+    assert_eq!(board["scope"], "universe");
+    assert_eq!(board["total"], 1);
+    assert_eq!(board["ownRank"], 1);
+    assert_eq!(board["pages"], 1);
+    assert_eq!(board["entries"].as_array().unwrap().len(), 1);
     assert_eq!(
         board["entries"][0],
-        json!({"name":"pilot_50","universeName":"Cygnus","rank":1,"points":150})
+        json!({"name":"Ada","rank":1,"points":5})
     );
     let own = read(&app, &format!("{uri}?page=own"), &ada).await;
-    assert_eq!(own["data"]["page"], 2);
+    assert_eq!(own["data"]["page"], 1);
     assert_eq!(own["data"]["entries"][0]["name"], "Ada");
     let economy = read(&app, &format!("{uri}?category=economy"), &ada).await;
     assert_eq!(economy["data"]["ownRank"], 1);
