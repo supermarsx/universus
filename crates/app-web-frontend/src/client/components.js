@@ -71,13 +71,13 @@
    * `action` is HTML, usually a small button. Call `startCountdowns(root)` once
    * the item is in the page.
    */
-  function queueItem({ title, detail = '', remaining = null, total = 0, action = '' }) {
+  function queueItem({ title, detail = '', remaining = null, total = 0, action = '', estimate = '' }) {
     const running = remaining !== null;
     const orbit = `<svg class="orbit" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/>${running ? '<circle class="done" cx="20" cy="20" r="16" pathLength="100" stroke-dasharray="0 100"/>' : ''}<circle class="body" cx="20" cy="20" r="4"/></svg>`;
     const time = running
       ? `<time class="queue-time" data-ends="${serverNow() + numeric(remaining) * 1000}" data-total="${numeric(total)}">${escapeHtml(formatDuration(remaining))}</time>`
       : `<span class="queue-time">${escapeHtml(t('shell.queue.waiting'))}</span>`;
-    return `<li class="queue-item${running ? '' : ' is-waiting'}">${orbit}<span class="queue-text"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(detail)}</small></span><span>${time}${action}</span></li>`;
+    return `<li class="queue-item${running ? '' : ' is-waiting'}">${orbit}<span class="queue-text"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(detail)}</small></span>${estimate}<span>${time}${action}</span></li>`;
   }
   const queueList = (items) => `<ol class="queue">${items.map(queueItem).join('')}</ol>`;
 
