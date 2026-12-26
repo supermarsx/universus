@@ -77,7 +77,7 @@ fn field(id: &str, label: &str, attributes: &str, hint: Option<&str>) -> String 
 fn terms_fields() -> String {
     r#"<fieldset class="auth-form" data-terms><legend>{{public.terms.legend}}</legend>
   <p class="field-hint" data-terms-draft hidden>{{public.terms.draft}}</p>
-  <div class="field field-check"><input id="accept-terms" type="checkbox" name="accept_terms" required aria-describedby="accept-terms-hint accept-terms-error"><label for="accept-terms">{{public.terms.accept}}</label><p class="field-hint" id="accept-terms-hint"><a href="/terms" target="_blank" rel="noopener" data-terms-link>{{public.terms.read_terms}}</a> &middot; <a href="/privacy-policy" target="_blank" rel="noopener" data-privacy-link>{{public.terms.read_privacy}}</a></p><p class="field-error" id="accept-terms-error" hidden></p></div>
+  <div class="field field-check"><input id="accept-terms" type="checkbox" name="accept_terms" required aria-describedby="accept-terms-hint accept-terms-error"><label for="accept-terms">{{public.terms.accept}}</label><p class="field-hint" id="accept-terms-hint"><a href="/terms" target="_blank" rel="noopener noreferrer" data-terms-link>{{public.terms.read_terms}}</a> &middot; <a href="/privacy-policy" target="_blank" rel="noopener noreferrer" data-privacy-link>{{public.terms.read_privacy}}</a></p><p class="field-error" id="accept-terms-error" hidden></p></div>
   <div class="field field-check"><input id="confirm-age" type="checkbox" name="confirm_age" required aria-describedby="confirm-age-error"><label for="confirm-age" data-age-label>{{public.terms.age_loading}}</label><p class="field-error" id="confirm-age-error" hidden></p></div>
 </fieldset>"#
         .to_string()
@@ -155,7 +155,11 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
       <button type="button" class="link-button" data-back>{{{{public.login.back}}}}</button>
     </div>
   </div>
-  <button type="submit" class="wide" disabled data-held>{{{{public.login.submit}}}}</button>
+  <p class="field-hint" id="login-terms">{{{{public.login.agreement}}}}
+    <a href="/terms" target="_blank" rel="noopener noreferrer">{{{{public.terms.read_terms}}}}</a> &middot;
+    <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">{{{{public.terms.read_privacy}}}}</a>
+  </p>
+  <button type="submit" class="wide" aria-describedby="login-terms" disabled data-held>{{{{public.login.submit}}}}</button>
   {FEEDBACK}
 </form>
 {PROVIDERS}
@@ -1092,6 +1096,10 @@ mod tests {
             let (_, html) = page(Request::get(path)).await;
             assert_eq!(html.matches(r#"type="checkbox""#).count(), 2, "{path}");
             assert!(!html.contains("checked"), "{path}");
+            assert!(html.contains(
+                r#"href="/terms" target="_blank" rel="noopener noreferrer" data-terms-link"#
+            ));
+            assert!(html.contains(r#"href="/privacy-policy" target="_blank" rel="noopener noreferrer" data-privacy-link"#));
             for name in ["accept_terms", "confirm_age"] {
                 assert!(
                     html.contains(&format!(r#"name="{name}" required"#)),
@@ -1102,6 +1110,22 @@ mod tests {
         }
         let (_, html) = page(Request::get("/oauth/register")).await;
         assert!(!html.contains(r#"type="password""#));
+    }
+
+    #[tokio::test]
+    async fn login_explains_agreement_before_submit_without_a_registration_checkbox() {
+        let (_, html) = page(Request::get("/login")).await;
+        let (_, notice) = html.split_once(r#"id="login-terms""#).unwrap();
+        let (notice, _) = notice
+            .split_once(r#"aria-describedby="login-terms""#)
+            .unwrap();
+        assert!(notice.contains("By logging in, you agree to the terms of use."));
+        for path in ["/terms", "/privacy-policy"] {
+            assert!(notice.contains(&format!(
+                r#"href="{path}" target="_blank" rel="noopener noreferrer""#
+            )));
+        }
+        assert!(!html.contains("accept_terms"));
     }
 
     /// The sky moves where somebody signs in, and nowhere else (UIX-040).

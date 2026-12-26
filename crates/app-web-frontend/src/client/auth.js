@@ -306,7 +306,15 @@
     return {
       /** False if the player has not seen the terms yet and must tick again. */
       async ready() {
-        if (shown) return true;
+        // Universe availability may have been loading since form validation.
+        // Check the current choices before sending the registration request.
+        if (shown) {
+          const missing = [accept, age].find((box) => !box.checked);
+          if (!missing) return true;
+          fieldError(missing, t('shell.field.tick'));
+          missing.focus();
+          return false;
+        }
         accept.checked = false;
         age.checked = false;
         try { await load(); } catch (_) { throw new Error(t('public.terms.unavailable')); }

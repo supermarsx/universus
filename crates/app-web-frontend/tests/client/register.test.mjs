@@ -55,7 +55,7 @@ test('the password checklist updates locally and announces only changed states i
 });
 
 /** Sends the form once; `refusal` is the code of the answer. */
-async function signUp(refusal, universes) {
+async function signUp(refusal, universes, cleared) {
   const select = {
     options: [],
     selectedOptions: [],
@@ -99,11 +99,23 @@ async function signUp(refusal, universes) {
   form.replaceWith = (result) => { seen.result = result.innerHTML; };
   new Function(...Object.keys(helpers), `${source}\nreturn wireRegister;`)(...Object.values(helpers))(form);
   submit({ preventDefault() {} });
+  if (cleared) {
+    form.elements[cleared].checked = false;
+    form.elements[cleared].focus = () => { seen.focused = cleared; };
+  }
   await seen.done;
   return { ...seen, field, offered: select.options.map((item) => item.value) };
 }
 
 const universe = (id) => ({ id, name: `U${id}`, speed: 1, playerCount: 0, registrationOpen: true });
+
+test('clearing either required confirmation during registration prevents the request', async () => {
+  for (const box of ['accept_terms', 'confirm_age']) {
+    const seen = await signUp('unexpected', [universe(1)], box);
+    assert.equal(seen.sent, null);
+    assert.equal(seen.focused, box);
+  }
+});
 
 test('a taken name leaves the choice of universe alone', async () => {
   const seen = await signUp('account_exists', [universe(1), universe(2)]);
