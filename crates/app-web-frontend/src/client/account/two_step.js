@@ -93,14 +93,15 @@
 
   function loginMailPanel(state, hasPassword) {
     const text = (key) => escapeHtml(t(key));
-    const status = state.emailLogin ? statusChip(t('account.on'), 'good') : statusChip(t('account.off'), 'warn');
+    const status = state.emailLogin && state.emailLoginAllowed ? statusChip(t('account.on'), 'good') : statusChip(t('account.off'), 'warn');
+    const unavailable = !state.emailLoginAllowed ? `<p class="field-hint">${text('account.login_mail.unavailable')} <a href="/account/email">${text('account.email.current')}</a></p>` : '';
     const code = state.enrolled ? accountField({ id: 'mail-proof', label: t('account.sign_in.confirm_code'), attributes: 'type="text" name="code" required maxlength="64" autocomplete="one-time-code" spellcheck="false"' }) : '';
     const action = !hasPassword ? `<p><a href="/account/password">${text('account.password.set')}</a></p>`
-      : !state.emailLoginAllowed && !state.emailLogin ? `<p class="field-hint">${text('account.login_mail.unavailable')} <a href="/account/email">${text('account.email.current')}</a></p>`
+      : !state.emailLoginAllowed && !state.emailLogin ? ''
       : `<form method="post" class="stacked-form narrow-form" data-login-mail novalidate>
           ${currentPasswordField('mail-password')}${code}
           <button type="submit" class="${state.emailLogin ? 'danger' : 'secondary'}">${text(state.emailLogin ? 'account.login_mail.disable' : 'account.login_mail.enable')}</button>${FORM_FEEDBACK}</form>`;
-    return `<section class="panel"><h2>${text('account.login_mail.title')} ${status}</h2><p>${text('account.login_mail.about')}</p>${action}</section>`;
+    return `<section class="panel"><h2>${text('account.login_mail.title')} ${status}</h2><p>${text('account.login_mail.about')}</p>${unavailable}${action}</section>`;
   }
 
   function wireLoginMailSettings(root, state) {

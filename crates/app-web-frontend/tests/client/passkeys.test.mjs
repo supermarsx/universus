@@ -116,6 +116,8 @@ test('email login settings require eligibility and include existing app proof wh
   const { ui, form, calls } = setup();
   assert.doesNotMatch(ui.loginMailPanel({ emailLoginAllowed: false }, true), /data-login-mail/);
   assert.doesNotMatch(ui.loginMailPanel({ emailLoginAllowed: true }, false), /data-login-mail/);
+  const suspended = ui.loginMailPanel({ emailLoginAllowed: false, emailLogin: true }, true);
+  assert.match(suspended, /account.off.*login_mail.unavailable.*login_mail.disable/s);
   for (const enrolled of [false, true]) {
     const state = { emailLoginAllowed: true, enrolled, emailLogin: enrolled };
     assert.match(ui.loginMailPanel(state, true), /data-login-mail/);
