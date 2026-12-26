@@ -335,6 +335,13 @@ async fn what_happened_since_is_neither_repeated_nor_forgotten() {
         mail(lost, bob, name, due).await;
     }
     open_session(lost, bob).await;
+    lost.batch_execute(&format!(
+        "INSERT INTO auth_second_factors(user_id, secret_key_id, secret_nonce, secret_ciphertext, confirmed_at)
+         VALUES ({bob}, 'test', decode(repeat('00', 12), 'hex'), decode(repeat('00', 36), 'hex'), now());
+         INSERT INTO auth_passkeys (user_id, credential_id, name, credential) VALUES ({bob}, 'test', 'Phone', '{{}}');
+         INSERT INTO auth_passkey_challenges (user_id, challenge_id, kind, state, auth_epoch)
+         VALUES ({bob}, 'pending', 'login', '{{}}', 0)"
+    )).await.unwrap();
 
     // The chosen moment.
     let restored_to: SystemTime = lost.query_one("SELECT now()", &[]).await.unwrap().get(0);
@@ -432,6 +439,16 @@ async fn what_happened_since_is_neither_repeated_nor_forgotten() {
         reports.push(report);
     }
     let report = &reports[0];
+    assert_eq!(report["accessClosed"]["passkeys"], 1);
+    assert_eq!(report["accessClosed"]["passkeyChallenges"], 1);
+    assert_eq!(
+        number(&restored, "SELECT COUNT(*) FROM auth_passkeys").await,
+        0
+    );
+    assert_eq!(
+        number(&restored, "SELECT COUNT(*) FROM auth_passkey_challenges").await,
+        0
+    );
     assert_eq!(report["payments"]["credited"]["orders"], 3, "{report:#}");
     assert_eq!(
         number(

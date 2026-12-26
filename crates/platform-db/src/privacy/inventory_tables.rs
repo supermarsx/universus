@@ -37,6 +37,19 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Delete(MINE)])
         .account()
         .codes(&["issuer", "provider"]),
+    table("auth_passkey_challenges", "An unfinished passkey check or registration.")
+        .people(&["user_id"])
+        .personal(&["challenge_id", "state"])
+        .not_exported("Short-lived authentication state may contain session identifiers.")
+        .erase(&[Erase::Delete(MINE)])
+        .sooner("Checks expire after five minutes. New checks delete expired records.")
+        .codes(&["kind"]),
+    table("auth_passkeys", "Passkeys for two-step sign-in.")
+        .people(&["user_id"])
+        .personal(&["credential_id", "credential", "name"])
+        .rows("passkeys", MINE, &["credential_id", "credential"])
+        .erase(&[Erase::Delete(MINE)])
+        .account(),
     table("auth_recovery_codes", "Codes for signing in without the second factor.")
         .people(&["user_id"])
         .personal(&["code_digest"])
@@ -2145,7 +2158,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             Erase::Kept("Part of the map, under the number of the emptied account."),
         ])
         .account()
-        .codes(&["planet_type", "special_status", "visual_version", "visual_archetype"]),
+        .codes(&["planet_type", "special_status", "visual_version", "visual_archetype", "production_percentages"]),
     table("research", "Levels of research.")
         .people(&["user_id"])
         .rows("research", MINE, &[])

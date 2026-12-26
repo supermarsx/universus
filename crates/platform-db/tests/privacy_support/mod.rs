@@ -51,6 +51,10 @@ fn special(table: &str, column: &str) -> Option<&'static str> {
 }
 
 const SPECIAL: &[(&str, &str, &str)] = &[
+    ("auth_passkeys", "credential_id", "'Quillfeather-{n}'"),
+    ("auth_passkeys", "name", "'Quillfeather Phone'"),
+    ("auth_passkey_challenges", "challenge_id", "'Quillfeather-{n}'"),
+    ("payment_gifts", "code_hash", "NULL"),
     ("shard_moves", "source_shard_id", "'moved-from'"),
     ("shard_moves", "target_shard_id", "'moved-to'"),
     ("shard_moves", "phase", "'done'"),

@@ -109,6 +109,7 @@ The game itself is as it was at that moment. A second copy of the databases is r
 | Sign-ins | Everybody signs in again, players and staff, also on shards that were not restored. Links in mails, codes, tokens for assistants and downloads from before are refused. Two kinds of links go on working, for the person they were sent to: "undo the change of my address", which is the way back from a stolen account, and the link that ends a kind of mail |
 | Security | New passwords, second factors, blocked addresses, legal holds, withdrawn consents and withdrawn privacy requests stay. Staff rights that were taken away stay away; new ones are not given |
 | Erased accounts | Erased again, also from the list kept with the backups |
+| Passkeys | Recovery cancels pending passkey checks everywhere. On restored shards it also removes passkeys because the backup may contain a revoked key or an older signature counter. Players can use their authenticator app or an unused recovery code and register their passkeys again. Other shards keep their passkeys. Routine restarts do not remove them. |
 | Numbers | Nobody gets the number of an account, message or order from the lost time, because old links and payment gateways may still name it. Every restored shard goes on with new blocks of numbers |
 
 ### What is left for you

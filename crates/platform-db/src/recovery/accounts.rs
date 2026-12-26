@@ -30,6 +30,7 @@ pub(super) async fn close_access(transaction: &Transaction<'_>) -> DbResult<Valu
              WHERE revoked_at IS NULL AND consumed_at IS NULL AND purpose <> 'email_change_undo'",
         ),
         ("signInsInProgress", "DELETE FROM auth_oauth_flows"),
+        ("passkeyChallenges", "DELETE FROM auth_passkey_challenges"),
         (
             "assistantTokens",
             "UPDATE mcp_tokens SET revoked_at = now() WHERE revoked_at IS NULL",

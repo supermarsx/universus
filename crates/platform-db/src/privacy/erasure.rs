@@ -394,7 +394,14 @@ async fn erase_account(
                         ..
                     },
                 )
-                | ("auth_second_factors" | "auth_external_identities" | "two_factor_auth", _) => {
+                | (
+                    "auth_second_factors"
+                    | "auth_external_identities"
+                    | "two_factor_auth"
+                    | "auth_passkeys"
+                    | "auth_passkey_challenges",
+                    _,
+                ) => {
                     result.credentials_deleted += changed;
                 }
                 _ => result.personal_content_deleted += changed,

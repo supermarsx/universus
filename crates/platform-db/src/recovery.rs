@@ -55,7 +55,12 @@ impl Database {
         let transaction = client.transaction().await.map_err(text)?;
         prepare(&transaction, restore).await?;
 
-        let access = accounts::close_access(&transaction).await?;
+        let mut access = accounts::close_access(&transaction).await?;
+        // A restored credential may since have been removed or advanced its
+        // counter. Unaffected shards retain their current credentials.
+        access["passkeys"] = count(&transaction, "passkeys", "DELETE FROM auth_passkeys")
+            .await?
+            .into();
         let (mut security, mut mail, mut money) = (Value::Null, Value::Null, Value::Null);
         let mut todo = Vec::new();
         if let Some(lost) = restore.lost {

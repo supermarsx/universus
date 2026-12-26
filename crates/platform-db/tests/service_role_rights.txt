@@ -68,6 +68,8 @@ auth_external_identities SIUD
 auth_identity_claims SIUD
 auth_login_throttles SIUD
 auth_oauth_flows SIUD
+auth_passkey_challenges SIUD
+auth_passkeys SIUD
 auth_recovery_codes SIUD
 auth_refresh_tokens SIUD
 auth_second_factors SIUD
@@ -191,6 +193,7 @@ notifications SIUD
 password_resets SIUD
 payment_differences SIUD
 payment_events SIUD
+payment_gifts SIUD
 payment_limits SIUD
 payment_orders SIUD
 payment_pack_prices SIUD

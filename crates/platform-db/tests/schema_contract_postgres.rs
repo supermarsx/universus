@@ -487,7 +487,9 @@ async fn create_recovery_tables(client: &Client, sources: &[(String, Vec<Literal
         .batch_execute(
             "DO $$ DECLARE name TEXT; BEGIN
                 FOR name IN SELECT table_name FROM information_schema.tables
-                            WHERE table_schema = 'public' LOOP
+                            -- Recovery builds this projection explicitly on a
+                            -- backup predating gifts, in the statements below.
+                            WHERE table_schema = 'public' AND table_name <> 'payment_gifts' LOOP
                     EXECUTE format('CREATE TEMP TABLE %I AS SELECT * FROM public.%I WITH NO DATA',
                                    'lost_' || name, name);
                 END LOOP;
@@ -508,7 +510,7 @@ async fn create_recovery_tables(client: &Client, sources: &[(String, Vec<Literal
             }
         }
     }
-    assert_eq!(made, 2, "statements that make tables for a recovery");
+    assert_eq!(made, 4, "statements that make tables for a recovery");
 }
 
 #[tokio::test]

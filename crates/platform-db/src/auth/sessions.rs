@@ -27,6 +27,8 @@ impl Database {
                     AND to_regclass('public.auth_action_tokens') IS NOT NULL
                     AND to_regclass('public.auth_second_factors') IS NOT NULL
                     AND to_regclass('public.auth_recovery_codes') IS NOT NULL
+                    AND to_regclass('public.auth_passkeys') IS NOT NULL
+                    AND to_regclass('public.auth_passkey_challenges') IS NOT NULL
                     AND to_regclass('public.idx_auth_sessions_family_id') IS NOT NULL
                     AND EXISTS (
                         SELECT 1 FROM pg_constraint
