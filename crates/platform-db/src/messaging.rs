@@ -226,6 +226,16 @@ impl Database {
         sender_id: i32,
         input: &MessageSendInput<'_>,
     ) -> MessagingResult<MessageSendResult> {
+        self.send_player_message_to(sender_id, None, input).await
+    }
+
+    /// A chat action identifies the intended recipient even if a name changes hands.
+    pub async fn send_player_message_to(
+        &self,
+        sender_id: i32,
+        expected_id: Option<i32>,
+        input: &MessageSendInput<'_>,
+    ) -> MessagingResult<MessageSendResult> {
         let command_id = check_command_id(input.command_id).map_err(MessagingError::Invalid)?;
         let subject = check_subject(input.subject).map_err(MessagingError::Invalid)?;
         let body = check_body(input.body).map_err(MessagingError::Invalid)?;
@@ -239,7 +249,7 @@ impl Database {
         if recipient.contains('\0') {
             return Err(MessagingError::Undeliverable);
         }
-        let fingerprint = send_fingerprint(recipient, &subject, &body);
+        let fingerprint = send_fingerprint(recipient, &subject, &body, expected_id);
 
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
@@ -286,6 +296,9 @@ impl Database {
             .await?
             .ok_or(MessagingError::Undeliverable)?
             .get::<_, i32>("id");
+        if expected_id.is_some_and(|id| id != recipient_id) {
+            return Err(MessagingError::Undeliverable);
+        }
         if recipient_id == sender_id {
             return Err(MessagingError::Invalid(
                 "You cannot write to yourself".to_string(),
@@ -294,7 +307,25 @@ impl Database {
         if player_has_blocked(&*transaction, sender_id, recipient_id, BlockArea::Messages).await? {
             return Err(MessagingError::BlockedByYou);
         }
-        if player_has_blocked(&*transaction, recipient_id, sender_id, BlockArea::Messages).await? {
+        // Use the ordinary delivery refusal so a stranger cannot probe another
+        // player's inbox settings. Only player mail passes through this path.
+        let allowed: bool = transaction
+            .query_one(
+                "SELECT CASE COALESCE((SELECT dm_privacy FROM theme_preferences WHERE user_id = $1), 'everyone')
+                    WHEN 'everyone' THEN TRUE
+                    WHEN 'alliance' THEN EXISTS (
+                        SELECT 1 FROM alliance_members a JOIN alliance_members b USING (alliance_id)
+                        WHERE a.user_id = $1 AND b.user_id = $2
+                    )
+                    ELSE FALSE END",
+                &[&recipient_id, &sender_id],
+            )
+            .await?
+            .get(0);
+        if !allowed
+            || player_has_blocked(&*transaction, recipient_id, sender_id, BlockArea::Messages)
+                .await?
+        {
             return Err(MessagingError::Undeliverable);
         }
         let row = transaction
@@ -939,11 +970,19 @@ where
         })
 }
 
-fn send_fingerprint(recipient: &str, subject: &str, body: &str) -> [u8; 32] {
+fn send_fingerprint(
+    recipient: &str,
+    subject: &str,
+    body: &str,
+    expected_id: Option<i32>,
+) -> [u8; 32] {
     let mut hash = Sha256::new();
     for part in [recipient.to_lowercase().as_str(), subject, body] {
         hash.update((part.len() as u64).to_be_bytes());
         hash.update(part.as_bytes());
+    }
+    if let Some(id) = expected_id {
+        hash.update(id.to_be_bytes());
     }
     hash.finalize().into()
 }

@@ -66,6 +66,9 @@ pub struct PlayerLook {
     pub chat_position: Option<String>,
     pub chat_unread: Option<bool>,
     pub chat_auto_scroll: Option<bool>,
+    pub dm_privacy: String,
+    pub show_staff_badge: bool,
+    pub eligible_staff_badge: Option<String>,
     pub queue_forecasts: bool,
     pub compare_forecasts: bool,
     /// As the player typed it. It must pass the filter before anybody uses it.
@@ -95,6 +98,8 @@ pub struct LookChange {
     pub chat_position: Option<String>,
     pub chat_unread: Option<bool>,
     pub chat_auto_scroll: Option<bool>,
+    pub dm_privacy: Option<String>,
+    pub show_staff_badge: Option<bool>,
     pub queue_forecasts: Option<bool>,
     pub compare_forecasts: Option<bool>,
     pub reset_building_forecasts: bool,
@@ -114,6 +119,9 @@ fn read(row: Option<Row>) -> PlayerLook {
             chat_position: None,
             chat_unread: None,
             chat_auto_scroll: None,
+            dm_privacy: "everyone".into(),
+            show_staff_badge: false,
+            eligible_staff_badge: None,
             queue_forecasts: true,
             compare_forecasts: true,
             custom_css: String::new(),
@@ -147,6 +155,9 @@ fn read(row: Option<Row>) -> PlayerLook {
         chat_position: row.get("chat_position"),
         chat_unread: row.get("chat_unread"),
         chat_auto_scroll: row.get("chat_auto_scroll"),
+        dm_privacy: row.get("dm_privacy"),
+        show_staff_badge: row.get("show_staff_badge"),
+        eligible_staff_badge: row.get("eligible_badge"),
         queue_forecasts: row.get("queue_forecasts"),
         compare_forecasts: row.get("compare_forecasts"),
         custom_css: row.get("custom_css"),
@@ -203,6 +214,9 @@ impl Database {
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
                         look.floating_chat, look.chat_position, look.chat_unread, look.chat_auto_scroll,
+                        COALESCE(look.dm_privacy, 'everyone') AS dm_privacy,
+                        COALESCE(look.show_staff_badge, FALSE) AS show_staff_badge,
+                        eligible_staff_badge(users.id) AS eligible_badge,
                         COALESCE(look.queue_forecasts,
                             (scope.game_settings ->> 'buildings.queue_forecasts') = 'true',
                             (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.queue_forecasts'),
@@ -269,6 +283,10 @@ impl Database {
             (&change.motion, MOTIONS.as_slice()),
             (&change.backdrop, BACKDROPS.as_slice()),
             (&change.chat_position, CHAT_POSITIONS.as_slice()),
+            (
+                &change.dm_privacy,
+                ["everyone", "alliance", "nobody"].as_slice(),
+            ),
         ] {
             if chosen
                 .as_deref()
@@ -280,6 +298,14 @@ impl Database {
         let mut client = self.cosmetic_client().await?;
         let transaction = client.transaction().await?;
         lock_player(&transaction, user_id).await?;
+        if change.show_staff_badge == Some(true)
+            && !transaction
+                .query_one("SELECT eligible_staff_badge($1) IS NOT NULL", &[&user_id])
+                .await?
+                .get::<_, bool>(0)
+        {
+            return Err(PremiumShopError::Invalid("look"));
+        }
         let free = change
             .theme
             .as_deref()
@@ -322,13 +348,14 @@ impl Database {
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
-                     queue_forecasts, compare_forecasts)
+                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
                          COALESCE($6::TEXT, 'auto'), $7::BOOLEAN, $8::TEXT, $9::BOOLEAN, $10::BOOLEAN,
                          CASE WHEN NOT $13::BOOLEAN THEN $11::BOOLEAN END,
-                         CASE WHEN NOT $13::BOOLEAN THEN $12::BOOLEAN END)
+                         CASE WHEN NOT $13::BOOLEAN THEN $12::BOOLEAN END,
+                         COALESCE($14::TEXT, 'everyone'), COALESCE($15::BOOLEAN, FALSE))
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
                     motion = COALESCE($3::TEXT, theme_preferences.motion),
@@ -342,6 +369,8 @@ impl Database {
                     chat_position = COALESCE($8::TEXT, theme_preferences.chat_position),
                     chat_unread = COALESCE($9::BOOLEAN, theme_preferences.chat_unread),
                     chat_auto_scroll = COALESCE($10::BOOLEAN, theme_preferences.chat_auto_scroll),
+                    dm_privacy = COALESCE($14, theme_preferences.dm_privacy),
+                    show_staff_badge = COALESCE($15, theme_preferences.show_staff_badge),
                     queue_forecasts = CASE WHEN NOT $13 THEN COALESCE($11, theme_preferences.queue_forecasts) END,
                     compare_forecasts = CASE WHEN NOT $13 THEN COALESCE($12, theme_preferences.compare_forecasts) END",
                 &[
@@ -358,6 +387,8 @@ impl Database {
                     &change.queue_forecasts,
                     &change.compare_forecasts,
                     &change.reset_building_forecasts,
+                    &change.dm_privacy,
+                    &change.show_staff_badge,
                 ],
             )
             .await?;

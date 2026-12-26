@@ -242,3 +242,67 @@ async fn an_unverified_player_is_told_why_nothing_is_sent() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     assert_eq!(answer["code"], "email_unverified");
 }
+
+#[tokio::test]
+async fn inbox_policy_and_chat_identity_are_checked_before_delivery() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let prefs = "/api/themes/user/preferences";
+    let missing = refused(&app, "POST", SEND, &anna, letter("a", "Nobody")).await;
+    let mut guarded = letter("a", "Ben").unwrap();
+    guarded["toUserId"] = json!(anna.id);
+    assert_eq!(
+        refused(&app, "POST", SEND, &anna, Some(guarded.clone())).await,
+        missing
+    );
+    guarded["toUserId"] = json!(ben.id);
+    for mode in ["nobody", "alliance"] {
+        ok(&app, "PUT", prefs, &ben, Some(json!({"dmPrivacy":mode}))).await;
+        assert_eq!(
+            refused(&app, "POST", SEND, &anna, Some(guarded.clone())).await,
+            missing
+        );
+        assert_eq!(
+            refused(&app, "POST", SEND, &anna, letter("b", "Ben")).await,
+            missing
+        );
+    }
+    assert_eq!(
+        ok(&app, "GET", "/api/messages", &ben, None).await,
+        json!([])
+    );
+    db.client().await.batch_execute(&format!(
+        "INSERT INTO alliances (id, name, tag, founder_id) VALUES (7, 'North', 'NRTH', {0});
+         INSERT INTO alliance_members (alliance_id, user_id) VALUES (7, {0}), (7, {1}) ON CONFLICT DO NOTHING;",
+        anna.id, ben.id
+    )).await.unwrap();
+    ok(&app, "POST", SEND, &anna, Some(guarded.clone())).await;
+    guarded["toUserId"] = json!(anna.id);
+    assert_eq!(
+        refused(&app, "POST", SEND, &anna, Some(guarded)).await.0,
+        StatusCode::CONFLICT
+    );
+    ok(
+        &app,
+        "PUT",
+        prefs,
+        &ben,
+        Some(json!({"dmPrivacy":"nobody"})),
+    )
+    .await;
+    assert_eq!(
+        refused(&app, "POST", SEND, &anna, letter("b", "Ben")).await,
+        missing
+    );
+    ok(
+        &app,
+        "PUT",
+        prefs,
+        &ben,
+        Some(json!({"dmPrivacy":"everyone"})),
+    )
+    .await;
+    ok(&app, "POST", SEND, &anna, letter("b", "Ben")).await;
+}

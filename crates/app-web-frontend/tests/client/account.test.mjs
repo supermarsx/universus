@@ -10,7 +10,7 @@ const read = (name) => readFileSync(new URL(`../../src/client/account/${name}.js
 const failWith = (code, message = code) => Object.assign(new Error(message), { code });
 
 function make(files, wanted, helpers) {
-  const all = { registerView() {}, floatingChat: { apply() {} }, t: (key) => key, texts: {}, escapeHtml: String, numeric: Number, jsonBody: (value) => value, ...helpers };
+  const all = { registerView() {}, meta: () => '', floatingChat: { apply() {} }, t: (key) => key, texts: {}, escapeHtml: String, numeric: Number, jsonBody: (value) => value, ...helpers };
   return new Function(...Object.keys(all), `${files.map(read).join('')}\nreturn { ${wanted} };`)(...Object.values(all));
 }
 
@@ -105,7 +105,7 @@ test('appearance offers planet time and fixed lighting beside motion and saves l
     daytime: { choice: () => light, choose(value) { changes.push(value); light = value; } },
     api: async (path, request) => {
       assert.equal(request, undefined, 'no account write for picture lighting');
-      return path.endsWith('preferences') ? { themes: [], motion: 'reduced' } : { removed: [], customCss: '' };
+      return path.endsWith('preferences') ? { themes: [], motion: 'reduced', dmPrivacy: 'alliance' } : { removed: [], customCss: '' };
     },
     window: { matchMedia: () => element }, $: () => element, $$: (selector) => selector === '[data-choice]' ? [select] : [],
     asksMotion: () => false, loading() {}, finish() {}, switchRow: () => '', FORM_FEEDBACK: '', onSubmit() {},
@@ -113,6 +113,9 @@ test('appearance offers planet time and fixed lighting beside motion and saves l
   });
   await loadAppearance(root);
   assert.match(root.innerHTML, /id="look-motion".*value="reduced" selected.*id="look-daytime" data-choice="daytime" aria-describedby="look-daytime-text"/);
+  const privacy = root.innerHTML.match(/<select id="look-dm" data-choice="dmPrivacy" aria-describedby="look-dm-text">(.*?)<\/select>/)[1];
+  assert.deepEqual([...privacy.matchAll(/value="(\w+)"/g)].map(([, value]) => value), ['everyone', 'alliance', 'nobody']);
+  assert.match(privacy, /value="alliance" selected/);
   const options = root.innerHTML.match(/<select id="look-daytime"[^>]*>(.*?)<\/select>/)[1];
   assert.deepEqual([...options.matchAll(/value="(\w+)"/g)].map(([, value]) => value), ['auto', 'day', 'night']);
   assert.match(options, /value="night" selected/);
@@ -204,4 +207,18 @@ test('floating chat controls reflect the effective account and staff policy', ()
   assert.doesNotMatch(fullOnly, /data-flag="floatingChat"/);
   staff = true;
   assert.equal(chatSettings(look), '');
+});
+
+test('private messages stay configurable without floating chat and only eligible accounts see a badge switch', () => {
+  let staffView = false;
+  const { messageSettings } = make(['fields', 'look'], 'messageSettings', { meta: key => key === 'staff-view' && staffView });
+  const settings = (eligibleStaffBadge, showStaffBadge = false) => messageSettings({ eligibleStaffBadge, showStaffBadge }, name => name);
+  assert.match(settings(null), /dmPrivacy/);
+  assert.doesNotMatch(settings(null, true), /showStaffBadge/);
+  assert.match(settings('moderator'), /account.look.badge_mod/);
+  assert.match(settings('admin'), /account.look.badge_admin/);
+  assert.match(settings('admin', true), /data-flag="showStaffBadge" checked/);
+  assert.doesNotMatch(settings('moderator'), /data-flag="showStaffBadge" checked/);
+  staffView = true;
+  assert.equal(settings('admin'), '');
 });

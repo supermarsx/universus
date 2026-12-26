@@ -498,3 +498,62 @@ async fn one_matrix_purchase_unlocks_both_styles_of_only_that_family() {
     .unwrap();
     assert_eq!(get(&app, &buyer, CURRENT).await["style"], "ember");
 }
+
+#[tokio::test]
+async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let actor = sign_in(&db, "Observer", "player").await;
+    let look = get(&app, &actor, CHOICE).await;
+    assert_eq!(look["dmPrivacy"], "everyone");
+    assert_eq!(look["showStaffBadge"], false);
+    assert!(look["eligibleStaffBadge"].is_null());
+    for invalid in [
+        json!({"dmPrivacy":"staff"}),
+        json!({"showStaffBadge":true}),
+        json!({"eligibleStaffBadge":"admin"}),
+    ] {
+        assert_eq!(put(&app, &actor, CHOICE, invalid).await.0, 400);
+    }
+    let client = db.client().await;
+    for (name, role, label) in [
+        ("ModOne", "mod", "moderator"),
+        ("AdminOne", "superadmin", "admin"),
+    ] {
+        let staff = sign_in(&db, name, role).await;
+        let badge = || async {
+            client
+                .query_one("SELECT visible_staff_badge($1)", &[&staff.id])
+                .await
+                .unwrap()
+                .get::<_, Option<String>>(0)
+        };
+        assert_eq!(badge().await, None);
+        let (status, chosen) = put(
+            &app,
+            &staff,
+            CHOICE,
+            json!({"showStaffBadge":true, "dmPrivacy":"nobody"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{chosen}");
+        assert_eq!(chosen["eligibleStaffBadge"], label);
+        assert_eq!(badge().await.as_deref(), Some(label));
+        let (_, updated) = put(&app, &staff, CHOICE, json!({"chatUnread":true})).await;
+        assert_eq!(updated["dmPrivacy"], "nobody");
+        assert_eq!(updated["showStaffBadge"], true);
+        put(&app, &staff, CHOICE, json!({"showStaffBadge":false})).await;
+        assert_eq!(badge().await, None);
+        if role == "mod" {
+            put(&app, &staff, CHOICE, json!({"showStaffBadge":true})).await;
+            client
+                .execute(
+                    "DELETE FROM staff_role_grants WHERE user_id = $1",
+                    &[&staff.id],
+                )
+                .await
+                .unwrap();
+            assert_eq!(badge().await, None);
+        }
+    }
+}

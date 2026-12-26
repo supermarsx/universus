@@ -147,6 +147,7 @@ struct ListQuery {
 struct SendMessageRequest {
     command_id: String,
     to: String,
+    to_user_id: Option<i32>,
     subject: String,
     body: String,
 }
@@ -242,8 +243,9 @@ async fn send_message_handler(
     let input = body(payload)?;
     let (user_id, database) = caller(&user, database)?;
     let sent = database
-        .send_player_message(
+        .send_player_message_to(
             user_id,
+            input.to_user_id,
             &MessageSendInput {
                 command_id: &input.command_id,
                 recipient: &input.to,

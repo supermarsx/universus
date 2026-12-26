@@ -201,6 +201,9 @@ async fn preferences(
         "compareForecasts": look.compare_forecasts,
         "chatAutoScroll": chat.auto_scroll,
         "chatAutoScrollAllowed": chat.auto_scroll_allowed,
+        "dmPrivacy": look.dm_privacy,
+        "showStaffBadge": look.show_staff_badge,
+        "eligibleStaffBadge": look.eligible_staff_badge,
         "themes": themes,
     })))
 }
@@ -231,6 +234,8 @@ struct UpdateThemePreferencesRequest {
     chat_position: Option<String>,
     chat_unread: Option<bool>,
     chat_auto_scroll: Option<bool>,
+    dm_privacy: Option<String>,
+    show_staff_badge: Option<bool>,
     queue_forecasts: Option<bool>,
     compare_forecasts: Option<bool>,
     #[serde(default)]
@@ -262,6 +267,8 @@ async fn update_preferences_handler(
                 chat_position: input.chat_position,
                 chat_unread: input.chat_unread,
                 chat_auto_scroll: input.chat_auto_scroll,
+                dm_privacy: input.dm_privacy,
+                show_staff_badge: input.show_staff_badge,
                 queue_forecasts: input.queue_forecasts,
                 compare_forecasts: input.compare_forecasts,
                 reset_building_forecasts: input.reset_building_forecasts,

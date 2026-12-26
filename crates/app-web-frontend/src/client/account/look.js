@@ -69,6 +69,15 @@
     return grid([...remaining.values()]) + (families ? `<div class="theme-families">${families}</div>` : '');
   }
 
+  function messageSettings(look, choice) {
+    if (meta('staff-view')) return '';
+    const badge = look.eligibleStaffBadge === 'admin' ? t('account.look.badge_admin')
+      : look.eligibleStaffBadge === 'moderator' ? t('account.look.badge_mod') : '';
+    return `<section class="panel stacked-form" id="message-settings"><h2>${escapeHtml(t('account.look.messages'))}</h2>
+      ${choice('dmPrivacy')}
+      ${badge ? switchRow({ label: badge, detail: t('account.look.badge_hint'), checked: look.showStaffBadge, data: { flag: 'showStaffBadge' } }) : ''}</section>`;
+  }
+
   function chatSettings(look, choice) {
     if ((!look.chatAllowed && !look.chatAutoScrollAllowed) || meta('staff-view')) return '';
     return `<section class="panel stacked-form"${look.chatAllowed ? ' data-chat-settings' : ''}><h2>${escapeHtml(t('account.look.chat'))}</h2>
@@ -88,13 +97,15 @@
     const text = (key, values) => escapeHtml(t(key, values));
     /** What is said below a choice. */
     const under = {
+      dmPrivacy: () => `<p class="field-hint" id="look-dm-text">${text('account.look.dm_hint')}</p>`,
       motion: () => `<p class="field-hint" id="look-motion-text">${text('account.look.motion_text')}</p>${motionHint()}`,
       daytime: () => `<p class="field-hint" id="look-daytime-text">${text('account.look.daytime_text')}</p>`,
       backdrop: () => `<p class="field-hint" id="look-backdrop-text" hidden>${text('account.look.backdrop_device')}</p>`
     };
     const selected = (name) => name === 'daytime' ? daytime.choice() : look[name];
     const choice = (name) => {
-      const [key, values] = name === 'chatPosition' ? ['chat_side', ['right', 'left']] : LOOK_CHOICES[name];
+      const [key, values] = name === 'dmPrivacy' ? ['dm', ['everyone', 'alliance', 'nobody']]
+        : name === 'chatPosition' ? ['chat_side', ['right', 'left']] : LOOK_CHOICES[name];
       return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
     };
     const lessTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
@@ -105,6 +116,7 @@
         ${switchRow({ label: t('account.look.queue_forecasts'), detail: t('account.look.queue_forecasts_text'), checked: look.queueForecasts !== false, data: { flag: 'queueForecasts' } })}
         ${switchRow({ label: t('account.look.compare_forecasts'), checked: look.compareForecasts !== false, data: { flag: 'compareForecasts' } })}
         <button type="button" class="secondary compact-button" data-reset-forecasts>${text('account.look.reset_forecasts')}</button></section>
+      ${messageSettings(look, choice)}
       ${chatSettings(look, choice)}
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
         <form method="post" class="stacked-form" data-css novalidate><div class="field"><label for="own-css">${text('account.look.css_label')}</label><textarea id="own-css" class="code-field" name="css" rows="12" spellcheck="false" autocapitalize="off" dir="ltr" aria-describedby="own-css-hint own-css-error"></textarea><p class="field-hint" id="own-css-hint">${text('account.look.css_hint', { max: Math.round(numeric(own.maxBytes) / 1024) })}</p><p class="field-error" id="own-css-error" hidden></p></div>
@@ -125,7 +137,7 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts'].some((key) => key in change)) refreshLook();
+      if (!['dmPrivacy', 'showStaffBadge', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
@@ -153,6 +165,7 @@
     $$('[data-choice]', root).forEach((select) => select.addEventListener('change', async () => {
       const name = select.dataset.choice;
       if (select.value === selected(name)) return;
+      select.disabled = true;
       try {
         // Lighting belongs to this browser. All other choices follow the account.
         if (name === 'daytime') daytime.choose(select.value);
@@ -161,6 +174,8 @@
       } catch (error) {
         select.value = selected(name);
         notify({ tone: 'danger', id: 'account', text: error.message });
+      } finally {
+        select.disabled = false;
       }
     }));
     $('[data-look]', root).addEventListener('change', async (event) => {

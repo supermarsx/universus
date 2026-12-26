@@ -488,7 +488,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Change("sender_id = NULL", "sender_id = $1")])
         .months(Category::Messages, "created_at")
         .codes(&["command_id", "recipients"]),
-    table("chat_message_reactions", NOT_IN_USE)
+    table("chat_message_reactions", "Reactions to global chat lines.")
         .people(&["user_id"])
         .rows("chatReactions", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
@@ -2176,13 +2176,13 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("research", MINE, &[])
         .erase(&[Erase::Kept("Numbers of the game, under the number of the emptied account.")])
         .account(),
-    table("theme_preferences", "Appearance, floating chat and automatic scrolling preferences.")
+    table("theme_preferences", "Appearance, chat, message privacy and staff badge preferences.")
         .people(&["user_id"])
         .personal(&["custom_css"])
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()
-        .codes(&["theme_key", "page_header", "motion", "backdrop", "chat_position"]),
+        .codes(&["theme_key", "page_header", "motion", "backdrop", "chat_position", "dm_privacy"]),
     table("live_events","What open pages are told at once.")
         .people(&["user_id"])
         .personal(&["payload"])
