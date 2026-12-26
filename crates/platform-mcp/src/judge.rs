@@ -97,7 +97,9 @@ fn weigh(
     });
     // The policy narrows, it never gives: these two hold whatever it says.
     if decision.reason != Reason::ServerOff {
-        if !caller.scopes.contains(tool.scope) {
+        let individual = tool.server == platform_policy::Server::Player
+            && caller.scopes.contains(&format!("tool:{}", tool.name));
+        if !caller.scopes.contains(tool.scope) && !individual {
             return refused(Verdict::refused("scope"));
         }
         if tool
@@ -342,6 +344,34 @@ mod tests {
             permissions: Vec::new(),
             ..staff(&[], scopes)
         }
+    }
+
+    #[tokio::test]
+    async fn one_player_tool_cannot_grant_its_siblings_or_staff_tools() {
+        let policy = Policy::read(&json!({
+            "format": 1, "servers": {"player": true, "staff": true},
+            "rules": [{"id": "all", "effect": "allow"}],
+        }))
+        .unwrap();
+        let caller = player(&["tool:list_planets"]);
+        let limiter = RateLimiter::local();
+        for (name, allowed) in [("list_planets", true), ("get_vacation", false)] {
+            let tool = find_tool(Server::Player, name).unwrap();
+            assert_eq!(is_listed(&policy, tool, &caller, 0), allowed);
+            assert_eq!(
+                judge_call(&policy, &limiter, tool, &caller, &Map::new(), 0)
+                    .await
+                    .0
+                    .allowed(),
+                allowed
+            );
+        }
+        assert!(!is_listed(
+            &policy,
+            find_tool(Server::Staff, "list_cases").unwrap(),
+            &staff(&["*"], &["tool:list_cases"]),
+            0
+        ));
     }
 
     fn fleet(ships: Value, cargo: i64) -> Map<String, Value> {

@@ -17,7 +17,38 @@ An assistant that speaks the Model Context Protocol can read the game for you an
 
 You can have 10 tokens. End one on the same page, and its next request fails. A ban, a new password or a change of the second factor ends them too.
 
+### Clients that launch a local process
+
+The player endpoint uses Streamable HTTP. A stdio client needs a local bridge.
+Install Node.js 22 or newer and make sure the client can run `npx`. Set
+`UNIVERSUS_AUTH` in the client's private environment to `Bearer ` followed by
+the token. In **Assistants and apps**, copy the stdio configuration into
+the client's MCP settings. Merge its `universus` entry with any existing
+`mcpServers` entries. The equivalent configuration looks like this.
+
+```json
+{
+  "mcpServers": {
+    "universus": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote@0.19.1", "https://universus.example/mcp", "--transport", "http-only", "--header", "Authorization:${UNIVERSUS_AUTH}"]
+    }
+  }
+}
+```
+
+Replace the example URL with the displayed server address. The
+[mcp-remote bridge](https://github.com/geelen/mcp-remote) receives your token.
+Keep secrets out of the config and command line. Restart the client and list
+its tools. For a 401 check the token and expiry. For a 403 check the tool grant
+and server policy. For a connection error verify the URL, HTTPS and allowed host.
+
 ### What it can do
+
+Token presets select groups. Expand a group to select individual tools instead.
+An individual tool grant stays limited to that name. A whole group includes future
+tools in that group. The server enforces the same restrictions when listing and
+calling tools. Each token accepts up to 50 groups or individual grants.
 
 | You allow | It can |
 | --- | --- |

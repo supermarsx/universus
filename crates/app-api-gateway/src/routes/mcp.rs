@@ -113,7 +113,14 @@ async fn list_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
         .map_err(refuse)?;
     let scopes: Vec<_> = platform_mcp::scopes(Server::Player)
         .iter()
-        .map(|(scope, description)| scope_json(scope, description))
+        .map(|(scope, description)| {
+            let mut item = scope_json(scope, description);
+            item["tools"] = json!(platform_mcp::tools_of(Server::Player)
+                .filter(|tool| tool.scope == *scope)
+                .map(|tool| json!({"name": tool.name, "description": tool.description}))
+                .collect::<Vec<_>>());
+            item
+        })
         .collect();
     Ok(success(json!({
         "tokens": tokens.iter().map(token_json).collect::<Vec<_>>(),
@@ -137,10 +144,13 @@ async fn issue_handler(
     require_recent_proof(session.as_deref())?;
     let input = body(payload)?;
     let known = platform_mcp::scopes(Server::Player);
-    if !input
-        .scopes
-        .iter()
-        .all(|scope| known.iter().any(|(known, _)| known == scope))
+    if input.scopes.len() > 50
+        || !input.scopes.iter().all(|scope| {
+            known.iter().any(|(known, _)| known == scope)
+                || scope
+                    .strip_prefix("tool:")
+                    .is_some_and(|name| platform_mcp::find_tool(Server::Player, name).is_some())
+        })
     {
         return Err(refuse(StaffError::Invalid("scopes")));
     }

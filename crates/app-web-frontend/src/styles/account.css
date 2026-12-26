@@ -180,3 +180,10 @@ legend h2 { color: var(--text); }
 .request .button-row { align-items: center; }
 .request .form-feedback:empty { display: none; }
 .timeline { display: grid; gap: var(--space-2); padding-inline-start: var(--space-4); border-inline-start: 2px solid var(--line-strong); }
+
+[data-scope-group] { margin-block: .5rem; }
+[data-scope-group] details { margin-inline-start: 2rem; }
+[data-scope-group] summary { color: var(--ice); cursor: pointer; font-size: var(--text-s); padding-block: .4rem; }
+[data-scope-group] small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+[data-scope-group] code { overflow-wrap: anywhere; }
+.assistant-config { background: var(--raised); color: var(--text); border-radius: var(--radius); padding: 1rem; overflow: auto; font-size: var(--text-s); }

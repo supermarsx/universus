@@ -235,6 +235,15 @@ async fn a_denied_tool_is_neither_listed_nor_called() {
     assert!(is_refused(&client, "no_such_tool").await);
     assert!(is_refused(&client, "list_cases").await);
 
+    run(
+        &db,
+        "UPDATE mcp_tokens SET scopes = ARRAY['tool:list_planets']",
+    )
+    .await;
+    assert_eq!(names(&client).await, ["list_planets"]);
+    data(&client, "list_planets", json!({})).await;
+    assert!(is_refused(&client, "get_resources").await);
+
     // Without a policy that can be read, nothing goes.
     set_policy(&db, &json!({"format": 99})).await;
     client.list_all_tools().await.unwrap_err();
