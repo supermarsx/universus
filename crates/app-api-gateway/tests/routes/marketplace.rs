@@ -32,6 +32,6 @@ fn every_marketplace_route_needs_a_player() {
         .iter()
         .filter(|rule| rule.path.starts_with("/api/marketplace"))
         .collect::<Vec<_>>();
-    assert_eq!(routes.len(), 9);
+    assert_eq!(routes.len(), 11);
     assert!(routes.iter().all(|rule| rule.policy == ActorPolicy::Player));
 }

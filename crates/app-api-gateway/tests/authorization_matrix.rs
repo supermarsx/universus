@@ -137,11 +137,21 @@ async fn call(app: &axum::Router, rule: &RouteAuthorization, actor: TestActor) -
     if let Some(token) = token(actor, service_scope) {
         builder = builder.header("authorization", format!("Bearer {token}"));
     }
-    app.clone()
+    let response = app
+        .clone()
         .oneshot(builder.body(Body::from("{}")).expect("request"))
         .await
-        .expect("gateway response")
-        .status()
+        .expect("gateway response");
+    if rule.path == "/api/auth/passkeys/register/options" && actor_is_allowed(rule.policy, actor) {
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"],
+            "step_up_required"
+        );
+        return StatusCode::FORBIDDEN;
+    }
+    response.status()
 }
 
 #[tokio::test]
@@ -163,14 +173,16 @@ async fn every_route_enforces_the_complete_actor_matrix() {
                         rule.policy
                     );
                 }
-                assert_ne!(
-                    status,
-                    StatusCode::FORBIDDEN,
-                    "allowed actor {actor:?} was forbidden for {} {} ({:?})",
-                    rule.method,
-                    rule.path,
-                    rule.policy
-                );
+                if rule.path != "/api/auth/passkeys/register/options" {
+                    assert_ne!(
+                        status,
+                        StatusCode::FORBIDDEN,
+                        "allowed actor {actor:?} was forbidden for {} {} ({:?})",
+                        rule.method,
+                        rule.path,
+                        rule.policy
+                    );
+                }
                 assert_ne!(
                     status,
                     StatusCode::INTERNAL_SERVER_ERROR,

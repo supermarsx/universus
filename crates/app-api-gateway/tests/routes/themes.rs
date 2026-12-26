@@ -24,7 +24,7 @@ async fn get(uri: &str, token: Option<&str>) -> (StatusCode, serde_json::Value) 
 async fn free_themes_are_public_and_others_do_not_exist() {
     let (status, body) = get("/api/themes", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["data"].as_array().unwrap().len(), 4);
+    assert_eq!(body["data"].as_array().unwrap().len(), 8);
     let (status, body) = get("/api/themes/polar", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(

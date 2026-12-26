@@ -114,6 +114,7 @@ const NO_CHANGES: &[(&Method, &str)] = &[
     (&Method::POST, "/api/debris/search"),
     (&Method::POST, "/api/fleet/preview"),
     (&Method::POST, "/api/marketplace/listings/quote"),
+    (&Method::POST, "/api/marketplace/listings/auto-match/quote"),
     (&Method::POST, "/api/marketplace/listings/:id/quote"),
     (&Method::POST, "/api/mcp/oauth/check"),
     (&Method::POST, "/api/missiles/preview"),
