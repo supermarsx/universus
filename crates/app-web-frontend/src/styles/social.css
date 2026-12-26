@@ -408,3 +408,22 @@ a + .status-chip { margin-inline-start: var(--space-2); }
 html[data-motion="full"] .chat-popup { animation: chat-open .16s ease-out; }
 @keyframes chat-open { from { opacity: .5; transform: translateY(.375rem); } }
 @media print { .chat-dock { display: none; } }
+
+/* Chat participants and the channel's local completion list. */
+.chat-room, .chat-form { position: relative; }
+.chat-meta .player-link { min-height: 0; padding: 0; font: inherit; color: var(--ice); }
+.chat-mention { color: var(--ice); font-weight: 600; }
+.chat-mention[data-chat-player] { cursor: pointer; text-decoration: underline; text-underline-offset: .15em; }
+.chat-mention.for-me { color: var(--sun); background: var(--glow); border-radius: .2rem; }
+.chat-card, .chat-suggestions {
+  position: absolute; z-index: 4; width: min(18rem, 100%); background: var(--raised); color: var(--text);
+  border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 .4rem 1rem var(--shade);
+  overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+}
+.chat-card { max-height: 100%; padding: .5rem .75rem; font-size: var(--text-s); }
+.chat-card > div { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.chat-card > div:first-child { flex-wrap: nowrap; }
+.chat-card small { display: block; min-height: 2lh; color: var(--muted); }
+.chat-suggestions { bottom: calc(100% + .25rem); inset-inline-start: 0; max-height: min(11rem, 30dvh); padding: .25rem; }
+.chat-suggestions li { padding: .5rem; cursor: pointer; border-radius: var(--radius); }
+.chat-suggestions li:hover, .chat-suggestions [aria-selected="true"] { background: var(--sun); color: var(--on-sun); }
