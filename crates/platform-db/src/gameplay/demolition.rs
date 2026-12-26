@@ -72,6 +72,19 @@ impl Database {
         planet_id: &str,
         moon_id: Option<&str>,
     ) -> DbResult<(bool, bool)> {
+        let (enabled, working, _, _) = self
+            .gameplay_building_controls(user_id, planet_id, moon_id)
+            .await?;
+        Ok((enabled, working))
+    }
+
+    /// Demolition policy, activity, total construction capacity and included bonus.
+    pub async fn gameplay_building_controls(
+        &self,
+        user_id: &str,
+        planet_id: &str,
+        moon_id: Option<&str>,
+    ) -> DbResult<(bool, bool, i32, i32)> {
         let id = |s: &str| s.parse::<i32>().map_err(|e| e.to_string());
         let user_id = id(user_id)?;
         let site = match moon_id {
@@ -85,7 +98,16 @@ impl Database {
         let working = busy(&**client, site, user_id, None)
             .await
             .map_err(|error| format!("{error:?}"))?;
-        Ok((rules.building_demolition_enabled, working))
+        let bonus = crate::premium_bonuses(&**client, user_id)
+            .await
+            .map_err(|error| error.to_string())?
+            .building_queue;
+        Ok((
+            rules.building_demolition_enabled,
+            working,
+            rules.economy.max_building_queue + bonus,
+            bonus,
+        ))
     }
 
     /// Reserve the building slot without changing the level or charging stock.

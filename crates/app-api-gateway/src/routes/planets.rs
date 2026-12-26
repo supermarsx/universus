@@ -189,6 +189,8 @@ struct BuildingCatalogItem {
     levels: Vec<platform_db::BuildingLevel>,
     demolition_enabled: bool,
     demolition_busy: bool,
+    queue_limit: i32,
+    queue_bonus: i32,
     demolition_seconds: i64,
     building_type: String,
     name: String,
@@ -655,8 +657,8 @@ async fn get_building_catalog_handler(
         Err(_) => return repository_unavailable(),
     };
     let context = &catalog_context.orders;
-    let Ok((demolition_enabled, demolition_busy)) = database
-        .gameplay_demolition_state(&user.user_id, &planet_id, None)
+    let Ok((demolition_enabled, demolition_busy, queue_limit, queue_bonus)) = database
+        .gameplay_building_controls(&user.user_id, &planet_id, None)
         .await
     else {
         return repository_unavailable();
@@ -672,6 +674,8 @@ async fn get_building_catalog_handler(
                     levels: catalog_context.levels(building),
                     demolition_enabled,
                     demolition_busy,
+                    queue_limit,
+                    queue_bonus,
                     demolition_seconds: if demolition_enabled && current_level > 0 {
                         platform_db::quotes::demolition_seconds(context, building)
                             .unwrap_or_default()
@@ -690,6 +694,8 @@ async fn get_building_catalog_handler(
                     levels: catalog_context.levels(building),
                     demolition_enabled,
                     demolition_busy,
+                    queue_limit,
+                    queue_bonus,
                     demolition_seconds: if demolition_enabled && current_level > 0 {
                         platform_db::quotes::demolition_seconds(context, building)
                             .unwrap_or_default()

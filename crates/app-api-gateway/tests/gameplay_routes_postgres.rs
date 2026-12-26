@@ -1471,10 +1471,13 @@ async fn demolition_requires_an_explicit_level_and_obeys_the_admin_switch() {
         .unwrap();
     let route = "/api/planets/:planet/demolish";
     let payload = json!({"buildingType":"metalMine","expectedLevel":3,"commandId":"demo-route-1"});
+    api.set("buildings.max_queue_size", "4").await;
     api.set("buildings.demolition_enabled", "false").await;
     let catalog = api
         .data("GET", "/api/planets/:planet/buildings", None)
         .await;
+    assert_eq!(catalog[0]["queueLimit"], 4);
+    assert_eq!(catalog[0]["queueBonus"], 0);
     assert_eq!(catalog[0]["demolitionEnabled"], false);
     assert_eq!(
         api.conflict(route, Some(payload.clone())).await,

@@ -75,3 +75,19 @@ test('waiting moon keeps payment details accessible and short orders show only a
   assert.match(render({ ...order, resourceEstimate: { status: 'skipped' } }), /queue.skipped/);
   assert.doesNotMatch(render({ ...order, resourceEstimate: null }), /queue-projection/);
 });
+test('construction capacity includes bonus slots, stays visible at zero and prevents overbooking', () => {
+  const shared = read('src/client/gameplay/shared.js');
+  const panel = new Function('escapeHtml', 'formatNumber', 'queueList', 'emptyState', 'tipText', 't', 'icon',
+    shared.slice(shared.indexOf('function queuePanel'), shared.indexOf('function refundText')) + 'return queuePanel;')
+    (String, String, String, String, value => ' data-tip="' + value + '"', key => key, String);
+  assert.match(panel({ items: [], limit: 3 }), /0 \/ 3/);
+  assert.match(panel({ items: [1], limit: 3, bonus: 2 }), /shell.queueBonus/);
+  assert.match(panel({ items: [1,2], limit: 2 }), /queue-capacity is-full/);
+  assert.doesNotMatch(panel({ items: [1] }), /queue-capacity/);
+  const action = new Function('numeric', 'escapeHtml', 't', 'refusal',
+    buildings.slice(buildings.indexOf('function buildingActions'), buildings.indexOf('function wireDemolition')) + 'return buildingActions;')
+    (Number, String, key => key, reason => ' disabled ' + reason);
+  const build = n => action({ quote: {}, queueLimit: 2 }, 'Mine', true, false, null, n);
+  assert.doesNotMatch(build(1), /disabled/);
+  assert.match(build(2), /data-queue-busy disabled refusals.building_queue_full/);
+});

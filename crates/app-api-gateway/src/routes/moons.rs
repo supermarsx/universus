@@ -109,6 +109,8 @@ struct MoonBuildingPayload {
     levels: Vec<platform_db::BuildingLevel>,
     demolition_enabled: bool,
     demolition_busy: bool,
+    queue_limit: i32,
+    queue_bonus: i32,
     demolition_seconds: i64,
     building_type: String,
     name: String,
@@ -595,8 +597,8 @@ async fn buildings(
     let Some(database) = database else {
         return unavailable();
     };
-    let Ok((demolition_enabled, demolition_busy)) = database
-        .gameplay_demolition_state(&user.user_id, "", Some(&moon_id))
+    let Ok((demolition_enabled, demolition_busy, queue_limit, queue_bonus)) = database
+        .gameplay_building_controls(&user.user_id, "", Some(&moon_id))
         .await
     else {
         return unavailable();
@@ -614,6 +616,8 @@ async fn buildings(
                     levels: context.levels(building),
                     demolition_enabled,
                     demolition_busy,
+                    queue_limit,
+                    queue_bonus,
                     demolition_seconds: if demolition_enabled && current_level > 0 {
                         platform_db::quotes::demolition_seconds(&context.orders, building)
                             .unwrap_or_default()

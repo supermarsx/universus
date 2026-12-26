@@ -101,8 +101,18 @@
   const cancelButton = (order, name, demolition = false) => `<button type="button" class="secondary compact-button" data-cancel="${escapeHtml(order)}"${demolition ? ' data-cancel-demolition' : ''} aria-label="${escapeHtml(t('gameplay.cancel_named', { name }))}">${escapeHtml(t('gameplay.cancel'))}</button>`;
 
   /** A panel with the running and waiting orders. */
-  function queuePanel({ title, items, empty }) {
-    return `<section class="panel queue-panel"><div class="panel-heading"><h2>${escapeHtml(title)}</h2>${items.length ? `<span class="count-badge">${formatNumber(items.length)}</span>` : ''}</div>${items.length ? queueList(items) : emptyState(empty)}</section>`;
+  function queuePanel({ title, items, empty, limit = 0, bonus = 0 }) {
+    const used = items.length;
+    let badge = used ? `<span class="count-badge">${formatNumber(used)}</span>` : '';
+    if (Number.isInteger(limit) && limit > 0) {
+      const full = used >= limit;
+      const hint = [t('shell.queueSlots', { used, limit, free: Math.max(0, limit - used) }),
+        bonus > 0 && t('shell.queueBonus', { bonus }), full && t('refusals.building_queue_full', { limit })].filter(Boolean).join(' · ');
+      badge = `<button type="button" class="count-badge queue-capacity${full ? ' is-full' : ''}" aria-label="${escapeHtml(hint)}"${tipText(hint)}>
+        ${full ? icon('warning') : ''}${formatNumber(used)} / ${formatNumber(limit)}
+        <progress aria-hidden="true" max="${limit}" value="${Math.min(used, limit)}"></progress></button>`;
+    }
+    return `<section class="panel queue-panel"><div class="panel-heading"><h2>${escapeHtml(title)}</h2>${badge}</div>${items.length ? queueList(items) : emptyState(empty)}</section>`;
   }
 
   /** What came back from a cancelled order, as text. */

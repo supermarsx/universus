@@ -381,6 +381,9 @@ dialog.sheet { width: 100%; max-width: none; margin: auto 0 0; padding: 0 .75rem
 
 /* Meters. */
 progress { appearance: none; height: .25rem; width: 100%; border: 0; background: var(--hover); border-radius: 0; overflow: hidden; }
+button.queue-capacity { min-height: 1.65rem; background: var(--hover); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: help; }
+.queue-capacity progress { width: 3rem; border-radius: 1rem; background: var(--line-strong); }
+button.queue-capacity.is-full { --tone: var(--warn); color: var(--warn); border-color: var(--warn); background: var(--warn-tint); }
 progress::-webkit-progress-bar { background: var(--hover); }
 progress::-webkit-progress-value { background: var(--tone, var(--sun)); }
 progress::-moz-progress-bar { background: var(--tone, var(--sun)); }

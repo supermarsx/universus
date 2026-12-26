@@ -17,7 +17,8 @@
         api(`${at}/buildings`), api(`${at}/build-queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), captureApi(`${at}/energy`),
         !readOnly && captureApi(`${at}/production-settings`), !readOnly && captureApi('/api/account/vacation')
       ]);
-      const output = settings.ok ? { values: settings.value, paused: !vacation.ok || vacation.value.active } : null;
+      const visible = builtOutputs(planet);
+      const output = settings.ok && visible.length ? { visible, values: settings.value, paused: !vacation.ok || vacation.value.active } : null;
       // The page is of use without it, too.
       const energy = about.ok ? about.value : null;
       const plan = await buildingPlan(queue);
@@ -40,12 +41,12 @@
         ${energy ? energyStrip(shortageIn(energy), energyWays(energy.ways, stock)) : ''}
         <div class="play-top${output ? ' building-summary' : ''}">${queuePanel({
           title: t('gameplay.buildings.queue'), empty: t('gameplay.buildings.queue_empty'),
-          items: queue.map(buildingQueueItem)
+          limit: catalog[0]?.queueLimit, bonus: catalog[0]?.queueBonus, items: queue.map(buildingQueueItem)
         })}
         ${output ? buildingProduction(output) : ''}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
         ${forecastMode(plan, root)}
-        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, plan, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
+        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, plan, queueSize: queue.length, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
       wireCatalogueTrees(root, nodes);
       $$('[data-output]', root).forEach(button => button.addEventListener('click', () =>
         withButtonLock(button, () => openProduction(planet, button, button.dataset.output))));
@@ -117,17 +118,18 @@
 
   function buildingProduction(output) {
     const percent = new Intl.NumberFormat(language, { style: 'percent' });
-    const mines = ['metal', 'crystal', 'deuterium'].map((resource, index) => {
-      const field = OUTPUT_KEYS[index];
-      return `<div><dt>${icon(resource)}${escapeHtml(RESOURCE_LABELS[resource]())}</dt><dd>${escapeHtml(percent.format((output.values[field] ?? 100) / 100))}</dd></div>`;
+    const producers = output.visible.map(field => {
+      const satellite = field === 'solarSatellite';
+      const name = satellite ? unitName(field) : buildingName(field);
+      return `<div><dt>${icon((satellite ? 'u-' : 'b-') + ruleKey(field))}${escapeHtml(name)}</dt><dd>${escapeHtml(percent.format((output.values[field] ?? 100) / 100))}</dd></div>`;
     });
-    return `<section class="panel production-summary"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><dl>${mines.join('')}</dl>
+    return `<section class="panel production-summary"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><dl>${producers.join('')}</dl>
       <button type="button" class="secondary compact-button" data-output="" aria-haspopup="dialog"${output.paused ? ' disabled' : ''}>${icon('adjust-output')}${escapeHtml(t('gameplay.production.adjust'))}</button></section>`;
   }
 
   function buildingOutput(key, name, output) {
     const field = OUTPUT_KEYS.find(value => ruleKey(value) === key);
-    if (!field) return '';
+    if (!field || !output.visible.includes(field)) return '';
     const percent = new Intl.NumberFormat(language, { style: 'percent' }).format((output.values[field] ?? 100) / 100);
     const label = t('gameplay.production.adjust') + ' · ' + percent;
     return `<button class="secondary" type="button" data-output="${field}" aria-haspopup="dialog" aria-label="${escapeHtml(label + ' · ' + name)}"${tipText(label)}${output.paused ? ' disabled' : ''}>${icon('adjust-output')}</button>`;
@@ -241,10 +243,10 @@
   }
 
   /** Works for planets and moons. A moon has no `energy`. */
-  function buildingCard(item, stock, { nodes, energy = null, output, plan = null, busy = false, demolishing = false } = {}) {
+  function buildingCard(item, stock, { nodes, energy = null, output, plan = null, queueSize = 0, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
     const name = buildingName(key);
-    const action = buildingActions(item, name, busy, demolishing, output);
+    const action = buildingActions(item, name, busy, demolishing, output, queueSize);
     const node = nodes?.get(key);
     const { levels, badge } = catalogueInfo(item.levels, node, name, item.currentLevel);
     const missing = node && node.requirements.some((requirement) => !requirement.met);
@@ -266,11 +268,12 @@
 
   // A capped building can still lose a level. Only the upgrade half needs a
   // quote, and stock forecasts must never re-enable it during demolition.
-  function buildingActions(item, name, busy, demolishing, output) {
+  function buildingActions(item, name, busy, demolishing, output, queueSize) {
     const level = numeric(item.currentLevel);
     const seconds = numeric(item.demolitionSeconds);
     const type = escapeHtml(item.buildingType);
-    const unavailable = demolishing ? ' data-queue-busy' + refusal(t('gameplay.buildings.demolition_busy')) : '';
+    const unavailable = demolishing ? ' data-queue-busy' + refusal(t('gameplay.buildings.demolition_busy'))
+      : item.queueLimit > 0 && queueSize >= item.queueLimit ? ' data-queue-busy' + refusal(t('refusals.building_queue_full', { limit: item.queueLimit })) : '';
     const build = item.quote ? `<button type="button" data-build="${type}"${unavailable} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
     const adjust = output && level > 0 ? buildingOutput(ruleKey(item.buildingType), name, output) : '';
     const canDemolish = item.demolitionEnabled && level > 0 && seconds > 0;
