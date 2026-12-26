@@ -196,6 +196,122 @@
     openDialog(dialog);
   }
 
+  // Keep the search index confined to the active scope. Values, including
+  // secrets, never participate in a match or appear in the results.
+  function settingGroups(categories) {
+    const groups = [
+      ['growth', ['resources', 'economy', 'buildings', 'research']],
+      ['conflict', ['ships', 'fleet', 'combat', 'defense', 'acs']],
+      ['world', ['universe', 'gameplay', 'alliances', 'events', 'leaderboards']],
+      ['people', ['account_age', 'inactivity', 'security', 'moderation', 'notifications', 'chat', 'legal']],
+      ['other', []]
+    ];
+    return groups.map(([name, keys]) => ({
+      name, areas: categories.filter(area => keys.includes(area.category)
+        || (!keys.length && !groups.some(([, known]) => known.includes(area.category))))
+    })).filter(group => group.areas.length);
+  }
+
+  const settingTerms = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '')
+    .toLowerCase().replace(/[._-]/g, ' ').trim();
+
+  function settingMatches(index, query) {
+    const words = settingTerms(query).split(/\s+/);
+    return index.filter(item => words.every(word => item.terms.includes(word)))
+      .sort((a, b) => Number(b.label.startsWith(words[0])) - Number(a.label.startsWith(words[0])));
+  }
+
+  function browseSettings(target, categories, settings, universe, scope) {
+    const groups = settingGroups(categories.filter(area => area.settings > 0));
+    if (!groups.length) {
+      target.textContent = t('configuration.settings.none');
+      return finish(target);
+    }
+    const label = key => escapeHtml(t('configuration.settings.' + key));
+    const requested = new URLSearchParams(location.search).get('tab');
+    let current = groups.find(group => group.areas.some(area => area.category === requested)) || groups[0];
+    const index = [];
+    for (const group of groups) for (const area of group.areas) {
+      for (const { category, key, name, description } of settings) {
+        if (category !== area.category) continue;
+        const terms = settingTerms([name, key, description, area.displayName].join(' '));
+        index.push({ group, area, name, key, terms, label: settingTerms(name) });
+      }
+    }
+    target.innerHTML = `<div class="toolbar">
+      <label>${label('group')}<select id="settings-group">${groups.map(group =>
+        `<option value="${group.name}">${label('group_' + group.name)}</option>`).join('')}</select></label>
+      <label>${label('find')}<input type="search" id="settings-search" aria-describedby="settings-search-help" aria-controls="settings-results" autocomplete="off"></label>
+      <span class="field-hint" id="settings-search-help">${label('find_hint')}</span></div>
+      <p class="field-hint" role="status" data-result-count></p>
+      <div id="settings-results" hidden></div><div data-areas></div>`;
+    const groupPicker = $('#settings-group', target);
+    const search = $('#settings-search', target);
+    const results = $('#settings-results', target);
+    const count = $('[data-result-count]', target);
+    const areas = $('[data-areas]', target);
+    let matches = [];
+
+    function openGroup(group, selected, key) {
+      current = group;
+      groupPicker.value = current.name;
+      if (selected) {
+        const address = new URL(location.href);
+        address.searchParams.set('tab', selected);
+        history.replaceState(history.state, '', address);
+      }
+      const tabs = group.areas.map(area => ({
+        name: area.category,
+        title: area.displayName,
+        load: async panel => {
+          await showSettings(panel, area, universe, scope);
+          if (!key || selected !== area.category || !panel.isConnected || panel.hidden || areas.hidden) return;
+          const row = $$('code', panel).find(code => code.textContent === key)?.closest('tr');
+          if (row) {
+            row.tabIndex = -1;
+            row.focus({ preventScroll: true });
+            row.scrollIntoView({ block: 'center' });
+          }
+        }
+      }));
+      if (!universe) tabs.push({ name: 'recent', title: t('configuration.settings.recent'), load: showRecentChanges });
+      tabbedView(areas, t('configuration.settings.categories'), tabs, universe ? { universe: universe.id } : {});
+    }
+
+    function filter() {
+      const term = settingTerms(search.value);
+      areas.hidden = Boolean(term);
+      results.hidden = !term;
+      matches = term ? settingMatches(index, term) : [];
+      count.textContent = !term ? '' : matches.length
+        ? t('configuration.settings.found', { count: matches.length }) : t('configuration.settings.no_matches');
+      results.innerHTML = matches.map(({ name, key, area }, i) =>
+        `<p><button class="secondary compact-button" type="button" data-result="${i}">${escapeHtml(name)}</button> <span class="row-note">${escapeHtml(area.displayName)} · <code>${escapeHtml(key)}</code></span></p>`).join('');
+    }
+    function choose(item) {
+      if (!item) return;
+      search.value = '';
+      filter();
+      openGroup(item.group, item.area.category, item.key);
+    }
+    search.addEventListener('input', filter);
+    search.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); choose(matches[0]); }
+    });
+    results.addEventListener('click', event => {
+      const button = event.target.closest('[data-result]');
+      if (button) choose(matches[Number(button.dataset.result)]);
+    });
+    groupPicker.addEventListener('change', () => {
+      const group = groups.find(one => one.name === groupPicker.value);
+      search.value = '';
+      filter();
+      openGroup(group, group.areas[0].category);
+    });
+    openGroup(current);
+    finish(target);
+  }
+
   registerView('settings', async (root) => {
     loading(root, t('configuration.loading'));
     let universes;
@@ -225,21 +341,11 @@
       const scope = universe ? { universeId: Number(universe.id) } : {};
       hint.textContent = universe ? t('configuration.settings.universe_hint', { name: universe.name }) : t('configuration.settings.global_hint');
       loading(target, t('configuration.loading'));
-      let categories;
-      try { ({ categories } = await readSettings(scope)); }
+      let categories, settings;
+      try { ({ categories, settings } = await readSettings(scope)); }
       catch (error) { if (root.contains(target)) failure(target, error, show); return; }
       if (!root.contains(target)) return;
-      const tabs = categories.filter((category) => category.settings > 0).map((category) => ({
-        name: category.category,
-        title: category.displayName,
-        load: (panel) => showSettings(panel, category, universe, scope)
-      }));
-      if (!universe) tabs.push({ name: 'recent', title: t('configuration.settings.recent'), load: showRecentChanges });
-      if (!tabs.length) {
-        target.textContent = t('configuration.settings.none');
-        return finish(target);
-      }
-      tabbedView(target, t('configuration.settings.categories'), tabs, universe ? { universe: universe.id } : {});
+      browseSettings(target, categories, settings, universe, scope);
     }
     select.addEventListener('change', () => {
       const address = new URL(location.href);
