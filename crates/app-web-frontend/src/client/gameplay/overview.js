@@ -118,11 +118,27 @@
     };
     return `<h2 id="output-title">${escapeHtml(t('gameplay.production.title'))} · <bdi>${escapeHtml(planet.name)}</bdi></h2>
       <p class="field-hint" id="output-help">${escapeHtml(t('gameplay.production.help'))}</p>
-      <form method="post"><fieldset aria-labelledby="output-title">${OUTPUT_KEYS.map(row).join('')}</fieldset>
+      <form method="post"><div class="output-grid"><fieldset aria-labelledby="output-title">${OUTPUT_KEYS.map(row).join('')}
+        <div class="output-presets"><button type="button" class="secondary compact-button" data-full>${escapeHtml(t('gameplay.production.full'))}</button>
+        <button type="button" class="secondary compact-button" data-reset>${escapeHtml(t('gameplay.production.reset'))}</button></div></fieldset>
+        <section class="output-preview"><h3>${escapeHtml(t('gameplay.production.preview'))}</h3>
+          <div data-estimate></div><button type="button" class="secondary" data-balance>${icon('adjust-output')}${escapeHtml(t('gameplay.production.auto_balance'))}</button>
+          <p class="field-hint">${escapeHtml(t('gameplay.production.balance_hint'))}</p>
+          <p role="status" data-result></p></section></div>
       <p class="form-feedback" role="status"></p><div class="dialog-actions">
         <button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>
         <button type="submit">${escapeHtml(t('gameplay.production.save'))}</button>
       </div></form>`;
+  }
+
+  function productionEstimate(current, planned) {
+    const { supply, demand, net } = planned.energy;
+    const rate = (preview, key) => preview ? escapeHtml(signed(Math.round(preview.productionPerHour[key]))) : '—';
+    const rows = ['metal', 'crystal', 'deuterium'].map(key =>
+      `<tr><th scope="row">${icon(key)}${escapeHtml(RESOURCE_LABELS[key]())}</th><td>${rate(current, key)}</td><td>${rate(planned, key)}</td></tr>`).join('');
+    return `<table><thead><tr><th>${escapeHtml(t('gameplay.production.per_hour'))}</th><th>${escapeHtml(t('gameplay.production.current'))}</th><th>${escapeHtml(t('gameplay.production.proposed'))}</th></tr></thead><tbody>${rows}</tbody></table>
+      <strong class="energy-line resource-energy${net < 0 ? ' output-deficit' : ''}">${icon('energy')}${escapeHtml(net < 0 ? t('gameplay.production.deficit') : t('gameplay.production.surplus'))} · ${escapeHtml(signed(net))}</strong>
+      <p class="field-hint">${escapeHtml(t('gameplay.production.energy', { demand, supply }))}</p>`;
   }
 
   async function openProduction(planet, opener, field) {
@@ -137,17 +153,70 @@
     dialog.innerHTML = productionForm(planet, settings.value);
     const form = $('form', dialog);
     const fields = $('fieldset', form);
+    const save = $('[type="submit"]', form);
+    const balance = $('[data-balance]', form);
+    const result = $('[data-result]', form);
+    const estimate = $('[data-estimate]', form);
+    const read = () => Object.fromEntries(OUTPUT_KEYS.map(key => [key, Number(form.elements[key].value)]));
+    const set = values => OUTPUT_KEYS.forEach(key => { form.elements[key].value = String(values[key] ?? 100); });
+    const initial = read();
+    const equal = (a, b) => OUTPUT_KEYS.every(key => a[key] === b[key]);
+    let revision = 0, timer, baseline;
+    function cancelPreview() {
+      revision++;
+      clearTimeout(timer);
+    }
+    function preview(autoBalance = false, delay = 0) {
+      cancelPreview();
+      const request = revision;
+      const values = read();
+      save.disabled = balance.disabled = autoBalance;
+      result.textContent = t('gameplay.production.pending');
+      estimate.setAttribute('aria-busy', 'true');
+      async function calculate() {
+        const answer = await captureApi(`/api/planets/${id(planet.id)}/production-preview`, {
+          method: 'POST', body: jsonBody({ ...values, autoBalance })
+        });
+        if (!dialog.open || request !== revision) return;
+        save.disabled = balance.disabled = false;
+        estimate.removeAttribute('aria-busy');
+        if (!answer.ok) {
+          estimate.innerHTML = '';
+          result.textContent = t('gameplay.production.unavailable');
+          return;
+        }
+        const planned = answer.value;
+        if (autoBalance) set(planned.settings);
+        if (equal(initial, planned.settings)) baseline = planned;
+        estimate.innerHTML = productionEstimate(baseline, planned);
+        result.textContent = autoBalance
+          ? (equal(values, planned.settings) ? t('gameplay.production.at_limit') : t('gameplay.production.balanced'))
+          : (equal(initial, values) ? t('gameplay.production.unchanged') : '');
+      }
+      if (delay) timer = setTimeout(calculate, delay);
+      else calculate();
+    }
+    form.addEventListener('change', () => preview(false, 150));
+    balance.addEventListener('click', () => preview(true));
+    $('[data-full]', form).addEventListener('click', () => { set({}); preview(); });
+    $('[data-reset]', form).addEventListener('click', () => { set(initial); preview(); });
     if (field && OUTPUT_KEYS.includes(field)) form.elements[field].autofocus = true;
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      withButtonLock($('[type="submit"]', form), async () => {
-        const values = Object.fromEntries(OUTPUT_KEYS.map((key) => [key, Number(form.elements[key].value)]));
+      if (save.disabled) return;
+      withButtonLock(save, async () => {
+        cancelPreview();
+        result.textContent = '';
+        estimate.removeAttribute('aria-busy');
+        balance.disabled = true;
+        const values = read();
         fields.disabled = true;
         feedback(form, '');
         try {
           await sendOnce(path, values);
         } catch (error) {
-          fields.disabled = false;
+          fields.disabled = balance.disabled = false;
+          if (dialog.open) preview();
           if (!dialog.open) return notify({ tone: 'danger', id: 'production', text: error.message });
           return feedback(form, error.message, true);
         }
@@ -158,8 +227,9 @@
       });
     });
     document.body.append(dialog);
-    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('close', () => { cancelPreview(); dialog.remove(); }, { once: true });
     openDialog(dialog);
+    preview();
   }
 
   // --- Abandoning a colony ---------------------------------------------------

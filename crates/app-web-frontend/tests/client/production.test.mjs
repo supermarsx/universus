@@ -11,15 +11,19 @@ const values = { metalMine: 0, crystalMine: 10, deuteriumSynthesizer: 20, solarP
 const planet = { id: 45, name: 'Terra' };
 const path = '/api/planets/45/production-settings';
 
-function page({ staff = false, readError, saveError } = {}) {
+function page({ staff = false, readError, saveError, preview } = {}) {
   const events = [];
-  let submit;
+  let submit, change;
+  const controls = {};
   const dialog = { setAttribute() {}, addEventListener() {}, close() { this.open = false; } };
   const button = { dataset: {}, setAttribute() {}, removeAttribute() {} };
   const fields = {};
   const form = {
     elements: Object.fromEntries(Object.entries(values).map(([name, value]) => [name, { value: String(value) }])),
-    addEventListener(_, handler) { submit = () => handler({ preventDefault() {} }); }
+    addEventListener(type, handler) {
+      if (type === 'change') change = handler;
+      if (type === 'submit') submit = () => handler({ preventDefault() {} });
+    }
   };
   const given = {
     texts, language: 'en-US', numeric: Number, pretty: String, escapeHtml: String, icon: String, signed: String,
@@ -27,8 +31,15 @@ function page({ staff = false, readError, saveError } = {}) {
     thingLink: String, shortNumber: String, jsonBody: JSON.stringify,
     t: (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name])),
     document: { createElement: () => dialog, addEventListener() {}, body: { append() {} } },
-    $: (selector) => selector === 'form' ? form : selector === 'fieldset' ? fields : button,
+    $: (selector) => selector === 'form' ? form : selector === 'fieldset' ? fields :
+      controls[selector] ??= { ...button, addEventListener(type, fn) { this[type] = fn; } },
     captureApi: async (url, options) => {
+      if (url.endsWith('/production-preview')) {
+        const { autoBalance, ...settings } = JSON.parse(options.body);
+        if (preview) return preview(autoBalance, settings);
+        if (autoBalance) settings.crystalMine = 60;
+        return { ok: true, value: { settings, energy: { net: 5, demand: 5, supply: 10 }, productionPerHour: { metal: 4, crystal: 3, deuterium: 2 } } };
+      }
       events.push({ url, options });
       return readError ? { ok: false, error: readError } : { ok: true, value: values };
     },
@@ -44,7 +55,7 @@ function page({ staff = false, readError, saveError } = {}) {
   const { openProduction, productionForm, productionPanel } = new Function(...Object.keys(given),
     `${parts}\n${lock}\nreturn { openProduction, productionForm, productionPanel };`)(...Object.values(given));
   const panel = (vacation) => productionPanel({ productionPerHour: {}, productionBreakdown: {}, storageCap: {}, energy: {} }, vacation);
-  return { dialog, events, fields, panel, productionForm, submit: () => submit(), open: () => openProduction(planet, { isConnected: true }) };
+  return { dialog, events, fields, controls, form, change: () => change(), panel, productionForm, submit: () => submit(), open: () => openProduction(planet, { isConnected: true }) };
 }
 
 test('each output offers exactly 0–100% by tens and keeps zero distinct from a missing value', async () => {
@@ -63,8 +74,8 @@ test('each output offers exactly 0–100% by tens and keeps zero distinct from a
 
 test('building production controls distinguish zero, vacation and non-producing facilities', () => {
   const source = read('src/client/gameplay/buildings.js');
-  const control = new Function('language', 't', 'escapeHtml', 'icon',
-    'const document = { addEventListener() {} };' + parts + '\n' + source + '\nreturn buildingOutput;')('en-US', key => texts[key], String, String);
+  const control = new Function('language', 't', 'escapeHtml', 'icon', 'tipText',
+    'const document = { addEventListener() {} };' + parts + '\n' + source + '\nreturn buildingOutput;')('en-US', key => texts[key], String, String, () => '');
   const render = (key, paused = false) => control(key, key, { values, paused });
   assert.match(render('metal_mine'), /data-output="metalMine".*Adjust production · 0%/);
   assert.match(render('deuterium_synthesizer'), /data-output="deuteriumSynthesizer".*20%/);
@@ -73,6 +84,40 @@ test('building production controls distinguish zero, vacation and non-producing 
   assert.match(render('crystal_mine'), /10%/);
   assert.equal(render('metal_storage'), '');
   assert.equal(render('research_lab'), '');
+});
+
+test('balance previews changes without saving, full and reset restore the exact percentages', async () => {
+  const { open, events, controls, form } = page();
+  await open();
+  controls['[data-balance]'].click();
+  await new Promise(setImmediate);
+  assert.equal(form.elements.crystalMine.value, '60');
+  assert.match(controls['[data-estimate]'].innerHTML, /Spare energy/);
+  controls['[data-full]'].click();
+  assert.equal(form.elements.metalMine.value, '100');
+  controls['[data-reset]'].click();
+  assert.equal(form.elements.metalMine.value, '0');
+  assert.equal(form.elements.crystalMine.value, '10');
+  assert.equal(events.length, 1);
+});
+
+test('a late balance cannot overwrite manual edits and preview failures allow manual saving', async () => {
+  let finish;
+  const { open, controls, form, change, submit, events } = page({
+    preview: auto => auto ? new Promise(resolve => { finish = resolve; }) : { ok: false }
+  });
+  await open();
+  assert.match(controls['[data-result]'].textContent, /unavailable/);
+  controls['[data-balance]'].click();
+  submit();
+  assert.equal(events.length, 1);
+  form.elements.metalMine.value = '40';
+  change();
+  finish({ ok: true, value: { settings: values } });
+  await new Promise(setImmediate);
+  submit();
+  await new Promise(setImmediate);
+  assert.equal(events[1].metalMine, 40);
 });
 
 test('one save sends all six numeric values and refreshes the overview and resource bar', async () => {

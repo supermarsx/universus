@@ -37,10 +37,11 @@
       const full = numeric(planet.fieldsUsed) >= numeric(planet.fieldsMax);
       root.innerHTML = `
         ${energy ? energyStrip(shortageIn(energy), energyWays(energy.ways, stock)) : ''}
-        <div class="play-top">${queuePanel({
+        <div class="play-top${output ? ' building-summary' : ''}">${queuePanel({
           title: t('gameplay.buildings.queue'), empty: t('gameplay.buildings.queue_empty'),
           items: queue.map(buildingQueueItem)
         })}
+        ${output ? buildingProduction(output) : ''}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
         ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
       $$('[data-output]', root).forEach(button => button.addEventListener('click', () =>
@@ -71,22 +72,31 @@
     };
   }
 
+  function buildingProduction(output) {
+    const percent = new Intl.NumberFormat(language, { style: 'percent' });
+    const mines = ['metal', 'crystal', 'deuterium'].map((resource, index) => {
+      const field = OUTPUT_KEYS[index];
+      return `<div><dt>${icon(resource)}${escapeHtml(RESOURCE_LABELS[resource]())}</dt><dd>${escapeHtml(percent.format((output.values[field] ?? 100) / 100))}</dd></div>`;
+    });
+    return `<section class="panel production-summary"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><dl>${mines.join('')}</dl>
+      <button type="button" class="secondary compact-button" data-output="" aria-haspopup="dialog"${output.paused ? ' disabled' : ''}>${icon('adjust-output')}${escapeHtml(t('gameplay.production.adjust'))}</button></section>`;
+  }
+
   function buildingOutput(key, name, output) {
     const field = OUTPUT_KEYS.find(value => ruleKey(value) === key);
     if (!field) return '';
     const percent = new Intl.NumberFormat(language, { style: 'percent' }).format((output.values[field] ?? 100) / 100);
     const label = t('gameplay.production.adjust') + ' · ' + percent;
-    return `<button class="secondary compact-button" type="button" data-output="${field}" aria-haspopup="dialog" aria-label="${escapeHtml(label + ' · ' + name)}"${output.paused ? ' disabled' : ''}>${icon('production')}${escapeHtml(label)}</button>`;
+    return `<button class="secondary" type="button" data-output="${field}" aria-haspopup="dialog" aria-label="${escapeHtml(label + ' · ' + name)}"${tipText(label)}${output.paused ? ' disabled' : ''}>${icon('adjust-output')}</button>`;
   }
 
   /** Works for planets and moons. A moon has no `energy`. */
   function buildingCard(item, stock, { nodes, energy = null, output, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
     const name = buildingName(key);
-    const action = buildingActions(item, name, busy, demolishing);
+    const action = buildingActions(item, name, busy, demolishing, output);
     const node = nodes?.get(key);
-    const control = output && numeric(item.currentLevel) > 0 ? buildingOutput(key, name, output) : '';
-    const tree = control + (node ? cardTree(nodes, key) : '');
+    const tree = node ? cardTree(nodes, key) : '';
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
       const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
@@ -114,17 +124,21 @@
 
   // A capped building can still lose a level. Only the upgrade half needs a
   // quote, and stock forecasts must never re-enable it during demolition.
-  function buildingActions(item, name, busy, demolishing) {
+  function buildingActions(item, name, busy, demolishing, output) {
     const level = numeric(item.currentLevel);
     const seconds = numeric(item.demolitionSeconds);
     const type = escapeHtml(item.buildingType);
     const unavailable = demolishing ? ' data-queue-busy' + refusal(t('gameplay.buildings.demolition_busy')) : '';
     const build = item.quote ? `<button type="button" data-build="${type}"${unavailable} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
-    if (!item.demolitionEnabled || level < 1 || !(seconds > 0)) return build;
+    const adjust = output && level > 0 ? buildingOutput(ruleKey(item.buildingType), name, output) : '';
+    const canDemolish = item.demolitionEnabled && level > 0 && seconds > 0;
+    if (!adjust && !canDemolish) return build;
+    const locked = `<button type="button" disabled>${escapeHtml(t('gameplay.locked'))}</button>`;
+    const actions = (build || locked) + adjust;
+    if (!canDemolish) return `<div class="building-actions">${actions}</div>`;
     const label = `${t('gameplay.buildings.demolish')} · ${name} · ${level} → ${level - 1} · ${formatDuration(seconds)}`;
     const tip = busy || demolishing || item.demolitionBusy ? refusal(t('refusals.demolition_busy')) : tipText(label);
-    const locked = `<button type="button" disabled>${escapeHtml(t('gameplay.locked'))}</button>`;
-    return `<div class="building-actions">${build || locked}<button type="button" class="danger" data-demolish="${type}" data-from="${level}" data-seconds="${seconds}" aria-haspopup="dialog" aria-label="${escapeHtml(label)}"${tip}>${icon('demolish')}</button></div>`;
+    return `<div class="building-actions">${actions}<button type="button" class="danger" data-demolish="${type}" data-from="${level}" data-seconds="${seconds}" aria-haspopup="dialog" aria-label="${escapeHtml(label)}"${tip}>${icon('demolish')}</button></div>`;
   }
 
   function wireDemolition(root, at, place, reload) {
