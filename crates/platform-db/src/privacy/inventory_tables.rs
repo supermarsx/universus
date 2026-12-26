@@ -2183,7 +2183,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()
-        .codes(&["theme_key", "page_header", "motion", "backdrop", "chat_position", "dm_privacy"]),
+        .codes(&["theme_key", "theme_mode", "page_header", "motion", "backdrop", "chat_position", "dm_privacy"]),
     table("live_events","What open pages are told at once.")
         .people(&["user_id"])
         .personal(&["payload"])

@@ -30,6 +30,58 @@ async fn put(app: &Router, player: &Actor, path: &str, body: Value) -> (u16, Val
 }
 
 #[tokio::test]
+async fn theme_mode_infers_legacy_variants_and_persists_independently() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    assert_eq!(get(&app, &player, CURRENT).await["themeMode"], "dark");
+    let (_, chosen) = put(&app, &player, CHOICE, json!({"themeKey":"polar-light"})).await;
+    assert_eq!(chosen["themeMode"], "light");
+    for mode in ["dark", "light", "auto", "planet", "local"] {
+        let (status, prefs) = put(&app, &player, CHOICE, json!({"themeMode":mode})).await;
+        assert_eq!(status, 200, "{prefs}");
+        assert_eq!(prefs["themeMode"], mode);
+        assert_eq!(prefs["themeKey"], "polar-light");
+        let current = get(&router(&db), &player, CURRENT).await;
+        assert_eq!(current["style"], "polar-light");
+        assert_eq!(current["themeMode"], mode);
+    }
+    let (_, prefs) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"themeKey":"command","motion":"always"}),
+    )
+    .await;
+    assert_eq!(prefs["themeMode"], "local");
+    assert_eq!(
+        put(
+            &app,
+            &player,
+            CHOICE,
+            json!({"themeMode":"midnight","themeKey":"ember"})
+        )
+        .await,
+        (400, json!("unknown_choice"))
+    );
+    assert_eq!(
+        put(
+            &app,
+            &player,
+            CHOICE,
+            json!({"themeMode":"light","themeKey":"spring-dark"})
+        )
+        .await,
+        (404, json!("theme_not_owned"))
+    );
+    let prefs = get(&app, &player, CHOICE).await;
+    assert_eq!(prefs["themeMode"], "local");
+    assert_eq!(prefs["themeKey"], "command");
+    assert_eq!(get(&app, &other, CHOICE).await["themeMode"], "dark");
+}
+
+#[tokio::test]
 async fn dismissing_and_restoring_notices_only_changes_that_players_hidden_hints() {
     let db = TestDatabase::create().await;
     let app = router(&db);
@@ -303,7 +355,7 @@ async fn a_theme_is_free_or_owned() {
     let look = get(&app, &player, CURRENT).await;
     assert_eq!(
         look,
-        json!({"style": "ember", "highContrast": true, "motion": "reduced", "motionAsked": true,
+        json!({"style": "ember", "themeMode": "dark", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
                "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatUnread":true,
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,
@@ -523,6 +575,14 @@ async fn one_matrix_purchase_unlocks_both_styles_of_only_that_family() {
         let (status, prefs) = put(&app, &buyer, CHOICE, json!({"themeKey":key})).await;
         assert_eq!(status, 200, "{prefs}");
         assert_eq!(prefs["themeKey"], key);
+        assert_eq!(
+            prefs["themeMode"],
+            if key.ends_with("-light") {
+                "light"
+            } else {
+                "dark"
+            }
+        );
         assert_eq!(get(&app, &buyer, CURRENT).await["style"], key);
     }
     for key in ["summer-light", "matrix-complete"] {

@@ -42,6 +42,9 @@ fn light_style(code: &str) -> Option<&'static str> {
         .map(|(_, light)| *light)
 }
 
+/// The browser applies the variant using this choice, independently of ownership.
+pub const THEME_MODES: [&str; 5] = ["dark", "light", "auto", "planet", "local"];
+
 pub const CHAT_POSITIONS: [&str; 2] = ["left", "right"];
 
 pub const MAX_CUSTOM_CSS_BYTES: usize = 32 * 1024;
@@ -59,6 +62,8 @@ pub const BACKDROPS: [&str; 4] = ["auto", "normal", "weak", "off"];
 pub struct PlayerLook {
     /// One of [`FREE_THEMES`], or an owned cosmetic or its light variant.
     pub theme: String,
+    /// One of [`THEME_MODES`].
+    pub theme_mode: String,
     /// Which palette of the site that is.
     pub style: String,
     /// One of [`MOTIONS`].
@@ -99,6 +104,7 @@ pub struct OwnedTheme {
 #[derive(Debug, Clone, Default)]
 pub struct LookChange {
     pub theme: Option<String>,
+    pub theme_mode: Option<String>,
     /// Any value answers the question of [`PlayerLook::motion_asked`] as well.
     pub motion: Option<String>,
     pub high_contrast: Option<bool>,
@@ -121,6 +127,7 @@ fn read(row: Option<Row>) -> PlayerLook {
     let Some(row) = row else {
         return PlayerLook {
             theme: FREE_THEMES[0].to_string(),
+            theme_mode: "dark".into(),
             style: FREE_THEMES[0].to_string(),
             motion: MOTIONS[0].to_string(),
             motion_asked: false,
@@ -150,11 +157,22 @@ fn read(row: Option<Row>) -> PlayerLook {
         .as_deref()
         .and_then(light_style)
         .filter(|_| row.get("light_variant"));
+    let theme = light
+        .map(String::from)
+        .or(worn)
+        .unwrap_or_else(|| free.clone());
+    let theme_mode = row
+        .get::<_, Option<String>>("theme_mode")
+        .unwrap_or_else(|| {
+            if theme.ends_with("-light") {
+                "light".into()
+            } else {
+                "dark".into()
+            }
+        });
     PlayerLook {
-        theme: light
-            .map(String::from)
-            .or(worn)
-            .unwrap_or_else(|| free.clone()),
+        theme,
+        theme_mode,
         style: light
             .map(String::from)
             .or_else(|| row.get("style"))
@@ -220,7 +238,7 @@ impl Database {
             .cosmetic_client()
             .await?
             .query_opt(
-                "SELECT look.theme_key, cosmetics.code AS worn, cosmetics.style,
+                "SELECT look.theme_key, look.theme_mode, cosmetics.code AS worn, cosmetics.style,
                         COALESCE(owned.light_variant, FALSE) AS light_variant,
                         COALESCE(look.motion, 'auto') AS motion,
                         COALESCE(look.motion_asked, FALSE) AS motion_asked,
@@ -297,6 +315,7 @@ impl Database {
         change: &LookChange,
     ) -> Result<PlayerLook, PremiumShopError> {
         for (chosen, known) in [
+            (&change.theme_mode, THEME_MODES.as_slice()),
             (&change.page_header, PAGE_HEADERS.as_slice()),
             (&change.motion, MOTIONS.as_slice()),
             (&change.backdrop, BACKDROPS.as_slice()),
@@ -366,7 +385,7 @@ impl Database {
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
-                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice)
+                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
@@ -374,9 +393,10 @@ impl Database {
                          CASE WHEN NOT $13::BOOLEAN THEN $11::BOOLEAN END,
                          CASE WHEN NOT $13::BOOLEAN THEN $12::BOOLEAN END,
                          COALESCE($14::TEXT, 'everyone'), COALESCE($15::BOOLEAN, FALSE),
-                         CASE WHEN NOT $17::BOOLEAN THEN $16::BOOLEAN END)
+                         CASE WHEN NOT $17::BOOLEAN THEN $16::BOOLEAN END, $18::TEXT)
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
+                    theme_mode = COALESCE($18, theme_preferences.theme_mode),
                     motion = COALESCE($3::TEXT, theme_preferences.motion),
                     motion_asked = theme_preferences.motion_asked OR $3::TEXT IS NOT NULL,
                     reduce_motion = COALESCE($3::TEXT = 'reduced',
@@ -412,6 +432,7 @@ impl Database {
                     &change.show_staff_badge,
                     &change.show_forecast_notice,
                     &change.reset_dismissed_notices,
+                    &change.theme_mode,
                 ],
             )
             .await?;

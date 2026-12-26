@@ -148,6 +148,7 @@ async fn current_theme_handler(
     };
     Ok(success(json!({
         "style": look.style,
+        "themeMode": look.theme_mode,
         "highContrast": look.high_contrast,
         "motion": look.motion,
         "motionAsked": look.motion_asked,
@@ -187,6 +188,7 @@ async fn preferences(
     }));
     Ok(success(json!({
         "themeKey": look.theme,
+        "themeMode": look.theme_mode,
         "motion": look.motion,
         "motionAsked": look.motion_asked,
         // For a page of the version before that is still open.
@@ -226,6 +228,7 @@ async fn get_preferences_handler(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateThemePreferencesRequest {
     theme_key: Option<String>,
+    theme_mode: Option<String>,
     motion: Option<String>,
     /// From a page of the version before that is still open.
     reduce_motion: Option<bool>,
@@ -261,6 +264,7 @@ async fn update_preferences_handler(
             user_id,
             &LookChange {
                 theme: input.theme_key,
+                theme_mode: input.theme_mode,
                 motion: input.motion.or_else(|| {
                     let reduced = input.reduce_motion?;
                     Some(if reduced { "reduced" } else { "auto" }.to_string())
