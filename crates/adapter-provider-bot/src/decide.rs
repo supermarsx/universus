@@ -219,6 +219,13 @@ enum Goal {
     Technology(Technology, i32),
 }
 
+fn sends_expeditions(personality: Personality) -> bool {
+    matches!(
+        personality,
+        Personality::Explorer | Personality::Balanced | Personality::Trader
+    )
+}
+
 impl Mind<'_> {
     fn dice(&self, use_: u64) -> u32 {
         dice(self.profile.seed, self.turn, use_)
@@ -484,6 +491,28 @@ impl Mind<'_> {
             (Goal::Technology(T::CombustionDrive, tier(3, 8)), 3.5),
             (Goal::Technology(T::ImpulseDrive, tier(4, 8)), 3.0),
         ]);
+        // Ordinary development stops at shipyard 8. Mature home worlds
+        // pursue the actual unit requirements, including any research
+        // prerequisites resolved by next_step, only for their own roles.
+        let personality = self.profile.personality;
+        for (unit, pursue) in [
+            (Unit::Excavator, mines >= 12),
+            (
+                Unit::Surveyor,
+                mines >= 18 && sends_expeditions(personality),
+            ),
+            (Unit::Salvager, mines >= 24 && personality.raids()),
+        ] {
+            if pursue {
+                for requirement in unit.spec().requirements {
+                    let goal = match *requirement {
+                        Requirement::Building(item, level) => Goal::Building(item, level),
+                        Requirement::Technology(item, level) => Goal::Technology(item, level),
+                    };
+                    goals.push((goal, 4.0));
+                }
+            }
+        }
         let mut like = |list: &[(Goal, f64)]| goals.extend_from_slice(list);
         match self.profile.personality {
             Personality::Aggressive => like(&[
@@ -635,6 +664,21 @@ impl Mind<'_> {
                     "needs_recyclers",
                 );
             }
+            // The expedition bonus applies once per fleet. Count ships on
+            // missions as well as those already waiting in the yard.
+            if sends_expeditions(personality) && self.world.free_expedition_slots > 0 {
+                let exploring = self
+                    .world
+                    .fleets
+                    .iter()
+                    .filter(|fleet| fleet.mission == "expedition")
+                    .count() as i64;
+                let wanted = self.world.free_expedition_slots + exploring - held(Unit::Surveyor);
+                order(Unit::Surveyor, wanted, 5.0, "prepares");
+            }
+            if personality.raids() {
+                order(Unit::Salvager, 1 - held(Unit::Salvager), 5.0, "arms");
+            }
             if self.world.free_colony_slots > 0 {
                 order(
                     Unit::ColonyShip,
@@ -646,6 +690,21 @@ impl Mind<'_> {
         }
         if planet.energy < 0 && planet.max_temperature > 0 {
             order(Unit::SolarSatellite, 5, 10.0, "needs_energy");
+        }
+
+        if !threatened && planet.energy >= game_economy::EXCAVATOR_ENERGY {
+            let sites = game_economy::active_excavators(
+                game_economy::MAX_ACTIVE_EXCAVATORS,
+                planet.level(Building::MetalMine),
+                planet.level(Building::CrystalMine),
+                planet.level(Building::DeuteriumSynthesizer),
+            );
+            // Net power already includes installed crawlers. Reserve the full
+            // draw of pending units before committing any remaining surplus.
+            let pending = planet.producing.get(&Unit::Excavator).copied().unwrap_or(0);
+            let spare = planet.energy / game_economy::EXCAVATOR_ENERGY - pending;
+            let wanted = spare.min(sites - held(Unit::Excavator));
+            order(Unit::Excavator, wanted, 2.0, "grows_mines");
         }
 
         // Hours of income that stand in defences and in war ships.
@@ -863,36 +922,43 @@ impl Mind<'_> {
     }
 
     fn harvest(&self, home: &Planet) -> Option<Decision> {
-        let recyclers = home.count(Unit::Recycler);
-        if recyclers < 1 {
+        let (place, amount) = self.free_target("harvest", self.world.debris.iter(), |one| one.0)?;
+        // Use the larger recycler holds first. Commit warships only for
+        // debris that would be left behind. The server preview prices fuel.
+        let mut remaining = *amount;
+        let mut ships = BTreeMap::new();
+        for unit in [Unit::Recycler, Unit::Salvager] {
+            if remaining <= 0 {
+                break;
+            }
+            let each = unit.spec().cargo;
+            let sent = (1 + (remaining - 1) / each).min(home.count(unit));
+            if sent > 0 {
+                ships.insert(unit, sent);
+                remaining = remaining.saturating_sub(sent.saturating_mul(each)).max(0);
+            }
+        }
+        if ships.is_empty() {
             return None;
         }
-        let (place, amount) = self.free_target("harvest", self.world.debris.iter(), |one| one.0)?;
-        let each = Unit::Recycler.spec().cargo;
-        let sent = ((amount + each - 1) / each).clamp(1, recyclers);
-        let mut action = launch(
-            home,
-            "harvest",
-            "debris",
-            *place,
-            [(Unit::Recycler, sent)].into(),
-        );
+        let mut action = launch(home, "harvest", "debris", *place, ships);
         if let Action::Launch { expected, .. } = &mut action {
-            *expected = (sent * each).min(*amount) * WORTH[0];
+            *expected = (amount - remaining).saturating_mul(WORTH[0]);
         }
         Some(because("collects_debris", action))
     }
 
     fn explore(&self, home: &Planet) -> Option<Decision> {
-        let wants = match self.profile.personality {
-            Personality::Explorer => true,
-            Personality::Balanced | Personality::Trader => self.dice(12).is_multiple_of(4),
-            _ => false,
-        };
+        let personality = self.profile.personality;
+        let wants = sends_expeditions(personality)
+            && (personality == Personality::Explorer || self.dice(12).is_multiple_of(4));
         if !wants || self.world.free_expedition_slots < 1 {
             return None;
         }
         let mut ships = BTreeMap::new();
+        if home.count(Unit::Surveyor) > 0 {
+            ships.insert(Unit::Surveyor, 1);
+        }
         for unit in [Unit::SmallCargo, Unit::LargeCargo, Unit::LightFighter] {
             let sent = (home.count(unit) + 1) / 2;
             if sent > 0 {

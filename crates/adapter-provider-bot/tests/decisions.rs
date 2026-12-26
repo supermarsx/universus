@@ -458,3 +458,191 @@ fn personalities_have_one_name_each() {
     }
     assert_eq!(Personality::parse("Miner"), None);
 }
+
+#[test]
+fn crawlers_use_only_power_and_mine_sites_not_already_committed() {
+    for (energy, mines, installed, queued, expected) in [
+        (9, 15, 0, 0, 0),
+        (39, 15, 2, 1, 2),
+        (19, 15, 2, 1, 0),
+        (200, 15, 23, 1, 1),
+        (200, 15, 25, 0, 0),
+        (200, 2, 4, 1, 1),
+    ] {
+        let mut world = grown();
+        let home = &mut world.planets[0];
+        for mine in [
+            Building::MetalMine,
+            Building::CrystalMine,
+            Building::DeuteriumSynthesizer,
+        ] {
+            home.levels.insert(mine, mines);
+        }
+        home.energy = energy;
+        home.units.insert(Unit::Excavator, installed);
+        home.producing.insert(Unit::Excavator, queued);
+        home.research.clear();
+        home.buildings.clear();
+        home.shipyard.retain(|one| one.item == Unit::Excavator);
+        let action = decide(&world, &profile(Personality::Miner), 0).action;
+        assert_affordable(&world, &action);
+        if expected == 0 {
+            assert_eq!(action, Action::Rest);
+        } else {
+            assert_eq!(
+                action,
+                Action::Produce {
+                    planet_id: 1,
+                    unit: Unit::Excavator,
+                    quantity: expected
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn explorers_build_a_pathfinder_and_send_one_per_expedition() {
+    let mut world = grown();
+    world.technologies.insert(Technology::ImpulseDrive, 5);
+    world.technologies.insert(Technology::Astrophysics, 3);
+    let mut home = planet(&[(Building::Shipyard, 6)], &world.technologies);
+    home.research.clear();
+    home.buildings.clear();
+    home.shipyard.retain(|one| one.item == Unit::Surveyor);
+    // Enough to order a scout, below the budget for a new combat group.
+    home.stock = [15_000, 15_000, 8_000];
+    world.planets[0] = home;
+    let explorer = profile(Personality::Explorer);
+    let action = decide(&world, &explorer, 0).action;
+    assert_affordable(&world, &action);
+    assert_eq!(
+        action,
+        Action::Produce {
+            planet_id: 1,
+            unit: Unit::Surveyor,
+            quantity: 1
+        }
+    );
+    world.planets[0].producing.insert(Unit::Surveyor, 1);
+    assert_eq!(decide(&world, &explorer, 0).action, Action::Rest);
+    world.planets[0].producing.clear();
+    world.planets[0].units = [
+        (Unit::Surveyor, 4),
+        (Unit::SmallCargo, 6),
+        (Unit::Excavator, 5),
+    ]
+    .into();
+    let action = decide(&world, &explorer, 0).action;
+    assert_affordable(&world, &action);
+    assert!(
+        matches!(action, Action::Launch {mission:"expedition",ships,..}
+        if ships == [(Unit::SmallCargo,3),(Unit::Surveyor,1)].into())
+    );
+}
+
+#[test]
+fn reapers_collect_only_the_debris_that_recyclers_cannot_carry() {
+    let mut world = grown();
+    for (recyclers, amount, wanted, recovered) in [
+        (0, 15_000, vec![(Unit::Salvager, 2)], 15_000),
+        (1, 19_000, vec![(Unit::Recycler, 1)], 19_000),
+        (
+            1,
+            21_000,
+            vec![(Unit::Recycler, 1), (Unit::Salvager, 1)],
+            21_000,
+        ),
+        (
+            1,
+            70_000,
+            vec![(Unit::Recycler, 1), (Unit::Salvager, 2)],
+            44_000,
+        ),
+    ] {
+        world.planets[0].units = [
+            (Unit::Recycler, recyclers),
+            (Unit::Salvager, 2),
+            (Unit::Surveyor, 1),
+        ]
+        .into();
+        world.debris = vec![(HOME, amount)];
+        let decision = decisions(&world, &profile(Personality::Aggressive))
+            .into_iter()
+            .find(|decision| decision.why == "collects_debris")
+            .unwrap();
+        assert_affordable(&world, &decision.action);
+        let Action::Launch {
+            mission: "harvest",
+            ships,
+            expected,
+            ..
+        } = decision.action
+        else {
+            panic!("no harvest")
+        };
+        assert_eq!(ships, wanted.into_iter().collect());
+        assert_eq!(expected, recovered * WORTH[0]);
+    }
+}
+
+#[test]
+fn mature_raiders_develop_the_yard_and_research_to_build_a_reaper() {
+    use Building::{CrystalMine, MetalMine, ResearchLab, RoboticsFactory, Shipyard};
+    use Technology::{ArmourTechnology, HyperspaceDrive, HyperspaceTechnology};
+    for personality in [Personality::Aggressive, Personality::Balanced] {
+        let mut world = grown();
+        world.technologies.extend([
+            (ArmourTechnology, 7),
+            (HyperspaceTechnology, 3),
+            (HyperspaceDrive, 5),
+        ]);
+        let mut yard = 8;
+        let mut steps = 0;
+        loop {
+            let mut home = planet(
+                &[
+                    (MetalMine, 24),
+                    (CrystalMine, 24),
+                    (ResearchLab, 9),
+                    (RoboticsFactory, 8),
+                    (Shipyard, yard),
+                ],
+                &world.technologies,
+            );
+            home.stock = [100_000_000; 3];
+            home.capacity = [1_000_000_000; 3];
+            // Isolate this technology path, retaining real offer prerequisites.
+            home.buildings.retain(|offer| offer.item == Shipyard);
+            home.research
+                .retain(|offer| matches!(offer.item, ArmourTechnology | HyperspaceDrive));
+            home.shipyard.retain(|offer| offer.item == Unit::Salvager);
+            world.planets[0] = home;
+            let action = decide(&world, &profile(personality), 0).action;
+            assert_affordable(&world, &action);
+            match action {
+                Action::Build {
+                    building: Shipyard, ..
+                } => yard += 1,
+                Action::Research { technology, .. } => {
+                    *world.technologies.entry(technology).or_default() += 1
+                }
+                Action::Produce {
+                    unit: Unit::Salvager,
+                    ..
+                } => break,
+                other => panic!("unexpected decision: {other:?}"),
+            }
+            steps += 1;
+            assert!(steps <= 4);
+        }
+        assert_eq!(
+            (
+                yard,
+                world.technology(ArmourTechnology),
+                world.technology(HyperspaceDrive)
+            ),
+            (10, 8, 6)
+        );
+    }
+}
