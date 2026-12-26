@@ -18,18 +18,18 @@
 .art[data-art="lunar_base"] { --light-at: 53% 49%; }
 .art[data-art="sensor_phalanx"] { --light-at: 51% 30%; }
 .art[data-art="jump_gate"] { --light-at: 55% 41%; }
-.art[data-art="salvager"] { --light-at: 73% 48%; --lamp: var(--sun-bright); }
-.art[data-art="surveyor"] { --light-at: 16% 36%; }
-.art[data-art="excavator"] { --light-at: 48% 48%; --lamp: var(--sun-bright); }
-.art[data-art="small_cargo"] { --light-at: 89% 19%; }
-.art[data-art="large_cargo"] { --light-at: 80% 16%; }
-.art[data-art="light_fighter"] { --light-at: 80% 22%; }
-.art[data-art="heavy_fighter"] { --light-at: 81% 22%; }
-.art[data-art="cruiser"] { --light-at: 74% 16%; }
-.art[data-art="battleship"] { --light-at: 54% 43%; }
-.art[data-art="battlecruiser"] { --light-at: 94% 19%; }
-.art[data-art="bomber"] { --light-at: 82% 18%; }
-.art[data-art="destroyer"] { --light-at: 91% 18%; }
+.art[data-art="salvager"] { --light-at: 95% 33%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; --lamp: var(--sun-bright); }
+.art[data-art="surveyor"] { --light-at: 93% 44%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
+.art[data-art="excavator"] { --light-at: 95% 32%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; --lamp: var(--sun-bright); }
+.art[data-art="small_cargo"] { --light-at: 93% 38%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
+.art[data-art="large_cargo"] { --light-at: 96% 31%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; }
+.art[data-art="light_fighter"] { --light-at: 88% 31%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
+.art[data-art="heavy_fighter"] { --light-at: 95% 27%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; }
+.art[data-art="cruiser"] { --light-at: 96% 36%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; }
+.art[data-art="battleship"] { --light-at: 98% 37%; --beam: 5% 7%; --effect: ship-light; --cycle: 7s; }
+.art[data-art="battlecruiser"] { --light-at: 97% 29%; --beam: 5% 7%; --effect: ship-light; --cycle: 8s; }
+.art[data-art="bomber"] { --light-at: 66% 22%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; }
+.art[data-art="destroyer"] { --light-at: 97% 36%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; }
 .art[data-art="light_laser"] { --light-at: 58% 26%; }
 .art[data-art="heavy_laser"] { --light-at: 65% 26%; }
 .art[data-art="ion_cannon"] { --light-at: 85% 22%; }
@@ -46,11 +46,11 @@
   49% { opacity: .92; }
   55% { opacity: .44; }
 }
-.art[data-art="deathstar"] { --light-at: 49% 49%; --lamp: var(--danger); }
-.art[data-art="espionage_probe"] { --light-at: 50% 49%; }
-.art[data-art="colony_ship"] { --light-at: 65% 47%; }
-.art[data-art="solar_satellite"] { --light-at: 71% 21%; --lamp: var(--sun-bright); }
-.art[data-art="recycler"] { --light-at: 62% 35%; }
+.art[data-art="deathstar"] { --light-at: 51% 68%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; --lamp: var(--danger); }
+.art[data-art="espionage_probe"] { --light-at: 81% 43%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; }
+.art[data-art="colony_ship"] { --light-at: 97% 29%; --beam: 5% 7%; --effect: ship-light; --cycle: 9s; }
+.art[data-art="solar_satellite"] { --light-at: 57% 66%; --beam: 12% 7%; --effect: ship-light; --cycle: 7s; --lamp: var(--sun-bright); }
+.art[data-art="recycler"] { --light-at: 98% 30%; --beam: 5% 7%; --effect: ship-light; --cycle: 10s; }
 .art[data-art="anti_ballistic_missile"] { --light-at: 32% 64%; --lamp: var(--sun-bright); }
 .order-card.facility > .art[data-art="anti_ballistic_missile"] img { object-position: 50% 5%; }
 .art[data-art="interplanetary_missile"] { --light-at: 22% 76%; --lamp: var(--sun-bright); }
@@ -113,6 +113,7 @@
 .art:is([data-art="jump_gate"], [data-art="ion_cannon"]) {
   --beam: 25% 24%; --effect: focus-light;
 }
+@keyframes ship-light { 0%, 100% { opacity: .04; } 40% { opacity: .2; } 65% { opacity: .11; } }
 @keyframes instrument-light { from { opacity: .04; } to { opacity: .34; } }
 @keyframes furnace { 0%, 100% { opacity: .09; } 33% { opacity: .48; } 51% { opacity: .18; } 70% { opacity: .32; } }
 @keyframes core-trace {
