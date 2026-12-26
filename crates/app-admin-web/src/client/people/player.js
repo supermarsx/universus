@@ -234,7 +234,7 @@
       ].join('');
       const levels = Object.entries(row.research || {}).filter(([, level]) => numeric(level) > 0);
       root.innerHTML = `${back('/players', t('people.back'))}
-        <section class="panel player-head"><div class="panel-heading"><h2>${written(row.username)} ${row.banned ? statusChip(t('people.banned'), 'danger') : ''}${row.onVacation ? statusChip(t('people.vacation')) : ''}${row.roles.length ? statusChip(row.roles.map(pretty).join(', '), 'good') : ''}</h2><div class="button-row">${tools}</div></div>
+        <section class="panel player-head"><div class="panel-heading"><h2>${written(row.username)} ${row.banned ? statusChip(t('people.banned'), 'danger') : ''}${row.onVacation ? statusChip(t('people.vacation')) : ''}${inactivityChip(row)}${row.roles.length ? statusChip(row.roles.map(pretty).join(', '), 'good') : ''}</h2><div class="button-row">${tools}</div></div>
           ${own ? `<p class="callout">${say('people.own')}</p>` : ''}
           ${facts([[t('people.id'), escapeHtml(String(row.id))], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
         </section>

@@ -2821,3 +2821,102 @@ async fn a_running_merge_and_the_map_refuse_what_would_harm_them() {
     let body = json!({"key": "universe.max_systems", "value": 300});
     site.change(set, &boss, body).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inactivity_is_a_private_advisory_review_of_real_activity() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let moderator = site.staff("Moderator", "mod").await;
+    let user = site.player("Sleeper").await;
+    let list = "/api/admin/users?search=Sleeper";
+    let action = "PATCH /api/admin/settings";
+    let age = |days| {
+        format!(
+            "UPDATE users SET created_at=now()-interval '{days} days',
+            last_login=now()-interval '{days} days', last_login_at=NULL WHERE id={0};
+         UPDATE auth_sessions SET last_used_at=now()-interval '{days} days' WHERE user_id={0}",
+            user.id
+        )
+    };
+    let state = || async { site.read(list, &boss).await["players"][0]["inactivity"].clone() };
+    site.run(&age(100)).await;
+    assert_eq!(state().await, Value::Null);
+    let setting =
+        |key: &str, value: &str| json!({"key": format!("auth.inactivity_{key}"),"value":value});
+    assert_eq!(
+        site.refused(action, &boss, setting("days", "0")).await,
+        "400 value_not_accepted"
+    );
+    site.change(action, &boss, setting("enabled", "true")).await;
+    assert_eq!(state().await, "long");
+    let filter = "/api/admin/users?search=Sleeper&inactivity=long";
+    assert_eq!(site.read(filter, &boss).await["players"][0]["id"], user.id);
+    assert_eq!(
+        site.call(&format!("GET {filter}"), &moderator, None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        site.read(list, &moderator).await["players"][0]["inactivity"],
+        Value::Null
+    );
+    for (days, expected) in [
+        (90, json!("long")),
+        (89, json!("inactive")),
+        (30, json!("inactive")),
+        (29, json!("warning")),
+        (23, json!("warning")),
+        (22, Value::Null),
+    ] {
+        site.run(&age(days)).await;
+        assert_eq!(state().await, expected);
+    }
+    assert_eq!(site.read(filter, &boss).await["players"], json!([]));
+    site.change(action, &boss, setting("days", "25")).await;
+    assert_eq!(state().await, "warning");
+    site.change(action, &boss, setting("warning", "0")).await;
+    assert_eq!(state().await, Value::Null);
+    site.run(&age(25)).await;
+    site.run(&format!(
+        "UPDATE users SET vacation_mode=true WHERE id={}",
+        user.id
+    ))
+    .await;
+    assert_eq!(state().await, Value::Null);
+    site.change(action, &boss, setting("vacation", "false"))
+        .await;
+    assert_eq!(state().await, "inactive");
+    site.change(action, &boss, setting("grace", "1")).await;
+    site.run(&age(26)).await;
+    assert_eq!(state().await, "long");
+    site.run(&format!(
+        "INSERT INTO staff_role_grants(user_id,role_id,reason)
+         SELECT {}, id, 'test grant' FROM roles WHERE name='mod'",
+        user.id
+    ))
+    .await;
+    assert_eq!(state().await, Value::Null);
+    site.change(action, &boss, setting("staff", "false")).await;
+    assert_eq!(state().await, "long");
+    // Pure database fixture: never contact a payment provider.
+    site.run(&format!(
+        "INSERT INTO payment_orders (reference, universe_id, shard_id, user_id, command_id,
+            pack_code, dark_matter, amount_minor, currency, provider, mode, status, record)
+         SELECT 'test-inactivity', universe_id, 'test', id, 'inactivity-paid',
+            'test', 100, 100, 'EUR', 'stripe', 'live', 'paid', '{{}}'
+         FROM users WHERE id={}",
+        user.id
+    ))
+    .await;
+    assert_eq!(state().await, Value::Null);
+    site.change(action, &boss, setting("paid", "false")).await;
+    assert_eq!(state().await, "long");
+    site.run(&format!(
+        "UPDATE auth_sessions SET last_used_at=now() WHERE user_id={}",
+        user.id
+    ))
+    .await;
+    assert_eq!(state().await, Value::Null);
+    assert_eq!(site.read(list, &boss).await["players"][0]["warnings"], 0);
+}

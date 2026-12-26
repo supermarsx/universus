@@ -13,6 +13,7 @@ pub struct PlayerFilter {
     /// The whole address. Only for staff who may see addresses.
     pub email: Option<String>,
     pub banned: Option<bool>,
+    pub inactivity: Option<String>,
     /// Continue after this account.
     pub after_id: Option<i32>,
     pub limit: i64,
@@ -27,6 +28,7 @@ pub struct PlayerSummary {
     pub total_score: i64,
     pub is_banned: bool,
     pub on_vacation: bool,
+    pub inactivity: Option<String>,
     pub warnings: i64,
     pub registered_at_unix: Option<i64>,
 }
@@ -66,11 +68,18 @@ pub struct PlayerDetail {
 
 const SUMMARY: &str = "SELECT users.id, users.username, users.universe_id,
         alliances.tag AS alliance_tag, COALESCE(player_scores.total_score, 0)::BIGINT AS score,
-        users.is_banned, users.vacation_mode,
+        users.is_banned, users.vacation_mode, review.inactivity,
         (SELECT COUNT(*) FROM user_blocks
          WHERE user_id = users.id AND block_type = 'warning') AS warnings,
         EXTRACT(EPOCH FROM users.created_at)::BIGINT AS registered_at
      FROM users
+     CROSS JOIN (
+         SELECT jsonb_object_agg(substr(parameter_key, length('auth.inactivity_') + 1), current_value) AS rules
+         FROM config_parameters WHERE starts_with(parameter_key, 'auth.inactivity_')
+     ) policy
+     CROSS JOIN LATERAL (
+         SELECT account_inactivity(users, policy.rules) AS inactivity OFFSET 0
+     ) review
      LEFT JOIN alliances ON alliances.id = users.alliance_id
      LEFT JOIN player_scores ON player_scores.user_id = users.id
      WHERE users.universe_id > 0 AND users.privacy_erased_at IS NULL
@@ -81,6 +90,7 @@ const SUMMARY: &str = "SELECT users.id, users.username, users.universe_id,
        AND ($4::TEXT IS NULL OR lower(btrim(users.email)) = lower(btrim($4)))
        AND ($5::BOOLEAN IS NULL OR users.is_banned = $5)
        AND ($6::INTEGER IS NULL OR users.id > $6)
+       AND ($8::TEXT IS NULL OR review.inactivity = $8)
      ORDER BY users.id LIMIT $7";
 
 fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
@@ -92,6 +102,7 @@ fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
         total_score: row.get("score"),
         is_banned: row.get("is_banned"),
         on_vacation: row.get("vacation_mode"),
+        inactivity: row.get("inactivity"),
         warnings: row.get("warnings"),
         registered_at_unix: row.get("registered_at"),
     }
@@ -121,6 +132,7 @@ impl Database {
                     &filter.banned,
                     &filter.after_id,
                     &filter.limit.clamp(1, 200),
+                    &filter.inactivity,
                 ],
             )
             .await?
@@ -166,6 +178,7 @@ impl Database {
                     &None::<bool>,
                     &None::<i32>,
                     &1_i64,
+                    &None::<String>,
                 ],
             )
             .await?

@@ -2,10 +2,14 @@
 
   const BAN_CHOICES = [DAY, 3 * DAY, 7 * DAY, 30 * DAY];
 
+  const inactivityOptions = () => ['warning', 'inactive', 'long'].map(value => [value, t(`people.inactivity.${value}`)]);
+  const inactivityChip = row => row.inactivity ? statusChip(t(`people.inactivity.${row.inactivity}`), row.inactivity === 'warning' ? 'warn' : '') : '';
+
   function playerChips(row) {
     return [
       row.banned ? statusChip(t('people.banned'), 'danger') : '',
       row.onVacation ? statusChip(t('people.vacation')) : '',
+      inactivityChip(row),
       numeric(row.warnings) ? statusChip(t('people.warnings', { count: numeric(row.warnings) }), 'warn') : ''
     ].filter(Boolean).join(' ') || nothing;
   }
@@ -57,6 +61,7 @@
         ${control({ name: 'search', label: t('people.search.name'), value: before.search || '', attributes: 'maxlength="60" autocomplete="off"' })}
         ${can('user:personal') ? control({ name: 'email', label: t('people.search.email'), type: 'text', value: before.email || '', attributes: 'maxlength="254" autocomplete="off" spellcheck="false" autocapitalize="none"' }) : ''}
         ${control({ name: 'banned', label: t('people.search.state'), value: before.banned || '', options: [['', t('people.search.all')], ['true', t('people.search.banned')], ['false', t('people.search.not_banned')]] })}
+        ${can('user:personal') ? control({ name: 'inactivity', label: t('people.inactivity'), value: before.inactivity || '', options: [['', t('people.search.all')], ...inactivityOptions()] }) : ''}
         <button type="submit">${say('people.search')}</button>
       </form><section class="panel"><div data-list></div><div class="several" data-several hidden></div></section>`;
     const form = $('form', root);
@@ -69,7 +74,7 @@
       bar.innerHTML = chosen.size ? `<strong role="status">${say('people.several.chosen', { count: chosen.size })}</strong>${can('user:warn') ? button('warn', t('people.warn')) : ''}${can('user:ban') ? button('block', t('people.ban'), { tone: 'danger' }) : ''}${button('none', t('people.several.none'))}` : '';
     };
     const show = () => {
-      const filter = { search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', banned: form.elements.banned.value };
+      const filter = { search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', banned: form.elements.banned.value, inactivity: form.elements.inactivity?.value || '' };
       window.history.replaceState({ players: filter }, '');
       return pagedList(list, {
         label: t('people.list'),

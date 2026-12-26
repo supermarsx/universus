@@ -1,5 +1,9 @@
 {
   "people.title": "Spieler",
+  "people.inactivity": "Inaktivität",
+  "people.inactivity.warning": "Bald inaktiv",
+  "people.inactivity.inactive": "Inaktiv",
+  "people.inactivity.long": "Länger inaktiv",
   "people.list": "Spieler",
   "people.loading": "Spieler wird geladen",
   "people.back": "Alle Spieler",

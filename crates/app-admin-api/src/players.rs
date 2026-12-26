@@ -100,6 +100,7 @@ struct SearchQuery {
     search: Option<String>,
     email: Option<String>,
     banned: Option<bool>,
+    inactivity: Option<String>,
     after_id: Option<i32>,
     limit: Option<i64>,
 }
@@ -125,7 +126,7 @@ async fn view_targets(
         .await
 }
 
-fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>) -> Value {
+fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>, personal: bool) -> Value {
     json!({
         "id": player.id,
         "username": player.username,
@@ -135,6 +136,7 @@ fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>) -> Value {
         "totalScore": player.total_score,
         "banned": player.is_banned,
         "onVacation": player.on_vacation,
+        "inactivity": player.inactivity.as_deref().filter(|_| personal),
         "warnings": player.warnings,
         "registeredAtUnix": player.registered_at_unix,
     })
@@ -147,7 +149,13 @@ async fn search(
 ) -> Response {
     // An address may be searched only where addresses may be seen: otherwise the
     // hit itself would tell whose it is.
-    let permission = if query.email.is_some() {
+    if !matches!(
+        query.inactivity.as_deref(),
+        None | Some("warning" | "inactive" | "long")
+    ) {
+        return error(StatusCode::BAD_REQUEST, "input");
+    }
+    let permission = if query.email.is_some() || query.inactivity.is_some() {
         Permission::UserPersonal
     } else {
         Permission::UserRead
@@ -159,13 +167,14 @@ async fn search(
         search: query.search,
         email: query.email,
         banned: query.banned,
+        inactivity: query.inactivity,
         after_id: query.after_id,
         limit: query.limit.unwrap_or(50),
     };
     match state.database.search_players(&scope, &filter).await {
         Ok(players) => match view_targets(&state, &staff, &players).await {
             Ok(eligible) => ok(
-                json!({"players": players.iter().map(|player| summary_json(player, &eligible)).collect::<Vec<_>>()}),
+                json!({"players": players.iter().map(|player| summary_json(player, &eligible, staff.access.allows_in(Permission::UserPersonal, player.universe_id))).collect::<Vec<_>>()}),
             ),
             Err(refused) => staff_error(refused),
         },
@@ -202,7 +211,7 @@ async fn detail(
         Ok(player) => {
             let mut answer =
                 match view_targets(&state, &staff, std::slice::from_ref(&player.summary)).await {
-                    Ok(eligible) => summary_json(&player.summary, &eligible),
+                    Ok(eligible) => summary_json(&player.summary, &eligible, parts.personal),
                     Err(refused) => return staff_error(refused),
                 };
             for (name, value) in [
