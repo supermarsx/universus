@@ -66,6 +66,8 @@ pub struct PlayerLook {
     pub chat_position: Option<String>,
     pub chat_unread: Option<bool>,
     pub chat_auto_scroll: Option<bool>,
+    pub queue_forecasts: bool,
+    pub compare_forecasts: bool,
     /// As the player typed it. It must pass the filter before anybody uses it.
     pub custom_css: String,
     pub custom_css_enabled: bool,
@@ -93,6 +95,9 @@ pub struct LookChange {
     pub chat_position: Option<String>,
     pub chat_unread: Option<bool>,
     pub chat_auto_scroll: Option<bool>,
+    pub queue_forecasts: Option<bool>,
+    pub compare_forecasts: Option<bool>,
+    pub reset_building_forecasts: bool,
 }
 
 fn read(row: Option<Row>) -> PlayerLook {
@@ -109,6 +114,8 @@ fn read(row: Option<Row>) -> PlayerLook {
             chat_position: None,
             chat_unread: None,
             chat_auto_scroll: None,
+            queue_forecasts: true,
+            compare_forecasts: true,
             custom_css: String::new(),
             custom_css_enabled: false,
         };
@@ -140,6 +147,8 @@ fn read(row: Option<Row>) -> PlayerLook {
         chat_position: row.get("chat_position"),
         chat_unread: row.get("chat_unread"),
         chat_auto_scroll: row.get("chat_auto_scroll"),
+        queue_forecasts: row.get("queue_forecasts"),
+        compare_forecasts: row.get("compare_forecasts"),
         custom_css: row.get("custom_css"),
         custom_css_enabled: row.get("custom_css_enabled"),
     }
@@ -194,9 +203,18 @@ impl Database {
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
                         look.floating_chat, look.chat_position, look.chat_unread, look.chat_auto_scroll,
+                        COALESCE(look.queue_forecasts,
+                            (scope.game_settings ->> 'buildings.queue_forecasts') = 'true',
+                            (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.queue_forecasts'),
+                            TRUE) AS queue_forecasts,
+                        COALESCE(look.compare_forecasts,
+                            (scope.game_settings ->> 'buildings.compare_forecasts') = 'true',
+                            (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.compare_forecasts'),
+                            TRUE) AS compare_forecasts,
                         COALESCE(look.custom_css, '') AS custom_css,
                         COALESCE(look.custom_css_enabled, FALSE) AS custom_css_enabled
                  FROM users
+                 LEFT JOIN universes AS scope ON scope.id = users.universe_id
                  LEFT JOIN theme_preferences AS look ON look.user_id = users.id
                  LEFT JOIN player_cosmetics AS owned
                         ON owned.user_id = users.id AND owned.kind = 'theme' AND owned.worn
@@ -303,11 +321,14 @@ impl Database {
                 // `reduce_motion` is what a program of the version before reads.
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
-                     page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll)
+                     page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
+                     queue_forecasts, compare_forecasts)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
-                         COALESCE($6::TEXT, 'auto'), $7::BOOLEAN, $8::TEXT, $9::BOOLEAN, $10::BOOLEAN)
+                         COALESCE($6::TEXT, 'auto'), $7::BOOLEAN, $8::TEXT, $9::BOOLEAN, $10::BOOLEAN,
+                         CASE WHEN NOT $13::BOOLEAN THEN $11::BOOLEAN END,
+                         CASE WHEN NOT $13::BOOLEAN THEN $12::BOOLEAN END)
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
                     motion = COALESCE($3::TEXT, theme_preferences.motion),
@@ -320,7 +341,9 @@ impl Database {
                     floating_chat = COALESCE($7::BOOLEAN, theme_preferences.floating_chat),
                     chat_position = COALESCE($8::TEXT, theme_preferences.chat_position),
                     chat_unread = COALESCE($9::BOOLEAN, theme_preferences.chat_unread),
-                    chat_auto_scroll = COALESCE($10::BOOLEAN, theme_preferences.chat_auto_scroll)",
+                    chat_auto_scroll = COALESCE($10::BOOLEAN, theme_preferences.chat_auto_scroll),
+                    queue_forecasts = CASE WHEN NOT $13 THEN COALESCE($11, theme_preferences.queue_forecasts) END,
+                    compare_forecasts = CASE WHEN NOT $13 THEN COALESCE($12, theme_preferences.compare_forecasts) END",
                 &[
                     &user_id,
                     &free,
@@ -332,6 +355,9 @@ impl Database {
                     &change.chat_position,
                     &change.chat_unread,
                     &change.chat_auto_scroll,
+                    &change.queue_forecasts,
+                    &change.compare_forecasts,
+                    &change.reset_building_forecasts,
                 ],
             )
             .await?;

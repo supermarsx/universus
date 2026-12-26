@@ -159,6 +159,8 @@ async fn current_theme_handler(
         "floatingChat": chat.enabled,
         "chatPosition": chat.position,
         "chatUnread": chat.unread,
+        "queueForecasts": look.queue_forecasts,
+        "compareForecasts": look.compare_forecasts,
         "chatAutoScroll": chat.auto_scroll,
         "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "customCss": css,
@@ -195,6 +197,8 @@ async fn preferences(
         "floatingChat": chat.enabled,
         "chatPosition": chat.position,
         "chatUnread": chat.unread,
+        "queueForecasts": look.queue_forecasts,
+        "compareForecasts": look.compare_forecasts,
         "chatAutoScroll": chat.auto_scroll,
         "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "themes": themes,
@@ -227,6 +231,10 @@ struct UpdateThemePreferencesRequest {
     chat_position: Option<String>,
     chat_unread: Option<bool>,
     chat_auto_scroll: Option<bool>,
+    queue_forecasts: Option<bool>,
+    compare_forecasts: Option<bool>,
+    #[serde(default)]
+    reset_building_forecasts: bool,
 }
 
 async fn update_preferences_handler(
@@ -254,6 +262,9 @@ async fn update_preferences_handler(
                 chat_position: input.chat_position,
                 chat_unread: input.chat_unread,
                 chat_auto_scroll: input.chat_auto_scroll,
+                queue_forecasts: input.queue_forecasts,
+                compare_forecasts: input.compare_forecasts,
+                reset_building_forecasts: input.reset_building_forecasts,
             },
         )
         .await

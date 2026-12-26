@@ -1,4 +1,9 @@
 {
+  "account.look.building_forecasts": "Building forecasts",
+  "account.look.reset_forecasts": "Use universe defaults",
+  "account.look.queue_forecasts": "Include the construction queue",
+  "account.look.queue_forecasts_text": "Show production, energy and completion time after all queued upgrades. Turn off to preview the next level from current buildings.",
+  "account.look.compare_forecasts": "Compare both forecasts in tooltips",
   "page.account.settings": "Settings",
   "page.account.security": "Security",
   "page.account.2fa": "Two-step login",

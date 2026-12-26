@@ -1,4 +1,9 @@
 {
+  "account.look.building_forecasts": "Previsões de construção",
+  "account.look.reset_forecasts": "Usar as predefinições do universo",
+  "account.look.queue_forecasts": "Incluir a fila de construção",
+  "account.look.queue_forecasts_text": "Mostrar a produção, a energia e a hora de conclusão após todas as melhorias em fila. Desative para partir dos edifícios atuais.",
+  "account.look.compare_forecasts": "Comparar ambas as previsões nas dicas",
   "page.account.settings": "Definições",
   "page.account.security": "Segurança",
   "page.account.2fa": "Início de sessão em dois passos",

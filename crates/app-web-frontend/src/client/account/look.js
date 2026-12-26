@@ -101,6 +101,10 @@
     root.innerHTML = `<form method="post" class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend>${themePicker(look)}</fieldset><p class="field-hint">${text('account.look.more')} <a href="/matrix-shop?kind=theme">${text('page.matrix-shop')}</a></p></form>
       <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}</section>
       <section class="panel stacked-form"><h2>${text('account.look.pictures')}</h2>${Object.keys(LOOK_CHOICES).map(choice).join('')}</section>
+      <section id="building-forecasts" class="panel stacked-form"><h2>${text('account.look.building_forecasts')}</h2>
+        ${switchRow({ label: t('account.look.queue_forecasts'), detail: t('account.look.queue_forecasts_text'), checked: look.queueForecasts !== false, data: { flag: 'queueForecasts' } })}
+        ${switchRow({ label: t('account.look.compare_forecasts'), checked: look.compareForecasts !== false, data: { flag: 'compareForecasts' } })}
+        <button type="button" class="secondary compact-button" data-reset-forecasts>${text('account.look.reset_forecasts')}</button></section>
       ${chatSettings(look, choice)}
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
         <form method="post" class="stacked-form" data-css novalidate><div class="field"><label for="own-css">${text('account.look.css_label')}</label><textarea id="own-css" class="code-field" name="css" rows="12" spellcheck="false" autocapitalize="off" dir="ltr" aria-describedby="own-css-hint own-css-error"></textarea><p class="field-hint" id="own-css-hint">${text('account.look.css_hint', { max: Math.round(numeric(own.maxBytes) / 1024) })}</p><p class="field-error" id="own-css-error" hidden></p></div>
@@ -121,7 +125,7 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll'].some((key) => key in change)) refreshLook();
+      if (!['floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
@@ -131,6 +135,21 @@
     lessTransparency.addEventListener('change', showDevice);
     wireMotionHint(root, (answer) => { look = answer; $('#look-motion', root).value = look.motion; });
     $$('[data-flag]', root).forEach((input) => onSwitch(input, (on) => saveLook({ [input.dataset.flag]: on })));
+    const reset = $('[data-reset-forecasts]', root);
+    reset.addEventListener('click', () => withButtonLock(reset, async () => {
+      const flags = $$('#building-forecasts [data-flag]', root);
+      if (flags.some(input => input.dataset.pending === 'true')) return;
+      for (const input of flags) input.disabled = true;
+      try {
+        await saveLook({ resetBuildingForecasts: true });
+        for (const input of flags) input.checked = look[input.dataset.flag] !== false;
+        notify({ tone: 'good', id: 'account', text: t('account.saved') });
+      } catch (error) {
+        notify({ tone: 'danger', id: 'account', text: error.message });
+      } finally {
+        for (const input of flags) input.disabled = false;
+      }
+    }));
     $$('[data-choice]', root).forEach((select) => select.addEventListener('change', async () => {
       const name = select.dataset.choice;
       if (select.value === selected(name)) return;

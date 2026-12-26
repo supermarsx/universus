@@ -1,4 +1,9 @@
 {
+  "account.look.building_forecasts": "Prévisions de construction",
+  "account.look.reset_forecasts": "Utiliser les réglages de l’univers",
+  "account.look.queue_forecasts": "Inclure la file de construction",
+  "account.look.queue_forecasts_text": "Afficher la production, l’énergie et l’heure de fin après toutes les améliorations prévues. Désactivez cette option pour partir des bâtiments actuels.",
+  "account.look.compare_forecasts": "Comparer les deux prévisions dans les infobulles",
   "page.account.settings": "Réglages",
   "page.account.security": "Sécurité",
   "page.account.2fa": "Connexion en deux étapes",

@@ -1,4 +1,9 @@
 {
+  "account.look.building_forecasts": "Previsioni di costruzione",
+  "account.look.reset_forecasts": "Usa le impostazioni dell’universo",
+  "account.look.queue_forecasts": "Includi la coda di costruzione",
+  "account.look.queue_forecasts_text": "Mostra produzione, energia e ora di fine dopo i potenziamenti in coda. Disattiva per partire dagli edifici attuali.",
+  "account.look.compare_forecasts": "Confronta le due previsioni nei suggerimenti",
   "page.account.settings": "Impostazioni",
   "page.account.security": "Sicurezza",
   "page.account.2fa": "Accesso in due passaggi",

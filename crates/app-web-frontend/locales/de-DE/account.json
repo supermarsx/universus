@@ -1,4 +1,9 @@
 {
+  "account.look.building_forecasts": "Bauprognosen",
+  "account.look.reset_forecasts": "Universumsvorgaben übernehmen",
+  "account.look.queue_forecasts": "Bauwarteschlange einbeziehen",
+  "account.look.queue_forecasts_text": "Produktion, Energie und Fertigstellung nach allen geplanten Ausbauten anzeigen. Deaktivieren, um von den aktuellen Gebäuden auszugehen.",
+  "account.look.compare_forecasts": "Beide Prognosen in Tooltips vergleichen",
   "page.account.settings": "Einstellungen",
   "page.account.security": "Sicherheit",
   "page.account.2fa": "Anmeldung in zwei Schritten",

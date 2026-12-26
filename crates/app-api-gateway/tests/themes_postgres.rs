@@ -30,6 +30,53 @@ async fn put(app: &Router, player: &Actor, path: &str, body: Value) -> (u16, Val
 }
 
 #[tokio::test]
+async fn building_forecasts_inherit_independently_until_chosen() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Engineer", "player").await;
+    let defaults = get(&app, &player, CHOICE).await;
+    assert_eq!(defaults["queueForecasts"], true);
+    assert_eq!(defaults["compareForecasts"], true);
+    let (status, chosen) = put(&app, &player, CHOICE, json!({"queueForecasts":true})).await;
+    assert_eq!(status, 200);
+    assert_eq!(chosen["queueForecasts"], true);
+    for key in ["buildings.queue_forecasts", "buildings.compare_forecasts"] {
+        db.database()
+            .set_setting(key, "false", player.id, None)
+            .await
+            .unwrap();
+    }
+    let current = get(&app, &player, CURRENT).await;
+    assert_eq!(current["queueForecasts"], true);
+    assert_eq!(current["compareForecasts"], false);
+    let (status, changed) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"queueForecasts":false,"compareForecasts":true}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(changed["queueForecasts"], false);
+    assert_eq!(changed["compareForecasts"], true);
+    assert_eq!(get(&app, &player, CURRENT).await["compareForecasts"], true);
+    let (status, inherited) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"resetBuildingForecasts":true}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(inherited["compareForecasts"], false);
+    db.database()
+        .set_setting("buildings.queue_forecasts", "true", player.id, None)
+        .await
+        .unwrap();
+    assert_eq!(get(&app, &player, CURRENT).await["queueForecasts"], true);
+}
+
+#[tokio::test]
 async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_master_switch() {
     let db = TestDatabase::create().await;
     let app = router(&db);

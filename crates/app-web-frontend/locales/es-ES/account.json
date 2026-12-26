@@ -1,4 +1,9 @@
 {
+  "account.look.building_forecasts": "Previsiones de construcción",
+  "account.look.reset_forecasts": "Usar valores del universo",
+  "account.look.queue_forecasts": "Incluir la cola de construcción",
+  "account.look.queue_forecasts_text": "Mostrar producción, energía y hora de finalización tras las mejoras en cola. Desactívalo para partir de los edificios actuales.",
+  "account.look.compare_forecasts": "Comparar ambas previsiones en la ayuda emergente",
   "page.account.settings": "Ajustes",
   "page.account.security": "Seguridad",
   "page.account.2fa": "Inicio de sesión en dos pasos",
