@@ -676,6 +676,47 @@
   ];
   const BOT_TONES = { active: 'good', paused: 'warn', removing: 'danger', removed: '' };
 
+  function planBots(dialog) {
+    const form = $('[data-edit]', dialog);
+    const input = (name) => form.elements.namedItem(name);
+    const settings = ['difficulty', 'activeFromHour', 'activeHours', 'actionsPerHour'];
+    const presets = { casual: [2, 9, 8, 3], regular: [5, 0, 24, 6], veteran: [9, 12, 16, 12] };
+    const label = key => escapeHtml(t('configuration.bots.' + key));
+    const choices = (values, attr) => values.map(value =>
+      `<button class="secondary" type="button" data-${attr}="${value}">${attr === 'preset' ? label(value) : value}</button>`).join('');
+    form.classList.add('bot-plan');
+    form.insertAdjacentHTML('afterbegin', `<div class="bot-choices" role="group" aria-label="${label('presets')}">${choices(Object.keys(presets), 'preset')}</div>`);
+    input('count')?.insertAdjacentHTML('afterend', `<div class="bot-choices" role="group" aria-label="${label('count')}">${choices([1, 5, 10, 25, 50], 'size')}</div>`);
+    $('.form-feedback', form).insertAdjacentHTML('beforebegin', `<div class="bot-window">
+      <div class="bot-summary" role="status"></div>
+      <div class="bot-clock" aria-hidden="true">${'<i></i>'.repeat(24)}</div>
+      <div class="bot-ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+    </div>`);
+    const hour = n => String(n % 24).padStart(2, '0') + ':00';
+    const render = () => {
+      const count = input('count')?.valueAsNumber ?? 1;
+      const values = settings.map(key => input(key).valueAsNumber);
+      const [, start, hours, rate] = values;
+      const valid = [...form.querySelectorAll('input[type=number]')].every(el => el.validity.valid);
+      $$('[data-preset]', form).forEach(button => button.setAttribute('aria-pressed',
+        String(presets[button.dataset.preset].every((v, i) => v === values[i]))));
+      $$('[data-size]', form).forEach(button => button.setAttribute('aria-pressed', String(count === Number(button.dataset.size))));
+      $$('.bot-clock i', form).forEach((bar, h) => bar.classList.toggle('on', valid && (h - start + 24) % 24 < hours));
+      $('.bot-summary', form).textContent = valid
+        ? (hours === 24 ? '00:00 – 24:00' : hour(start) + ' – ' + hour(start + hours)) + ' UTC · ' +
+          t('configuration.bots.daily', { total: formatNumber(count * hours * rate) }) : '–';
+    };
+    form.addEventListener('click', event => {
+      const { preset, size } = event.target.dataset;
+      if (size) input('count').value = size;
+      else if (preset) settings.forEach((key, i) => { input(key).value = presets[preset][i]; });
+      else return;
+      form.dispatchEvent(new Event('input'));
+    });
+    form.addEventListener('input', render);
+    render();
+  }
+
   registerView('bots', (root) => {
     root.innerHTML = '<div data-overview></div><div data-list></div>';
     const filter = { universeId: '', state: '' };
@@ -717,6 +758,7 @@
             { name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions(), optional: true, none: t('configuration.bots.mixed') },
             ...botFields()
           ],
+          wire: planBots,
           values: { count: 5, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
           request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...values } })
         }, t('configuration.bots.created')),
@@ -790,7 +832,7 @@
           edit: (id) => changeSomething({
             title: `${t('configuration.change')}: ${find(id).username}`, command: true, seen, reload, shard: shardOf(find(id)),
             fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields()],
-            values: pick(find(id)),
+            wire: planBots, values: pick(find(id)),
             request: (values) => ({ path: `/api/admin/bots/${id}`, method: 'PATCH', body: values }),
             current: async () => {
               const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${Number(id) - 1}`, { headers: shardOf(find(id)) });

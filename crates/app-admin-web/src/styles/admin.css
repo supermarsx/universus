@@ -212,3 +212,15 @@ html:has(body.app.admin) { scroll-padding-block-end: calc(var(--admin-bottom, 3r
   .admin-bottom { position: static; }
   .session-clock { display: none; }
 }
+
+.bot-plan:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .9rem; align-items: start; }
+.bot-plan > :not(.field) { grid-column: 1 / -1; }
+.bot-plan .field { min-width: 0; }
+.bot-choices { display: flex; flex-wrap: wrap; gap: .35rem; }
+.bot-choices button { flex: 1; min-height: 2rem; padding: .3rem .5rem; }
+.bot-choices [aria-pressed=true] { border-color: var(--good); background: color-mix(in srgb, var(--good) 14%, var(--surface)); }
+.bot-window { padding: .8rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
+.bot-clock { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin-block: .6rem .25rem; }
+.bot-clock i { height: .7rem; border-radius: 2px; background: var(--line); }
+.bot-clock .on { background: var(--good); }
+.bot-ticks { display: flex; justify-content: space-between; font-size: var(--text-s); color: var(--muted); }
