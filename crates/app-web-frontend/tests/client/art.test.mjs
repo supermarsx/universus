@@ -164,6 +164,19 @@ test('a picture is decoration, has its size, loads late and is always the same t
   assert.doesNotMatch(html, /style=/);
 });
 
+test('firing portraits pair with the right rest exposure when available', () => {
+  for (const [weapon, idle] of Object.entries({
+    heavy_laser: 'heavy_idle', light_laser: 'laser_idle', ion_cannon: 'ion_idle',
+    plasma_turret: 'plasma_idle', gauss_cannon: 'gauss_idle'
+  })) {
+    const catalog = '00c0ffee|' + weapon + ':p';
+    const art = made(catalog + ' ' + idle + ':p');
+    assert.deepEqual(files(art.html(weapon)), [weapon + '-256', idle + '-256']);
+    assert.deepEqual(files(made(catalog).html(weapon)), [weapon + '-256']);
+    assert.equal(art.html(weapon, { size: 32 }), '');
+  }
+});
+
 test('only the five resource icons use the small WebP portraits', () => {
   const keys = ['metal', 'crystal', 'deuterium', 'energy', 'dark_matter'];
   const art = made(KNOWN + ' ' + keys.map((key) => key + ':p').join(' '));

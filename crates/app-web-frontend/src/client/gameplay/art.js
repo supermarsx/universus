@@ -25,6 +25,10 @@
       'gas-giant': 'ice', 'ice-giant': 'ice'
     };
     const ON_MOONS = ['lunar_base', 'sensor_phalanx', 'jump_gate'];
+    const RESTING = new Map([
+      ['gauss_cannon', 'gauss_idle'], ['light_laser', 'laser_idle'],
+      ['heavy_laser', 'heavy_idle'], ['ion_cannon', 'ion_idle'], ['plasma_turret', 'plasma_idle']
+    ]);
 
     function groundOf(key, place) {
       if (key === 'space_dock') return 'ground_orbit';
@@ -98,7 +102,7 @@
       const form = forms.get(key);
       if (!form || !digest || size <= 48) return '';
       if (form === 'p' || form === 'n') {
-        const idle = key === 'gauss_cannon' ? 'gauss_idle' : key === 'light_laser' ? 'laser_idle' : '';
+        const idle = RESTING.get(key);
         const paired = form === 'n';
         const timing = paired ? ` data-portrait-light="${light === 'night' ? 'night' : 'day'}"` : '';
         return `<span class="art" data-art="${key}"${timing}${catalogue ? ' data-catalogue' : ''}>${image(paired ? variant(key, light) : key, size, lazy)}${idle && forms.has(idle) ? `<span class="rest-frame">${image(idle, size, lazy)}</span>` : ''}</span>`;
