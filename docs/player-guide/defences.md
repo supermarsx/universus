@@ -16,8 +16,8 @@ Defenses are built by the shipyard, on the page Defenses. They cannot fly. In re
 | Plasma turret | The most powerful defense of all. |
 | Small shield dome | Covers the planet with a shield. One per planet. |
 | Large shield dome | A much stronger shield. One per planet. |
-| Interceptor missile | Shoots down one approaching missile. |
-| Interplanetary missile | Destroys defenses in nearby systems. |
+| Interceptor missile | Each interceptor automatically destroys one incoming interplanetary missile and is consumed in the process. Keep a reserve in this planet’s silo to stop a whole salvo. |
+| Interplanetary missile | Each missile takes two silo slots and strikes planetary defenses within range. Missiles that get through bypass shields and damage your chosen defense type first. |
 
 ## What they cost
 
