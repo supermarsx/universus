@@ -17,7 +17,7 @@
   /** Seconds for one turn of the planet, and of the moon around it. */
   const DAY = 410;
   const MONTH = 600;
-  const MOON_RADIUS = .016;
+  const MOON_RADIUS = .026;
   /** The light drawer rests after this time without any input. */
   const REST = 3 * 60 * 1000;
   /** Points a second at which the far sky goes by. */
@@ -55,9 +55,11 @@
   }
 
   /** The moon, in radii of the planet: right, up, towards us. */
-  function moonAt(time) {
-    const at = .75 * TURN + time / MONTH * TURN;
+  function moonAt(time, narrow) {
+    // Start just past the ascending node, clear of the limb and the sign-in form.
+    const at = (.012 + time / MONTH) * TURN;
     const [along, out] = [Math.cos(at) * 1.35, Math.sin(at) * 1.35];
+    if (narrow) return [-.25 * out, along, out * .968];
     return [along * -.62 + out * .196, along * .785 + out * .155, out * .968];
   }
 
@@ -160,7 +162,11 @@
       float north = asin(clamp(s.y, -1., 1.));
       float wind = (.55 * sin(north * 21.) + .45 * sin(north * 9. + 1.)) * .10 * sin(age / 45.);
       vec2 at = vec2((atan(s.x, s.z) + spin + wind) / 6.2831853, (1.5707963 - north) / (1.5707963 - (${SOUTH})));
-      return textureLod(surface, at, lod + .6 * log2(1. / max(n.z, .12))).rgb;
+      // Restore fine cloud contrast from the adjacent mip without sharpening the limb.
+      float level = max(0., lod + .65 * log2(1. / max(n.z, .08)));
+      vec3 fine = textureLod(surface, at, level).rgb;
+      vec3 broad = textureLod(surface, at, level + 1.).rgb;
+      return clamp(fine + .32 * smoothstep(.08, .45, n.z) * (fine - broad), 0., 1.);
     }
     void main() {
       vec2 p = vec2(gl_FragCoord.x, view.y * scale - gl_FragCoord.y) / scale;
@@ -181,7 +187,7 @@
       float far = length(d), soft = 1.2 / (ball.z * scale);
       vec4 other = vec4(0);
       vec2 m = (p - moon.xy) / moon.z / 2.08 + .5;
-      if (all(greaterThan(m, vec2(0))) && all(lessThan(m, vec2(1)))) other = texture(face, m);
+      if (all(greaterThan(m, vec2(0))) && all(lessThan(m, vec2(1)))) other = textureLod(face, m, log2(float(textureSize(face, 0).x) / (moon.z * 2.08 * scale)));
       if (moon.w < 0.) c = mix(c, other.rgb, other.a);
       if (far < 1.09) {
         vec3 air = vec3(.60, .68, .95);
@@ -287,12 +293,13 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, index === 0 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     });
-    let sharp = weak ? 1 : 2;
+    // Supersample standard displays, preserve native phone density and cap GPU memory.
+    let sharp = weak ? 2 : 3;
     let scale = 1;
     let list = null;
     let checked = false;
     return {
-      every: 1000 / 30,
+      every: 1000 / 24,
       /** The browser compiles beside the page: nothing waits for it. */
       ready() {
         if (checked) return true;
@@ -302,7 +309,8 @@
         return true;
       },
       size(view) {
-        scale = Math.min(sharp, window.devicePixelRatio || 1, Math.sqrt(8.4e6 / (view.width * view.height)));
+        const target = Math.max(weak ? 1 : 1.5, view.density);
+        scale = Math.min(sharp, target, Math.sqrt((weak ? 4.2e6 : 12e6) / (view.width * view.height)));
         canvas.width = Math.round(view.width * scale);
         canvas.height = Math.round(view.height * scale);
         scale = canvas.width / view.width;
@@ -329,7 +337,7 @@
         gl.uniform2f(scene.at('drift'), time * DRIFT, time * DRIFT * 2);
         gl.uniform1f(scene.at('spin'), wrap(2.6 + time / DAY * TURN, TURN));
         gl.uniform1f(scene.at('age'), time);
-        gl.uniform1f(scene.at('lod'), Math.max(0, Math.log2(2048 / (TURN * ball.r * scale))));
+        gl.uniform1f(scene.at('lod'), Math.log2(pictures.surface.naturalWidth / (TURN * ball.r * scale)));
         const [x, y] = [ball.x + sway[0] * .5, ball.y + sway[1] * .5];
         gl.uniform3f(scene.at('ball'), x, y, ball.r);
         gl.uniform3fv(scene.at('light'), LIGHT);
@@ -383,7 +391,7 @@
    * is looked up: for each of its points stands where it is in the surface
    * picture, and turning is only a shift in there.
    */
-  function drawLight(canvas, pictures) {
+  function drawLight(canvas, pictures, weak) {
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) return null;
     const WIDE = 2048;
@@ -535,17 +543,27 @@
       const { points, from, spans, edges, picture, ground, groundPaint, veil, face, facePaint } = globe;
       const spin = 2.6 + time / DAY * TURN;
       // Update with the texture instead of waiting for a two-pixel jump.
-      const turned = Math.floor(spin * WIDE / TURN);
+      const turned = Math.floor(spin * WIDE * 16 / TURN);
       if (globe.turned === turned) return;
       globe.turned = turned;
       for (let line = 0; line < ROWS; line += 1) {
         const north = Math.PI / 2 - line / ROWS * (Math.PI / 2 - SOUTH);
-        shifts[line] = Math.round(wrap(spin + windAt(north, time), TURN) / TURN * WIDE);
+        shifts[line] = Math.round(wrap(spin + windAt(north, time), TURN) / TURN * WIDE * 256);
       }
       for (const [begin, end] of spans) {
         for (let at = begin; at <= end; at += 1) {
           const place = from[at];
-          points[at] = colours[(place & ~2047) | ((place + shifts[place >> 11]) & 2047)];
+          // Blend adjacent longitudes so slow rotation never jumps a whole texel.
+          // Each opaque pixel holds red and blue in separate 16-bit lanes.
+          const row = place & ~2047;
+          const shift = shifts[place >> 11];
+          const x = place + (shift >> 8);
+          const weight = shift & 255;
+          const a = colours[row | (x & 2047)];
+          const b = colours[row | ((x + 1) & 2047)];
+          const rb = (a & 0xff00ff) * (256 - weight) + (b & 0xff00ff) * weight;
+          const g = (a & 0xff00) * (256 - weight) + (b & 0xff00) * weight;
+          points[at] = 0xff000000 | ((rb >>> 8) & 0xff00ff) | ((g >>> 8) & 0xff00);
         }
       }
       // Soft along the edge.
@@ -589,7 +607,7 @@
       coarser() { this.every = Math.min(250, this.every * 1.5); return true; },
       size(next, stars) {
         // Keep full HD at native resolution and resolve high-density phone screens.
-        shrink = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2.6e6 / (next.width * next.height)));
+        shrink = Math.min(next.density, weak ? 2 : 3, Math.sqrt((weak ? 2.6e6 : 4.2e6) / (next.width * next.height)));
         const small = (value) => value * shrink;
         view = {
           ...next, width: Math.round(small(next.width)), height: Math.round(small(next.height)), unit: small(next.unit), long: small(next.long), wide: small(next.wide), beside: small(next.beside),
@@ -704,8 +722,9 @@
       const width = Math.round(canvas.clientWidth);
       const height = Math.round(canvas.clientHeight);
       if (!width || !height) return false;
-      if (view?.width === width && view.height === height) return true;
-      view = layout(width, height);
+      const density = window.devicePixelRatio || 1;
+      if (view?.width === width && view.height === height && view.density === density) return true;
+      view = { ...layout(width, height), density };
       const count = Math.min(4200, Math.round(width * height / 280));
       if (stars.length < count) stars = makeStars(count);
       drawer.size(view, stars);
@@ -715,10 +734,10 @@
       pointer.atX += (pointer.x - pointer.atX) * .045;
       pointer.atY += (pointer.y - pointer.atY) * .045;
       // The course is steady, the ship is not quite.
-      const sway = [Math.sin(time / 17) + pointer.atX, Math.sin(time / 23) + pointer.atY];
+      const sway = [.35 * (Math.sin(time / 33) + pointer.atX), .35 * (Math.sin(time / 47) + pointer.atY)];
       // Slow the whole scene together, independently of frame pacing and idle timeouts.
-      const age = time / 32;
-      drawer.draw({ view, stars, time: age, moon: moonAt(age), seen: events(age, view), sway });
+      const age = time / 56;
+      drawer.draw({ view, stars, time: age, moon: moonAt(age, view.narrow), seen: events(age, view), sway });
     }
     /** Draws coarser when the device cannot keep up, then in the light way. */
     function watch(gap, cost) {
@@ -750,6 +769,7 @@
             last = now;
             // After a pause of the browser it goes on where it was.
             if (gap < 700) time += gap / 1000;
+            if (view.density !== (window.devicePixelRatio || 1) && !measure()) return next();
             const from = performance.now();
             draw();
             if (gap < 700) watch(gap, performance.now() - from);
