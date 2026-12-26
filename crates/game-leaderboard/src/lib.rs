@@ -86,12 +86,14 @@ impl SeasonBasis {
     }
 }
 
-/// Dark Matter for every rank after the previous step, up to this one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A prize for every rank after the previous step, up to this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SeasonReward {
     pub to_rank: i32,
     pub dark_matter: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cosmetic: Option<String>,
 }
 
 const MAX_REWARD_STEPS: usize = 10;
@@ -103,7 +105,15 @@ pub fn season_rewards_are_valid(rewards: &[SeasonReward]) -> bool {
     rewards.len() <= MAX_REWARD_STEPS
         && rewards.iter().all(|step| {
             (1..=MAX_REWARDED_RANK).contains(&step.to_rank)
-                && (1..=MAX_SEASON_DARK_MATTER).contains(&step.dark_matter)
+                && (0..=MAX_SEASON_DARK_MATTER).contains(&step.dark_matter)
+                && (step.dark_matter > 0 || step.cosmetic.is_some())
+                && step.cosmetic.as_ref().is_none_or(|code| {
+                    code.len() <= 60
+                        && code.starts_with(|c: char| c.is_ascii_lowercase())
+                        && code
+                            .bytes()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                })
         })
         && rewards.windows(2).all(|pair| {
             pair[0].to_rank < pair[1].to_rank && pair[0].dark_matter >= pair[1].dark_matter
@@ -125,10 +135,12 @@ mod tests {
         SeasonReward {
             to_rank: 1,
             dark_matter: 5_000,
+            cosmetic: None,
         },
         SeasonReward {
             to_rank: 10,
             dark_matter: 500,
+            cosmetic: None,
         },
     ];
 
@@ -164,8 +176,17 @@ mod tests {
         let step = |to_rank, dark_matter| SeasonReward {
             to_rank,
             dark_matter,
+            cosmetic: None,
         };
+        assert!(season_rewards_are_valid(&[SeasonReward {
+            cosmetic: Some("veteran-avatar".into()),
+            ..step(1, 0)
+        }]));
         for bad in [
+            vec![SeasonReward {
+                cosmetic: Some("".into()),
+                ..step(1, 0)
+            }],
             vec![step(0, 5)],
             vec![step(1, 0)],
             vec![step(1, 50_001)],

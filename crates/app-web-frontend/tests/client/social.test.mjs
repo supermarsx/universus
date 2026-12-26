@@ -755,3 +755,14 @@ test('picture-only catalogue and collection filters keep separate URL choices', 
   assert.deepEqual(mine.cards.map(card => card.hidden), [false, true]);
   assert.equal(location.search, '?kind=avatar&collection=avatar&tab=mine');
 });
+
+test('season notices show the localized cosmetic, paid amount and duplicate status', () => {
+  const { noticeAbout } = functions(['social/shared.js', 'commerce/shared.js', 'social/notifications.js'], ['noticeAbout']);
+  const reward = { season: 'Spring', rank: 1, darkMatter: 500, cosmetic: 'veteran-avatar', cosmeticGranted: true };
+  const earned = noticeAbout('season_reward', reward);
+  assert.match(earned, /Spring.*500.*Old Guard/);
+  assert.doesNotMatch(earned, /You have it/);
+  const duplicate = noticeAbout('season_reward', { ...reward, darkMatter: 0, cosmeticGranted: false });
+  assert.match(duplicate, /Old Guard.*You have it/);
+  assert.doesNotMatch(duplicate, /Dark Matter/);
+});

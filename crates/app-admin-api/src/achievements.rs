@@ -191,7 +191,12 @@ async fn seasons(
                 .seasons(universe_id, true)
                 .await
                 .map_err(StaffError::Database)?;
-            Ok(json!({"seasons": seasons
+            let cosmetics = state
+                .database
+                .season_cosmetics()
+                .await
+                .map_err(StaffError::Database)?;
+            Ok(json!({"cosmetics": cosmetics, "seasons": seasons
                 .iter()
                 .map(|season| json!({
                     "id": season.id,

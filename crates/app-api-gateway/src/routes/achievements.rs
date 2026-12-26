@@ -439,5 +439,6 @@ fn standing_json(row: &SeasonStandingRow) -> Value {
         "userId": row.player.as_ref().map(|(id, _)| id),
         "name": row.player.as_ref().map(|(_, name)| name),
         "darkMatter": row.reward_dark_matter,
+        "cosmetic": row.reward_cosmetic,
     })
 }

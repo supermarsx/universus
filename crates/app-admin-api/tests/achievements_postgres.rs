@@ -171,8 +171,17 @@ async fn seasons_are_created_once_and_score_checks_are_shown() {
                "rewards": rewards, "startsAtUnix": start, "endsAtUnix": end})
     };
     let route = "POST /api/admin/seasons/1";
-    let fair = json!([{"toRank": 1, "darkMatter": 500}, {"toRank": 10, "darkMatter": 50}]);
+    let fair = json!([{"toRank": 1, "darkMatter": 500,"cosmetic":"redditor-avatar"}, {"toRank": 10, "darkMatter": 50}]);
     for (body, error) in [
+        (
+            season(
+                "season-invalid-cosmetic",
+                now(),
+                now() + 900,
+                json!([{"toRank":1,"darkMatter":10,"cosmetic":"a-made-up-cosmetic"}]),
+            ),
+            "rewards",
+        ),
         (
             season("season-0001", now() - 90_000, now() + 9, json!([])),
             "dates",
@@ -214,6 +223,12 @@ async fn seasons_are_created_once_and_score_checks_are_shown() {
     let (_, list) = call(&app, "GET /api/admin/seasons/1", &boss, json!({})).await;
     let seasons = list["data"]["seasons"].as_array().unwrap();
     assert_eq!(seasons.len(), 1);
+    assert_eq!(seasons[0]["rewards"][0]["cosmetic"], "redditor-avatar");
+    assert!(list["data"]["cosmetics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["code"] == "redditor-avatar"));
     assert_eq!(
         (&seasons[0]["state"], &seasons[0]["basis"]),
         (&json!("running"), &json!("gain"))

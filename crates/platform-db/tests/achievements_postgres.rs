@@ -677,7 +677,7 @@ async fn a_season_ends_once_and_pays_once() {
              VALUES ('s1', 'Season 1', '', {},
                      now() AT TIME ZONE 'UTC' - INTERVAL '1 day',
                      now() AT TIME ZONE 'UTC' + INTERVAL '1 day',
-                     '[{{\"toRank\": 1, \"darkMatter\": 1000}}, {{\"toRank\": 2, \"darkMatter\": 400}}]')",
+                     '[{{\"toRank\": 1, \"darkMatter\": 1000, \"cosmetic\": \"veteran-avatar\"}}, {{\"toRank\": 2, \"darkMatter\": 0, \"cosmetic\": \"doomer-avatar\"}}]')",
             first.user_id, second.user_id, third.user_id, world.universe_id
         ))
         .await
@@ -707,6 +707,16 @@ async fn a_season_ends_once_and_pays_once() {
     assert_eq!(live.own, None, "nothing gained, not ranked");
 
     let before = dark_matter(&world, first).await;
+    let original = dark_matter(&world, second).await;
+    world
+        .client
+        .execute(
+            "INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source)
+        VALUES ($1,'doomer-avatar','avatar','earlier')",
+            &[&second.user_id],
+        )
+        .await
+        .unwrap();
     world
         .client
         .batch_execute("UPDATE ladders SET end_time = now() AT TIME ZONE 'UTC'")
@@ -721,6 +731,16 @@ async fn a_season_ends_once_and_pays_once() {
         2
     );
     assert_eq!(dark_matter(&world, first).await - before, 1_000);
+
+    assert_eq!(dark_matter(&world, second).await, original);
+    let rows = world.client.query("SELECT reward_cosmetic_granted, source, reference FROM ladder_entries
+        JOIN player_cosmetics USING (user_id) WHERE ladder_id=$1 AND cosmetic_code=reward_cosmetic ORDER BY rank",&[&season.id]).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].get::<_, bool>(0));
+    assert_eq!(rows[0].get::<_, &str>(1), "season");
+    assert_eq!(rows[0].get::<_, &str>(2), season.id.to_string());
+    assert!(!rows[1].get::<_, bool>(0));
+    assert_eq!(rows[1].get::<_, &str>(1), "earlier");
 
     // Frozen: a later score changes nothing, and an erased player keeps the
     // place without the name.
@@ -741,6 +761,10 @@ async fn a_season_ends_once_and_pays_once() {
         .unwrap();
     assert!(standings.season.ranking_is_final);
     assert_eq!(standings.top.len(), 2);
+    assert_eq!(
+        standings.top[0].reward_cosmetic.as_deref(),
+        Some("veteran-avatar")
+    );
     assert_eq!(standings.top[0].player.as_ref().unwrap().0, first.user_id);
     assert_eq!(
         (standings.top[1].rank, &standings.top[1].player),

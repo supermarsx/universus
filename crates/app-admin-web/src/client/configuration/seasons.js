@@ -29,8 +29,16 @@
 
   registerView('seasons', (root) => perUniverse(root, (target, universe, on) => {
     const route = `/api/admin/seasons/${universe.id}`;
-    const read = async () => (await staffApi(route, { headers: on })).seasons;
-    const steps = (rewards) => rewards.map(({ toRank, darkMatter: amount }) => t('configuration.seasons.step', { rank: formatNumber(toRank), amount: formatNumber(amount) }));
+    let cosmetics = [];
+    const read = async () => {
+      const data = await staffApi(route, { headers: on });
+      cosmetics = data.cosmetics || [];
+      return data.seasons;
+    };
+    const steps = (rewards) => rewards.map(({ toRank, darkMatter: amount, cosmetic }) => [
+      t('configuration.seasons.step', { rank: formatNumber(toRank), amount: formatNumber(amount) }),
+      cosmetic && (cosmetics.find((item) => item.code === cosmetic)?.name || cosmetic)
+    ].filter(Boolean).join(' + '));
     // Each step counts for the places after the one before it.
     const together = (rewards) => rewards.reduce(([sum, before], { toRank, darkMatter: amount }) => [sum + (toRank - before) * amount, toRank], [0, 0])[0];
     const total = (rewards) => t('configuration.seasons.together', { amount: formatNumber(together(rewards)) });
@@ -62,10 +70,12 @@
                 name: 'rewards', label: t('configuration.seasons.rewards'), type: 'table', add: t('configuration.seasons.add_step'), hint: t('configuration.seasons.rewards_hint'),
                 columns: [
                   { name: 'toRank', label: t('configuration.seasons.to_rank'), type: 'whole', min: 1, max: 1000 },
-                  { name: 'darkMatter', label: t('people.dark_matter'), type: 'whole', min: 1, max: 50000 }
+                  { name: 'darkMatter', label: t('people.dark_matter'), type: 'whole', min: 0, max: 50000 },
+                  { name: 'cosmetic', label: t('configuration.shop.category.cosmetic'), type: 'choice', optional: true,
+                    options: cosmetics.map(({ code, name, price }) => [code, name + ' · ' + formatNumber(price) + ' ' + t('people.dark_matter')]) }
                 ],
                 showRow: (step) => steps([step])[0], summary: (rewards) => rewards.length ? total(rewards) : '',
-                check: (rewards) => rewards.length > 10 || rewards.some((step, at) => at && (step.toRank <= rewards[at - 1].toRank || step.darkMatter > rewards[at - 1].darkMatter)) ? t('configuration.seasons.rewards_wrong') : ''
+                check: (rewards) => rewards.length > 10 || rewards.some((step, at) => (!step.darkMatter && !step.cosmetic) || (at && (step.toRank <= rewards[at - 1].toRank || step.darkMatter > rewards[at - 1].darkMatter))) ? t('configuration.seasons.rewards_wrong') : ''
               }
             ],
             values: { name: '', description: null, category: 'total', basis: 'gain', startsAtUnix: now + 3600, endsAtUnix: now + 3600 + 28 * 86400, rewards: [{ toRank: 1, darkMatter: 1000 }] },

@@ -128,7 +128,7 @@
       root.innerHTML = `${tabStrip(t('page.achievements'), tabs, chosen)}
         ${tabPanel('goals', chosen, `<section class="panel achievement-sum"><p class="big-number">${escapeHtml(t('social.achievements.points', { count: earned.reduce((total, item) => total + numeric(item.points), 0) }))}</p><p>${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}</p><progress max="${list.length}" value="${earned.length}" aria-label="${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}"></progress></section>${groups.map((group) => `<section class="panel"><h2>${escapeHtml(group ? named(`social.achievement_group.${group}`, group) : t('social.achievements.secret'))}</h2><ul class="achievement-list">${goalList(list.filter((item) => item.category === group), tracks)}</ul></section>`).join('')}`)}
         ${tabPanel('badges', chosen, `<section class="panel">${panelHead(t('social.badges'))}${badges.length ? `<p>${escapeHtml(t('social.badges_text'))}</p><form method="post" id="badge-form" class="badge-form" novalidate><ul class="badge-choice">${badges.map((badge) => `<li><label class="field-check"><input type="checkbox" name="badge" value="${escapeHtml(badge.id)}"${badge.displaySlot ? ' checked' : ''}><span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></label></li>`).join('')}</ul><p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.badges_save'))}</button></form>` : emptyState(t('social.badges_none'))}</section>`)}
-        ${tabPanel('seasons', chosen, `<section class="panel">${panelHead(t('social.seasons'))}${ladders.length ? `<div class="season-pick">${choiceHtml({ fieldId: 'season', name: 'season', label: t('social.season'), value: running.id, options: ladders.map((season) => [season.id, season.name]) })}</div><div id="season-table"></div>` : emptyState(t('social.seasons_none'))}</section>`)}
+        ${tabPanel('seasons', chosen, `<div data-season-transfer></div><section class="panel">${panelHead(t('social.seasons'))}${ladders.length ? `<div class="season-pick">${choiceHtml({ fieldId: 'season', name: 'season', label: t('social.season'), value: running.id, options: ladders.map((season) => [season.id, season.name]) })}</div><div id="season-table"></div>` : emptyState(t('social.seasons_none'))}</section>`)}
         ${tabPanel('fame', chosen, fame.length ? fame.map(({ season, winners }) => `<section class="panel"><h2>${escapeHtml(season.name)}</h2><p class="field-hint">${momentOf(season.startsAt)} – ${momentOf(season.endsAt)}</p><ol class="winner-list">${winners.map((winner) => `<li><span class="rank-badge">${formatNumber(winner.rank)}</span>${playerLink(winner.userId, winner.name)}<strong>${formatNumber(winner.score)}</strong></li>`).join('')}</ol></section>`).join('') : `<section class="panel">${emptyState(t('social.fame_none'))}</section>`)}`;
       $$('[data-career]', root).forEach(details => details.addEventListener('toggle', () => {
         if (!details.open || $('ul', details)) return;
@@ -146,6 +146,7 @@
           feedback(form, t('social.badges_saved'));
         });
       }
+      if (typeof showPrizeTransfer === 'function') showPrizeTransfer(root);
       const pick = $('#season', root);
       if (pick) {
         pick.addEventListener('change', () => showSeason($('#season-table', root), pick.value));
@@ -163,12 +164,20 @@
       if (target.dataset.season !== season) return;
       const rewards = [...(about.rewards || [])];
       target.innerHTML = `<p>${escapeHtml(about.description || '')}</p><p class="field-hint">${momentOf(about.startsAt)} – ${momentOf(about.endsAt)} · ${escapeHtml(about.isFinal ? t('social.season_final') : about.isRunning ? t('social.season_running') : t('social.season_waiting'))}</p>
-        ${rewards.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.season_rewards'))}">${rewards.map((reward) => `<li class="level-chip">${escapeHtml(t('social.season_reward', { rank: numeric(reward.toRank), amount: numeric(reward.darkMatter) }))}</li>`).join('')}</ul>` : ''}
+        ${rewards.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.season_rewards'))}">${rewards.map((reward, index) => {
+          const first = index ? numeric(rewards[index - 1].toRank) + 1 : 1;
+          const range = first === reward.toRank ? formatNumber(first) : formatNumber(first) + '–' + formatNumber(reward.toRank);
+          const title = reward.darkMatter ? t('social.season_reward', { rank: numeric(reward.toRank), amount: numeric(reward.darkMatter) }) : t('social.rank.position') + ' ' + range;
+          return `<li class="level-chip">${escapeHtml(title)}${reward.cosmetic ? (reward.darkMatter ? ' + ' : ' · ') + escapeHtml(cosmeticName({ code: reward.cosmetic })) : ''}</li>`;
+        }).join('')}</ul>` : ''}
         ${own ? `<p><strong>${escapeHtml(t('social.season_own', { rank: numeric(own.rank), score: numeric(own.score) }))}</strong></p>` : ''}${dataTable({
           caption: about.name, rows: entries, empty: t('social.season_empty'), isOwn: (entry) => own && entry.rank === own.rank, columns: [
             { label: t('social.player'), html: (entry) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${playerLink(entry.userId, entry.name)}</span>` },
             { label: t('social.points'), number: true, value: (entry) => formatNumber(entry.score) },
-            { label: t('shell.resource.dark_matter'), number: true, value: (entry) => (entry.darkMatter ? formatNumber(entry.darkMatter) : '–') }
+            { label: t('social.season_rewards'), value: (entry) => [
+              entry.darkMatter && darkMatterText(entry.darkMatter),
+              entry.cosmetic && cosmeticName({ code: entry.cosmetic })
+            ].filter(Boolean).join(' + ') || '–' }
           ]
         })}`;
       finish(target);

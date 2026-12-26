@@ -54,6 +54,7 @@ pub struct SeasonStandingRow {
     /// Its place in a closed season stays.
     pub player: Option<(i32, String)>,
     pub reward_dark_matter: Option<i32>,
+    pub reward_cosmetic: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +106,29 @@ const LIVE_RANKING: &str = "SELECT standing.*,
      ) AS standing WHERE points > 0";
 
 impl Database {
+    /// Active permanent looks that can be awarded at their shop value.
+    pub async fn season_cosmetics(&self) -> DbResult<Vec<serde_json::Value>> {
+        let client = self.pool.get().await.map_err(text)?;
+        let rows = client
+            .query(
+                "SELECT code, name, price FROM cosmetics
+            WHERE active AND price IS NOT NULL ORDER BY name, code",
+                &[],
+            )
+            .await
+            .map_err(text)?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "code": row.get::<_, &str>("code"),
+                    "name": row.get::<_, &str>("name"),
+                    "price": row.get::<_, i32>("price")
+                })
+            })
+            .collect())
+    }
+
     /// Newest first. Cancelled ones only for staff.
     pub async fn seasons(&self, universe_id: i64, for_staff: bool) -> DbResult<Vec<SeasonRow>> {
         let client = self.pool.get().await.map_err(text)?;
@@ -149,16 +173,16 @@ impl Database {
             .query(
                 &format!(
                     "SELECT standing.user_id, standing.points, standing.rank,
-                            standing.reward_dark_matter,
+                            standing.reward_dark_matter, standing.reward_cosmetic,
                             CASE WHEN ranked.user_id IS NOT NULL THEN account.username END
                                 AS username
                      FROM (
                          SELECT user_id, score AS points, rank::BIGINT AS rank,
-                                reward_dark_matter
+                                reward_dark_matter, reward_cosmetic
                          FROM ladder_entries
                          WHERE ladder_id = $1 AND rank IS NOT NULL AND $4::BOOLEAN
                          UNION ALL
-                         SELECT user_id, points, rank, NULL
+                         SELECT user_id, points, rank, NULL, NULL
                          FROM ({LIVE_RANKING}) AS live WHERE NOT $4::BOOLEAN
                      ) AS standing
                      JOIN users AS account ON account.id = standing.user_id
@@ -180,6 +204,7 @@ impl Database {
                     .get::<_, Option<String>>("username")
                     .map(|name| (user_id, name)),
                 reward_dark_matter: row.get("reward_dark_matter"),
+                reward_cosmetic: row.get("reward_cosmetic"),
             };
             if Some(user_id) == viewer {
                 own = Some(standing.clone());
@@ -224,10 +249,15 @@ impl Database {
                                           WHEN 'military' THEN score.military_score
                                           ELSE score.total_score END END
                      FROM ladders
+                     JOIN universes ON universes.id=ladders.universe_id
                      JOIN ranked_accounts AS ranked ON ranked.universe_id = ladders.universe_id
                      JOIN users AS account ON account.id = ranked.user_id
                      JOIN player_scores AS score ON score.user_id = ranked.user_id
-                     WHERE ladders.id = $1 AND ladders.closed_at IS NULL AND NOT EXISTS (
+                     WHERE ladders.id = $1 AND ladders.closed_at IS NULL
+                       AND (universes.season_id IS DISTINCT FROM ladders.id OR universes.season_price = 0
+                            OR EXISTS (SELECT FROM season_passes sp
+                                       WHERE sp.ladder_id=ladders.id AND sp.user_id=ranked.user_id))
+                       AND NOT EXISTS (
                          SELECT 1 FROM ladder_entries AS known
                          WHERE known.ladder_id = ladders.id AND known.user_id = ranked.user_id)
                      ON CONFLICT DO NOTHING",
@@ -243,7 +273,7 @@ impl Database {
             .query(
                 "SELECT entry.ladder_id, entry.user_id FROM ladder_entries AS entry
                  JOIN users ON users.id = entry.user_id
-                 WHERE entry.reward_dark_matter > 0 AND entry.reward_paid_at IS NULL
+                 WHERE (entry.reward_dark_matter > 0 OR entry.reward_cosmetic IS NOT NULL) AND entry.reward_paid_at IS NULL
                    AND users.privacy_erased_at IS NULL
                  ORDER BY entry.ladder_id, entry.rank LIMIT $1",
                 &[&REWARDS_AT_ONCE],
@@ -286,8 +316,8 @@ async fn freeze(client: &mut deadpool_postgres::Client, season_id: i32) -> DbRes
             &format!(
                 "UPDATE ladder_entries AS entry
                  SET score = live.points, rank = live.rank, updated_at = now(),
-                     reward_dark_matter = (
-                         SELECT (step.value ->> 'darkMatter')::INTEGER
+                     (reward_dark_matter, reward_cosmetic) = (
+                         SELECT (step.value ->> 'darkMatter')::INTEGER, step.value ->> 'cosmetic'
                          FROM ladders,
                               jsonb_array_elements(ladders.rewards) WITH ORDINALITY AS step
                          WHERE ladders.id = $1 AND live.rank <= (step.value ->> 'toRank')::INTEGER
@@ -303,8 +333,8 @@ async fn freeze(client: &mut deadpool_postgres::Client, season_id: i32) -> DbRes
     // get nothing (ACT-023).
     transaction
         .execute(
-            "UPDATE ladder_entries AS entry SET reward_dark_matter = NULL FROM ladders
-             WHERE ladders.id = $1 AND entry.ladder_id = $1 AND entry.reward_dark_matter > 0
+            "UPDATE ladder_entries AS entry SET reward_dark_matter = NULL, reward_cosmetic = NULL FROM ladders
+             WHERE ladders.id = $1 AND entry.ladder_id = $1 AND (entry.reward_dark_matter > 0 OR entry.reward_cosmetic IS NOT NULL)
                AND (same_household(ladders.created_by, entry.user_id)
                     OR same_household(ladders.approved_by, entry.user_id))",
             &[&season_id],
@@ -346,8 +376,8 @@ async fn pay(
             "UPDATE ladder_entries SET reward_paid_at = now()
              FROM ladders
              WHERE ladders.id = ladder_id AND ladder_id = $1 AND user_id = $2
-               AND reward_paid_at IS NULL AND reward_dark_matter > 0
-             RETURNING reward_dark_matter, rank, ladders.name",
+               AND reward_paid_at IS NULL AND (reward_dark_matter > 0 OR reward_cosmetic IS NOT NULL)
+             RETURNING COALESCE(reward_dark_matter,0) AS reward_dark_matter, reward_cosmetic, rank, ladders.name",
             &[&season_id, &user_id],
         )
         .await
@@ -357,22 +387,47 @@ async fn pay(
     };
     let amount: i32 = entry.get("reward_dark_matter");
     let (rank, name): (i32, String) = (entry.get("rank"), entry.get("name"));
-    post_dark_matter(
-        &transaction,
-        universe_id,
-        user_id,
-        i64::from(amount),
-        "season",
-        &format!("season:{season_id}"),
-    )
-    .await?;
+    let cosmetic: Option<String> = entry.get("reward_cosmetic");
+    let mut granted = false;
+    if let Some(code) = &cosmetic {
+        granted = crate::cosmetics::give_cosmetic(
+            &transaction,
+            user_id,
+            code,
+            "season",
+            &season_id.to_string(),
+        )
+        .await
+        .map_err(text)?;
+        if granted {
+            transaction
+                .execute(
+                    "UPDATE ladder_entries SET reward_cosmetic_granted = TRUE
+                WHERE ladder_id = $1 AND user_id = $2",
+                    &[&season_id, &user_id],
+                )
+                .await
+                .map_err(text)?;
+        }
+    }
+    if amount > 0 {
+        post_dark_matter(
+            &transaction,
+            universe_id,
+            user_id,
+            i64::from(amount),
+            "season",
+            &format!("season:{season_id}"),
+        )
+        .await?;
+    }
     notify(
         &transaction,
         &NotificationInput {
             reference: Some(("season", season_id)),
             metadata: Some(json!({
                 "event": "season_reward", "seasonId": season_id, "season": name,
-                "rank": rank, "darkMatter": amount
+                "rank": rank, "darkMatter": amount, "cosmetic": cosmetic, "cosmeticGranted":granted
             })),
             ..NotificationInput::of(user_id, "achievement_unlocked")
         },

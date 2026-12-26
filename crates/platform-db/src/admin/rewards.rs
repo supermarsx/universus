@@ -175,7 +175,14 @@ impl GameRewardChange {
                     .then(|| Amount::for_everybody((*new).into()))
                     .flatten()
             }
-            Self::CreateSeason(input) => Amount::once(season_total(&input.rewards)),
+            Self::CreateSeason(input) => {
+                if !season_rewards_are_valid(&input.rewards) {
+                    return Err(StaffError::Invalid("rewards"));
+                }
+                Amount::once(
+                    season_total(&input.rewards) + cosmetic_value(work, &input.rewards).await?,
+                )
+            }
             Self::CancelSeason { .. } => None,
         })
     }
@@ -346,6 +353,29 @@ async fn change_achievement(
     })
 }
 
+// Count each shop item against the same grant budget as its Dark Matter price.
+async fn cosmetic_value(work: &Work<'_>, rewards: &[SeasonReward]) -> Result<i64, StaffError> {
+    let mut before = 0;
+    let mut value = 0;
+    for step in rewards {
+        if let Some(code) = &step.cosmetic {
+            let price: i32 = work
+                .transaction
+                .query_opt(
+                    "SELECT price FROM cosmetics
+                 WHERE code=$1 AND active AND price IS NOT NULL FOR SHARE",
+                    &[code],
+                )
+                .await?
+                .ok_or(StaffError::Invalid("rewards"))?
+                .get(0);
+            value += i64::from(step.to_rank - before) * i64::from(price);
+        }
+        before = step.to_rank;
+    }
+    Ok(value)
+}
+
 async fn create_season(work: &Work<'_>, input: &SeasonInput) -> Result<Done, StaffError> {
     let now: i64 = work
         .transaction
@@ -353,6 +383,7 @@ async fn create_season(work: &Work<'_>, input: &SeasonInput) -> Result<Done, Sta
         .await?
         .get("now");
     check_season(input, now)?;
+    cosmetic_value(work, &input.rewards).await?;
     let season_id: i32 = work
         .transaction
         .query_opt(
@@ -497,6 +528,7 @@ mod tests {
         let step = |to_rank, dark_matter| SeasonReward {
             to_rank,
             dark_matter,
+            cosmetic: None,
         };
         assert_eq!(season_total(&[]), 0);
         assert_eq!(

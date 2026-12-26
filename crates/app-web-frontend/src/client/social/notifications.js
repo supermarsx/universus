@@ -89,6 +89,11 @@
     const facts = { ...metadata, ...metadata.facts };
     if (event === 'order_changed' && facts.status !== 'paid') return texts[`commerce.order_about.${facts.status}`] ? t(`commerce.order_about.${facts.status}`) : null;
     if (event === 'expedition_result') return { empty: () => t('gameplay.result.empty'), resources: () => t('gameplay.result.resources', { amount: numeric(facts.metal) }), dark_matter: () => t('gameplay.result.dark_matter', { amount: numeric(facts.amount) }), damage: () => t('gameplay.result.damage', { amount: numeric(facts.lost), name: unitName(facts.shipType) }) }[facts.outcome]?.() ?? null;
+    if (event === 'season_reward' && facts.cosmetic) {
+      const item = cosmeticName({ code: facts.cosmetic });
+      const prize = [facts.darkMatter && darkMatterText(facts.darkMatter), facts.cosmeticGranted ? item : item + ' (' + t('commerce.owned') + ')'].filter(Boolean).join(' + ');
+      return [facts.season, t('social.rank.position') + ' ' + formatNumber(facts.rank), prize].join(' · ');
+    }
     const variant = NOTICE_VARIANTS[event];
     const text = texts[`social.notice_about.${event}${variant ? `_${variant(facts)}` : ''}`];
     if (!text) return null;
