@@ -139,7 +139,7 @@
   "shell.error.verification_required": "Confirm your email address to continue playing.",
   "shell.error.email_unverified": "Confirm your email address first. Until then you cannot trade, buy or write to other players.",
   "shell.appearance": "Appearance",
-  "shell.error.sms_off": "Text messages are not available on this site.",
+  "shell.error.sms_off": "Text messaging is currently disabled.",
   "shell.error.phone_not_accepted": "We cannot send text messages to this number. Check it, with the country code.",
   "shell.error.too_many_codes": "You asked for too many codes. Try again later.",
   "shell.error.code_wrong": "That code is not right.",

@@ -139,7 +139,7 @@
   "shell.error.verification_required": "Bestätige deine E-Mail-Adresse, um weiterzuspielen.",
   "shell.error.email_unverified": "Bestätige zuerst deine E-Mail-Adresse. Bis dahin kannst du nicht handeln, nichts kaufen und anderen Spielern nicht schreiben.",
   "shell.appearance": "Darstellung",
-  "shell.error.sms_off": "SMS sind auf dieser Seite nicht verfügbar.",
+  "shell.error.sms_off": "Der SMS-Versand ist derzeit deaktiviert.",
   "shell.error.phone_not_accepted": "An diese Nummer können wir keine SMS senden. Prüfe sie, auch die Landesvorwahl.",
   "shell.error.too_many_codes": "Du hast zu viele Codes angefordert. Versuche es später erneut.",
   "shell.error.code_wrong": "Dieser Code ist falsch.",

@@ -141,7 +141,7 @@
   "shell.error.verification_required": "Confirma o teu endereço de e-mail para continuares a jogar.",
   "shell.error.email_unverified": "Confirma primeiro o teu endereço de e-mail. Até lá, não podes fazer trocas, comprar nem escrever a outros jogadores.",
   "shell.appearance": "Aspeto",
-  "shell.error.sms_off": "Este site não envia SMS.",
+  "shell.error.sms_off": "O envio de SMS está desativado de momento.",
   "shell.error.phone_not_accepted": "Não podemos enviar SMS para este número. Verifica-o, incluindo o indicativo do país.",
   "shell.error.too_many_codes": "Pediste demasiados códigos. Tenta mais tarde.",
   "shell.error.code_wrong": "Esse código não está certo.",

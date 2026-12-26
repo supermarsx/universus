@@ -141,7 +141,7 @@
   "shell.error.verification_required": "Confirma tu dirección de correo para seguir jugando.",
   "shell.error.email_unverified": "Confirma primero tu dirección de correo. Hasta entonces no puedes comerciar, comprar ni escribir a otros jugadores.",
   "shell.appearance": "Apariencia",
-  "shell.error.sms_off": "Los SMS no están disponibles en este sitio.",
+  "shell.error.sms_off": "El envío de SMS está desactivado actualmente.",
   "shell.error.phone_not_accepted": "No podemos enviar SMS a este número. Compruébalo, con el prefijo del país.",
   "shell.error.too_many_codes": "Has pedido demasiados códigos. Inténtalo más tarde.",
   "shell.error.code_wrong": "Ese código no es correcto.",
