@@ -505,7 +505,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | UIX-006 | `crates/app-web-frontend/tests/client/realtime.test.mjs` (part) |
 | UIX-007 | `site/session::an_expired_token_is_renewed_once_for_parallel_requests`, `crates/app-web-frontend/tests/client/realtime.test.mjs` |
 | UIX-008 | Open: only one browser was tried |
-| UIX-009 | Open: no test opens the pages at a width of 320 pixels |
+| UIX-009 | Partial. `tests/a11y/walk.mjs` uses the 320px narrow size in `tests/a11y/checks.mjs`. `tests/admin-configuration/players.mjs` exercises staff controls from 320 to 1440 pixels. All-page validation remains open. |
 | UIX-010 | `gw/themes::a_theme_is_free_or_owned`, `gw/themes::own_css_is_filtered_and_reaches_only_its_owner` |
 | UIX-011 | `gw/themes::own_css_is_filtered_and_reaches_only_its_owner`, `site/look::css_that_no_filter_has_seen_is_left_out` |
 | UIX-012 | `site/look::only_pages_of_the_game_show_own_css`, `site/look::own_css_can_be_turned_off_from_every_page_that_shows_it` |
