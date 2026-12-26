@@ -65,6 +65,7 @@ pub struct PlayerLook {
     pub floating_chat: Option<bool>,
     pub chat_position: Option<String>,
     pub chat_unread: Option<bool>,
+    pub chat_auto_scroll: Option<bool>,
     /// As the player typed it. It must pass the filter before anybody uses it.
     pub custom_css: String,
     pub custom_css_enabled: bool,
@@ -91,6 +92,7 @@ pub struct LookChange {
     pub floating_chat: Option<bool>,
     pub chat_position: Option<String>,
     pub chat_unread: Option<bool>,
+    pub chat_auto_scroll: Option<bool>,
 }
 
 fn read(row: Option<Row>) -> PlayerLook {
@@ -106,6 +108,7 @@ fn read(row: Option<Row>) -> PlayerLook {
             floating_chat: None,
             chat_position: None,
             chat_unread: None,
+            chat_auto_scroll: None,
             custom_css: String::new(),
             custom_css_enabled: false,
         };
@@ -136,6 +139,7 @@ fn read(row: Option<Row>) -> PlayerLook {
         floating_chat: row.get("floating_chat"),
         chat_position: row.get("chat_position"),
         chat_unread: row.get("chat_unread"),
+        chat_auto_scroll: row.get("chat_auto_scroll"),
         custom_css: row.get("custom_css"),
         custom_css_enabled: row.get("custom_css_enabled"),
     }
@@ -146,6 +150,8 @@ pub struct FloatingChat {
     pub enabled: bool,
     pub position: String,
     pub unread: bool,
+    pub auto_scroll_allowed: bool,
+    pub auto_scroll: bool,
 }
 
 impl Database {
@@ -155,7 +161,9 @@ impl Database {
             "SELECT (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_enabled'),
                     (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_default'),
                     (SELECT current_value FROM config_parameters WHERE parameter_key = 'chat.floating_position'),
-                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_unread')",
+                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_unread'),
+                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.auto_scroll_enabled'),
+                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.auto_scroll_default')",
             &[],
         ).await?;
         Ok(FloatingChat {
@@ -168,6 +176,8 @@ impl Database {
                 .filter(|side| CHAT_POSITIONS.contains(&side.as_str()))
                 .unwrap_or_else(|| "right".into()),
             unread: look.chat_unread.or_else(|| row.get(3)).unwrap_or(true),
+            auto_scroll_allowed: row.get::<_, Option<bool>>(4).unwrap_or(false),
+            auto_scroll: look.chat_auto_scroll.or_else(|| row.get(5)).unwrap_or(true),
         })
     }
 
@@ -183,7 +193,7 @@ impl Database {
                         COALESCE(look.high_contrast, FALSE) AS high_contrast,
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
-                        look.floating_chat, look.chat_position, look.chat_unread,
+                        look.floating_chat, look.chat_position, look.chat_unread, look.chat_auto_scroll,
                         COALESCE(look.custom_css, '') AS custom_css,
                         COALESCE(look.custom_css_enabled, FALSE) AS custom_css_enabled
                  FROM users
@@ -293,11 +303,11 @@ impl Database {
                 // `reduce_motion` is what a program of the version before reads.
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
-                     page_header, backdrop, floating_chat, chat_position, chat_unread)
+                     page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
-                         COALESCE($6::TEXT, 'auto'), $7::BOOLEAN, $8::TEXT, $9::BOOLEAN)
+                         COALESCE($6::TEXT, 'auto'), $7::BOOLEAN, $8::TEXT, $9::BOOLEAN, $10::BOOLEAN)
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
                     motion = COALESCE($3::TEXT, theme_preferences.motion),
@@ -309,7 +319,8 @@ impl Database {
                     backdrop = COALESCE($6::TEXT, theme_preferences.backdrop),
                     floating_chat = COALESCE($7::BOOLEAN, theme_preferences.floating_chat),
                     chat_position = COALESCE($8::TEXT, theme_preferences.chat_position),
-                    chat_unread = COALESCE($9::BOOLEAN, theme_preferences.chat_unread)",
+                    chat_unread = COALESCE($9::BOOLEAN, theme_preferences.chat_unread),
+                    chat_auto_scroll = COALESCE($10::BOOLEAN, theme_preferences.chat_auto_scroll)",
                 &[
                     &user_id,
                     &free,
@@ -320,6 +331,7 @@ impl Database {
                     &change.floating_chat,
                     &change.chat_position,
                     &change.chat_unread,
+                    &change.chat_auto_scroll,
                 ],
             )
             .await?;

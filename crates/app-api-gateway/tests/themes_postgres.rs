@@ -41,6 +41,8 @@ async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_maste
     assert_eq!(defaults["floatingChat"], true);
     assert_eq!(defaults["chatPosition"], "right");
     assert_eq!(defaults["chatUnread"], true);
+    assert_eq!(defaults["chatAutoScroll"], true);
+    assert_eq!(defaults["chatAutoScrollAllowed"], true);
     assert_eq!(
         put(&app, &player, CHOICE, json!({"themeKey":"polar"}))
             .await
@@ -100,6 +102,34 @@ async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_maste
         .unwrap();
     assert_eq!(get(&app, &player, CHOICE).await["chatAllowed"], false);
     assert_eq!(get(&app, &other, CURRENT).await["chatAllowed"], false);
+    // Auto-scroll also applies on the full chat page with floating chat off.
+    settings
+        .set_setting("chat.auto_scroll_default", "false", player.id, None)
+        .await
+        .unwrap();
+    let inherited = get(&app, &player, CURRENT).await;
+    assert_eq!(inherited["chatAutoScrollAllowed"], true);
+    assert_eq!(inherited["chatAutoScroll"], false);
+    let (status, chosen) = put(&app, &player, CHOICE, json!({"chatAutoScroll":true})).await;
+    assert_eq!(status, 200);
+    assert_eq!(chosen["chatAutoScroll"], true);
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"chatAutoScrollAllowed":true}))
+            .await
+            .0,
+        400
+    );
+    settings
+        .set_setting("chat.auto_scroll_enabled", "false", player.id, None)
+        .await
+        .unwrap();
+    let disabled = get(&app, &player, CHOICE).await;
+    assert_eq!(disabled["chatAutoScrollAllowed"], false);
+    assert_eq!(disabled["chatAutoScroll"], true);
+    settings
+        .reset_setting("chat.auto_scroll_enabled", player.id, None)
+        .await
+        .unwrap();
     settings
         .reset_setting("chat.floating_enabled", player.id, None)
         .await
@@ -121,11 +151,14 @@ async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_maste
     assert_eq!(saved["floatingChat"], true);
     assert_eq!(saved["chatPosition"], "right");
     assert_eq!(saved["chatUnread"], true);
+    assert_eq!(saved["chatAutoScroll"], true);
+    assert_eq!(saved["chatAutoScrollAllowed"], true);
     assert_eq!(saved["style"], "polar");
     let untouched = get(&app, &other, CHOICE).await;
     assert_eq!(untouched["floatingChat"], false);
     assert_eq!(untouched["chatPosition"], "left");
     assert_eq!(untouched["chatUnread"], false);
+    assert_eq!(untouched["chatAutoScroll"], false);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -163,7 +196,8 @@ async fn a_theme_is_free_or_owned() {
         look,
         json!({"style": "ember", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
-               "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatUnread":true})
+               "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatUnread":true,
+               "chatAutoScroll":true,"chatAutoScrollAllowed":true})
     );
     // UIX-027: "as my device" is an answer, too, and nobody asks again.
     let (_, answer) = put(&app, &player, CHOICE, json!({"motion": "auto"})).await;

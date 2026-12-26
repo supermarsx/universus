@@ -117,6 +117,8 @@ async fn chat_settings(
         enabled: false,
         position: "right".into(),
         unread: false,
+        auto_scroll: false,
+        auto_scroll_allowed: false,
     }
 }
 
@@ -135,6 +137,7 @@ async fn current_theme_handler(
     // Restricted players can still load their appearance on privacy pages.
     if session.is_some_and(|s| s.restricted || s.conditions.verification_overdue) {
         chat.allowed = false;
+        chat.auto_scroll_allowed = false;
     }
     // Staff who look at the game see the theme, but a player's own CSS reaches
     // nobody else: it could hide the banner of the view.
@@ -156,6 +159,8 @@ async fn current_theme_handler(
         "floatingChat": chat.enabled,
         "chatPosition": chat.position,
         "chatUnread": chat.unread,
+        "chatAutoScroll": chat.auto_scroll,
+        "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "customCss": css,
     })))
 }
@@ -190,6 +195,8 @@ async fn preferences(
         "floatingChat": chat.enabled,
         "chatPosition": chat.position,
         "chatUnread": chat.unread,
+        "chatAutoScroll": chat.auto_scroll,
+        "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "themes": themes,
     })))
 }
@@ -219,6 +226,7 @@ struct UpdateThemePreferencesRequest {
     floating_chat: Option<bool>,
     chat_position: Option<String>,
     chat_unread: Option<bool>,
+    chat_auto_scroll: Option<bool>,
 }
 
 async fn update_preferences_handler(
@@ -245,6 +253,7 @@ async fn update_preferences_handler(
                 floating_chat: input.floating_chat,
                 chat_position: input.chat_position,
                 chat_unread: input.chat_unread,
+                chat_auto_scroll: input.chat_auto_scroll,
             },
         )
         .await
