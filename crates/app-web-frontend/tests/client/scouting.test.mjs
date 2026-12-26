@@ -97,3 +97,17 @@ test('the simulator shows its form and what came out', () => {
     assert.ok(shown.includes(text), text);
   }
 });
+
+test('combined fleet shares round once, never duplicate a source or move fixed defences', () => {
+  const { simulationSelection, simulationProblem } = page(
+    ['src/client/gameplay/shared.js', 'src/client/gameplay/simulator.js'], 'simulationSelection, simulationProblem'
+  );
+  const first = { id: 'planet:1', kind: 'planet', units: { cruiser: 3, heavyLaser: 10 }, levels: { weapons_technology: 4 } };
+  const second = { id: 'moon:1', kind: 'moon', units: { cruiser: 1, solarSatellite: 4 } };
+  const combined = simulationSelection([first, second, first], 50, 'defenders', 0);
+  assert.deepEqual(combined.units, { cruiser: 2 });
+  assert.equal(combined.weapons, 4);
+  assert.deepEqual(simulationSelection([first], 50, 'defenders', 0).units, { cruiser: 1, heavy_laser: 5 });
+  assert.deepEqual(simulationSelection([first], 100, 'attackers', 0).units, { cruiser: 3 });
+  assert.match(simulationProblem({ attackers: [combined, { units: { cruiser: 999999 } }], defenders: [combined] }), /1,000,000/);
+});
