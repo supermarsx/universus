@@ -26,7 +26,7 @@
   "gameplay.simulator.combine": "Seleciona uma ou mais frotas. Só se combinam naves móveis de locais diferentes.",
   "gameplay.simulator.manual": "Ajusta as quantidades após importar. Os valores desconhecidos começam em zero.",
   "gameplay.simulator.report_missing": "Este relatório não está disponível.",
-  "gameplay.simulator.about": "Escolhe frotas ou importa um relatório de espionagem e ajusta as quantidades. As tuas naves ficam a salvo. Os resultados variam e excluem reparações na doca espacial.",
+  "gameplay.simulator.about": "Escolhe frotas ou importa um relatório de espionagem e ajusta as quantidades. A simulação não afeta as tuas naves. Os resultados variam e excluem reparações na doca espacial.",
   "gameplay.simulator.attacker": "Atacante {number}",
   "gameplay.simulator.garrison": "Alvo",
   "gameplay.simulator.holder": "Aliado no alvo {number}",
