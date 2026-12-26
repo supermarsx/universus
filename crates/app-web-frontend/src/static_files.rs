@@ -78,6 +78,7 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "fonts/archivo.woff2" => "archivo.woff2",
         "art/horizon.webp" => "horizon.webp",
         "art/shop-premium.webp" => "shop-premium.webp",
+        "art/shop-avatars.webp" => "shop-avatars.webp",
         "art/shop-matrix.webp" => "shop-matrix.webp",
         "art/shop-matter.webp" => "shop-matter.webp",
         "art/horizon-small.webp" => "horizon-small.webp",
