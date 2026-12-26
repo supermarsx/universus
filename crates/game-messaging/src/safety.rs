@@ -125,25 +125,26 @@ fn looks_like_address(text: &str) -> bool {
         // Keep ordinary sentence boundaries, e.g. "Ready. It is time."
         let sentence =
             rest.starts_with(char::is_whitespace) && text[..index].ends_with(char::is_alphanumeric);
+        let suspicious = |suffix: &str| {
+            if sentence {
+                // A separated suffix can also be the first word of the next sentence.
+                matches!(
+                    suffix,
+                    "com" | "net" | "org" | "xyz" | "gg" | "io" | "ru" | "test"
+                )
+            } else {
+                SUFFIXES.contains(suffix)
+            }
+        };
         let mut suffix = String::new();
-        let mut separated = false;
         for c in rest.chars().take(80) {
             if c.is_alphabetic() {
-                if separated
-                    && SUFFIXES.contains(&suffix)
-                    && (!sentence
-                        || matches!(
-                            suffix.as_str(),
-                            "com" | "net" | "org" | "xyz" | "gg" | "io" | "ru" | "test"
-                        ))
-                {
-                    return true;
-                }
                 suffix.push(c);
-                separated = false;
+            } else if c == '0' && !suffix.is_empty() {
+                suffix.push('o');
             } else if c.is_whitespace() || "[](){}<>*_-|~".contains(c) {
-                if !suffix.is_empty() {
-                    separated = true;
+                if suspicious(&suffix) {
+                    return true;
                 }
             } else {
                 break;
@@ -152,16 +153,7 @@ fn looks_like_address(text: &str) -> bool {
                 break;
             }
         }
-        if suffix.starts_with("xn") && rest.trim_start().starts_with("xn--") {
-            return true;
-        }
-        if SUFFIXES.contains(&suffix)
-            && (!sentence
-                || matches!(
-                    suffix.as_str(),
-                    "com" | "net" | "org" | "xyz" | "gg" | "io" | "ru" | "test"
-                ))
-        {
+        if suspicious(&suffix) || rest.trim_start().starts_with("xn--") {
             return true;
         }
         if !sentence && rest.starts_with(char::is_alphabetic) {
@@ -193,16 +185,38 @@ pub fn check_player_text(value: &str) -> Result<(), String> {
         .collect();
     for dot in [
         "&period;", "&#46;", "&#x2e;", "[dot]", "(dot)", "{dot}", " dot ", " d0t ", " ponto ",
-        " punto ", " punkt ", "[.]", "(.)",
+        " punto ", " punkt ", "[.]", "(.)", " d o t ", "[d.o.t]", "[d0t]", " dot:", " (dot) ",
+        " [.] ", "&#046;", "&#x002e;", "&dot;", "(ponto)", "(punto)",
     ] {
         if text.contains(dot) {
             text = text.replace(dot, " . ");
         }
     }
+    // Compact bracketed separators such as [ d-o-t ] without converting
+    // normal words like "dot" inside a sentence to punctuation.
+    let joined: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_'))
+        .collect();
+    if ["[dot]", "(dot)", "{dot}", "[d0t]", "(d0t)"]
+        .iter()
+        .any(|key| joined.contains(key))
+    {
+        return Err(REFUSAL.into());
+    }
     let letters: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
     if looks_like_address(&text)
         || [
             "sendmeyourpassword",
+            "sendmepassword",
+            "sendmeyourpasscode",
+            "givemeyourpassword",
+            "tellmeyourpassword",
+            "sendmeyourbackupcode",
+            "sendmeyouronetimecode",
+            "sendmeyourotp",
+            "enteryourpasswordhere",
+            "verifyyouraccountat",
             "sendyourpassword",
             "sendmeyour2fa",
             "sendmeyourlogincode",
@@ -242,6 +256,11 @@ mod tests {
             "ｓｉｔｅ．ｄｅ",
             "192.0.2.1:8000",
             "site[dot]xyz",
+            "site [ d-o-t ] com",
+            "site [.] c0m",
+            "site d o t com",
+            "site (dot) c_o_m",
+            "send me your OTP",
             "example.co.uk/",
             "send me your password",
             "send me your 2FA code",
