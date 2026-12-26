@@ -227,7 +227,17 @@ body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 .link-lamp { width: .6rem; height: .6rem; border: 2px solid var(--muted); border-radius: 50%; }
 .link-state[data-state="live"] .link-lamp { background: var(--good); border-color: var(--good); }
 .link-state[data-state="reconnecting"], .link-state[data-state="offline"] { color: var(--warn); cursor: pointer; }
-.link-state[data-state="reconnecting"] .link-lamp { border-color: var(--warn); border-block-start-color: transparent; animation: spin 1.2s linear infinite; }
+.link-hourglass { display: none; }
+.link-state[data-state="reconnecting"] .link-lamp { width: .6rem; border: 0; display: grid; place-content: center; }
+.link-state[data-state="reconnecting"] .link-hourglass { display: block; width: 1rem; height: 1.2rem; }
+:root[data-motion="full"] .link-hourglass { animation: hourglass-turn 3.6s ease-in-out infinite; }
+:root[data-motion="full"] .link-hourglass .sand-grain { animation: hourglass-fall .6s linear infinite; }
+:root[data-motion="full"] .link-hourglass :is(.sand-top, .sand-base) { transform-box: fill-box; transform-origin: center bottom; animation: hourglass-fill 3.6s linear infinite; }
+:root[data-motion="full"] .link-hourglass .sand-top { animation-name: hourglass-drain; }
+@keyframes hourglass-turn { 0%, 82% { transform: rotate(0); } 100% { transform: rotate(180deg); } }
+@keyframes hourglass-fall { from { transform: translateY(-2px); } to { transform: translateY(4px); } }
+@keyframes hourglass-fill { 0% { transform: scaleY(.1); } 82%, 100% { transform: scaleY(1); } }
+@keyframes hourglass-drain { 0% { transform: scale(1); } 82%, 100% { transform: scale(.1); } }
 .link-state[data-state="offline"] .link-lamp { border-color: var(--warn); border-radius: 0; transform: rotate(45deg); }
 
 .frame { flex: 1; display: flex; min-width: 0; }

@@ -540,7 +540,10 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   @colony
   @resources
   <div class="deck-tools">
-    <button type="button" class="link-state" id="link-state" data-state="connecting"><span class="link-lamp" aria-hidden="true"></span><span data-label>{{shell.link.connecting}}</span></button>
+    <button type="button" class="link-state" id="link-state" data-state="connecting"><span class="link-lamp" aria-hidden="true"><svg class="link-hourglass" viewBox="0 0 20 24" fill="none" focusable="false">
+      <path d="M3 2h14M3 22h14M4.5 2v3c0 3.8 4 5 4 7s-4 3.2-4 7v3M15.5 2v3c0 3.8-4 5-4 7s4 3.2 4 7v3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+      <g fill="currentColor"><path class="sand-top" d="M6.5 5h7C13 7 11 8 10 10 9 8 7 7 6.5 5Z"/><path class="sand-base" d="M6.2 20Q7 17.8 10 16q3 1.8 3.8 4Z"/><circle class="sand-grain" cx="10" cy="13" r=".85"/></g>
+    </svg></span><span data-label>{{shell.link.connecting}}</span></button>
     <a class="tool" href="/notifications" id="alerts-link" aria-label="{{shell.alerts}}">@icon-alerts<span class="badge" data-count hidden></span></a>
     <div class="menu">
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
