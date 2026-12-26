@@ -251,19 +251,23 @@ pub(crate) fn language_menu(locale: &'static Locale, path: &str, developer: bool
 
 /// The footer line of the game, which has the choice of language in it.
 pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more: &str) -> String {
-    let more = format!("{}{more}", language_menu(locale, path, developer));
-    foot_line(locale, path, &more)
-}
-
-/// The footer line. The script keeps the time of the server going. `first` is
-/// HTML that belongs to the kind of page.
-pub(crate) fn foot_line(locale: &'static Locale, path: &str, first: &str) -> String {
     let template = r#"<footer class="site-footer">
-  @first
-  <p><a href="/help">{{page.help}}</a></p>
-  <p class="server-time"><span>{{shell.server_time}}</span> <time data-server-clock>@clock UTC</time></p>
-  <a href="/status">{{public.status.link}}</a>@barrier
-  <p class="copyright">Universus &copy; 2026</p>
+  <nav class="footer-links" aria-label="{{shell.legal}}">
+    <a href="/help">{{page.help}}</a><a href="/status">{{public.status.link}}</a>
+    @languages
+    <details class="footer-legal"><summary>@info<span>{{shell.legal}}</span></summary>
+      <div class="footer-menu">
+        <a href="/impressum">{{page.impressum}}</a>
+        <a href="/terms">{{shell.terms}}</a>
+        <a href="/privacy-policy">{{shell.privacy}}</a>
+        <button type="button" class="link-button" data-cookie-settings aria-haspopup="dialog">{{shell.cookies}}</button>
+        <a href="https://www.livroreclamacoes.pt/" target="_blank" rel="noopener noreferrer">{{shell.complaints}}</a>
+        @barrier@more
+      </div>
+    </details>
+  </nav>
+  <p class="copyright footer-copy">Universus &copy; 2026</p>
+  <div class="footer-tools"><p class="server-time"><span>{{shell.server_time}}</span> <time data-server-clock>@clock UTC</time></p></div>
 </footer>"#;
     let minutes = now().as_secs() / 60;
     locale
@@ -274,7 +278,9 @@ pub(crate) fn foot_line(locale: &'static Locale, path: &str, first: &str) -> Str
         )
         .replace("@barrier", &barrier_link(locale, path, BARRIERS.as_deref()))
         // Last, so that nothing in it is mistaken for a marker.
-        .replace("@first", first)
+        .replace("@info", &icon("info"))
+        .replace("@more", more)
+        .replace("@languages", &language_menu(locale, path, developer))
 }
 
 #[cfg(test)]

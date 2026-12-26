@@ -16,7 +16,8 @@
   const LEAN = [-.06, .22];
   /** Seconds for one turn of the planet, and of the moon around it. */
   const DAY = 410;
-  const MONTH = 126;
+  const MONTH = 600;
+  const MOON_RADIUS = .016;
   /** The light drawer rests after this time without any input. */
   const REST = 3 * 60 * 1000;
   /** Points a second at which the far sky goes by. */
@@ -55,7 +56,7 @@
 
   /** The moon, in radii of the planet: right, up, towards us. */
   function moonAt(time) {
-    const at = .55 + time / MONTH * TURN;
+    const at = .75 * TURN + time / MONTH * TURN;
     const [along, out] = [Math.cos(at) * 1.35, Math.sin(at) * 1.35];
     return [along * -.62 + out * .196, along * .785 + out * .155, out * .968];
   }
@@ -85,7 +86,7 @@
     });
   }
   /** Faint and uneven. Bright stars are the calm ones. */
-  const shimmer = (star, time) => 1 + (star.bright > .6 ? .05 : .16) * (Math.sin(time * star.pace + star.phase) * Math.sin(time * star.pace * .618 + star.phase * 2) + .4 * Math.sin(time * star.pace * 1.71 + star.phase * 3));
+  const shimmer = (star, time) => 1 + (star.bright > .6 ? .02 : .05) * (Math.sin(time * star.pace + star.phase) * Math.sin(time * star.pace * .618 + star.phase * 2) + .4 * Math.sin(time * star.pace * 1.71 + star.phase * 3));
   function starAt(star, view, time) {
     const along = wrap(star.along * view.long - star.speed * time, view.long) - view.long / 2;
     const beside = star.banded ? view.beside + star.beside * 256 * view.unit : star.beside * view.wide / 2;
@@ -117,7 +118,7 @@
         if (part >= 1) trail = null;
         else {
           const tail = Math.max(0, part - .38);
-          seen.trail = { from: [trail.x + trail.dx * tail, trail.y + trail.dy * tail], to: [trail.x + trail.dx * part, trail.y + trail.dy * part], light: trail.bright * Math.sin(part * Math.PI) };
+          seen.trail = { from: [trail.x + trail.dx * tail, trail.y + trail.dy * tail], to: [trail.x + trail.dx * part, trail.y + trail.dy * part], light: .12 * trail.bright * Math.sin(part * Math.PI) };
         }
       }
       if (ship) {
@@ -125,7 +126,7 @@
         if (part >= 1) ship = null;
         else {
           const angle = Math.atan2(ship.rise, 1);
-          seen.ship = { at: [(ship.right ? part : 1 - part) * (width + 80) - 40, ship.y + (part - .5) * width * ship.rise], angle: ship.right ? angle : Math.PI - angle, light: .6 * Math.min(1, part * 12, (1 - part) * 12) };
+          seen.ship = { at: [(ship.right ? part : 1 - part) * (width + 80) - 40, ship.y + (part - .5) * width * ship.rise], angle: ship.right ? angle : Math.PI - angle, light: .08 * Math.min(1, part * 12, (1 - part) * 12) };
         }
       }
       return seen;
@@ -333,7 +334,7 @@
         gl.uniform3f(scene.at('ball'), x, y, ball.r);
         gl.uniform3fv(scene.at('light'), LIGHT);
         gl.uniform3fv(scene.at('ground'), GROUND.map((part) => part / 255));
-        gl.uniform4f(scene.at('moon'), x + moon[0] * ball.r + sway[0] * .2, y - moon[1] * ball.r + sway[1] * .2, ball.r * .062, moon[2]);
+        gl.uniform4f(scene.at('moon'), x + moon[0] * ball.r + sway[0] * .2, y - moon[1] * ball.r + sway[1] * .2, ball.r * MOON_RADIUS, moon[2]);
         gl.uniform1f(scene.at('trailLight'), seen.trail?.light ?? 0);
         if (seen.trail) gl.uniform4f(scene.at('trail'), ...seen.trail.from, ...seen.trail.to);
         gl.uniform4f(scene.at('ship'), ...(seen.ship ? [...seen.ship.at, seen.ship.angle, seen.ship.light] : [0, 0, 0, 0]));
@@ -346,7 +347,7 @@
           const [left, top] = starAt(star, view, time);
           const place = [left + sway[0] * star.speed / 20, top + sway[1] * star.speed / 20];
           if (place[0] < -9 || place[1] < -9 || place[0] > view.width + 9 || place[1] > view.height + 9) continue;
-          if (Math.hypot(place[0] - x, place[1] - y) < ball.r || Math.hypot(place[0] - moonPlace[0], place[1] - moonPlace[1]) < ball.r * .062) continue;
+          if (Math.hypot(place[0] - x, place[1] - y) < ball.r || Math.hypot(place[0] - moonPlace[0], place[1] - moonPlace[1]) < ball.r * MOON_RADIUS) continue;
           const light = star.bright * shimmer(star, time) * aboveLinks(place[1]);
           list.set([...place, star.size, light, ...COLOURS[star.colour]], count * 7);
           count += 1;
@@ -568,7 +569,7 @@
       const even = Math.hypot(...slant);
       const [a, b, c] = slant.map((part) => part / even);
       const { ball } = view;
-      const reach = ball.r * .062 * 1.07;
+      const reach = ball.r * MOON_RADIUS * 1.07;
       context.save();
       context.beginPath();
       context.arc(ball.x, ball.y, ball.r, 0, TURN);
@@ -604,7 +605,7 @@
         far = order.slice(alone).map((star) => ({ ...star, speed: DRIFT }));
         back = null;
         shapeGlobe();
-        const wide = Math.round(view.ball.r * .062 * 2.08);
+        const wide = Math.round(view.ball.r * MOON_RADIUS * 2.08);
         const [sheetOfMoon, paint] = page(wide, wide);
         paint.imageSmoothingQuality = 'high';
         paint.drawImage(pictures.moon, 0, 0, wide, wide);
@@ -661,34 +662,6 @@
    * when the first picture is there, `ended` that nothing can be drawn at all.
    */
   function open({ pictures, weak = false, place, begin = () => {}, ended = () => {} }) {
-    // Add fine cloud filaments at the texture scale. Both renderers carry them
-    // around the globe with the prevailing winds, including across longitude zero.
-    if (pictures.surface && !weak) {
-      const [sheet, paint] = page(2048, 711, { willReadFrequently: true });
-      paint.drawImage(pictures.surface, 0, 0, sheet.width, sheet.height);
-      const clouds = paint.getImageData(0, 0, sheet.width, sheet.height);
-      const pixels = clouds.data;
-      const base = pixels.slice();
-      for (let y = 0; y < sheet.height; y += 1) {
-        const row = y * 2048;
-        const above = Math.max(0, y - 3) * 2048;
-        const below = Math.min(sheet.height - 1, y + 3) * 2048;
-        for (let x = 0; x < 2048; x += 1) {
-          const i = (row + x) * 4;
-          const left = (row + ((x - 4) & 2047)) * 4;
-          const right = (row + ((x + 4) & 2047)) * 4;
-          const field = base[i + 1];
-          const ridge = field - (base[left + 1] + base[right + 1] +
-            base[(above + x) * 4 + 1] + base[(below + x) * 4 + 1]) * .25;
-          // Sample smaller eddies from the same cloud field, advected along its contours.
-          const eddy = (Math.abs(((y * 5 + field) % 1200) - 600) * 2048 + ((x * 4 + field) & 2047)) * 4;
-          const detail = ridge * 1.15 + (base[eddy + 1] - base[eddy + 2048 * 5 * 4 + 1]) * .55;
-          for (let c = 0; c < 3; c += 1) pixels[i + c] = (base[i + c] - 140) * 1.13 + 140 + detail;
-        }
-      }
-      paint.putImageData(clouds, 0, 0);
-      pictures = { ...pictures, surface: sheet };
-    }
     const events = makeEvents();
     const pointer = { x: 0, y: 0, atX: 0, atY: 0 };
     let drawer = null;
@@ -742,8 +715,10 @@
       pointer.atX += (pointer.x - pointer.atX) * .045;
       pointer.atY += (pointer.y - pointer.atY) * .045;
       // The course is steady, the ship is not quite.
-      const sway = [Math.sin(time / 17) * 4 + pointer.atX * 9, Math.sin(time / 23) * 3 + pointer.atY * 7];
-      drawer.draw({ view, stars, time, moon: moonAt(time), seen: events(time, view), sway });
+      const sway = [Math.sin(time / 17) + pointer.atX, Math.sin(time / 23) + pointer.atY];
+      // Slow the whole scene together, independently of frame pacing and idle timeouts.
+      const age = time / 32;
+      drawer.draw({ view, stars, time: age, moon: moonAt(age), seen: events(age, view), sway });
     }
     /** Draws coarser when the device cannot keep up, then in the light way. */
     function watch(gap, cost) {

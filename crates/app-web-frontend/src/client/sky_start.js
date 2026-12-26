@@ -29,6 +29,7 @@
       if (moves && !asked) void load();
       offerPause();
       button.textContent = still() ? t('public.sky.play') : t('public.sky.pause');
+      button.dataset.playing = String(!still());
       button.hidden = refused() || empty();
       if (!scene) return;
       // More contrast is wanted: back to the still picture. Otherwise it stops where it is.
@@ -53,7 +54,7 @@
         applyMotion();
         follow();
       });
-      $('.site-footer')?.append(button);
+      $('.footer-links .languages')?.after(button);
     }
     const script = (src) => new Promise((done, failed) => {
       const node = document.createElement('script');

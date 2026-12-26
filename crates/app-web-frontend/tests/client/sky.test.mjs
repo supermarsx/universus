@@ -55,7 +55,7 @@ async function signIn({ jar = cookies(), wishes = [], battery = null, saveData =
     head: { append(node) { seen.asked.push(node.src); node.listeners.load(); } },
     body: { prepend() {} }
   });
-  const footer = { append(node) { seen.button = node; } };
+  const footer = { after(node) { seen.button = node; } };
   const window = {
     location: { protocol: 'https:' },
     setTimeout: (act) => act(),
@@ -75,7 +75,7 @@ async function signIn({ jar = cookies(), wishes = [], battery = null, saveData =
   const helpers = {
     window, document, Image, meta: () => '/sky.js', t: (key) => key,
     navigator: { connection: { saveData }, getBattery: battery ? async () => ({ addEventListener() {}, ...battery }) : undefined, hardwareConcurrency: 8 },
-    $: (selector) => (selector === '.site-footer' ? footer : { dataset: { surface: '/surface', band: '/band', moon: '/moon' } })
+    $: (selector) => (selector === '.footer-links .languages' ? footer : { dataset: { surface: '/surface', band: '/band', moon: '/moon' } })
   };
   new Function(...Object.keys(helpers), `${read('motion_choice.js')}const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)'); const applyMotion = () => {}; ${read('sky_start.js')}\nstartSky();`)(...Object.values(helpers));
   const settle = () => new Promise((done) => setTimeout(done, 5));

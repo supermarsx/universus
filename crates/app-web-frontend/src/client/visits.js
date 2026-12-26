@@ -273,7 +273,7 @@
       });
       // Notices about the page before go; those about the player stay.
       notices.drop((id) => !/^(link|session|restricted|version|attack-.+)$/.test(id));
-      if (entry.skin && !$('.own-css-off')) $('.site-footer > p').insertAdjacentHTML('afterend', globalThis.universusOwnOff);
+      if (entry.skin && !$('.own-css-off')) $('.footer-menu').insertAdjacentHTML('beforeend', globalThis.universusOwnOff);
       $$('.site-footer input[name="next"]').forEach((input) => { input.value = url.pathname; });
       const barrier = $('.site-footer a[href^="mailto:"]');
       if (barrier && before) barrier.href = barrier.getAttribute('href').replaceAll(encodeURIComponent(before), encodeURIComponent(url.pathname));

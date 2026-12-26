@@ -419,7 +419,7 @@
 
   /** I18-007: the time by which the game goes, in UTC like in mails and reports. */
   function startServerClock() {
-    const bottom = $('.player-bottom');
+    const bottom = $('.player-bottom, .public .site-footer');
     if (bottom) {
       if (typeof homeworld !== 'undefined') homeworld.statusClock();
       // Include the tabs, safe area and any extra lines after zoom or font loading.
