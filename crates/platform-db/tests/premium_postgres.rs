@@ -808,3 +808,70 @@ async fn a_full_discount_and_missing_session_cannot_bypass_purchase_protection()
     shop.client.batch_execute("UPDATE config_parameters SET current_value='false' WHERE parameter_key='auth.require_2fa_for_purchases'").await.unwrap();
     assert_eq!(buy().await.unwrap()["paid"], 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paid_boosts_follow_effective_policy_even_for_gifts() {
+    let shop = Shopper::open(10_000).await;
+    let (friend, _) = sign_up(&shop.database, &shop.client, "Friend").await;
+    let gift = |command| PremiumPurchaseInput {
+        gift_to: Some("Friend".to_string()),
+        ..order(command, "booster-production-silver", 1_200)
+    };
+    let sent = shop
+        .database
+        .buy_premium_item(shop.user_id, &gift("command-1"))
+        .await
+        .unwrap();
+    let id = sent["giftId"].as_i64().unwrap();
+    shop.client.batch_execute("UPDATE config_parameters SET current_value='none' WHERE parameter_key = 'gameplay.paid_boosts'").await.unwrap();
+    assert!(shop
+        .database
+        .premium_shop(shop.user_id)
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+    assert_eq!(
+        sent,
+        shop.database
+            .buy_premium_item(shop.user_id, &gift("command-1"))
+            .await
+            .unwrap()
+    );
+    for result in [
+        shop.database
+            .buy_premium_item(shop.user_id, &gift("command-2"))
+            .await,
+        shop.database.answer_premium_gift(friend, id, true).await,
+        shop.buy("command-3", "booster-building").await,
+        shop.buy("command-4", "officer-admiral").await,
+        shop.buy("command-5", "pack-starter").await,
+    ] {
+        assert!(
+            matches!(
+                result,
+                Err(PremiumShopError::Conflict("paid_boosts_disabled"))
+            ),
+            "{result:?}"
+        );
+    }
+    shop.database
+        .answer_premium_gift(friend, id, false)
+        .await
+        .unwrap();
+    assert_eq!(balance(&shop.client, shop.user_id).await, 10_000);
+    for (policy, categories) in [
+        ("officers", vec!["officer"]),
+        ("boosters", vec!["booster"]),
+        ("no_packs", vec!["booster", "officer"]),
+        ("all", vec!["booster", "officer", "resource_pack"]),
+    ] {
+        shop.client.execute("UPDATE universes SET game_settings = game_settings || jsonb_build_object('gameplay.paid_boosts', $1::text) WHERE id = 1", &[&policy]).await.unwrap();
+        let view = shop.database.premium_shop(shop.user_id).await.unwrap();
+        assert_eq!(view.paid_boosts, policy);
+        let mut found: Vec<_> = view.items.iter().map(|item| item.category.key()).collect();
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found, categories);
+    }
+}

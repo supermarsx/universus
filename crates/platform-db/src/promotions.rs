@@ -509,6 +509,18 @@ impl Database {
     }
 
     /// Everything on sale now, for Dark Matter and for money.
+    pub async fn player_sales(&self, user_id: i32) -> Result<Vec<RunningSale>, PremiumShopError> {
+        let client = self.promotion_client().await?;
+        let mut sales = running_sales(&**client, &SaleTarget::ALL).await?;
+        let allowed = client.query("SELECT code FROM premium_items WHERE active
+            AND paid_item_allowed((SELECT paid_boosts_policy(universe_id) FROM users WHERE id = $1), category)", &[&user_id]).await?;
+        sales.retain(|sale| {
+            sale.target != SaleTarget::Item
+                || allowed.iter().any(|row| row.get::<_, &str>(0) == sale.code)
+        });
+        Ok(sales)
+    }
+
     pub async fn current_sales(&self) -> Result<Vec<RunningSale>, PremiumShopError> {
         let client = self.promotion_client().await?;
         running_sales(&**client, &SaleTarget::ALL).await
@@ -641,7 +653,7 @@ impl Database {
                     answer["reward"] = json!({ "type": "dark_matter", "amount": amount });
                 }
                 CodeKind::Discount { .. } => {
-                    answer["prices"] = lowered_prices(&transaction, &usable).await?;
+                    answer["prices"] = lowered_prices(&transaction, user_id, &usable).await?;
                 }
             }
             // Dropping the transaction gives the lock back.
@@ -802,13 +814,15 @@ pub(crate) async fn effect_item(
 /// Everything that the code makes cheaper, with the price that counts.
 async fn lowered_prices(
     transaction: &Transaction<'_>,
+    user_id: i32,
     code: &UsableCode,
 ) -> Result<Value, PremiumShopError> {
     let sales = running_sales(transaction, &SaleTarget::ALL).await?;
     let rows = transaction
         .query(
             "SELECT 'item' AS target, code, NULL::TEXT AS currency, price::BIGINT AS price
-             FROM premium_items WHERE active
+             FROM premium_items WHERE active AND paid_item_allowed(
+                 (SELECT paid_boosts_policy(universe_id) FROM users WHERE id = $1), category)
              UNION ALL
              SELECT 'cosmetic', code, NULL, price FROM cosmetics
              WHERE active AND price IS NOT NULL
@@ -818,7 +832,7 @@ async fn lowered_prices(
                ON price.pack_code = pack.code
              WHERE pack.active
              ORDER BY 1, 2, 3",
-            &[],
+            &[&user_id],
         )
         .await?;
     let mut prices = Vec::new();

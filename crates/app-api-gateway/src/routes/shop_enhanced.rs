@@ -261,8 +261,10 @@ async fn sales_handler(
     Extension(database): Extension<Option<Database>>,
 ) -> Handled {
     let database = connected(database)?;
-    player(&user)?;
-    let sales = database.current_sales().await.map_err(failed)?;
+    let sales = database
+        .player_sales(player(&user)?)
+        .await
+        .map_err(failed)?;
     Ok(success(sales.iter().map(sale_json).collect::<Vec<_>>()))
 }
 

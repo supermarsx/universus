@@ -460,6 +460,7 @@ impl BalanceValues {
 struct SettingRule {
     data_type: String,
     notification_preset: bool,
+    paid_boosts: bool,
     legal_document: bool,
     is_integer: bool,
     min_milli: Option<i64>,
@@ -477,6 +478,7 @@ impl SettingRule {
         };
         Ok(Self {
             data_type: row.get("data_type"),
+            paid_boosts: row.get::<_, &str>("parameter_key") == "gameplay.paid_boosts",
             notification_preset: row.get::<_, &str>("parameter_key")
                 == "notifications.default_preset",
             legal_document: matches!(
@@ -511,6 +513,10 @@ impl SettingRule {
                 "true" | "1" => Ok("true".to_string()),
                 "false" | "0" => Ok("false".to_string()),
                 _ => Err("must be true or false".to_string()),
+            },
+            "string" if self.paid_boosts => match value {
+                "all" | "none" | "boosters" | "officers" | "no_packs" => Ok(value.to_string()),
+                _ => Err("unknown paid boosts policy".into()),
             },
             "string" if self.notification_preset => {
                 if crate::notifications::PRESETS.contains(&value) {
@@ -1110,6 +1116,7 @@ mod tests {
     fn number(is_integer: bool, min: Option<i64>, max: Option<i64>) -> SettingRule {
         SettingRule {
             data_type: "number".to_string(),
+            paid_boosts: false,
             notification_preset: false,
             legal_document: false,
             is_integer,

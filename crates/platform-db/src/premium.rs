@@ -339,6 +339,25 @@ pub enum PremiumCategory {
     ResourcePack,
 }
 
+async fn ensure_allowed(
+    transaction: &tokio_postgres::Transaction<'_>,
+    players: &[i32],
+    category: PremiumCategory,
+) -> Result<(), PremiumShopError> {
+    let allowed: bool = transaction
+        .query_one(
+            "SELECT COUNT(*) = cardinality($1::INT[]) FROM users
+         WHERE id = ANY($1) AND paid_item_allowed(paid_boosts_policy(universe_id), $2)",
+            &[&players, &category.key()],
+        )
+        .await?
+        .get(0);
+    if !allowed {
+        return Err(PremiumShopError::Conflict("paid_boosts_disabled"));
+    }
+    Ok(())
+}
+
 impl PremiumCategory {
     pub const fn key(self) -> &'static str {
         match self {
@@ -440,6 +459,7 @@ pub struct PremiumEffectRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PremiumShopView {
+    pub paid_boosts: String,
     pub requires_two_factor: bool,
     pub needs_two_factor: bool,
     pub balance: i32,
@@ -530,17 +550,21 @@ impl Database {
     /// Everything on sale, with what the player has.
     pub async fn premium_shop(&self, user_id: i32) -> Result<PremiumShopView, PremiumShopError> {
         let client = self.premium_client().await?;
-        let balance = client
-            .query_opt("SELECT dark_matter FROM users WHERE id = $1", &[&user_id])
+        let player = client
+            .query_opt(
+                "SELECT dark_matter, paid_boosts_policy(universe_id) FROM users WHERE id = $1",
+                &[&user_id],
+            )
             .await?
-            .ok_or(PremiumShopError::NotFound("player"))?
-            .get("dark_matter");
+            .ok_or(PremiumShopError::NotFound("player"))?;
+        let balance = player.get("dark_matter");
+        let paid_boosts: String = player.get(1);
         let items = client
             .query(
                 &format!(
-                    "SELECT {ITEM_COLUMNS} FROM premium_items WHERE active ORDER BY position, code"
+                    "SELECT {ITEM_COLUMNS} FROM premium_items WHERE active AND paid_item_allowed($1, category) ORDER BY position, code"
                 ),
-                &[],
+                &[&paid_boosts],
             )
             .await?;
         let effects = client
@@ -565,11 +589,12 @@ impl Database {
                 &[&user_id],
             )
             .await?;
-        let sales = running_sales(&**client, &[SaleTarget::Item]).await?;
+        let mut sales = running_sales(&**client, &[SaleTarget::Item]).await?;
         let mut items = items
             .iter()
             .map(PremiumItem::read)
             .collect::<Result<Vec<_>, _>>()?;
+        sales.retain(|sale| items.iter().any(|item| item.code == sale.code));
         for item in &mut items {
             if let Some(sale) = sales.iter().find(|sale| sale.code == item.code) {
                 item.price = dark_matter_price(sale.price)?;
@@ -577,6 +602,7 @@ impl Database {
         }
         let (requires_two_factor, needs_two_factor) = purchase_policy(&**client, user_id).await?;
         Ok(PremiumShopView {
+            paid_boosts,
             requires_two_factor,
             needs_two_factor,
             balance,
@@ -682,6 +708,7 @@ impl Database {
             .await?
             .ok_or(PremiumShopError::NotFound("item"))
             .and_then(|row| PremiumItem::read(&row))?;
+        ensure_allowed(&transaction, &players, item.category).await?;
         let priced = Priced {
             target: SaleTarget::Item,
             code: &item.code,
@@ -838,6 +865,7 @@ impl Database {
                     &[&user_id],
                 )
                 .await?;
+            ensure_allowed(&transaction, &[user_id], item.category).await?;
             let purchase = gift.get::<_, i64>("purchase_id");
             answer["endsAt"] = start_effect(&transaction, user_id, Some(purchase), &item)
                 .await?
