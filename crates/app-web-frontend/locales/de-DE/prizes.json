@@ -1,0 +1,16 @@
+{
+  "prizes.title": "Saisonpreise übertragen",
+  "prizes.how": "Melde dich zuerst mit deinem Zielkonto an und gib unten den Spielernamen des Gewinners ein. Melde dich dann in diesem Browser als Gewinner an. Beide Konten brauchen bestätigte E-Mail-Adressen und müssen in verschiedenen Universen desselben Servers liegen.",
+  "prizes.destination": "Zielkonto: {name}",
+  "prizes.prize": "Preis auswählen",
+  "prizes.move": "Preis übertragen",
+  "prizes.none": "Dieses Konto hat keine übertragbaren Preise.",
+  "prizes.winner": "Name deines siegreichen Spielers",
+  "prizes.prepare": "Hier empfangen",
+  "prizes.confirm": "{prize} an {name} übertragen? Der Preis wird von diesem Konto entfernt. Die Übertragung ist endgültig.",
+  "prizes.done": "Preis übertragen.",
+  "prizes.prepared": "Melde dich innerhalb von 10 Minuten in diesem Browser als Gewinner an und öffne Erfolge → Saisons.",
+  "prizes.invalid": "Prüfe den Spielernamen, die bestätigten E-Mail-Adressen und die Universen. Bereite das Zielkonto erneut vor.",
+  "prizes.balance": "Das Gewinnerkonto braucht noch die volle Menge Dunkler Materie für diesen Preis.",
+  "prizes.cosmetic": "Der kosmetische Gegenstand fehlt oder ist am Ziel bereits vorhanden. Es wurde nichts übertragen."
+}

@@ -29,6 +29,8 @@ pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Exports can be large.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
+const PRIZE_HEADER: &str = "x-universus-prize-proof";
+const PRIZE_COOKIE: &str = "universus_prize";
 const PRIVACY_DELIVERY_TOKEN_HEADER: &str = "x-privacy-delivery-token";
 
 /// With the id of the request that this one is made for, so that the logs of all
@@ -193,6 +195,18 @@ pub(crate) async fn gateway_proxy_handler(
     if let Some(value) = bearer.as_deref() {
         request = request.bearer_auth(value);
     }
+    if matches!(
+        path.as_str(),
+        "api/achievements/prizes" | "api/achievements/prizes/transfer"
+    ) {
+        if let Some(proof) = headers
+            .get(COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|cookies| platform_auth::cookie_value(cookies, PRIZE_COOKIE))
+        {
+            request = request.header(PRIZE_HEADER, proof);
+        }
+    }
     // The secret of a sign-in at a provider goes between cookie and header.
     if let Some(secret) = provider_sign_in::secret_for(&path, &headers) {
         request = request.header(platform_auth::SIGN_IN_BROWSER_HEADER, secret);
@@ -257,6 +271,26 @@ pub(crate) async fn gateway_proxy_handler(
         }
     }
     add_cookies(&mut response, session_cookies);
+    if matches!(
+        path.as_str(),
+        "api/achievements/prizes/prepare" | "api/achievements/prizes/transfer"
+    ) {
+        if let Some(value) = upstream_headers
+            .get(PRIZE_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| {
+                s.len() <= 60
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            })
+        {
+            let age = if value.is_empty() { 0 } else { 600 };
+            let proof = crate::session::cookie(PRIZE_COOKIE, value, age, state.secure_cookies)
+                .replace("Path=/;", "Path=/game-api/api/achievements/prizes;")
+                .replace("SameSite=Lax", "SameSite=Strict");
+            add_cookies(&mut response, [proof]);
+        }
+    }
     add_cookies(
         &mut response,
         provider_sign_in::cookie_from(&upstream_headers, state.secure_cookies),
@@ -517,6 +551,64 @@ mod tests {
         let address = server.local_addr();
         tokio::spawn(server);
         format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn prize_cookie_bridges_only_the_prize_routes_without_exposing_the_proof() {
+        let gateway = Router::new().fallback(|request: Request<Body>| async move {
+            let proof = request
+                .headers()
+                .get(PRIZE_HEADER)
+                .cloned()
+                .unwrap_or_else(|| HeaderValue::from_static("none"));
+            (
+                [(PRIZE_HEADER, "2.example")],
+                proof.to_str().unwrap().to_string(),
+            )
+        });
+        let server =
+            axum::Server::bind(&([127, 0, 0, 1], 0).into()).serve(gateway.into_make_service());
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{}", server.local_addr());
+        tokio::spawn(server);
+        let app = build_router_with_state(state);
+        for (path, expected, sets_cookie) in [
+            ("achievements/prizes/prepare", "none", true),
+            ("achievements/prizes", "2.example", false),
+            ("achievements/prizes/transfer", "2.example", true),
+            ("achievements/ladders", "none", false),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(if sets_cookie { "POST" } else { "GET" })
+                        .uri(format!("/game-api/api/{path}"))
+                        .header("Host", "universus.test")
+                        .header("Origin", "http://universus.test")
+                        .header("Cookie", "universus_prize=2.example")
+                        .header(PRIZE_HEADER, "injected")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(!response.headers().contains_key(PRIZE_HEADER));
+            assert_eq!(response.headers().contains_key(SET_COOKIE), sets_cookie);
+            if sets_cookie {
+                let set = response.headers()[SET_COOKIE].to_str().unwrap();
+                for attr in [
+                    "HttpOnly",
+                    "SameSite=Strict",
+                    "Max-Age=600",
+                    "Path=/game-api/api/achievements/prizes;",
+                ] {
+                    assert!(set.contains(attr), "{set}");
+                }
+            }
+            let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&bytes), expected, "{path}");
+        }
     }
 
     #[tokio::test]

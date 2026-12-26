@@ -1,0 +1,16 @@
+{
+  "prizes.title": "Transfer season prizes",
+  "prizes.how": "To receive a prize, sign in to your other account first and enter the winner’s name below. Then sign in as the winner in this browser. Both accounts need verified email addresses and different universes on the same server.",
+  "prizes.destination": "Receiving account: {name}",
+  "prizes.prize": "Prize to transfer",
+  "prizes.move": "Transfer prize",
+  "prizes.none": "No prizes available to send from this account.",
+  "prizes.winner": "Your winning player’s name",
+  "prizes.prepare": "Receive here",
+  "prizes.confirm": "Move {prize} to {name}? This removes the prize from this account. The transfer cannot be undone.",
+  "prizes.done": "Prize transferred.",
+  "prizes.prepared": "Ready for 10 minutes. Sign in as the winner in this browser and return to Achievements → Seasons.",
+  "prizes.invalid": "Check the winning name, verified email addresses and universes. Prepare the receiving account again.",
+  "prizes.balance": "Keep the full Dark Matter amount on the winning account to transfer this prize.",
+  "prizes.cosmetic": "The cosmetic is missing or already owned at the destination. Nothing was transferred."
+}

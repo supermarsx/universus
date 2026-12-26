@@ -1,0 +1,16 @@
+{
+  "prizes.title": "Transférer les prix de saison",
+  "prizes.how": "Pour recevoir un prix, connectez-vous d’abord à votre autre compte et indiquez le nom du gagnant. Puis connectez-vous comme gagnant dans ce navigateur. Les comptes doivent avoir des adresses e-mail vérifiées et appartenir à des univers différents du même serveur.",
+  "prizes.destination": "Compte destinataire : {name}",
+  "prizes.prize": "Prix à transférer",
+  "prizes.move": "Transférer le prix",
+  "prizes.none": "Aucun prix à envoyer depuis ce compte.",
+  "prizes.winner": "Nom de votre joueur gagnant",
+  "prizes.prepare": "Recevoir ici",
+  "prizes.confirm": "Transférer {prize} à {name} ? Ce prix sera retiré de ce compte. Le transfert est définitif.",
+  "prizes.done": "Prix transféré.",
+  "prizes.prepared": "Vous avez 10 minutes pour vous connecter comme gagnant dans ce navigateur et revenir dans Succès → Saisons.",
+  "prizes.invalid": "Vérifiez le nom du gagnant, les adresses e-mail confirmées et les univers. Préparez à nouveau le compte destinataire.",
+  "prizes.balance": "Le compte gagnant doit disposer de la totalité du prix en Matière Noire pour le transférer.",
+  "prizes.cosmetic": "L’objet cosmétique est absent ou déjà présent sur le compte destinataire. Aucun transfert effectué."
+}

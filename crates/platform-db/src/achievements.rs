@@ -7,8 +7,10 @@
 //! same player at once, and what is unlocked or paid is recorded under a key
 //! that exists once.
 
+mod prizes;
 mod seasons;
 
+pub use prizes::*;
 pub use seasons::*;
 
 use std::time::{Duration, Instant};

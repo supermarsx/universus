@@ -34,7 +34,7 @@ pub(crate) const COOKIE_NAME: &str = platform_auth::LANGUAGE_COOKIE;
 #[cfg(debug_assertions)]
 pub(crate) const PSEUDO_TAG: &str = "en-XA";
 
-const AREAS: usize = 13;
+const AREAS: usize = 14;
 
 struct Source {
     tag: &'static str,
@@ -45,7 +45,7 @@ struct Source {
 
 macro_rules! source {
     ($tag:literal, $name:literal) => {
-        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads", "refusals", "help", "tooltips", "forecast")
+        source!(@areas $tag, $name, "shell", "public", "errors", "gameplay", "social", "commerce", "account", "assistant", "ads", "refusals", "help", "tooltips", "forecast", "prizes")
     };
     (@areas $tag:literal, $name:literal, $($area:literal),+) => {
         Source {

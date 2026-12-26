@@ -1,0 +1,16 @@
+{
+  "prizes.title": "Transferir premios de temporada",
+  "prizes.how": "Para recibir un premio, inicia sesión primero con tu otra cuenta e indica el nombre del ganador. Luego accede como ganador en este navegador. Las cuentas deben tener correos verificados y pertenecer a universos diferentes del mismo servidor.",
+  "prizes.destination": "Cuenta de destino: {name}",
+  "prizes.prize": "Premio que se transferirá",
+  "prizes.move": "Transferir premio",
+  "prizes.none": "No hay premios que enviar desde esta cuenta.",
+  "prizes.winner": "Nombre de tu jugador ganador",
+  "prizes.prepare": "Recibir aquí",
+  "prizes.confirm": "¿Transferir {prize} a {name}? El premio se retirará de esta cuenta. La transferencia es irreversible.",
+  "prizes.done": "Premio transferido.",
+  "prizes.prepared": "Tienes 10 minutos para acceder como ganador en este navegador y volver a Logros → Temporadas.",
+  "prizes.invalid": "Comprueba el nombre del ganador, los correos verificados y los universos. Vuelve a preparar la cuenta de destino.",
+  "prizes.balance": "La cuenta ganadora debe disponer de toda la Materia Oscura del premio para transferirlo.",
+  "prizes.cosmetic": "Falta el objeto cosmético o ya está en la cuenta de destino. No se ha transferido nada."
+}
