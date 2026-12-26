@@ -635,7 +635,7 @@ async fn defences_are_ordered_and_cancelled_through_the_routes() {
     client
         .batch_execute(
             "UPDATE planets SET shipyard = 1, metal = 15000, crystal = 15000;
-             UPDATE research SET shielding_technology = 2;",
+             UPDATE research SET shielding_technology = 2, weapons_technology = 3, armor_technology = 1, impulse_drive = 5;",
         )
         .await
         .unwrap();
@@ -658,6 +658,47 @@ async fn defences_are_ordered_and_cancelled_through_the_routes() {
     let every = body["data"].as_array().unwrap();
     assert_eq!(every.len(), game_economy::Unit::ALL.len());
     assert_eq!(every[..open], options[..]);
+    for option in every {
+        let unit = game_economy::Unit::parse(option["shipType"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            option["baseStats"]["structure"],
+            unit.spec().structure as f64
+        );
+        assert!(option["stats"]["rapidFire"].is_array());
+        match unit {
+            game_economy::Unit::AntiBallisticMissile => {
+                assert_eq!(option["stats"], option["baseStats"])
+            }
+            game_economy::Unit::InterplanetaryMissile => {
+                assert_eq!(option["stats"]["attack"], 15600.0)
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(dome["stats"]["speed"], 0);
+    assert_eq!(
+        dome["stats"]["shield"],
+        dome["baseStats"]["shield"].as_f64().unwrap() * 1.2
+    );
+    let cargo = every
+        .iter()
+        .find(|row| row["shipType"] == "smallCargo")
+        .unwrap();
+    assert_eq!(cargo["available"], false);
+    assert_eq!(cargo["baseStats"]["speed"], 5000);
+    assert_eq!(cargo["baseStats"]["fuel"], 10.0);
+    let stats = &cargo["stats"];
+    assert_eq!(stats["attack"], 6.5);
+    assert_eq!(stats["shield"], 12.0);
+    assert_eq!(stats["hull"], 440.0);
+    assert_eq!(stats["structure"], 4400.0);
+    assert_eq!(stats["speed"], 20000);
+    assert_eq!(stats["fuel"], 20.0);
+    assert_eq!(stats["cargo"], 5000);
+    assert!(stats["rapidFire"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"shipType":"espionageProbe","value":5})));
     for option in &every[open..] {
         let unit = game_economy::Unit::parse(option["shipType"].as_str().unwrap()).unwrap();
         let cost = unit.spec().cost;

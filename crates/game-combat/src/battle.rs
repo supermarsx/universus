@@ -529,16 +529,22 @@ impl Lineup {
                 };
                 Group {
                     count: count as u64,
-                    weapon: scaled(
-                        scaled(strength(spec.weapon, technology.weapons), own),
+                    weapon: modified_strength(
+                        spec.weapon,
+                        technology.weapons,
+                        own,
                         rules.weapon_multiplier_milli,
                     ),
-                    shield: scaled(
-                        scaled(strength(spec.shield, technology.shielding), own),
+                    shield: modified_strength(
+                        spec.shield,
+                        technology.shielding,
+                        own,
                         rules.shield_multiplier_milli,
                     ),
-                    hull: scaled(
-                        scaled(strength(spec.hull(), technology.armour), own),
+                    hull: modified_strength(
+                        spec.hull(),
+                        technology.armour,
+                        own,
                         rules.hull_multiplier_milli,
                     ),
                     rapid_fire: enemies
@@ -637,6 +643,15 @@ fn points(thousandths: u128) -> i64 {
 pub(crate) fn strength(base: f64, level: i32) -> u64 {
     let hundredths = (base * 100.0).round() as u64;
     hundredths * (10 + level as u64)
+}
+
+/// Combat strength in thousandths, including research, officer and universe
+/// settings. Apply each multiplier separately, rounding down as in battle.
+pub fn modified_strength(base: f64, level: i32, own: u32, universe: u32) -> u64 {
+    scaled(
+        scaled(strength(base, level.clamp(0, MAX_TECHNOLOGY_LEVEL)), own),
+        universe,
+    )
 }
 
 /// Apply a multiplier. With the neutral one nothing changes.

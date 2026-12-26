@@ -8,6 +8,7 @@ use axum::{Extension, Json, Router};
 use game_economy::{Unit, UnitClass};
 use platform_db::{
     Database, GameplayCompletionKind, GameplayOrderContext, GameplayQueueRow, OrderPlace,
+    UnitModifiers, UnitValues,
 };
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,37 @@ struct BuildQueueItem {
     status: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RapidFire {
+    ship_type: String,
+    value: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UnitStats {
+    #[serde(flatten)]
+    values: UnitValues,
+    rapid_fire: Vec<RapidFire>,
+}
+
+impl UnitStats {
+    fn new(unit: Unit, modifiers: &UnitModifiers) -> Result<Self, String> {
+        Ok(Self {
+            values: modifiers.values(unit)?,
+            rapid_fire: modifiers
+                .rapid_fire(unit)
+                .iter()
+                .map(|&(target, value)| RapidFire {
+                    ship_type: camel_case(target.key()),
+                    value,
+                })
+                .collect(),
+        })
+    }
+}
+
 /// A ship, defence or missile. All of them are ordered by `shipType`.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,12 +81,20 @@ struct BuildOption {
     build_time_seconds: Option<i64>,
     /// False if a prerequisite is missing. The tech tree tells which.
     available: bool,
+    stats: UnitStats,
+    base_stats: UnitStats,
 }
 
 impl BuildOption {
-    fn new(unit: Unit, build_time_seconds: Option<i64>) -> Self {
+    fn new(
+        unit: Unit,
+        build_time_seconds: Option<i64>,
+        modifiers: &UnitModifiers,
+    ) -> Result<Self, String> {
         let spec = unit.spec();
-        Self {
+        Ok(Self {
+            stats: UnitStats::new(unit, modifiers)?,
+            base_stats: UnitStats::new(unit, &UnitModifiers::base())?,
             ship_type: camel_case(unit.key()),
             class: unit.class(),
             max_per_planet: spec.max_per_location,
@@ -63,7 +103,7 @@ impl BuildOption {
             deuterium: spec.cost.deuterium,
             build_time_seconds,
             available: build_time_seconds.is_some(),
-        }
+        })
     }
 }
 
@@ -234,16 +274,22 @@ async fn build_options_handler(
         Ok(options) => options,
         Err(error) => return catalog_error(error),
     };
+    let Ok(modifiers) = database.shipyard_modifiers(&context).await else {
+        return repository_unavailable();
+    };
     let locked = Unit::ALL
         .iter()
         .filter(|unit| query.locked && open.iter().all(|option| option.unit != **unit))
-        .map(|unit| BuildOption::new(*unit, None));
-    success(
-        open.iter()
-            .map(|option| BuildOption::new(option.unit, Some(option.build_time_seconds)))
-            .chain(locked)
-            .collect::<Vec<_>>(),
-    )
+        .map(|unit| BuildOption::new(*unit, None, &modifiers));
+    match open
+        .iter()
+        .map(|option| BuildOption::new(option.unit, Some(option.build_time_seconds), &modifiers))
+        .chain(locked)
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(options) => success(options),
+        Err(_) => repository_unavailable(),
+    }
 }
 
 async fn build_preview_handler(

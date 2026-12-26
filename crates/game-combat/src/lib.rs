@@ -42,9 +42,10 @@ mod rng;
 mod reference_tests;
 
 pub use battle::{
-    basis_points, hold_space, resolve_battle, strength_multiplier_milli, Battle, BattleOutcome,
-    BattleReport, BattleRound, CombatError, CombatRules, CombatTechnology, Combatant,
-    CombatantReport, Debris, Loot, PlanetStock, SideRound, UnitOutcome, MAX_CARGO_MULTIPLIER_MILLI,
-    MAX_ROUNDS, MAX_STRENGTH_MULTIPLIER_MILLI, MAX_TECHNOLOGY_LEVEL, MAX_UNITS_PER_SIDE,
+    basis_points, hold_space, modified_strength, resolve_battle, strength_multiplier_milli, Battle,
+    BattleOutcome, BattleReport, BattleRound, CombatError, CombatRules, CombatTechnology,
+    Combatant, CombatantReport, Debris, Loot, PlanetStock, SideRound, UnitOutcome,
+    MAX_CARGO_MULTIPLIER_MILLI, MAX_ROUNDS, MAX_STRENGTH_MULTIPLIER_MILLI, MAX_TECHNOLOGY_LEVEL,
+    MAX_UNITS_PER_SIDE,
 };
 pub use engine::EXACT_UNITS_PER_SIDE;

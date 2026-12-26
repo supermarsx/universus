@@ -24,6 +24,7 @@ pub(crate) mod returns;
 mod simulator;
 pub(crate) mod trade;
 pub(crate) mod types;
+mod unit_stats;
 
 pub use types::*;
 
@@ -62,3 +63,4 @@ pub use returns::*;
 pub use simulator::*;
 #[allow(unused_imports)]
 pub use trade::*;
+pub use unit_stats::*;
