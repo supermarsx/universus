@@ -153,6 +153,11 @@
   function showUnitSpecs(dialog, source) {
     const data = unitDetails.get(source);
     if (!data) return;
+    dialog.classList.add('building-window', 'unit-window');
+    if (data.profile) {
+      $('.thing-facts .requirements', dialog)?.remove();
+      return dialog.insertAdjacentHTML('beforeend', data.profile);
+    }
     const { option, held } = data;
     const { stats, baseStats } = option;
     const fields = [...combatFields, ['hull','spec.hp']];
@@ -160,7 +165,6 @@
     const label = key => escapeHtml(t(`gameplay.spec.${key}`));
     const rows = fields.map(([field, key]) => `<tr><th scope="row">${escapeHtml(t('gameplay.' + key))}</th><td>${statNumber(baseStats[field])}</td><td${stats[field] !== baseStats[field] ? ' class="modified"' : ''}>${statNumber(stats[field])}</td></tr>`).join('');
     const rapid = stats.rapidFire.map(({ shipType, value }) => `<li>${escapeHtml(unitName(shipType))} <b>×${formatNumber(value)}</b></li>`).join('');
-    dialog.classList.add('building-window', 'unit-window');
     dialog.insertAdjacentHTML('beforeend', `<div class="unit-data">
       <section><h3>${label('specs')}${stats.speed ? '' : ' · ' + label('stationary')}</h3>
       <table><thead><tr><th></th><th>${label('base')}</th><th>${label('current')}</th></tr></thead><tbody>${rows}</tbody></table>

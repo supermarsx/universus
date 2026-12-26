@@ -3,11 +3,46 @@
 
   const SILO_SLOTS = { perLevel: 10, anti_ballistic_missile: 1, interplanetary_missile: 2 };
 
+  function missileProfile(root, option, { planets, queue, flights, held, level, free, requirements }) {
+    if (!option) return;
+    const key = ruleKey(option.shipType);
+    const card = $(`[data-card="${key}"]`, root);
+    if (!card) return;
+    const strike = key === 'interplanetary_missile';
+    const label = name => escapeHtml(t(`gameplay.missiles.${name}`));
+    const queued = queue.filter(order => ruleKey(order.shipType) === key)
+      .reduce((n, order) => n + Math.max(0, numeric(order.count) - numeric(order.delivered)), 0);
+    const rows = [
+      [escapeHtml(t('gameplay.overview.stationed')), formatNumber(held[key])],
+      [label('queued'), formatNumber(queued)],
+      [label('room'), formatNumber(Math.floor(free / SILO_SLOTS[key]))],
+      [label('role'), label(strike ? 'strike' : 'automatic')],
+      [label('silo'), escapeHtml(t('gameplay.level', { level }))],
+      [label('per_slot'), formatNumber(SILO_SLOTS[key])],
+      [label('free'), formatNumber(free)],
+      [escapeHtml(t('gameplay.duration')), option.buildTimeSeconds == null ? '—' : escapeHtml(formatDuration(option.buildTimeSeconds))]
+    ];
+    if (strike && option.stats) rows.push([escapeHtml(t('gameplay.spec.attack')), statNumber(option.stats.attack)]);
+    if (!strike) rows.push([label('intercepted'), '1 : 1']);
+    const summary = rows.slice(0, 3).map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('');
+    $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${summary}</dl>`);
+    const stock = planets.map(planet => [planet, new Map(presentUnits(planet.missiles)).get(key) || 0]).filter(([, count]) => count);
+    const stores = stock.map(([planet, count]) => `<li><span><bdi>${escapeHtml(planet.name)}</bdi><small>${coordinates(planet)}</small></span><b>${formatNumber(count)}</b></li>`).join('');
+    const moving = strike && flights.length ? `<h3>${label('in_flight')}</h3><ul>${flights.map(flight => `<li>${escapeHtml(place(flight.origin))} → ${escapeHtml(place(flight.target))}<b>${formatNumber(flight.missiles)}</b></li>`).join('')}</ul>` : '';
+    const profile = `<div class="unit-data"><section><h3>${escapeHtml(t('gameplay.spec.specs'))}</h3>
+      <table><tbody>${rows.map(([name, value]) => `<tr><th scope="row">${name}</th><td>${value}</td></tr>`).join('')}</tbody></table>
+      ${strike ? `<p class="field-hint">${label('range_note')}</p>` : ''}</section>
+      <section><h3>${escapeHtml(t('gameplay.spec.locations'))}</h3>
+      ${stores ? `<ul>${stores}</ul><strong>${escapeHtml(t('gameplay.spec.owned'))}<b>${formatNumber(stock.reduce((n, [, count]) => n + count, 0))}</b></strong>` : escapeHtml(t('gameplay.spec.none'))}
+      ${moving}<h3>${escapeHtml(t('gameplay.research.tree'))}</h3>${requirementList(requirements)}</section></div>`;
+    for (const button of $$(`[data-thing="u-${key}"]`, root)) unitDetails.set(button.closest('.order-card, li'), { profile });
+  }
+
   async function loadMissiles(root) {
     const reload = () => loadMissiles(root);
     loading(root, t('gameplay.loading'));
     try {
-      const { planet } = await chosenPlanet(root);
+      const { planet, planets } = await chosenPlanet(root);
       const yard = `/api/shipyard/${id(planet.id)}`;
       const [buildings, options, queue, flights, tree, reports] = await Promise.all([
         api(`/api/planets/${id(planet.id)}/buildings`), api(`${yard}/build-options?locked=true`), api(`${yard}/queue`), api('/api/missiles'),
@@ -33,6 +68,9 @@
         <section class="order-section"><h2>${escapeHtml(t('gameplay.missiles.build'))}</h2><ul class="order-grid">${MISSILES.map((key) => (byKey.get(key)?.available ? unitCard(byKey.get(key), stock, held[key], space(key)) : lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock))).join('')}</ul></section>
         <div class="columns"><section class="panel"><h2>${escapeHtml(t('gameplay.missiles.launch'))}</h2>${rockets ? `<form method="post" id="launch-form" novalidate><div class="target-row">${field('system', t('gameplay.galaxy.system'), target?.system ?? planet.system)}${field('position', t('gameplay.galaxy.position'), target?.position)}${field('missiles', t('gameplay.missiles.count'), 1, `max="${rockets}"`)}</div><div class="field"><label for="launch-primary">${escapeHtml(t('gameplay.missiles.primary'))}</label><select id="launch-primary" name="primary"><option value="">${escapeHtml(t('gameplay.missiles.any'))}</option>${DEFENCES.map((key) => `<option value="${key}">${escapeHtml(unitName(key))}</option>`).join('')}</select></div><div id="launch-plan" class="launch-plan" aria-live="polite"></div><button type="submit">${icon('missiles')}<span>${escapeHtml(t('gameplay.missiles.fire'))}</span></button><p class="form-feedback" role="status"></p></form>` : emptyState(t('gameplay.missiles.none_ready'))}</section>
         <section class="panel"><h2>${escapeHtml(t('gameplay.missiles.in_flight'))}</h2>${flights.length ? queueList(flights.map((flight) => ({ title: t('gameplay.count_of', { amount: numeric(flight.missiles), name: unitName('interplanetary_missile') }), detail: `${place(flight.origin)} → ${place(flight.target)}`, remaining: Math.max(0, numeric(flight.arrivesAt) - serverNow() / 1000), total: numeric(flight.arrivesAt) - numeric(flight.launchedAt) }))) : emptyState(t('gameplay.missiles.none_in_flight'))}<h3>${escapeHtml(t('gameplay.missiles.last'))}</h3>${reports.length ? `<ul class="report-list">${reports.map(missileRow).join('')}</ul>` : emptyState(t('gameplay.missiles.no_reports'))}</section></div>`;
+      for (const key of MISSILES) missileProfile(root, byKey.get(key), {
+        planets, queue, flights, held, level, free: Math.max(0, slots - used - ordered), requirements: nodes.get(key)?.requirements ?? []
+      });
       wireUnitForms(root, options, (shipType, quantity) => sendOnce('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${yard}/queue/${id(order)}/cancel`, reload);
       wireLaunch(root, planet, reload);
