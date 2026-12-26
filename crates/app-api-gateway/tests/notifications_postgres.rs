@@ -247,3 +247,58 @@ async fn notification_pages_survive_new_entries_and_read_boundary_with_timestamp
         );
     }
 }
+
+#[tokio::test]
+async fn notification_presets_are_personal_and_preserve_delivery_choices() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Pilot", "player").await;
+    let other = sign_in(&db, "Observer", "player").await;
+    let path = "/api/notifications/preferences";
+    let (status, _) = call(
+        &app,
+        "PUT",
+        &format!("{path}/fleet_returned"),
+        &player,
+        Some(json!({"browser":true,"minPriority":3})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for preset in [
+        "quiet",
+        "everything",
+        "balanced",
+        "essentials",
+        "standard",
+        "default",
+    ] {
+        let (status, body) = call(&app, "PUT", path, &player, Some(json!({"preset":preset}))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows = body["data"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r["inherited"] == (preset == "default")));
+        let returned = rows.iter().find(|r| r["type"] == "fleet_returned").unwrap();
+        assert_eq!(returned["browser"], true);
+        assert_eq!(returned["minPriority"], 3);
+        assert_eq!(returned["sound"], preset == "everything");
+        assert_eq!(returned["inApp"], !matches!(preset, "quiet" | "essentials"));
+        assert!(rows
+            .iter()
+            .all(|r| r["mandatory"] != true || r["inApp"] == true));
+    }
+    for bad in [
+        json!({"preset":"unknown"}),
+        json!({"preset":"quiet","userId":other.id}),
+    ] {
+        assert_eq!(
+            call(&app, "PUT", path, &player, Some(bad)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (_, body) = call(&app, "GET", path, &other, None).await;
+    assert!(body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["inherited"] == true && r["browser"] == false));
+}

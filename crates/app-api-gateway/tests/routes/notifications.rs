@@ -33,6 +33,11 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/notifications/preferences", ""),
     (
         "PUT",
+        "/api/notifications/preferences",
+        r#"{"preset":"quiet"}"#,
+    ),
+    (
+        "PUT",
         "/api/notifications/preferences/fleet_returned",
         r#"{"inApp":false}"#,
     ),

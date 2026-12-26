@@ -55,6 +55,8 @@ struct PreferenceUpdateRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PreferencePayload {
+    inherited: bool,
+    default_preset: String,
     #[serde(rename = "type")]
     type_name: String,
     group: NotificationGroup,
@@ -76,6 +78,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
         ActorPolicy::Player
     ),
     rule!("GET", "/api/notifications/preferences", ActorPolicy::Player),
+    rule!("PUT", "/api/notifications/preferences", ActorPolicy::Player),
     rule!(
         "PUT",
         "/api/notifications/preferences/:type_name",
@@ -103,7 +106,7 @@ pub fn router() -> Router {
         .route("/api/notifications/unread-count", get(unread_count_handler))
         .route(
             "/api/notifications/preferences",
-            get(list_preferences_handler),
+            get(list_preferences_handler).put(preset_handler),
         )
         .route(
             "/api/notifications/preferences/:type_name",
@@ -321,6 +324,37 @@ async fn list_preferences_handler(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetRequest {
+    preset: String,
+}
+
+async fn preset_handler(
+    AuthUser(user): AuthUser,
+    places: Places,
+    payload: Result<Json<PresetRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid notification preset");
+    };
+    let (user_id, database) = match target(&user, None, &places).await {
+        Ok(target) => target,
+        Err(rejection) => return rejection.into_response(),
+    };
+    match database
+        .apply_notification_preset(user_id, &input.preset)
+        .await
+    {
+        Ok(()) => match database.list_notification_preferences(user_id).await {
+            Ok(rows) => success(rows.into_iter().map(to_preference).collect::<Vec<_>>()),
+            Err(error) => unavailable(&error),
+        },
+        Err(error @ NotificationPreferenceError::Invalid(_)) => bad_request(&error.to_string()),
+        Err(error) => unavailable(&error),
+    }
+}
+
 async fn update_preference_handler(
     AuthUser(user): AuthUser,
     places: Places,
@@ -377,6 +411,8 @@ fn to_notification(row: NotificationRow) -> Notification {
 
 fn to_preference(row: NotificationPreferenceRow) -> PreferencePayload {
     PreferencePayload {
+        inherited: row.inherited,
+        default_preset: row.default_preset,
         group: NotificationGroup::of_category(&row.category),
         type_name: row.type_name,
         description: row.description,
