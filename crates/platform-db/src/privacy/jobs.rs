@@ -490,6 +490,7 @@ fn normalize_correction_patch(patch: &mut PrivacyCorrectionPatch) -> Result<(), 
     if let Some(username) = &mut patch.username {
         *username = username.trim().to_string();
         if !(3..=32).contains(&username.len())
+            || crate::reserved_player_name(username)
             || !username
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
@@ -528,6 +529,22 @@ fn normalize_correction_patch(patch: &mut PrivacyCorrectionPatch) -> Result<(), 
         return Err(PrivacyError::InvalidInput("correction change set is empty"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod correction_name_tests {
+    use super::*;
+
+    #[test]
+    fn requests_cannot_rename_a_player_to_a_staff_role() {
+        let patch = |username: &str| PrivacyCorrectionPatch {
+            username: Some(username.to_string()),
+            email: None,
+            phone_number: None,
+        };
+        assert!(validate_privacy_correction_patch(patch("  sTa_Ff  ")).is_err());
+        assert!(validate_privacy_correction_patch(patch("Lynx-3")).is_ok());
+    }
 }
 
 fn correction_database_error(error: tokio_postgres::Error) -> PrivacyError {

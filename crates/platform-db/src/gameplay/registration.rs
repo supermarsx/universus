@@ -106,6 +106,15 @@ impl Database {
         details: &RegistrationDetails,
     ) -> Result<AccountRow, AccountCreateError> {
         let input = input.normalized();
+        // Keep trusted provisioning and maintenance distinct from signups.
+        // Public registration (including OAuth) supplies terms acceptance.
+        if (details.accepted_terms.is_some()
+            || details.provider.is_some()
+            || details.invitation_hash.is_some())
+            && crate::reserved_player_name(&input.username)
+        {
+            return Err(AccountCreateError::Duplicate);
+        }
         let universe_id = registration_with_invitation(
             transaction,
             universe_id,

@@ -682,6 +682,12 @@ impl AccountRepository {
         universe_id: Option<i64>,
         details: RegistrationDetails,
     ) -> Result<(Self, AccountRow), RegistrationError> {
+        if platform_db::reserved_player_name(&input.username) {
+            return Err(RegistrationError::Refused(RegistrationRefusal {
+                code: "username_reserved",
+                message: "Staff names are reserved".into(),
+            }));
+        }
         if details.invitation_hash.is_some() && universe_id.is_none() {
             return Err(RegistrationUniverseError::InvalidInvitation.into());
         }
@@ -1819,6 +1825,24 @@ mod tests {
             email: email.to_string(),
             password_hash: "hash".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn staff_handles_are_refused_before_any_account_is_reserved() {
+        let accounts = AccountRepository::in_memory();
+        assert!(matches!(
+            accounts
+                .register(input("A_d_M1N", "pilot@example.com"), None)
+                .await,
+            Err(RegistrationError::Refused(RegistrationRefusal {
+                code: "username_reserved",
+                ..
+            }))
+        ));
+        accounts
+            .register(input("Pilot", "pilot@example.com"), None)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

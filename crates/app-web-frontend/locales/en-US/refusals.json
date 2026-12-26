@@ -1,4 +1,6 @@
 {
+  "refusals.username_reserved": "Staff names are reserved. Choose another username.",
+  "refusals.unsafe_player_text": "Links and requests for passwords or security codes are not allowed.",
   "refusals.galaxy_out_of_range": "Galaxies go from 1 to {max}.",
   "refusals.system_out_of_range": "Systems go from 1 to {max}.",
   "refusals.position_out_of_range": "Positions go from 1 to {max}.",

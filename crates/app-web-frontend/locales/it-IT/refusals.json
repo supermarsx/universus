@@ -1,4 +1,6 @@
 {
+  "refusals.username_reserved": "I nomi dello staff sono riservati. Scegli un altro nome utente.",
+  "refusals.unsafe_player_text": "Non sono consentiti link né richieste di password o di codici di sicurezza.",
   "refusals.galaxy_out_of_range": "Le galassie vanno da 1 a {max}.",
   "refusals.system_out_of_range": "I sistemi vanno da 1 a {max}.",
   "refusals.position_out_of_range": "Le posizioni vanno da 1 a {max}.",

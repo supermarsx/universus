@@ -2,6 +2,7 @@
 
 mod accounts;
 mod action_tokens;
+mod names;
 mod passkeys;
 mod second_factors;
 mod sessions;
@@ -11,6 +12,7 @@ mod verification;
 
 pub use accounts::*;
 pub use action_tokens::*;
+pub use names::*;
 pub use passkeys::*;
 pub use second_factors::*;
 pub use types::*;

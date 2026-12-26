@@ -1,4 +1,6 @@
 {
+  "refusals.username_reserved": "Los nombres del equipo están reservados. Elige otro nombre de usuario.",
+  "refusals.unsafe_player_text": "No se permiten enlaces ni solicitudes de contraseñas o códigos de seguridad.",
   "refusals.galaxy_out_of_range": "Las galaxias van de 1 a {max}.",
   "refusals.system_out_of_range": "Los sistemas van de 1 a {max}.",
   "refusals.position_out_of_range": "Las posiciones van de 1 a {max}.",

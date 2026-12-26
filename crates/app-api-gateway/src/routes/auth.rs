@@ -684,6 +684,9 @@ pub(super) async fn register(
         )
         .into());
     }
+    if platform_db::reserved_player_name(username) {
+        return Err(bad_request("Staff names are reserved").into());
+    }
     if !valid_email(&email) {
         return Err(bad_request("A valid email address is required").into());
     }

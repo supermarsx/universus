@@ -23,6 +23,9 @@ pub const INTERNAL: &str = "internal_error";
 /// facts stand behind the plain ones, the most specific first.
 #[rustfmt::skip]
 const REFUSALS: &[(&str, &str)] = &[
+    ("Links and requests for credentials are not allowed", "unsafe_player_text"),
+    ("Staff names are reserved", "username_reserved"),
+    ("Links and requests for passwords or security codes are not allowed", "unsafe_player_text"),
     ("demolition_disabled", "demolition_disabled"),
     ("demolition_busy", "demolition_busy"),
     ("demolition_storage", "demolition_storage"),
