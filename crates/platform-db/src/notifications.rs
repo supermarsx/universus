@@ -506,10 +506,29 @@ impl Database {
         unread_only: bool,
         limit: i64,
     ) -> DbResult<Vec<NotificationRow>> {
+        Ok(self
+            .notifications_before(user_id, unread_only, limit, None)
+            .await?
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect())
+    }
+
+    /// Keep the full database precision for paging. The client-visible time
+    /// rounds to seconds and many notices can share the same timestamp.
+    pub async fn notifications_before(
+        &self,
+        user_id: i32,
+        unread_only: bool,
+        limit: i64,
+        before: Option<(i64, i32)>,
+    ) -> DbResult<Vec<(NotificationRow, i64)>> {
+        let (micros, id) = before.unzip();
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
             .query(
                 "SELECT entries.id, entries.user_id, types.type_name, types.category,
+                        (EXTRACT(EPOCH FROM entries.created_at) * 1000000)::BIGINT AS sort_micros,
                         entries.title, entries.message,
                         COALESCE(entries.priority, 1) AS priority,
                         COALESCE(entries.is_read, FALSE) AS is_read,
@@ -524,13 +543,19 @@ impl Database {
                    AND ($2::BOOLEAN = FALSE OR entries.is_read IS NOT TRUE)
                    AND entries.is_archived IS NOT TRUE
                    AND (entries.expires_at IS NULL OR entries.expires_at > now())
+                   AND ($4::BIGINT IS NULL OR (entries.created_at, entries.id) <
+                        (TIMESTAMP 'epoch' + ($4 / 1000000) * INTERVAL '1 second'
+                           + ($4 % 1000000) * INTERVAL '1 microsecond', $5::INTEGER))
                  ORDER BY entries.created_at DESC, entries.id DESC
                  LIMIT $3",
-                &[&user_id, &unread_only, &limit.clamp(1, 500)],
+                &[&user_id, &unread_only, &limit.clamp(1, 500), &micros, &id],
             )
             .await
             .map_err(|error| error.to_string())?;
-        Ok(rows.iter().map(map_notification_row).collect())
+        Ok(rows
+            .iter()
+            .map(|row| (map_notification_row(row), row.get("sort_micros")))
+            .collect())
     }
 
     pub async fn notification_unread_count(&self, user_id: i32) -> DbResult<i64> {

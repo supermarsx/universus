@@ -23,6 +23,8 @@ const UNAVAILABLE: &str = "Notifications are unavailable";
 #[serde(rename_all = "camelCase")]
 struct ListQuery {
     unread_only: Option<bool>,
+    paged: Option<bool>,
+    before: Option<String>,
     limit: Option<i64>,
     user_id: Option<i64>,
 }
@@ -138,6 +140,13 @@ fn unavailable(error: &dyn std::fmt::Display) -> Response {
     service_unavailable(UNAVAILABLE)
 }
 
+fn notification_cursor(value: &str) -> Option<(i64, i32)> {
+    let (time, id) = value.split_once(':')?;
+    let micros = time.parse().ok()?;
+    let id = id.parse().ok()?;
+    ((0..=253_402_300_799_999_999).contains(&micros) && id > 0).then_some((micros, id))
+}
+
 async fn list_notifications_handler(
     AuthUser(user): AuthUser,
     places: Places,
@@ -147,6 +156,40 @@ async fn list_notifications_handler(
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
+    if query.paged.unwrap_or(false) || query.before.is_some() {
+        let before = match query.before.as_deref() {
+            None => None,
+            Some(value) => match notification_cursor(value) {
+                Some(cursor) => Some(cursor),
+                None => return bad_request("Invalid notification cursor"),
+            },
+        };
+        let limit = query.limit.unwrap_or(30).clamp(1, 100);
+        let mut rows = match database
+            .notifications_before(
+                user_id,
+                query.unread_only.unwrap_or(false),
+                limit + 1,
+                before,
+            )
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => return unavailable(&error),
+        };
+        let next = if rows.len() > limit as usize {
+            rows.pop();
+            rows.last()
+                .map(|(row, micros)| format!("{micros}:{}", row.id))
+        } else {
+            None
+        };
+        let items: Vec<_> = rows
+            .into_iter()
+            .map(|(row, _)| to_notification(row))
+            .collect();
+        return success(serde_json::json!({"items":items, "nextCursor":next}));
+    }
     match database
         .list_notifications(
             user_id,

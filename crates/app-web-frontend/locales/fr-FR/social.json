@@ -501,6 +501,8 @@
   "social.manage.disband_text": "Cela met fin à l’alliance pour tout le monde. Le trésor est partagé entre les membres. Saisissez {tag} pour confirmer.",
   "social.manage.disband_title": "Dissoudre {name}\u00a0?",
   "social.manage.disband_sure": "Cette action est irréversible.",
+  "social.notices.loaded": "Notifications affichées · {count}",
+  "social.notices.end": "Aucune notification plus ancienne.",
   "social.notices.only_unread": "Non lues seulement",
   "social.notices.read": "Marquer comme lue",
   "social.notices.read_named": "Marquer comme lue\u00a0: {title}",

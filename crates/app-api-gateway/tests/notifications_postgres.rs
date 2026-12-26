@@ -196,3 +196,54 @@ async fn a_failing_query_is_a_503() {
         assert!(body.get("data").is_none());
     }
 }
+
+#[tokio::test]
+async fn notification_pages_survive_new_entries_and_read_boundary_with_timestamp_ties() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let sql = db.client().await;
+    let insert = |range: &str| {
+        format!("INSERT INTO notifications (user_id, notification_type_id, title, message, created_at)
+        SELECT {}, (SELECT id FROM notification_types WHERE type_name='under_attack'), 'n'||g, 'test',
+               TIMESTAMP '2026-01-01 11:22:33.123456'+ (g/2)*INTERVAL '1 microsecond'
+        FROM generate_series({range}) g",player.id)
+    };
+    sql.batch_execute(&insert("1,6")).await.unwrap();
+    let url = format!("{LIST}?paged=true&limit=2&unreadOnly=true");
+    let (status, body) = call(&app, "GET", &url, &player, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page = &body["data"];
+    assert_eq!(page["items"][0]["title"], "n6");
+    assert_eq!(page["items"][1]["title"], "n5");
+    let read = format!("{LIST}/{}/read", page["items"][1]["id"]);
+    assert_eq!(
+        call(&app, "POST", &read, &player, None).await.0,
+        StatusCode::OK
+    );
+    sql.batch_execute(&insert("7,9")).await.unwrap();
+    let older = format!("{url}&before={}", page["nextCursor"].as_str().unwrap());
+    assert_eq!(
+        call(&app, "GET", &older, &other, None).await.1["data"]["items"],
+        json!([])
+    );
+    let (_, body) = call(&app, "GET", &older, &player, None).await;
+    let page = &body["data"];
+    assert_eq!(page["items"][0]["title"], "n4");
+    assert_eq!(page["items"][1]["title"], "n3");
+    let older = format!("{url}&before={}", page["nextCursor"].as_str().unwrap());
+    let (_, body) = call(&app, "GET", &older, &player, None).await;
+    let page = &body["data"];
+    assert_eq!(page["items"][0]["title"], "n2");
+    assert_eq!(page["items"][1]["title"], "n1");
+    assert!(page["nextCursor"].is_null());
+    for bad in ["missing", "9:0", "9223372036854775807:1"] {
+        assert_eq!(
+            call(&app, "GET", &format!("{url}&before={bad}"), &player, None)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+}

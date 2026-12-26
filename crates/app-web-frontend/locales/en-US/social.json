@@ -492,6 +492,8 @@
   "social.manage.disband_text": "This ends the alliance for everybody. The treasury is shared out among the members. Type {tag} to confirm.",
   "social.manage.disband_title": "Disband {name}?",
   "social.manage.disband_sure": "This cannot be undone.",
+  "social.notices.loaded": "Notifications shown · {count}",
+  "social.notices.end": "No older notifications.",
   "social.notices.only_unread": "Only unread",
   "social.notices.read": "Mark as read",
   "social.notices.read_named": "Mark as read: {title}",

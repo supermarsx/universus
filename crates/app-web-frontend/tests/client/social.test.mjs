@@ -615,3 +615,42 @@ test('personal positions require valid figures and never apply to alliance stand
   }
   assert.equal(universePosition('alliances', { personalPosition: { rank: 1, total: 2 } }), '');
 });
+
+const noticeBatch = (ids, nextCursor = null) => ({ items: ids.map((id) => ({ id })), nextCursor });
+
+test('older notification pages preserve the unread filter, deduplicate and stop at the end', async () => {
+  const previous = noticeBatch([5, 4], '1000001:4');
+  const api = async (url) => {
+    assert.equal(url, '/api/notifications?paged=true&limit=30&unreadOnly=true&before=1000001%3A4');
+    return noticeBatch([4, 3, 2]);
+  };
+  const { noticePage } = functions(['social/notifications.js'], ['noticePage'], { api });
+  assert.deepEqual(await noticePage(previous, 'older', true, () => true), noticeBatch([5, 4, 3, 2]));
+  assert.deepEqual(previous, noticeBatch([5, 4], '1000001:4'));
+});
+
+test('a live burst spans multiple pages without skipping a gap or losing older notifications', async () => {
+  const previous = noticeBatch([5, 4, 3, 2], '100:2');
+  const responses = [noticeBatch([8, 7], '200:7'), noticeBatch([6, 5], '200:5')];
+  const api = async () => responses.shift();
+  const { noticePage } = functions(['social/notifications.js'], ['noticePage'], { api });
+  assert.deepEqual(await noticePage(previous, 'live', false, () => true), noticeBatch([8, 7, 6, 5, 4, 3, 2], '100:2'));
+  assert.equal(responses.length, 0);
+});
+
+test('a read refresh preserves loaded depth and removes stale unread rows', async () => {
+  const responses = [noticeBatch([5, 3], '100:3'), noticeBatch([2, 1])];
+  const { noticePage } = functions(['social/notifications.js'], ['noticePage'], { api: async () => responses.shift() });
+  assert.deepEqual(await noticePage(noticeBatch([5, 4, 3, 2], '100:2'), 'reload', true, () => true), noticeBatch([5, 3, 2, 1]));
+});
+
+test('abandoned notification loads stop, failures and repeated cursors leave the same page retriable', async () => {
+  const previous = noticeBatch([5, 4], '100:4');
+  let active = true;
+  const responses = [noticeBatch([7, 6], '200:6'), noticeBatch([4], '100:4'), [], noticeBatch([3])];
+  const api = async () => { active = false; return responses.shift(); };
+  const { noticePage } = functions(['social/notifications.js'], ['noticePage'], { api });
+  assert.equal(await noticePage(previous, 'live', false, () => active), undefined);
+  for (let i = 0; i < 2; i++) await assert.rejects(noticePage(previous, 'older', false, () => true));
+  assert.deepEqual(await noticePage(previous, 'older', false, () => true), noticeBatch([5, 4, 3]));
+});

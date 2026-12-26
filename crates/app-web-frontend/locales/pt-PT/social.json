@@ -501,6 +501,8 @@
   "social.manage.disband_text": "Isto acaba com a aliança para todos. O tesouro é repartido pelos membros. Escreve {tag} para confirmares.",
   "social.manage.disband_title": "Dissolver {name}?",
   "social.manage.disband_sure": "Não é possível voltar atrás.",
+  "social.notices.loaded": "Notificações apresentadas · {count}",
+  "social.notices.end": "Não há notificações anteriores.",
   "social.notices.only_unread": "Só por ler",
   "social.notices.read": "Marcar como lida",
   "social.notices.read_named": "Marcar como lida: {title}",

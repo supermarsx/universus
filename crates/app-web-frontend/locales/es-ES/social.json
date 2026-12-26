@@ -501,6 +501,8 @@
   "social.manage.disband_text": "La alianza se acaba para todos. El tesoro se reparte entre los miembros. Escribe {tag} para confirmar.",
   "social.manage.disband_title": "¿Disolver {name}?",
   "social.manage.disband_sure": "Esto no se puede deshacer.",
+  "social.notices.loaded": "Notificaciones mostradas · {count}",
+  "social.notices.end": "No hay notificaciones anteriores.",
   "social.notices.only_unread": "Solo sin leer",
   "social.notices.read": "Marcar como leída",
   "social.notices.read_named": "Marcar como leída: {title}",

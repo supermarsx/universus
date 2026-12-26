@@ -501,6 +501,8 @@
   "social.manage.disband_text": "L’alleanza finisce per tutti. La tesoreria viene divisa tra i membri. Scrivi {tag} per confermare.",
   "social.manage.disband_title": "Sciogliere {name}?",
   "social.manage.disband_sure": "Non si può annullare.",
+  "social.notices.loaded": "Notifiche mostrate · {count}",
+  "social.notices.end": "Non ci sono notifiche precedenti.",
   "social.notices.only_unread": "Solo da leggere",
   "social.notices.read": "Segna come letta",
   "social.notices.read_named": "Segna come letta: {title}",

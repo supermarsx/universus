@@ -125,7 +125,7 @@ fn needs(path: &str) -> &'static [&'static str] {
             "/api/messages/unread-count",
         ],
         "/notifications" => &[
-            "/api/notifications?limit=100",
+            "/api/notifications?paged=true&limit=30",
             "/api/notifications/preferences",
         ],
         "/chat" => &["/api/chat/channels", "/api/users/me"],
