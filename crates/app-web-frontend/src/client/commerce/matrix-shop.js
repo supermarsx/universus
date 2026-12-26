@@ -38,14 +38,35 @@
     }));
   }
 
-  function cosmeticCard(item) {
+  function wearControl(item) {
+    const action = item.worn ? t('commerce.wear.take_off') : t('commerce.wear.use');
+    const attr = item.worn ? `data-off="${escapeHtml(item.kind)}"` : `data-wear="${escapeHtml(item.code)}"`;
+    const label = escapeHtml(`${action} · ${cosmeticName(item)}`);
+    const button = `<button type="button" class="secondary compact-button" ${attr} aria-label="${label}">${escapeHtml(action)}</button>`;
+    return item.worn ? `<span class="button-row">${statusChip(t('commerce.wear.on'), 'good')}${button}</span>` : button;
+  }
+
+  function collectionRow(item) {
+    const picture = shopArt(item.code, 'cosmetic');
+    const name = escapeHtml(cosmeticName(item));
+    const details = `${rarityChip(item.rarity)}<small>${momentOf(item.obtainedAt)}</small>`;
+    if (item.kind === 'avatar') {
+      return `<li class="picture-choice${item.worn ? ' is-worn' : ''}">
+        <button type="button" class="thing-link" data-thing="p-${escapeHtml(item.code)}" aria-haspopup="dialog">${picture}<strong>${name}</strong></button>
+        <span class="order-about" hidden>${escapeHtml(cosmeticAbout(item))}</span>${details}${wearControl(item)}</li>`;
+    }
+    return `<li><span class="shop-line">${picture}<span><strong>${name}</strong> ${details}</span></span>${wearControl(item)}</li>`;
+  }
+
+  function cosmeticCard(item, wornAvatar = null) {
     const isLocked = !item.owned && !item.unlocked;
     const sale = item.sale;
     const price = item.price === null || item.price === undefined ? '' : `<p class="item-price">${darkMatter(sale?.price ?? item.price)}</p>`;
     return orderCard({
       symbol: COSMETIC_ICONS[item.kind] || 'star', thing: '', portrait: shopArt(item.code, 'cosmetic'), title: cosmeticName(item), about: cosmeticAbout(item), key: item.code, locked: isLocked, badge: rarityChip(item.rarity),
       body: `<p class="cosmetic-kind">${icon(COSMETIC_ICONS[item.kind] || 'star')}${escapeHtml(cosmeticKind(item.kind))}${item.target ? ` · ${escapeHtml(item.kind === 'building_skin' ? buildingName(item.target) : unitName(item.target))}` : ''}</p>${sale && !item.owned ? saleNote({ regular: sale.regularPrice ? darkMatterText(sale.regularPrice) : '', endsAt: sale.endsAt ?? sale.saleEndsAt, stockLeft: sale.stockLeft }) : ''}${item.owned ? '' : price}${isLocked && item.matrixLevel ? `<p class="order-reason">${icon('lock')}<span>${escapeHtml(t('commerce.needs_level', { level: numeric(item.matrixLevel) }))}</span></p>` : ''}`,
-      action: item.owned ? statusChip(t('commerce.owned'), 'good') : price && !isLocked ? `<button type="button" data-cosmetic="${escapeHtml(item.code)}" aria-label="${escapeHtml(t('commerce.get_named', { name: cosmeticName(item) }))}">${escapeHtml(t('commerce.get'))}</button>` : ''
+      action: item.owned && item.kind === 'avatar' ? wearControl({ ...item, worn: item.code === wornAvatar })
+        : item.owned ? statusChip(t('commerce.owned'), 'good') : price && !isLocked ? `<button type="button" data-cosmetic="${escapeHtml(item.code)}" aria-label="${escapeHtml(t('commerce.get_named', { name: cosmeticName(item) }))}">${escapeHtml(t('commerce.get'))}</button>` : ''
     });
   }
 
@@ -69,10 +90,11 @@
       const chosen = wantedTab(root, tabs);
       const keys = root._matrixKeys ||= { buy: orderKeys(), redeem: orderKeys() };
       pageHead.fill({ facts: [['darkMatter', t('commerce.balance'), formatNumber(account.darkMatter)], ['shop', t('commerce.tab.mine'), formatNumber(mine.length)]] });
+      const wornAvatar = mine.find(item => item.kind === 'avatar' && item.worn)?.code;
       const wornKinds = COSMETIC_KINDS.filter((kind) => mine.some((item) => item.kind === kind));
       root.innerHTML = `${purchaseNotice(policy.value)}${tabStrip(t('page.matrix-shop'), tabs, chosen)}
-        ${tabPanel('cosmetics', chosen, `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(account.darkMatter)}</p></div><p>${escapeHtml(t('commerce.cosmetics_text'))}</p></section><section class="order-section"><h2 class="sr-only">${escapeHtml(t('commerce.tab.cosmetics'))}</h2>${categoryPicker(cosmetics, 'cosmetics')}<ul class="order-grid">${COSMETIC_KINDS.flatMap((kind) => cosmetics.filter((item) => item.kind === kind)).map(cosmeticCard).join('')}</ul></section>`)}
-        ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('commerce.tab.mine'), mine.length)}<p>${escapeHtml(t('commerce.wear.text'))}</p>${categoryPicker(mine, 'mine')}${mine.length ? wornKinds.map((kind) => `<div data-category="${kind}"><h3>${escapeHtml(cosmeticKind(kind))}</h3><ul class="plain-list">${mine.filter((item) => item.kind === kind).map((item) => `<li><span class="shop-line">${shopArt(item.code, 'cosmetic')}<span><strong>${escapeHtml(cosmeticName(item))}</strong> ${rarityChip(item.rarity)}<small>${momentOf(item.obtainedAt)}</small></span></span>${item.worn ? `<span class="button-row">${statusChip(t('commerce.wear.on'), 'good')}<button type="button" class="secondary compact-button" data-off="${escapeHtml(item.kind)}">${escapeHtml(t('commerce.wear.take_off'))}</button></span>` : `<button type="button" class="secondary compact-button" data-wear="${escapeHtml(item.code)}">${escapeHtml(t('commerce.wear.use'))}</button>`}</li>`).join('')}</ul></div>`).join('') : emptyState(t('commerce.wear.none'))}</section>`)}
+        ${tabPanel('cosmetics', chosen, `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(account.darkMatter)}</p></div><p>${escapeHtml(t('commerce.cosmetics_text'))}</p></section><section class="order-section"><h2 class="sr-only">${escapeHtml(t('commerce.tab.cosmetics'))}</h2>${categoryPicker(cosmetics, 'cosmetics')}<ul class="order-grid">${COSMETIC_KINDS.flatMap((kind) => cosmetics.filter((item) => item.kind === kind)).map(item => cosmeticCard(item, wornAvatar)).join('')}</ul></section>`)}
+        ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('commerce.tab.mine'), mine.length)}<p>${escapeHtml(t('commerce.wear.text'))}</p>${categoryPicker(mine, 'mine')}${mine.length ? wornKinds.map((kind) => `<div data-category="${kind}"><h3>${escapeHtml(cosmeticKind(kind))}</h3><ul class="${kind === 'avatar' ? 'picture-choices' : 'plain-list'}">${mine.filter((item) => item.kind === kind).map(collectionRow).join('')}</ul></div>`).join('') : emptyState(t('commerce.wear.none'))}</section>`)}
         ${tabPanel('matrix', chosen, matrixPanel(progress))}
         ${tabPanel('codes', chosen, `<div class="columns"><section class="panel"><h2>${escapeHtml(t('commerce.code.redeem'))}</h2><p>${escapeHtml(t('commerce.code.text'))}</p><form method="post" id="redeem-form" class="rename-form" novalidate>${fieldHtml({ fieldId: 'redeem-code', name: 'code', label: t('commerce.code.name'), max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="submit">${escapeHtml(t('commerce.code.use'))}</button><p class="form-feedback" role="status"></p></form><div id="code-prices"></div></section>
           <section class="panel">${panelHead(t('commerce.promo.title'), promotions.length)}${promotions.length ? `<ul class="plain-list">${promotions.map((promotion) => `<li><span class="shop-line">${promotion.reward ? rewardArt(promoReward(promotion)) : shopArt(':code')}<span><strong><code>${escapeHtml(promotion.promoCode)}</code></strong> ${escapeHtml(discountText(promotion))}${promotion.description ? `<small dir="auto">${escapeHtml(promotion.description)}</small>` : ''}<small>${isMoment(promotion.endsAt) ? `${escapeHtml(t('commerce.sale.until'))} ${momentOf(promotion.endsAt)}` : escapeHtml(t('commerce.promo.no_end'))}</small></span></span></li>`).join('')}</ul>` : emptyState(t('commerce.promo.none'))}</section>

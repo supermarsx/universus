@@ -17,6 +17,12 @@
         'signal-badge', 'signal-avatar', 'signal-beacon', 'signal-hull',
         'signal-facade', 'architect-avatar', 'architect-theme', ':matrix'
       ],
+      avatars: [
+        'redditor-avatar', 'doomer-avatar', 'veteran-avatar', 'starfan-avatar',
+        'matrixfan-avatar', 'fortress-avatar', 'fedora-avatar', 'troll-avatar',
+        'memester-avatar', 'catpilot-avatar', 'voidwhale-avatar', 'solaris-avatar',
+        'archivist-avatar', 'spore-avatar', 'eclipse-avatar'
+      ],
       matter: [
         'ad-free', 'dm-500', 'dm-2500', 'dm-6500',
         'dm-15000', ':pack', ':booster', ':officer',

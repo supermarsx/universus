@@ -230,6 +230,34 @@
 .shop-card > .cosmetic-kind { display: flex; align-items: center; gap: .4rem; color: var(--ice); font-size: var(--text-s); }
 .cosmetic-kind .icon { width: 1rem; height: 1rem; }
 .shop-matter { background-image: var(--shop-matter); --glint: var(--dark-matter); }
+.shop-avatars {
+  /* Sample the central 97% of each tile, including on fractional pixels. */
+  background-image: var(--shop-avatars); background-size: 412.371134% 412.371134%;
+  --shop-x: .49505%; --shop-y: .49505%; --glint: var(--ice);
+}
+.shop-avatars.shop-x1 { --shop-x: 33.49835%; }
+.shop-avatars.shop-x2 { --shop-x: 66.50165%; }
+.shop-avatars.shop-x3 { --shop-x: 99.50495%; }
+.shop-avatars.shop-y1 { --shop-y: 33.49835%; }
+.shop-avatars.shop-y2 { --shop-y: 66.50165%; }
+.shop-avatars.shop-y3 { --shop-y: 99.50495%; }
+.player-portrait > .shop-art { width: 100%; }
+.picture-choices {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3); margin-block-start: var(--space-3);
+}
+.picture-choice {
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+  min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--deck); text-align: center; overflow-wrap: anywhere;
+}
+.picture-choice.is-worn { border-color: var(--good); }
+.picture-choice > .thing-link {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); width: 100%; justify-items: center; text-align: center;
+}
+.picture-choice .shop-art { width: min(100%, 12rem); }
+.picture-choice > small { color: var(--muted); }
+.picture-choice > :last-child { margin-block-start: auto; justify-content: center; }
 .shop-x1 { --shop-x: 33.333333%; }
 .shop-x2 { --shop-x: 66.666667%; }
 .shop-x3 { --shop-x: 100%; }

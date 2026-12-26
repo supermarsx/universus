@@ -654,3 +654,65 @@ test('abandoned notification loads stop, failures and repeated cursors leave the
   for (let i = 0; i < 2; i++) await assert.rejects(noticePage(previous, 'older', false, () => true));
   assert.deepEqual(await noticePage(previous, 'older', false, () => true), noticeBatch([5, 4, 3]));
 });
+
+test('all fifteen new pictures match the same tiles when previewed, purchased, equipped and worn', () => {
+  const sql = read('../../database/sql/steps/360_matrix_avatars.sql');
+  const codes = [...sql.matchAll(/\('([a-z]+-avatar)',/g)].map(match => match[1]);
+  assert.equal(codes.length, 15);
+  let preview, purchase;
+  const shop = functions(['gameplay/shared.js', 'gameplay/details.js', 'commerce/shared.js', 'commerce/matrix-shop.js', 'social/players.js'],
+    ['shopArt', 'cosmeticCard', 'openCosmetic', 'collectionRow', 'profilePicture', 'openThing'], {
+      formDialog: ({ fields }) => { purchase = fields; }, fieldHtml: () => '', statusChip: String, momentOf: String,
+      document: { addEventListener() {}, createElement: () => ({ setAttribute() {}, addEventListener() {} }), body: { append() {} } },
+      openDialog: dialog => { preview = dialog.innerHTML; }, $$: () => [],
+      $: (selector, source) => selector === '.shop-art' ? { outerHTML: source.picture } : null
+    });
+  assert.match(shop.profilePicture([]), /order-icon/);
+  for (const code of [...codes].reverse()) {
+    const index = codes.indexOf(code);
+    const picture = shop.shopArt(code);
+    assert.ok(picture.includes('shop-avatars shop-x' + (index % 4) + ' shop-y' + Math.floor(index / 4)), code);
+    const item = { kind: 'avatar', rarity: 'rare', price: 500, code, name: code, unlocked: true };
+    const catalogue = shop.cosmeticCard(item);
+    assert.ok(catalogue.includes(picture));
+    assert.ok(catalogue.includes('data-cosmetic="' + code + '"'));
+    assert.doesNotMatch(catalogue, /data-wear/);
+    shop.openCosmetic(item, 1000);
+    assert.ok(purchase.includes(picture));
+    item.owned = true;
+    const collection = shop.collectionRow(item);
+    assert.ok(collection.includes(picture));
+    assert.ok(collection.includes('data-thing="p-' + code + '"'));
+    const wear = 'data-wear="' + code + '"';
+    assert.ok(collection.includes(wear) && shop.cosmeticCard(item).includes(wear));
+    shop.openThing({ dataset: { thing: 'p-' + code }, textContent: item.name, closest: () => ({ picture }) });
+    assert.ok(preview.includes(picture));
+    assert.match(shop.cosmeticCard(item, code), /data-off="avatar"/);
+    assert.match(shop.collectionRow({ ...item, worn: true }), /is-worn[\s\S]+data-off="avatar"/);
+    assert.ok(shop.profilePicture([{ kind: 'badge' }, item]).includes(picture));
+  }
+});
+
+test('picture-only catalogue and collection filters keep separate URL choices', () => {
+  const items = [{ code: 'eclipse-avatar', kind: 'avatar' }, { code: 'matrix-badge', kind: 'badge' }];
+  const location = new URL('https://example.test/matrix-shop?kind=avatar&collection=badge&tab=mine');
+  const panels = Object.fromEntries(['cosmetics', 'mine'].map(name => ['#panel-' + name, {
+    cards: items.map(item => ({ dataset: name === 'mine' ? { category: item.kind } : { card: item.code } })),
+    buttons: ['all', 'avatar', 'badge'].map(kind => ({
+      dataset: { kind }, setAttribute(_, value) { this.pressed = value; }, addEventListener(_, handler) { this.click = handler; }
+    }))
+  }]));
+  const { wireCategories, categoryPicker } = functions(['commerce/matrix-shop.js'], ['wireCategories', 'categoryPicker'], {
+    query: () => location.searchParams, window: { location, history: { replaceState(_, title, url) { location.href = url.href; } } },
+    $: selector => panels[selector], $$: (selector, panel) => selector === '[data-kind]' ? panel.buttons : panel.cards
+  });
+  assert.match(categoryPicker(items, 'mine'), /data-kind="avatar"/);
+  wireCategories({}, 'mine', items);
+  wireCategories({}, 'cosmetics', items);
+  assert.deepEqual(panels['#panel-cosmetics'].cards.map(card => card.hidden), [false, true]);
+  const mine = panels['#panel-mine'];
+  assert.deepEqual(mine.cards.map(card => card.hidden), [true, false]);
+  mine.buttons[1].click();
+  assert.deepEqual(mine.cards.map(card => card.hidden), [false, true]);
+  assert.equal(location.search, '?kind=avatar&collection=avatar&tab=mine');
+});

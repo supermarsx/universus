@@ -4,6 +4,12 @@
   const badgeAbout = (badge) => (texts[`social.badge.${badge.code}.description`] ? t(`social.badge.${badge.code}.description`) : badge.description);
   const badgeTiles = (badges) => `<ul class="badge-tiles">${badges.map((badge) => `<li><span class="order-icon">${icon('trophy')}</span><span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></li>`).join('')}</ul>`;
 
+  function profilePicture(cosmetics) {
+    const picture = cosmetics.find(item => item.kind === 'avatar');
+    return picture ? `<span class="player-portrait">${shopArt(picture.code, 'cosmetic')}</span>`
+      : `<span class="order-icon player-portrait">${icon('account')}</span>`;
+  }
+
   async function loadPlayer(root) {
     const reload = () => loadPlayer(root);
     loading(root, t('gameplay.loading'));
@@ -16,7 +22,7 @@
       const block = blocks.ok && blocks.value.find((item) => String(item.blockedUserId) === wanted);
       const cosmetics = worn.ok ? worn.value.filter((item) => ['avatar', 'badge', 'theme'].includes(item.kind)) : [];
       root.innerHTML = `
-        <section class="panel player-head"><span class="order-icon player-portrait">${icon('account')}</span><div><h2>${playerName(player.username)}</h2><p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}${player.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</p>${cosmetics.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${cosmetics.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
+        <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}</h2><p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}${player.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</p>${cosmetics.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${cosmetics.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" ${block ? 'data-unblock' : 'data-block'}>${escapeHtml(block ? t('social.block.undo') : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
         <div class="columns"><section class="panel">${panelHead(t('social.profile.standing'))}${dataTable({
           caption: t('social.profile.standing_caption'), rows: SCORE_KINDS, empty: '', columns: [
