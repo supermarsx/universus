@@ -1,4 +1,7 @@
 {
+  "configuration.bots.generate_names": "Genera nomi",
+  "configuration.bots.reroll_names": "Nuovi suggerimenti",
+  "configuration.bots.generate_hint": "I nomi inseriti restano invariati. Vengono sostituiti solo i suggerimenti non modificati.",
   "configuration.settings.queue_forecasts": "Includi la coda nelle previsioni di costruzione",
   "configuration.settings.queue_forecasts_hint": "Mostra per impostazione predefinita gli effetti e l’ora di fine dopo tutti gli ordini. I giocatori possono modificare la scelta in Aspetto.",
   "configuration.settings.compare_forecasts": "Confronta le previsioni di costruzione",

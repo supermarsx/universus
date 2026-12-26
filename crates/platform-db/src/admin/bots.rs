@@ -328,14 +328,67 @@ fn bot_username(stem: &str, universe_id: i64, number: i64) -> String {
     }
 }
 
+// Combine ordinary names, initials and nicknames. Match the editor's
+// generator; the uniqueness suffix still comes from the database sequence.
+const BOT_ENDINGS: &[&str] = &[
+    "Vega", "Ash", "Kim", "Bell", "Park", "Fox", "Quinn", "Patel", "Chen", "Val", "Lee", "Costa",
+    "Hill", "Tan", "Cruz", "Silva", "Gray", "Tran", "Diaz", "Reed", "Oak", "Wolfe", "Novak",
+    "Singh", "Lane", "Bellamy", "Wren", "Moss", "Hayes", "Stone", "Finn", "King", "Li", "Santos",
+    "Cole", "Ward", "Yang", "West", "Seo", "Mori", "Lopez", "Ruiz", "Price", "Flo", "Lin",
+    "Tanaka", "Kay", "Ray", "Mai", "Tate", "Ng", "Taylor", "Wise", "Ito", "Green", "Martin",
+    "Rosa", "Banks", "Choi", "Evans", "Wynn", "Soto", "Sands", "Lau", "Maia", "Birch", "Sky",
+    "Ross", "Woods", "Snow", "Pike", "Day", "Rose", "Hart", "Cade", "Mills", "Blair", "Miles",
+    "Lark", "Wolf", "Kai", "Frost", "Dawn", "Page", "Grey", "North", "Knox", "Drew", "Knight",
+    "Gale", "Beau", "Rin", "Star", "Moon", "Sol", "Rye", "Lake", "Hale", "Yoon", "Emma", "Pace",
+    "Blake", "Lou", "Max", "Noir", "Brooks", "Webb", "Rivers", "Wood", "Chan", "Wilder", "Night",
+    "Watts", "Paz", "Klein", "Nash", "Hood", "Holt", "Cloud", "Winter",
+];
+
+fn automatic_handles<R: Rng + ?Sized>(rng: &mut R, custom: &[String], count: usize) -> Vec<String> {
+    let mut taken: std::collections::HashSet<_> = custom
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let mut result = custom.to_vec();
+    // Bound attempts even with a repeated random draw or a very full batch.
+    for _ in 0..count * 4 {
+        if result.len() >= count {
+            break;
+        }
+        let stem = NAMES.choose(rng).unwrap();
+        let tail = BOT_ENDINGS.choose(rng).unwrap();
+        let name = match rng.gen_range(0..8) {
+            0 | 1 => stem.to_string(),
+            2 => format!("{stem}{}", &tail[..1]),
+            3 => format!(
+                "{}_{}",
+                stem.to_ascii_lowercase(),
+                tail.to_ascii_lowercase()
+            ),
+            4 => format!("{}_{}", stem.to_ascii_lowercase(), &tail[..1]),
+            5 => format!("{}{}", &stem[..1], tail),
+            _ => format!("{stem}{tail}"),
+        };
+        if handle(&name) && taken.insert(name.to_ascii_lowercase()) {
+            result.push(name);
+        }
+    }
+    for &name in NAMES {
+        if result.len() >= count {
+            break;
+        }
+        if handle(name) && taken.insert(name.to_ascii_lowercase()) {
+            result.push(name.into());
+        }
+    }
+    result
+}
+
 fn handle(name: &str) -> bool {
     (3..=16).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphabetic()
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        && !matches!(
-            name.to_ascii_lowercase().as_str(),
-            "admin" | "administrator" | "support" | "system" | "moderator" | "staff"
-        )
+        && !crate::reserved_player_name(name)
 }
 
 /// Makes ordinary accounts, through the function that signs up people, and
@@ -366,18 +419,8 @@ pub(super) async fn create(
         active_hours: Some(settings.active_hours),
         actions_per_hour: Some(settings.actions_per_hour),
     })?;
-    // Fill blank slots without replacement. Custom names always come first.
-    let mut available: Vec<_> = NAMES
-        .iter()
-        .copied()
-        .filter(|stem| !seen.contains(&stem.to_ascii_lowercase()))
-        .collect();
-    available.shuffle(&mut rand::thread_rng());
-    let mut stems = settings
-        .usernames
-        .iter()
-        .map(String::as_str)
-        .chain(available);
+    let handles = automatic_handles(&mut rand::thread_rng(), &settings.usernames, count as usize);
+    let mut stems = handles.iter().map(String::as_str);
     let mut created = Vec::new();
     let first = rand::thread_rng().gen_range(0..Personality::ALL.len());
     for index in first..first + count.unsigned_abs() as usize {
@@ -418,6 +461,9 @@ pub(super) async fn create(
             .await?
             .get(0);
         let name = bot_username(stem, universe_id, number);
+        if crate::reserved_player_name(name.trim_end_matches(BOT_MARK)) {
+            return Err(StaffError::Invalid("usernames"));
+        }
         work.transaction.execute(
             "UPDATE users SET username = $2, is_bot = TRUE, email_verified = TRUE WHERE id = $1",
             &[&user_id, &name],
@@ -607,6 +653,32 @@ pub(super) async fn remove(work: &Work<'_>, scope: BotScope) -> Result<Done, Sta
 #[cfg(test)]
 mod username_tests {
     use super::*;
+
+    #[test]
+    fn bot_names_cannot_look_like_staff() {
+        for stem in ["SuperAdmin", "M0D", "S_t_a_f_f", "A_d_m_1_n"] {
+            assert!(!handle(stem), "{stem}");
+        }
+    }
+
+    #[test]
+    fn generated_handles_respect_custom_names_and_make_distinct_batches() {
+        use rand::SeedableRng;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(31);
+        let mut all = std::collections::HashSet::new();
+        let custom = vec!["Luna".to_string(), "Odin".to_string()];
+        for _ in 0..100 {
+            let names = automatic_handles(&mut rng, &custom, 50);
+            assert_eq!(names.len(), 50);
+            assert_eq!(&names[..2], &custom);
+            assert!(names.iter().all(|stem| handle(stem)));
+            let unique: std::collections::HashSet<_> =
+                names.iter().map(|s| s.to_ascii_lowercase()).collect();
+            assert_eq!(unique.len(), 50);
+            all.extend(unique);
+        }
+        assert!(all.len() > 2000, "{}", all.len());
+    }
 
     #[test]
     fn short_bot_handles_never_collide_across_universes_or_batches() {

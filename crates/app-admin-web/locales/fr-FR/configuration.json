@@ -1,4 +1,7 @@
 {
+  "configuration.bots.generate_names": "Générer des noms",
+  "configuration.bots.reroll_names": "Nouvelles suggestions",
+  "configuration.bots.generate_hint": "Les noms saisis sont conservés. Seules les suggestions non modifiées sont remplacées.",
   "configuration.settings.queue_forecasts": "Inclure la file dans les prévisions de construction",
   "configuration.settings.queue_forecasts_hint": "Afficher par défaut les effets et l’heure de fin après toutes les commandes. Les joueurs peuvent modifier ce choix dans Apparence.",
   "configuration.settings.compare_forecasts": "Comparer les prévisions de construction",

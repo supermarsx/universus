@@ -1,4 +1,7 @@
 {
+  "configuration.bots.generate_names": "Generate names",
+  "configuration.bots.reroll_names": "Reroll suggestions",
+  "configuration.bots.generate_hint": "Generating keeps your typed names. Reroll replaces only the suggestions you have not edited.",
   "configuration.settings.queue_forecasts": "Include the queue in building forecasts",
   "configuration.settings.queue_forecasts_hint": "Show the effects and completion time after all current construction orders by default. Players can change this in Appearance.",
   "configuration.settings.compare_forecasts": "Compare building forecasts",

@@ -1,4 +1,7 @@
 {
+  "configuration.bots.generate_names": "Gerar nomes",
+  "configuration.bots.reroll_names": "Outras sugestões",
+  "configuration.bots.generate_hint": "Os nomes escritos por si são mantidos. Só serão substituídas as sugestões que não editou.",
   "configuration.settings.queue_forecasts": "Incluir a fila nas previsões de construção",
   "configuration.settings.queue_forecasts_hint": "Mostrar por predefinição os efeitos e a hora de conclusão após todas as ordens. Os jogadores podem alterar esta escolha em Aspeto.",
   "configuration.settings.compare_forecasts": "Comparar previsões de construção",

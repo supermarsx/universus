@@ -1008,9 +1008,50 @@
   const BOT_TONES = { active: 'good', paused: 'warn', removing: 'danger', removed: '' };
 
   const botNames = text => text.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  // Match reserved_player_name and automatic_handles on the server. Keep
+  // typed names intact while rerolling only our previous suggestions.
+  const botEndings = 'Vega Ash Kim Bell Park Fox Quinn Patel Chen Val Lee Costa Hill Tan Cruz Silva Gray Tran Diaz Reed Oak Wolfe Novak Singh Lane Bellamy Wren Moss Hayes Stone Finn King Li Santos Cole Ward Yang West Seo Mori Lopez Ruiz Price Flo Lin Tanaka Kay Ray Mai Tate Ng Taylor Wise Ito Green Martin Rosa Banks Choi Evans Wynn Soto Sands Lau Maia Birch Sky Ross Woods Snow Pike Day Rose Hart Cade Mills Blair Miles Lark Wolf Kai Frost Dawn Page Grey North Knox Drew Knight Gale Beau Rin Star Moon Sol Rye Lake Hale Yoon Emma Pace Blake Lou Max Noir Brooks Webb Rivers Wood Chan Wilder Night Watts Paz Klein Nash Hood Holt Cloud Winter'.split(' ');
+  function reservedBotName(name) {
+    const digits = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 6: 'g', 7: 't', 8: 'b' };
+    const tag = /^(gm|sgm|mod|smod|adm|sysop|go|sgo)$/;
+    for (const decode of [true, false]) {
+      const keyOf = text => text.toLowerCase().replace(/\d/g, n => decode && digits[n] || '')
+        .replace(/[^a-z]/g, '').replace(/l/g, 'i').replace(/(.)\1+/g, '$1').replace(/rn/g, 'm');
+      const key = keyOf(name);
+      if (tag.test(key) || key === 'rot' && name.length > 3 ||
+        /admin|staf|suport|system|moderator|moderador|moderateur|gamemaster|gameoperator|spieimeister|universus|oficiai|oficiei|soporte|assistenzatecnica|heipdesk/.test(key) ||
+        name.split('_').some(part => tag.test(keyOf(part)))) return true;
+    }
+    return false;
+  }
+
+  function generateBotNames(previous, count, suggested) {
+    const taken = new Set(previous.map(name => name.toLowerCase()));
+    const next = new Set();
+    const pick = pool => pool[Math.floor(Math.random() * pool.length)];
+    function draw() {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const stem = pick(botHandles);
+        const tail = pick(botEndings);
+        const name = pick([stem, stem, stem + tail[0], stem.toLowerCase() + '_' + tail.toLowerCase(),
+          stem.toLowerCase() + '_' + tail[0], stem[0] + tail, stem + tail, stem + tail]);
+        if (botNamesValid([name], 1) && !taken.has(name.toLowerCase())) return name;
+      }
+      return botHandles.find(name => !taken.has(name.toLowerCase()));
+    }
+    const result = Array.from({ length: Math.min(count, 50) }, (_, index) => {
+      if (previous[index] && !suggested.has(previous[index])) return previous[index];
+      const name = draw();
+      taken.add(name.toLowerCase());
+      next.add(name);
+      return name;
+    });
+    return { result, suggested: next };
+  }
+
   function botNamesValid(names, count) {
     return names.length <= count && new Set(names.map(s => s.toLowerCase())).size === names.length &&
-      names.every(s => /^[a-zA-Z][a-zA-Z0-9_]{2,15}$/.test(s) && !/^(admin|administrator|support|system|moderator|staff)$/i.test(s));
+      names.every(s => /^[a-zA-Z][a-zA-Z0-9_]{2,15}$/.test(s) && !reservedBotName(s));
   }
 
   function completeBotNames(names, count) {
@@ -1041,8 +1082,9 @@
       <div class="bot-ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
     </div>`);
     const names = input('usernames');
+    let suggested = new Set();
     if (names) {
-      names.insertAdjacentHTML('afterend', `<button type="button" class="secondary" data-fill-names>${label('fill_names')}</button>`);
+      names.insertAdjacentHTML('afterend', `<div class="bot-choices"><button type="button" class="secondary" data-fill-names>${label('fill_names')}</button><button type="button" class="secondary" data-generate-names>${label('generate_names')}</button></div><p class="field-hint">${label('generate_hint')}</p>`);
       $('.bot-window', form).insertAdjacentHTML('beforeend', `<details><summary>${label('preview')}</summary><ol data-bot-preview></ol></details>`);
     }
     const hour = n => String(n % 24).padStart(2, '0') + ':00';
@@ -1055,7 +1097,12 @@
       const starts = Array.from({ length: valid ? Math.min(50, count) : 0 }, (_, i) => (start + i * step) % 24);
       if (names) {
         const list = botNames(names.value);
-        $('[data-fill-names]', form).disabled = !(count > list.length && count <= 50);
+        const canFill = Number.isInteger(count) && count > list.length && count <= 50;
+        const canReroll = list.some(name => suggested.has(name));
+        const generate = $('[data-generate-names]', form);
+        generate.textContent = canReroll ? t('configuration.bots.reroll_names') : t('configuration.bots.generate_names');
+        generate.disabled = !(canFill || canReroll && count === list.length && count <= 50);
+        $('[data-fill-names]', form).disabled = !canFill;
         $('[data-bot-preview]', form).replaceChildren(...starts.map((from, i) => {
           const item = document.createElement('li');
           const window = hours === 24 ? '00:00 - 24:00' : hour(from) + ' - ' + hour(from + hours);
@@ -1073,8 +1120,15 @@
     };
     form.addEventListener('click', event => {
       const { preset, size } = event.target.dataset;
-      if (event.target.hasAttribute('data-fill-names')) {
-        names.value = completeBotNames(botNames(names.value), input('count').valueAsNumber).join('\n');
+      if (event.target.hasAttribute('data-generate-names')) {
+        const batch = generateBotNames(botNames(names.value), input('count').valueAsNumber, suggested);
+        suggested = batch.suggested;
+        names.value = batch.result.join('\n');
+      } else if (event.target.hasAttribute('data-fill-names')) {
+        const previous = botNames(names.value);
+        const filled = completeBotNames(previous, input('count').valueAsNumber);
+        for (const name of filled.slice(previous.length)) suggested.add(name);
+        names.value = filled.join('\n');
       } else if (size) input('count').value = size;
       else if (preset) settings.forEach((key, i) => { input(key).value = presets[preset][i]; });
       else return;
