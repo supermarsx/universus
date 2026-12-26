@@ -1965,6 +1965,16 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Delete("actor_user_id = $1")])
         .sooner("The scheduler moves them to the audit log every hour.")
         .codes(&["source", "route", "refusal"]),
+    table("staff_chat_channels", "Universe staff rooms, visible to authorized staff only.")
+        .staff(&["creator_id"])
+        .codes(&["name", "scope_id", "command_id"]),
+    table("staff_chat_lines", "Internal conversations between staff in one universe.")
+        .people(&["user_id"])
+        .personal(&["text"])
+        .not_exported(STAFF_ONLY)
+        .erase(&[Erase::Delete(MINE)])
+        .months(Category::Chat, "sent_at")
+        .codes(&["scope_id", "channel_id", "command_id"]),
     table("staff_commands", "Keeps a repeated request of staff from acting twice.")
         .people(&["actor_user_id"])
         .personal(&["answer"])
@@ -2218,7 +2228,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("resource_distribution_patterns", NOT_IN_USE)
         .codes(&["pattern_name", "pattern_type", "resource_type", "configuration"]),
     table("universes", "Universes.")
-        .codes(&["name", "state", "announcement", "maintenance_notice", "landing_notice", "game_settings"]),
+        .codes(&["name", "state", "announcement", "maintenance_notice", "landing_notice", "signup_announcement", "game_settings"]),
     table("universe_invitations", "Limited invitations for joining a universe. No recipient is recorded.")
         .codes(&["token_hash", "max_uses", "uses", "revoked"]),
     table("universe_changes", "Changes of a universe by staff.")
@@ -2361,7 +2371,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             ),
         ])
         .account()
-        .codes(&["account_status"]),
+        .codes(&["account_status", "registration_review"]),
     // SH2
     table("service_leases", "Which instance does a job.").codes(&["name", "holder"]),
     table("worker_heartbeats", "Which instances run.").months(Category::System, "seen_at").codes(&["service", "instance"]),

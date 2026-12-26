@@ -151,6 +151,7 @@ const LISTS: &[&str] = &[
     "/api/admin/bots/overview",
     "/api/admin/cases",
     "/api/admin/chat",
+    "/api/admin/chat/channels",
     "/api/admin/deliveries/dead",
     "/api/admin/fleets/stuck",
     "/api/admin/grants",
@@ -688,6 +689,10 @@ mod tests {
     #[test]
     fn every_route_has_its_reach() {
         for (method, path, expected) in [
+            (Method::GET, "/api/admin/chat/channels", Reach::List),
+            (Method::POST, "/api/admin/chat/channels", Reach::One),
+            (Method::GET, "/api/admin/chat/channels/101/lines", Reach::One),
+            (Method::POST, "/api/admin/chat/channels/101/lines", Reach::One),
             (Method::GET, "/api/admin/session", Reach::Home),
             (Method::DELETE, "/api/admin/mcp/tokens/5", Reach::Home),
             (Method::GET, "/api/admin/mcp/requests/5", Reach::Home),

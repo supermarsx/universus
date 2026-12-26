@@ -79,12 +79,15 @@ const FOR_EVERYBODY: &[&str] = &[
     "POST /api/admin/settings/history/:id/restore",
     "POST /api/admin/settings/reset",
     "POST /api/admin/universes",
+    "POST /api/admin/universes/:id/registrations",
     "PUT /api/admin/payments/limits/:currency",
 ];
 
 /// Gives nobody anything. Where a player is the target, the own account and
 /// those above are refused all the same.
 const NOTHING: &[&str] = &[
+    "POST /api/admin/chat/channels",
+    "POST /api/admin/chat/channels/:id/lines",
     "DELETE /api/admin/mcp/tokens/:id",
     "DELETE /api/admin/roles/:role_id",
     "DELETE /api/admin/session",

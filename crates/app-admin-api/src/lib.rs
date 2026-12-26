@@ -32,6 +32,7 @@ pub mod rbac;
 pub mod response;
 pub mod routing;
 pub mod shards;
+pub mod staff_chat;
 pub mod site_address;
 pub mod site_watch;
 pub mod state;
@@ -66,6 +67,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         dashboard::POLICIES,
         deliveries::POLICIES,
         grants::POLICIES,
+        staff_chat::POLICIES,
         mcp_approvals::POLICIES,
         mcp_policy::POLICIES,
         moderation::POLICIES,
@@ -105,6 +107,7 @@ fn shard_router(state: AppState) -> Router {
         .merge(dashboard::router())
         .merge(deliveries::router())
         .merge(grants::router())
+        .merge(staff_chat::router())
         .merge(mcp_approvals::router())
         .merge(mcp_policy::router())
         .merge(moderation::router())

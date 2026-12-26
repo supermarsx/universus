@@ -2972,3 +2972,136 @@ async fn inactivity_is_a_private_advisory_review_of_real_activity() {
     assert_eq!(state().await, Value::Null);
     assert_eq!(site.read(list, &boss).await["players"][0]["warnings"], 0);
 }
+
+#[tokio::test]
+async fn registration_review_queue_is_scoped_and_decisions_are_final() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let player = site.player("Queued").await;
+    let path = "/api/admin/universes/1/registrations";
+    let route = format!("POST {path}");
+    site.change(&route,&boss,json!({"action":"settings","announcement":"Launch this weekend","registrationOpen":true,"preregistrationOpen":false,"approvalRequired":true})).await;
+    site.run(&format!(
+        "UPDATE users SET registration_review='pending' WHERE id={}",
+        player.id
+    ))
+    .await;
+    let queue = site.read(path, &boss).await;
+    assert_eq!(queue["approvalRequired"], true);
+    assert_eq!(queue["requests"][0]["id"], player.id);
+    let approve = json!({"action":"approve","userId":player.id});
+    assert_eq!(
+        site.call(&route, &helper, Some(command(approve.clone())))
+            .await
+            .0,
+        403
+    );
+    site.change(&route, &boss, approve).await;
+    assert_eq!(
+        site.read(path, &boss).await["requests"][0]["status"],
+        "approved"
+    );
+    site.refused(&route, &boss, json!({"action":"reject","userId":player.id}))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_chat_keeps_channels_and_content_inside_their_universe() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let player = site.player("Player").await;
+    let member = site.player("Helper").await;
+    site.run(&format!(
+        "INSERT INTO universes (id,name,speed) VALUES(2,'Second',1);
+        INSERT INTO staff_role_grants(user_id,role_id,universe_id,reason)
+        SELECT {},id,1,'test' FROM roles WHERE name='mod'",
+        member.id
+    ))
+    .await;
+    let scoped = site.sign_in(member.id).await;
+    site.db.open_staff_session(&scoped.session).await;
+    let channels = "/api/admin/chat/channels";
+    let create = "POST /api/admin/chat/channels";
+    let request = json!({"name":"Incidents","universeId":2,"commandId":"new-room-001"});
+    assert_eq!(
+        site.call("GET /api/admin/chat/channels", &player, None)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        site.call(create, &scoped, Some(request.clone())).await.0,
+        403
+    );
+    let room = site.change(create, &boss, request.clone()).await;
+    assert_eq!(site.change(create, &boss, request).await, room);
+    let id = room["channel"]["id"].as_i64().unwrap();
+    let post = format!("POST {channels}/{id}/lines");
+    let get = format!("GET {channels}/{id}/lines");
+    let message = json!({"commandId":"message-001","text":"confidential contents"});
+    let sent = site.change(&post, &boss, message.clone()).await;
+    assert_eq!(sent["line"]["mine"], true);
+    assert_eq!(site.change(&post, &boss, message.clone()).await, sent);
+    assert_eq!(
+        site.call(
+            &post,
+            &boss,
+            Some(json!({"commandId":"message-001","text":"changed"}))
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(site.call(&get, &player, None).await.0, 403);
+    assert_eq!(site.call(&get, &scoped, None).await.0, 404);
+    assert_eq!(site.call(&post, &scoped, Some(message)).await.0, 403);
+    assert_eq!(
+        site.number(
+            "SELECT count(*) FROM staff_audit_log a WHERE a::text LIKE '%confidential contents%'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        site.number("SELECT count(*) FROM chat_messages WHERE message='confidential contents'")
+            .await,
+        0
+    );
+    let rooms = site.read(channels, &scoped).await;
+    assert_eq!(rooms["channels"].as_array().unwrap().len(), 1);
+    assert_eq!(rooms["scopes"][0]["canCreate"], false);
+    assert_eq!(rooms["channels"][0]["isGeneral"], true);
+    let general = format!("{channels}/{}/lines", rooms["channels"][0]["id"]);
+    let own = site
+        .change(&format!("POST {general}"), &scoped, json!({"text":"hello"}))
+        .await;
+    assert_eq!(own["line"]["name"], "Helper");
+    let lines = site.read(&general, &boss).await;
+    assert_eq!(lines["lines"][0]["mine"], false);
+    site.run(&format!(
+        "INSERT INTO staff_chat_lines(scope_id,channel_id,user_id,command_id,text)
+        SELECT 1,100,{},i::text,i::text FROM generate_series(1,510) i",
+        boss.id
+    ))
+    .await;
+    let latest = site.read(&general, &scoped).await;
+    assert_eq!(latest["lines"].as_array().unwrap().len(), 50);
+    assert_eq!(latest["lines"][0]["text"], "461");
+    assert_eq!(latest["lines"][49]["text"], "510");
+    let page = site
+        .read(&format!("{general}?after={}", own["line"]["id"]), &scoped)
+        .await;
+    assert_eq!(page["lines"][0]["text"], "11");
+    assert_eq!(page["hasMore"], true);
+    assert_eq!(
+        site.call(
+            &format!("POST {general}"),
+            &boss,
+            Some(command(json!({"text":"more"})))
+        )
+        .await
+        .0,
+        409
+    );
+}

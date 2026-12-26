@@ -27,10 +27,12 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "super_game_master",
         &[
+            "staff:chat",
             "notifications:sms:read",
             "notifications:sms:write",
             "user:read",
             "user:personal",
+            "user:impersonate", // Step 330 grants this only to the SGM role.
             "user:write",
             "user:ban",
             "user:tag",
@@ -67,6 +69,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "game_master",
         &[
+            "staff:chat",
             "notifications:sms:read",
             "user:read",
             "user:write",
@@ -95,6 +98,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "super_mod",
         &[
+            "staff:chat",
             "user:read",
             "user:mute",
             "user:warn",
@@ -110,6 +114,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "mod",
         &[
+            "staff:chat",
             "user:read",
             "user:mute",
             "user:warn",
@@ -122,6 +127,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "auditor",
         &[
+            "staff:chat",
             "monitoring:read",
             "audit:read",
             "game:config:read",
@@ -133,6 +139,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "support",
         &[
+            "staff:chat",
             "user:read",
             "user:personal",
             "user:assist",
@@ -144,6 +151,7 @@ const ROLES: &[(&str, &[&str])] = &[
     (
         "finance",
         &[
+            "staff:chat",
             "user:read",
             "payments:read",
             "payments:prices",
@@ -155,9 +163,14 @@ const ROLES: &[(&str, &[&str])] = &[
     ),
     (
         "privacy_officer",
-        &["privacy:read", "privacy:manage", "privacy:retention"],
+        &[
+            "staff:chat",
+            "privacy:read",
+            "privacy:manage",
+            "privacy:retention",
+        ],
     ),
-    ("ads_manager", &["ads:manage", "ads:consent"]),
+    ("ads_manager", &["staff:chat", "ads:manage", "ads:consent"]),
 ];
 
 struct Account {

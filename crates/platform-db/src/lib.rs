@@ -42,6 +42,7 @@ mod premium;
 mod privacy;
 mod promotions;
 mod rbac;
+mod staff_chat;
 mod recovery;
 mod reports;
 mod rips;

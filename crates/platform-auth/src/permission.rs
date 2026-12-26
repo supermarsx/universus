@@ -65,6 +65,7 @@ permissions! {
     MonitoringRead => "monitoring:read",
     MonitoringWrite => "monitoring:write",
     AuditRead => "audit:read",
+    StaffChat => "staff:chat",
     AdminManage => "admin:manage",
     SecurityManage => "security:manage",
     McpUse => "mcp:use",
