@@ -134,14 +134,30 @@
 
 /* Chat. */
 .chat-room { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-3); height: clamp(22rem, 68dvh, 46rem); }
-.chat-scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+/* History restores the visible line itself, including when Older disappears. */
+.chat-scroll > button[aria-busy="true"] { cursor: progress; opacity: .7; }
+.chat-scroll { overflow-anchor: none; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .chat-scroll > button { margin: 0 auto var(--space-3); display: flex; }
 .chat-scroll > button[hidden] { display: none; }
-.chat-line { position: relative; padding: .4rem 4.75rem .4rem .6rem; padding-inline: .6rem 4.75rem; border-radius: var(--radius); }
+.chat-line { position: relative; padding: .45rem .6rem; border-radius: var(--radius); }
 .chat-line:hover { background: var(--tint); }
 .chat-line p { max-width: 75ch; overflow-wrap: anywhere; }
 .chat-line.is-mine { box-shadow: inset 2px 0 var(--sun); }
-.line-tools { position: absolute; inset-block-start: .25rem; inset-inline-end: .25rem; display: flex; }
+.chat-meta { display: flex; gap: .15rem .5rem; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.chat-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.chat-meta small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.line-tools { display: flex; flex-wrap: wrap; margin-inline-start: auto; }
+.chat-role { display: inline-block; font-size: .73rem; font-weight: 600; padding: .05rem .35rem; border-radius: .25rem; border: 1px solid currentColor; color: var(--ice); }
+.chat-role.role-admin { color: var(--sun-bright); }
+.chat-quote { display: block; min-height: 0; width: 100%; padding: .35rem .55rem; margin: .25rem 0; background: var(--tint); color: var(--muted); border: 0; border-inline-start: 2px solid var(--ice); border-radius: 0; font-size: var(--text-s); text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-quote:enabled:hover { color: var(--text); background: var(--hover); }
+.reply-preview { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; align-items: center; }
+.reply-preview[hidden], .chat-reactions:empty { display: none; }
+.chat-reactions { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .3rem; }
+.chat-reactions .reaction { background: var(--tint); border: 1px solid var(--edge); color: var(--text); min-height: 1.8rem; padding: .15rem .45rem; border-radius: 1rem; font-size: var(--text-s); }
+.chat-reactions .reaction:is(:hover, [aria-pressed="true"]) { border-color: var(--ice); background: var(--glow); }
+.reaction-options { background: var(--surface); padding: .4rem; border-radius: var(--radius); }
+.chat-line:focus { outline: 1px solid var(--ice); outline-offset: -1px; }
 .line-tools .tool { width: 2rem; height: 2rem; min-height: 0; color: var(--muted); }
 .line-tools .tool:hover { color: var(--sun-bright); }
 .line-tools .icon { width: 1rem; height: 1rem; }
@@ -323,7 +339,7 @@
   .notice-row { grid-template-columns: auto minmax(0, 1fr); }
   .notice-row > .button, .notice-row > .button-row, .notice-row > button { grid-column: 2; justify-self: start; }
   .chat-line { padding-inline-end: .6rem; }
-  .line-tools { position: static; float: inline-end; margin-block-start: -1.9rem; }
+  .chat-meta .line-tools { margin-inline-start: 0; }
 }
 @media (max-width: 30rem) {
   /* The name first; what is known about it below. */
@@ -439,3 +455,14 @@ html[data-motion="full"] .chat-popup { animation: chat-open .16s ease-out; }
 .career ul { list-style: none; padding: 0; margin: 0; }
 .career summary { padding-block: .6rem; color: var(--muted); cursor: pointer; font-size: var(--text-s); }
 .career summary:hover, .career details[open] summary { color: var(--sun); }
+
+.chat-trade-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+}
+.chat-trade-bar[hidden] { display: none; }
+.chat-form .chat-trade-bar button { min-width: 2rem; min-height: 2rem; padding: .3rem .45rem; }
+.chat-trade-bar [data-trade="auto"] { margin-inline-start: auto; }
+.chat-line .chat-listing { display: inline-flex; gap: .3rem; align-items: center; vertical-align: middle; }

@@ -63,7 +63,7 @@
           `${t('social.market.fuel')} · ${amountText({ resource: 'deuterium', amount: maxFuel })}`
         ].join('  ·  ');
         const ok = await confirmAction({ title: matched ? t('commerce.trade.found') : t('commerce.trade.post'), text, confirm: matched ? t('social.market.accept') : t('social.market.offer') });
-        if (!ok) return '';
+        if (!ok || !form.isConnected) return false;
         const result = await send(endpoint, keys.sign({ ...order, expectedListingId, maxFee, maxFuel }));
         keys.done();
         shell.refresh();

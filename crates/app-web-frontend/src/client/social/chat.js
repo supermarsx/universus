@@ -1,9 +1,5 @@
   // --- Chat ------------------------------------------------------------------------
 
-  const CHAT_PAGE = 50;
-  /** Older lines leave the page, so that a long evening does not slow it down. */
-  const CHAT_KEPT = 300;
-
   function muteText(mute) {
     const until = mute.until ? t('social.chat.muted_until', { time: formatDateTime(unixOf(mute.until) * 1000) }) : t('social.chat.muted');
     return mute.reason ? `${until} ${t('shell.error.account_banned_reason', { reason: mute.reason })}` : until;
@@ -34,73 +30,51 @@
     const older = $('[data-older]', root);
     const input = form.elements.text;
     wireChatMentions(log, input, me);
+    const actions = wireChatActions(root, log, input, () => current);
+    const refreshTrade = wireChatTrade(root, input, () => current);
     const restoreDraft = () => {
       root.dataset.channel = current.id;
+      actions.reset();
       input.value = drafts.get(current.id) || '';
       const full = root.closest('.chat-popup')?.querySelector('a');
       if (full) full.href = '/chat?channel=' + id(current.id);
     };
     restoreDraft();
     input.addEventListener('input', () => drafts.set(current.id, input.value));
-    const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 60;
+    let reader;
     const toEnd = () => { if (floatingChat.follows()) scroll.scrollTop = scroll.scrollHeight; };
-    const known = (line) => $$('[data-line]', log).some((node) => node.dataset.line === String(line));
+    const add = lines => reader?.append(lines);
 
-    function lineHtml(line) {
-      const isMine = String(line.authorId) === String(me.id);
-      const name = line.author || t('social.deleted_player');
-      const tools = isMine || !line.author ? '' : `<span class="line-tools"><button type="button" class="tool" data-report-line="${escapeHtml(line.id)}"${tipText(t('social.report.open'))} aria-label="${escapeHtml(t('social.chat.report_line', { name }))}">${icon('flag')}</button><button type="button" class="tool" data-block-author="${escapeHtml(line.author)}"${tipText(t('social.block.open'))} aria-label="${escapeHtml(t('social.block.title', { name }))}">${icon('block')}</button></span>`;
-      return `<li class="chat-line${isMine ? ' is-mine' : ''}" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}"><div class="chat-meta">${chatAuthor(line.authorId, line.author)} <small>${escapeHtml(shortOf(line.sentAt))}</small></div><p dir="auto">${chatText(line.text, me.username)}</p>${tools}</li>`;
-    }
-    function add(lines) {
-      const follows = atEnd();
-      const fresh = lines.filter((line) => !known(line.id));
-      if (!fresh.length) return;
-      $('.empty-state', log)?.remove();
-      $('.chat-lines', log)?.insertAdjacentHTML('beforeend', fresh.map(lineHtml).join(''));
-      if (follows) {
-        const kept = $$('[data-line]', log);
-        kept.slice(0, Math.max(0, kept.length - CHAT_KEPT)).forEach((node) => node.remove());
-        if (kept.length > CHAT_KEPT) older.hidden = false;
-        toEnd();
-      }
-    }
-
+    const lineHtml = line => chatLine(line, me, current);
     /** Whether the player may write, and if not, why. */
     function drawForm() {
       const input = form.elements.text;
       input.maxLength = numeric(current.maxLength) || 500;
       input.disabled = Boolean(current.mute);
+      refreshTrade();
       refuse($('[type="submit"]', form), current.mute ? muteText(current.mute) : '');
       feedback(form, current.mute ? muteText(current.mute) : '', Boolean(current.mute));
     }
 
     async function draw() {
       const channel = current;
+      reader?.stop();
+      const session = reader = chatHistory({ root, log, scroll, older, channel, lineHtml, toEnd });
       log.setAttribute('aria-live', 'off');
       loading(log, t('gameplay.loading'));
       drawForm();
       try {
         const history = await api(`/api/chat/channels/${id(channel.id)}/lines?limit=${CHAT_PAGE}`, { method: 'GET' });
-        if (channel !== current) return;
-        log.innerHTML = `${history.lines.length ? '' : emptyState(t('social.chat.empty'))}<ol class="chat-lines">${history.lines.map(lineHtml).join('')}</ol>`;
-        older.hidden = !history.hasMore;
+        if (reader !== session || !log.isConnected) return;
+        session.loaded(history);
         finish(log);
         await floatingChat.ready();
-        if (channel === current && root.isConnected) toEnd();
-        window.setTimeout(() => log.setAttribute('aria-live', 'polite'), 0);
-      } catch (error) { if (channel === current) failure(log, error, draw); }
+        if (session === reader && log.isConnected) toEnd();
+        window.setTimeout(() => { if (reader === session) log.setAttribute('aria-live', 'polite'); }, 0);
+      } catch (error) { if (reader === session && log.isConnected) failure(log, error, draw); }
     }
 
-    async function catchUp() {
-      const channel = current;
-      const last = $$('[data-line]', log).at(-1)?.dataset.line;
-      if (!last) return draw();
-      const answer = await captureApi(`/api/chat/channels/${id(channel.id)}/lines?after=${id(last)}&limit=${CHAT_PAGE}`);
-      if (!answer.ok || channel !== current) return;
-      if (answer.value.hasMore) return draw();
-      add(answer.value.lines);
-    }
+    const catchUp = () => reader?.catchUp();
 
     /** After joining or leaving an alliance, or a new mute. */
     async function drawChannels() {
@@ -123,21 +97,6 @@
       delete log.dataset.loaded;
       draw();
     });
-    older.addEventListener('click', () => withButtonLock(older, async () => {
-      const first = $('[data-line]', log);
-      const channel = current;
-      if (!first) return;
-      try {
-        const history = await api(`/api/chat/channels/${id(channel.id)}/lines?before=${id(first.dataset.line)}&limit=${CHAT_PAGE}`);
-        if (channel !== current) return;
-        const height = scroll.scrollHeight;
-        log.setAttribute('aria-live', 'off');
-        first.insertAdjacentHTML('beforebegin', history.lines.map(lineHtml).join(''));
-        scroll.scrollTop += scroll.scrollHeight - height;
-        older.hidden = !history.hasMore;
-        window.setTimeout(() => log.setAttribute('aria-live', 'polite'), 0);
-      } catch (error) { tellRefusal(error, 'chat'); }
-    }));
     log.addEventListener('click', (event) => {
       const button = event.target.closest('[data-report-line], [data-block-author]');
       if (!button) return;
@@ -145,7 +104,7 @@
       const { author } = button.closest('[data-line]').dataset;
       // The server sends no more of them; what is on the screen goes now.
       openBlock(button.dataset.blockAuthor, (block) => {
-        if (block.scope !== 'messages') $$('[data-line]', log).filter((node) => node.dataset.author === author).forEach((node) => node.remove());
+        if (block.scope !== 'messages') reader?.block(author);
       });
     });
     form.addEventListener('submit', (event) => {
@@ -153,15 +112,17 @@
       const input = form.elements.text;
       const channel = current;
       const text = input.value.trim();
+      const replyToId = actions.target();
       if (!text) return input.focus();
       withButtonLock($('[type="submit"]', form), async () => {
         feedback(form, '');
         try {
-          const { line } = await send(`/api/chat/channels/${id(channel.id)}/lines`, keys.sign({ text }));
+          const { line } = await send(`/api/chat/channels/${id(channel.id)}/lines`, keys.sign({ text, ...(replyToId ? { replyToId } : {}) }));
           keys.done();
           if (drafts.get(channel.id)?.trim() === text) drafts.delete(channel.id);
           if (!root.isConnected || channel.id !== current.id) return;
           if (input.value.trim() === text) input.value = '';
+          actions.reset(replyToId);
           add([line]);
           toEnd();
         } catch (error) {
@@ -172,7 +133,7 @@
       });
     });
 
-    const stop = root._chatStop = realtime.on((event) => {
+    const unsubscribe = realtime.on((event) => {
       if (!root.isConnected) return stop();
       if (event.type === 'resync') { drawChannels(); return catchUp(); }
       const { eventType: type = '', payload = {} } = event.data || {};
@@ -180,10 +141,12 @@
       if (type === 'chat.line') {
         if (isHere) add([payload]);
         else $$('[data-channel]', root).filter((tab) => tab.dataset.channel === String(payload.channelId)).forEach((tab) => { $('[data-new]', tab).hidden = false; });
-      } else if (type === 'chat.deleted') $$('[data-line]', log).filter((node) => node.dataset.line === String(payload.lineId)).forEach((node) => node.remove());
+      } else if (type === 'chat.deleted') reader?.remove(payload.lineId);
+      else if (type === 'chat.reactions' && isHere) actions.refresh(payload.lineId);
       else if (type === 'chat.changed' && isHere) catchUp();
       else if (['chat.mute_changed', 'alliance.membership_changed'].includes(type)) drawChannels();
     });
+    const stop = root._chatStop = () => { reader?.stop(); reader = null; actions.stop(); unsubscribe(); };
     if (root.dataset.view === 'chat') whenLeft(root, stop);
     finish(root);
     await draw();

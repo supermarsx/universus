@@ -90,6 +90,7 @@
     const form = $('form', dialog);
     whenSent(form, async (inputs) => {
       const done = await task(inputs, form);
+      if (done === false) return;
       dialog.close();
       if (done) notify({ tone: 'good', id: 'order', text: done });
     });

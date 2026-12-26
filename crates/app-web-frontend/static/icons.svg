@@ -160,4 +160,5 @@
 <symbol id="o-technocrat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4.500"/><path d="M7.500 8h1.200M15.300 8h1.200M8.700 7h2.600v2H8.700zM12.700 7h2.600v2h-2.600zM4 21c.5-4 3.500-5.500 8-5.500s7.500 1.500 8 5.500M12 18v3M10 19.500h4"/></symbol>
 <symbol id="help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 1 1 4.1 2.5c-1.1.6-1.4 1-1.4 2.1M12 17v.1"/></symbol>
 <symbol id="status" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+<symbol id="react" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3a9 9 0 1 0 8 8M8 14q4 5 8 0M9 10h.1M15 10h.1M19 2v6m-3-3h6"/></symbol>
 </svg>

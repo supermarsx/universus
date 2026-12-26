@@ -126,6 +126,7 @@
       card.innerHTML = `<div><strong><bdi>${escapeHtml(name)}</bdi></strong><button type="button" class="tool" data-dismiss-card aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
         <small role="status">${escapeHtml(t('gameplay.loading'))}</small>
         <div><a href="/players?id=${id(who)}">${escapeHtml(t('page.players'))}</a>
+        ${who !== String(me.id) ? `<button type="button" class="tool" data-private-player aria-label="${escapeHtml(t('social.chat.private', { name }))}"${tipText(t('social.chat.private', { name }))}>${icon('messages')}</button>` : ''}
         ${canMention ? `<button type="button" class="secondary compact-button" data-mention-player>@ ${escapeHtml(t('social.chat.mention'))}</button>` : ''}</div>`;
       card.hidden = false;
       const frame = room.getBoundingClientRect();
@@ -133,6 +134,7 @@
       const top = at.bottom - frame.top + 4;
       card.style.top = Math.max(0, top + card.offsetHeight <= frame.height ? top : at.top - frame.top - card.offsetHeight - 4) + 'px';
       card.style.left = Math.max(0, Math.min(at.left - frame.left, frame.width - card.offsetWidth - 2)) + 'px';
+      $('[data-private-player]', card)?.addEventListener('click', () => { hide(); privateChatMessage(name, who); });
       $('[data-mention-player]', card)?.addEventListener('click', () => { hide(); insert(name); });
       const status = $('small', card);
       captureApi('/api/users/' + id(who) + '/profile').then(answer => {
@@ -188,7 +190,9 @@
 
     // Rebuild from visible authors after history, socket, removal or channel
     // changes. Unmatched handles stay text and never trigger a directory lookup.
-    new MutationObserver(() => {
+    new MutationObserver(changes => {
+      // Reaction changes and quote previews do not alter the player roster.
+      if (changes.every(change => change.target.closest?.('.chat-reactions, .chat-quote'))) return;
       if (!current?.isConnected) hide();
       people = new Map();
       for (const author of $$('.chat-meta [data-chat-player]', log).reverse()) {
