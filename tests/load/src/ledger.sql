@@ -87,6 +87,7 @@ CREATE FUNCTION load_ledger.is_unit(p_name TEXT) RETURNS BOOLEAN LANGUAGE sql IM
     SELECT p_name = ANY (ARRAY[
         'small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship',
         'battlecruiser', 'bomber', 'destroyer', 'deathstar', 'colony_ship', 'recycler',
+        'salvager', 'surveyor', 'excavator',
         'espionage_probe', 'solar_satellite', 'rocket_launcher', 'light_laser', 'heavy_laser',
         'gauss_cannon', 'ion_cannon', 'plasma_turret', 'small_shield_dome', 'large_shield_dome',
         'anti_ballistic_missile', 'interplanetary_missile'])
@@ -200,6 +201,7 @@ CREATE TRIGGER load_units_changed AFTER UPDATE ON planets FOR EACH ROW
     WHEN ((OLD.small_cargo, OLD.large_cargo, OLD.light_fighter, OLD.heavy_fighter, OLD.cruiser,
            OLD.battleship, OLD.battlecruiser, OLD.bomber, OLD.destroyer, OLD.deathstar,
            OLD.colony_ship, OLD.recycler, OLD.espionage_probe, OLD.solar_satellite,
+           OLD.salvager, OLD.surveyor, OLD.excavator,
            OLD.rocket_launcher, OLD.light_laser, OLD.heavy_laser, OLD.gauss_cannon, OLD.ion_cannon,
            OLD.plasma_turret, OLD.small_shield_dome, OLD.large_shield_dome,
            OLD.anti_ballistic_missile, OLD.interplanetary_missile)
@@ -207,6 +209,7 @@ CREATE TRIGGER load_units_changed AFTER UPDATE ON planets FOR EACH ROW
           (NEW.small_cargo, NEW.large_cargo, NEW.light_fighter, NEW.heavy_fighter, NEW.cruiser,
            NEW.battleship, NEW.battlecruiser, NEW.bomber, NEW.destroyer, NEW.deathstar,
            NEW.colony_ship, NEW.recycler, NEW.espionage_probe, NEW.solar_satellite,
+           NEW.salvager, NEW.surveyor, NEW.excavator,
            NEW.rocket_launcher, NEW.light_laser, NEW.heavy_laser, NEW.gauss_cannon, NEW.ion_cannon,
            NEW.plasma_turret, NEW.small_shield_dome, NEW.large_shield_dome,
            NEW.anti_ballistic_missile, NEW.interplanetary_missile))
@@ -224,12 +227,14 @@ CREATE TRIGGER load_units_changed AFTER UPDATE ON moons FOR EACH ROW
     WHEN ((OLD.small_cargo, OLD.large_cargo, OLD.light_fighter, OLD.heavy_fighter, OLD.cruiser,
            OLD.battleship, OLD.battlecruiser, OLD.bomber, OLD.destroyer, OLD.deathstar,
            OLD.colony_ship, OLD.recycler, OLD.espionage_probe, OLD.solar_satellite,
+           OLD.salvager, OLD.surveyor,
            OLD.rocket_launcher, OLD.light_laser, OLD.heavy_laser, OLD.gauss_cannon, OLD.ion_cannon,
            OLD.plasma_turret, OLD.small_shield_dome, OLD.large_shield_dome)
           IS DISTINCT FROM
           (NEW.small_cargo, NEW.large_cargo, NEW.light_fighter, NEW.heavy_fighter, NEW.cruiser,
            NEW.battleship, NEW.battlecruiser, NEW.bomber, NEW.destroyer, NEW.deathstar,
            NEW.colony_ship, NEW.recycler, NEW.espionage_probe, NEW.solar_satellite,
+           NEW.salvager, NEW.surveyor,
            NEW.rocket_launcher, NEW.light_laser, NEW.heavy_laser, NEW.gauss_cannon, NEW.ion_cannon,
            NEW.plasma_turret, NEW.small_shield_dome, NEW.large_shield_dome))
     EXECUTE FUNCTION load_ledger.site_units('moon');

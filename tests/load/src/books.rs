@@ -196,6 +196,31 @@ const PLANTED: &[(&str, &str)] = &[
 
 /// Shows that the check can fail. For a database that is thrown away after it.
 pub async fn prove(owner: &Client, game: &Game, universe_speed: i32) -> Result<(), String> {
+    // Change only specialist columns so that a missing UPDATE trigger guard
+    // cannot be hidden by another ship changing in the same statement.
+    owner
+        .batch_execute(
+            "BEGIN;
+             UPDATE planets SET salvager = salvager + 1 WHERE id = (SELECT min(id) FROM planets);
+             UPDATE planets SET surveyor = surveyor + 1 WHERE id = (SELECT min(id) FROM planets);
+             UPDATE planets SET excavator = excavator + 1 WHERE id = (SELECT min(id) FROM planets);
+             UPDATE moons SET salvager = salvager + 1
+                 WHERE id = (SELECT min(id) FROM moons WHERE destroyed_at IS NULL);
+             UPDATE moons SET surveyor = surveyor + 1
+                 WHERE id = (SELECT min(id) FROM moons WHERE destroyed_at IS NULL);
+             DO $$ BEGIN
+                 IF (SELECT count(*) FROM load_ledger.units
+                     WHERE tx = pg_current_xact_id()::text::bigint AND amount = 1
+                     AND unit IN ('salvager', 'surveyor', 'excavator'))
+                     <> 3 + (CASE WHEN EXISTS (SELECT FROM moons WHERE destroyed_at IS NULL)
+                                 THEN 2 ELSE 0 END) THEN
+                     RAISE EXCEPTION 'missing specialist ship ledger entry';
+                 END IF;
+             END $$;
+             ROLLBACK;",
+        )
+        .await
+        .map_err(|error| format!("specialist ship check: {error:?}"))?;
     for (kind, fault) in PLANTED {
         owner
             .batch_execute(fault)
