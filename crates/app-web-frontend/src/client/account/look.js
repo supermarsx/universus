@@ -70,11 +70,13 @@
   }
 
   function chatSettings(look, choice) {
-    if (!look.chatAllowed || meta('staff-view')) return '';
-    return `<section class="panel stacked-form" data-chat-settings><h2>${escapeHtml(t('account.look.chat'))}</h2>
+    if ((!look.chatAllowed && !look.chatAutoScrollAllowed) || meta('staff-view')) return '';
+    return `<section class="panel stacked-form"${look.chatAllowed ? ' data-chat-settings' : ''}><h2>${escapeHtml(t('account.look.chat'))}</h2>
+      ${look.chatAutoScrollAllowed ? switchRow({ label: t('account.look.chat_scroll'), checked: look.chatAutoScroll, data: { flag: 'chatAutoScroll' } }) : ''}
+      ${look.chatAllowed ? `
       ${switchRow({ label: t('account.look.chat_show'), checked: look.floatingChat, data: { flag: 'floatingChat' } })}
       ${choice('chatPosition')}
-      ${switchRow({ label: t('account.look.chat_unread'), checked: look.chatUnread, data: { flag: 'chatUnread' } })}</section>`;
+      ${switchRow({ label: t('account.look.chat_unread'), checked: look.chatUnread, data: { flag: 'chatUnread' } })}` : ''}</section>`;
   }
 
   async function loadAppearance(root) {
@@ -119,7 +121,7 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['floatingChat', 'chatPosition', 'chatUnread'].some((key) => key in change)) refreshLook();
+      if (!['floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };

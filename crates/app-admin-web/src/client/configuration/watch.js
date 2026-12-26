@@ -88,6 +88,10 @@
           { label: t('watch.statistics.feature'), value: (row) => pretty(row.feature) },
           { label: t('watch.statistics.uses'), number: true, html: (row) => people(row.uses) }
         ] }))}
+        ${found.pageViews?.length ? section(t('watch.statistics.views'), dataTable({ caption: t('watch.statistics.views_caption'), rows: found.pageViews, columns: [
+          { label: t('watch.statistics.page'), value: (row) => pretty(row.page) },
+          { label: t('watch.statistics.views'), number: true, value: (row) => formatNumber(row.views) }
+        ] })) : ''}
         ${table('days_table', [...found.days].reverse(), { label: t('watch.statistics.day'), value: (row) => showDay(row.day) })}`;
     });
     $$('select', root).forEach((field) => field.addEventListener('change', () => {

@@ -205,6 +205,11 @@
 }
 .shop-premium { background-image: var(--shop-premium); --glint: var(--sun-bright); }
 .shop-matrix { background-image: var(--shop-matrix); --glint: var(--good); }
+.shop-matrix.shop-x3.shop-y1 { background: var(--deck) url(static:command-console.webp) center / cover no-repeat; }
+.shop-card:has(.cosmetic-kind) > .order-about { grid-column: 1 / -1; line-height: 1.5; text-wrap: pretty; }
+.shop-card:has(.cosmetic-kind) > .order-head { align-self: center; }
+.shop-card > .cosmetic-kind { display: flex; align-items: center; gap: .4rem; color: var(--ice); font-size: var(--text-s); }
+.cosmetic-kind .icon { width: 1rem; height: 1rem; }
 .shop-matter { background-image: var(--shop-matter); --glint: var(--dark-matter); }
 .shop-x1 { --shop-x: 33.333333%; }
 .shop-x2 { --shop-x: 66.666667%; }

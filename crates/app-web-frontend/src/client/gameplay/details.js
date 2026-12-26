@@ -56,7 +56,8 @@
     const rows = levels.map(({ level, cost, seconds, effects: values }) => {
       const [state, label, selector] = actions[level - current + 1] || [];
       const button = selector && $(selector, source);
-      const action = button ? `<button type="button" class="secondary compact-button" data-level-action="${state}" aria-label="${escapeHtml(button.getAttribute('aria-label') || label)}">${button.innerHTML}</button>` : '';
+      const symbol = state === 'previous' ? 'demolish' : state === 'current' ? 'adjust-output' : technology ? 'research' : 'upgrade';
+      const action = button ? `<button type="button" class="secondary compact-button" data-level-action="${state}" aria-label="${escapeHtml(button.getAttribute('aria-label') || label)}">${icon(symbol)}</button>` : '';
       return `<tr${state ? ` data-step="${state}"` : ''}><th scope="row">${level}${label ? ` <small>${escapeHtml(label)}</small>` : ''}</th>
         <td>${level ? costList(cost) : '—'}</td><td>${seconds ? escapeHtml(formatDuration(seconds)) : '—'}</td>
         ${effects.map(key => `<td>${escapeHtml(value(key, values?.[key]))}</td>`).join('')}<td>${action}</td></tr>`;
@@ -73,16 +74,21 @@
         const clone = $(`[data-level-action="${state}"]`, dialog);
         if (!clone) continue;
         const control = $(selector, source);
-        clone.disabled = !source.isConnected || !control || control.disabled || control.getAttribute('aria-disabled') === 'true' || control.dataset.pending === 'true';
+        const blocked = !source.isConnected || !control || control.disabled || control.getAttribute('aria-disabled') === 'true' || control.dataset.pending === 'true';
+        clone.setAttribute('aria-disabled', String(blocked));
+        clone.toggleAttribute('data-tip-refused', blocked);
+        const title = clone.getAttribute('aria-label');
+        const reason = blocked && control?.dataset.tip;
+        clone.dataset.tip = reason && reason !== title ? title + ' · ' + reason : title;
         clone.onclick = () => {
-          if (!source.isConnected || !control.isConnected) return;
+          if (blocked || !source.isConnected || !control.isConnected) return;
           dialog.close();
           control.click();
         };
       }
     }
     sync();
-    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ['disabled', 'aria-disabled', 'data-pending'] });
+    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ['disabled', 'aria-disabled', 'data-pending', 'data-tip'] });
     dialog.addEventListener('close', () => observer.disconnect(), { once: true });
     const area = $('.level-scroll', dialog);
     const row = $('[data-step="current"]', area);

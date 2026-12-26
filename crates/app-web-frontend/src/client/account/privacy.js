@@ -87,6 +87,8 @@
     const consentOf = (purpose, channel) => consents.consents.find((consent) => consent.purpose === purpose && consent.channel === channel);
     const isGiven = (consent) => consent?.status === 'granted' && consent.policyVersion === policyVersion && (!consent.expiresAtUnix || consent.expiresAtUnix > serverNow() / 1000);
     const analytics = consentOf('analytics', 'all');
+    const counts = consentOf('page_counts', 'all');
+    const countsOn = consents.pageCountsEnabled ?? (counts ? isGiven(counts) : !analytics || isGiven(analytics));
     const communication = (channel, category) => communications.find((item) => item.channel === channel && item.category === category);
     const channelName = (channel) => t(`account.privacy.channel.${channel}`);
     const categoryName = (category) => t(`account.privacy.category.${category}`);
@@ -114,7 +116,10 @@
         <form method="post" class="panel" data-kind="erasure" novalidate><h2>${text('account.privacy.erase')}</h2><p>${text('account.privacy.erase_text')}</p><p>${text('account.privacy.backups', { days: backupDays })}</p>${hasPassword ? `<div class="stacked-form">${currentPasswordField('erase-password')}</div>` : `<p>${text('account.privacy.erase_provider')}</p>`}<button type="submit" class="danger">${text('account.privacy.erase_do')}</button>${FORM_FEEDBACK}</form>
       </div>
       <section class="panel" id="ads"><h2>${text('account.privacy.ads')}</h2><div data-ad-consent></div></section>
-      <section class="panel" id="analytics"><h2>${text('account.privacy.analytics')}</h2><p>${text('account.privacy.analytics_text')}</p><p>${analytics ? text(isGiven(analytics) ? 'account.privacy.given' : 'account.privacy.not_given', { date: privacyDate(analytics.collectedAtUnix) }) : text('account.privacy.never_asked')}</p><div class="button-row"><button type="button" class="secondary" data-analytics="${isGiven(analytics) ? 'withdrawn' : 'granted'}">${text(isGiven(analytics) ? 'account.privacy.withdraw' : 'account.privacy.allow')}</button></div>${FORM_FEEDBACK}</section>
+      <section class="panel" id="analytics"><h2>${text('account.privacy.analytics')}</h2><p>${text('account.privacy.analytics_text')}</p>
+        <p>${text(countsOn ? 'account.privacy.counts_on' : 'account.privacy.counts_off')}</p>
+        <div class="button-row"><button type="button" class="secondary" data-counts="${countsOn ? 'withdrawn' : 'granted'}">${text(countsOn ? 'account.privacy.withdraw' : 'account.privacy.allow')}</button></div>
+        ${isGiven(analytics) ? `<p>${text('account.privacy.linked')}</p><button type="button" class="secondary" data-analytics="withdrawn">${text('account.privacy.withdraw')}</button>` : ''}${FORM_FEEDBACK}</section>
       <section class="panel" id="messages"><h2>${text('account.privacy.messages')}</h2><p>${text('account.privacy.messages_text')}</p>
         ${dataTable({ caption: t('account.privacy.messages_caption'), columns: [
           { label: t('account.notify.kind'), html: (category) => `${escapeHtml(categoryName(category))}${communication('email', category)?.essential ? ` <small>${text('account.notify.mandatory')}</small>` : ''}` },
@@ -149,6 +154,12 @@
       const lifted = await withIdentity(async () => { await api('/api/privacy/restriction/release', { method: 'POST' }); return true; }, '/account/privacy');
       // It ends every session, this one too.
       if (lifted) await logOut();
+    });
+    withPanel($('[data-counts]', root), async () => {
+      const status = $('[data-counts]', root).dataset.counts;
+      await api('/api/privacy/consents/all', { method: 'PUT', body: jsonBody({ purpose: 'page_counts', status, policyVersion, expectedVersion: counts?.version || 0, confirmed: status === 'granted' }) });
+      startView.countsDisabled = status === 'withdrawn';
+      reopen('account.saved');
     });
     withPanel($('[data-analytics]', root), async () => {
       const { analytics: status } = $('[data-analytics]', root).dataset;

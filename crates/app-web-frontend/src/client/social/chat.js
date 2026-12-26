@@ -33,6 +33,7 @@
     const form = $('#chat-form', root);
     const older = $('[data-older]', root);
     const input = form.elements.text;
+    wireChatMentions(log, input, me);
     const restoreDraft = () => {
       root.dataset.channel = current.id;
       input.value = drafts.get(current.id) || '';
@@ -42,14 +43,14 @@
     restoreDraft();
     input.addEventListener('input', () => drafts.set(current.id, input.value));
     const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 60;
-    const toEnd = () => { scroll.scrollTop = scroll.scrollHeight; };
+    const toEnd = () => { if (floatingChat.follows()) scroll.scrollTop = scroll.scrollHeight; };
     const known = (line) => $$('[data-line]', log).some((node) => node.dataset.line === String(line));
 
     function lineHtml(line) {
       const isMine = String(line.authorId) === String(me.id);
       const name = line.author || t('social.deleted_player');
       const tools = isMine || !line.author ? '' : `<span class="line-tools"><button type="button" class="tool" data-report-line="${escapeHtml(line.id)}"${tipText(t('social.report.open'))} aria-label="${escapeHtml(t('social.chat.report_line', { name }))}">${icon('flag')}</button><button type="button" class="tool" data-block-author="${escapeHtml(line.author)}"${tipText(t('social.block.open'))} aria-label="${escapeHtml(t('social.block.title', { name }))}">${icon('block')}</button></span>`;
-      return `<li class="chat-line${isMine ? ' is-mine' : ''}" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}"><div class="chat-meta">${playerLink(line.authorId, line.author)} <small>${escapeHtml(shortOf(line.sentAt))}</small></div><p dir="auto">${escapeHtml(line.text)}</p>${tools}</li>`;
+      return `<li class="chat-line${isMine ? ' is-mine' : ''}" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}"><div class="chat-meta">${chatAuthor(line.authorId, line.author)} <small>${escapeHtml(shortOf(line.sentAt))}</small></div><p dir="auto">${chatText(line.text, me.username)}</p>${tools}</li>`;
     }
     function add(lines) {
       const follows = atEnd();
@@ -85,7 +86,8 @@
         log.innerHTML = `${history.lines.length ? '' : emptyState(t('social.chat.empty'))}<ol class="chat-lines">${history.lines.map(lineHtml).join('')}</ol>`;
         older.hidden = !history.hasMore;
         finish(log);
-        toEnd();
+        await floatingChat.ready();
+        if (channel === current && root.isConnected) toEnd();
         window.setTimeout(() => log.setAttribute('aria-live', 'polite'), 0);
       } catch (error) { if (channel === current) failure(log, error, draw); }
     }
@@ -195,6 +197,7 @@
     let stop;
     let look;
     let generation = 0;
+    let preferences;
     let channel = '';
     const drafts = new Map();
 
@@ -310,8 +313,8 @@
         window.visualViewport?.removeEventListener('scroll', keyboard);
         apply(null);
       });
-      read();
+      preferences = read();
     }
 
-    return { start, apply };
+    return { start, apply, ready: () => preferences, follows: () => look?.chatAutoScrollAllowed !== false && look?.chatAutoScroll !== false };
   })();

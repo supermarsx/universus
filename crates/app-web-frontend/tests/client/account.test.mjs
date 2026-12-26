@@ -199,6 +199,9 @@ test('floating chat controls reflect the effective account and staff policy', ()
   assert.match(enabled, /chatPosition/);
   assert.match(enabled, /data-flag="chatUnread">/);
   assert.equal(chatSettings({ ...look, chatAllowed: false }), '');
+  const fullOnly = chatSettings({ chatAutoScrollAllowed: true, chatAutoScroll: true });
+  assert.match(fullOnly, /data-flag="chatAutoScroll" checked/);
+  assert.doesNotMatch(fullOnly, /data-flag="floatingChat"/);
   staff = true;
   assert.equal(chatSettings(look), '');
 });

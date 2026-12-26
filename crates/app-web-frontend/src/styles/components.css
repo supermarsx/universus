@@ -304,6 +304,10 @@ tr.is-own { background: var(--tint); box-shadow: inset 2px 0 var(--sun); }
 /* Dialogs. */
 dialog { box-shadow: 0 0 5rem -1rem var(--glow), 0 1.5rem 4rem var(--shade); margin: auto; width: min(30rem, 100% - 2rem); max-height: calc(100dvh - 2rem); padding: 1.25rem; background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-top-color: var(--sun); border-radius: var(--radius); }
 dialog::backdrop { background: var(--shade); }
+.legal-document { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+dialog.game-reader { width: min(46rem, 100% - 1rem); }
+.reader-text { overflow: auto; overscroll-behavior: contain; max-height: 72dvh; padding-inline-end: .6rem; }
+.reader-text > * + * { margin-block-start: 1rem; }
 dialog > h2 { margin-block-end: var(--space-2); }
 :root[data-motion="full"] dialog[open] { animation: rise .16s ease-out; }
 :root[data-motion="full"] dialog.sheet[open] { animation: slide .2s ease-out; }

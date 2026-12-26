@@ -212,4 +212,3 @@
       if (!menu.hidden) suggest();
     }).observe(log, { childList: true, subtree: true });
   }
-

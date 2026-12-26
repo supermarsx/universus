@@ -339,7 +339,7 @@ test('Matrix details explain the selected milestone and reward without claiming 
   assert.equal(panel.match(/data-matrix-source=/g).length, 2);
   assert.deepEqual(panel.match(/data-claim="\d+"/g), ['data-claim="2"']);
   const details = matrixLevel => matrixDetails(progress, { matrixLevel }, items);
-  assert.match(details('1'), /You heard the signal[\s\S]*Claimed/);
+  assert.match(details('1'), /This badge commemorates the first signal[\s\S]*Claimed/);
   assert.match(details('2'), /Points still needed<\/dt><dd>0[\s\S]*Ready to claim/);
   assert.match(details('3'), /Construction takes 15% less time[\s\S]*6 hours/);
   assert.match(details('3'), /Points still needed<\/dt><dd>69[\s\S]*max="120" value="51"/);
