@@ -33,6 +33,7 @@ pub(crate) fn script() -> String {
         include_str!("staff_chat.js"),
         include_str!("security.js"),
         include_str!("rewards.js"),
+        "  let openPlayerView;\n",
         people::SCRIPT,
         configuration::SCRIPT,
         "  }\n",

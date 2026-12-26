@@ -1,4 +1,5 @@
 {
+  "admin.view_bot": "Ver como bot",
   "admin.find": "Buscar página",
   "admin.find_hint": "Buscar páginas o secciones",
   "admin.find_empty": "No hay resultados",

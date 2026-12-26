@@ -149,6 +149,26 @@ async fn staff_run_the_bots_over_http() {
     assert_eq!(site.number("SELECT COUNT(*) FROM bots").await, 3);
 
     let id = bots[0]["id"].as_i64().unwrap();
+    let (status, list) = site.ask("GET /api/admin/bots", &chief, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(list["data"]["bots"][0]["canViewGame"], true, "{list}");
+    let (status, view) = site
+        .ask(
+            &format!("POST /api/admin/users/{id}/view"),
+            &chief,
+            command(json!({})),
+        )
+        .await;
+    assert_eq!(status, 200, "{view}");
+    let view_id = view["data"]["viewId"].as_i64().unwrap();
+    let (status, ended) = site
+        .ask(
+            &format!("POST /api/admin/views/{view_id}/end"),
+            &chief,
+            command(json!({})),
+        )
+        .await;
+    assert_eq!(status, 200, "{ended}");
     let (status, answer) = site
         .ask(
             &format!("PATCH /api/admin/bots/{id}"),

@@ -1,4 +1,5 @@
 {
+  "admin.view_bot": "View as bot",
   "admin.find": "Find a page",
   "admin.find_hint": "Search pages or sections",
   "admin.find_empty": "No matching pages",

@@ -80,6 +80,7 @@
   });
 
   /** Starts a look at the game and hands over the link, which works once. */
+  openPlayerView = viewGame;
   async function viewGame({ id, username: name, universeId, shardId = pageShard() }) {
     const view = await change(`/api/admin/users/${id}/view`, {
       title: t('people.view'), target: player(id, name, shardId), shardId, effect: t('people.view.effect'), confirm: t('people.view.start'), tone: ''

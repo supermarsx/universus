@@ -89,6 +89,27 @@ async fn list(
         Ok(bots) => bots,
         Err(cause) => return staff_error(StaffError::Database(cause)),
     };
+    let candidates: Vec<_> = bots
+        .iter()
+        .filter(|bot| {
+            matches!(bot.state.as_str(), "active" | "paused")
+                && staff
+                    .access
+                    .allows_in(Permission::BotManage, bot.universe_id)
+                && staff
+                    .access
+                    .allows_in(Permission::UserImpersonate, bot.universe_id)
+        })
+        .map(|bot| bot.user_id)
+        .collect();
+    let eligible = match state
+        .database
+        .staff_view_targets(&staff.actor, &candidates)
+        .await
+    {
+        Ok(ids) => ids,
+        Err(error) => return staff_error(error),
+    };
     // The next page starts behind the last one read, also if it is not shown.
     let next = (bots.len() as i64 == limit)
         .then(|| bots.last().map(|bot| bot.user_id))
@@ -100,6 +121,7 @@ async fn list(
             .filter(|bot| staff.access.allows_in(Permission::BotManage, bot.universe_id))
             .map(|bot| json!({
                 "id": bot.user_id,
+                "canViewGame":eligible.contains(&bot.user_id),
                 "username": bot.username,
                 "universeId": bot.universe_id,
                 "personality": bot.personality,

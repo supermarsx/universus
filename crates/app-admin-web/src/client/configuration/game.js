@@ -1173,6 +1173,7 @@
             { label: t('configuration.bots.next'), value: (bot) => bot.state === 'active' && bot.nextTurnAt ? seconds(bot.nextTurnAt) : '–' },
             { label: t('configuration.bots.failures'), html: (bot) => bot.failures ? `${statusChip(formatNumber(bot.failures), 'danger')} ${escapeHtml(bot.lastError || '')}` : '–' },
             { label: t('configuration.actions'), html: (bot) => actions(
+              bot.canViewGame && actButton('inspect', found.indexOf(bot) + 1, t('admin.view_bot'), bot.username),
               actButton('turns', bot.id, t('configuration.bots.what'), bot.username),
               can('bot:config') && ['active', 'paused'].includes(bot.state) && actButton('edit', bot.id, t('configuration.change'), bot.username),
               bot.state === 'active' && actButton('pause', bot.id, t('configuration.bots.pause_one'), bot.username),
@@ -1192,6 +1193,10 @@
         wireActions(list, {
           first: () => bots(),
           next: () => { number += 1; return show(); },
+          inspect: (index) => {
+            const bot = found[Number(index) - 1];
+            if (bot?.canViewGame) return openPlayerView(bot);
+          },
           turns: (id) => showBotTurns(find(id)),
           edit: (id) => changeSomething({
             title: `${t('configuration.change')}: ${find(id).username}`, command: true, seen, reload, shard: shardOf(find(id)),
