@@ -35,7 +35,9 @@
     let data;
     try { data = await api('/api/mcp/tokens'); }
     catch (error) { return failure(root, error, () => loadAssistants(root)); }
-    const { tokens, scopes, defaultDays, maxDays, maxTokens, serverUrl } = data;
+    const { tokens, scopes, defaultDays, maxDays, maxTokens } = data;
+    // The local relay accepts manually issued tokens even without OAuth.
+    const serverUrl = data.serverUrl || (meta('mcp-relay') === '/mcp' && location.protocol === 'https:' ? location.origin + '/mcp' : '');
     const text = (key, values) => escapeHtml(t(key, values));
     const date = (unix) => formatDateTime(unix * 1000);
     const scopeName = (scope) => scope.startsWith('tool:') ? scope.slice(5) : assistantScope(scope, scopes.find((entry) => entry.scope === scope)?.description);
@@ -70,7 +72,7 @@
       <section class="panel"><h2>${text('account.assistants.setup')}</h2><ol class="steps"><li>${text('account.assistants.setup_1')}</li><li>${text('account.assistants.setup_2')}${serverUrl ? ` <code>${escapeHtml(serverUrl)}</code>` : ''}</li><li>${text('account.assistants.setup_3')} <code>${escapeHtml('Authorization: Bearer …')}</code></li><li>${text('account.assistants.setup_4')}</li></ol><p>${text('account.assistants.setup_read')} ${text('assistant.data_leaves')}</p><p>${text('account.assistants.setup_end')}</p><p>${text('account.assistants.setup_care')}</p></section>`;
     {
       const guide = root.lastElementChild;
-      guide.querySelector('ol').insertAdjacentHTML('beforebegin', `<h3>OAuth</h3><p>${text('assistant.oauth_setup')}</p><code>${escapeHtml(endpoint)}</code><h3>Streamable HTTP</h3>`);
+      guide.querySelector('ol').insertAdjacentHTML('beforebegin', `<h3>OAuth</h3><p>${data.serverUrl ? text('assistant.oauth_setup') : text('assistant.oauth_off')}</p><h3>Streamable HTTP</h3><code>${escapeHtml(endpoint)}</code>`);
       guide.querySelector('ol').insertAdjacentHTML('afterend', `<h3>stdio</h3><p>${text('assistant.stdio_setup')}</p>
         <pre class="assistant-config"><code>${escapeHtml(bridge)}</code></pre>
         <button type="button" class="secondary" data-bridge>${text('account.copy')}</button><p>${text('assistant.check')}</p>`);

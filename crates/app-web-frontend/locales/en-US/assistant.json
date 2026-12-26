@@ -1,4 +1,5 @@
 {
+  "assistant.oauth_off": "OAuth is disabled here. Use a token for the connection.",
   "assistant.tools": "Individual tools",
   "assistant.economy": "Economy",
   "assistant.watch": "Fleet watch",

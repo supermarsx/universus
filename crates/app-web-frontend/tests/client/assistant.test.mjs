@@ -11,6 +11,31 @@ const read = (name) => readFileSync(new URL(`../../src/client/account/${name}.js
 const [identity] = /  async function withIdentity[^]*?\n  }\n/.exec(read('sign_in'));
 const source = `${identity}${read('assistant')}`;
 
+test('stdio setup references an environment secret and presets do not preserve write access', () => {
+  const group = value => ({
+    scope: Object.assign(new EventTarget(), { value, checked: true }),
+    tools: [new EventTarget(), new EventTarget()]
+  });
+  const groups = [group('empire:read'), group('fleet:write')];
+  const preset = Object.assign(new EventTarget(), { dataset: { preset: 'empire:read' } });
+  const { assistantBridge, wireTokenChoices } = new Function('registerView', '$', '$$',
+    read('tokens') + '\nreturn { assistantBridge, wireTokenChoices };')(
+    () => {}, (_, g) => g.scope, (selector, g) => selector === '[data-preset]' ? [preset] : g.tools ?? groups
+  );
+  const url = 'https://game.example/mcp';
+  const { args } = JSON.parse(assistantBridge(url)).mcpServers.universus;
+  assert.ok(args.includes(url));
+  assert.ok(args.includes('http-only'));
+  assert.equal(args.at(-1), 'Authorization:${UNIVERSUS_AUTH}');
+  wireTokenChoices({});
+  preset.dispatchEvent(new Event('click'));
+  assert.ok(groups[0].tools.every(t => t.checked));
+  assert.ok(!groups[1].scope.checked && groups[1].tools.every(t => !t.checked));
+  groups[0].tools[0].checked = false;
+  groups[0].tools[0].dispatchEvent(new Event('change'));
+  assert.ok(!groups[0].scope.checked && groups[0].scope.indeterminate);
+});
+
 const ASKED = {
   client: { name: '<b>App</b>', publishedBy: null }, returnsTo: 'app.example', local: false,
   scopes: [{ scope: 'empire:read', description: 'Planets' }, { scope: 'messages:read', description: 'Messages' }],

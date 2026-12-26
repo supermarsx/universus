@@ -1,4 +1,5 @@
 {
+  "assistant.oauth_off": "O OAuth está desativado. Usa um token para a ligação.",
   "assistant.tools": "Ferramentas individuais",
   "assistant.economy": "Economia",
   "assistant.watch": "Vigilância da frota",

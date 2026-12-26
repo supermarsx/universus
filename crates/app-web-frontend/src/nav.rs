@@ -225,11 +225,17 @@ fn marks(state: &AppState, locale: &Locale, claims: &Claims, ads: &pages::ads::P
   <meta name="session-mark" content="{}">
   <meta name="site-version" content="{}">
   <meta name="page-changes" content="{}">
+  <meta name="mcp-relay" content="{}">
 </head>"#,
         crate::install::head(state, locale),
         crate::session::mark(&claims.sub),
         *crate::static_files::VERSION,
         if ads.frames.is_empty() { "on" } else { "off" },
+        if state.mcp_gateway_url.is_some() {
+            "/mcp"
+        } else {
+            ""
+        },
     )
 }
 
