@@ -643,3 +643,24 @@ body { padding-block-end: var(--notice-room, 0px); }
   [data-delete], [data-read], [data-read-all], [data-report], [data-report-line], [data-revoke], [data-end-all], [data-remove], [data-renew],
   [data-cancel-request], [data-ad-allow]
 ) { display: none; }
+
+/* Cookie preferences stay separate from the read-only browser inventory. */
+dialog.cookie-settings { width: min(45rem, 100% - 1rem); max-height: calc(100dvh - 1rem); padding: 0; }
+.cookie-settings .dialog-heading { padding: .8rem 1rem; margin: 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+.cookie-settings[open] { display: flex; flex-direction: column; }
+.cookie-body { overflow: auto; overscroll-behavior: contain; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1rem; }
+.cookie-body > section { border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem; background: color-mix(in srgb, var(--text) 3%, transparent); }
+.cookie-body :is(h3, p) { margin: 0; }
+.cookie-body p { color: var(--muted); font-size: .9rem; line-height: 1.5; }
+.cookie-body :is(section, [data-cookie-counts], details) > * + * { margin-top: .65rem; }
+.cookie-body :is(p, ul):empty { display: none; }
+.cookie-toolbar, .cookie-list li { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; justify-content: space-between; }
+.cookie-fixed { color: var(--sun); font-size: .8rem; }
+.cookie-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .6rem; }
+.cookie-filters label { font-size: .8125rem; color: var(--muted); min-width: 0; }
+.cookie-filters :is(input, select) { margin-top: .3rem; width: 100%; min-width: 0; }
+.cookie-list { padding: 0; margin-bottom: 0; list-style: none; }
+.cookie-list li { border-top: 1px solid var(--line); padding: .6rem 0; overflow-wrap: anywhere; }
+.cookie-list bdi { display: block; font: .85rem ui-monospace, monospace; }
+.cookie-list :is(small, span) { color: var(--muted); font-size: .8rem; }
+.cookie-body summary { cursor: pointer; color: var(--sun); padding-block: .5rem; }

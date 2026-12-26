@@ -44,7 +44,10 @@ function cookieSettings({ player = false, staff = false, blocked = false } = {})
   const result = { focus() { this.focused = true; } };
   const menu = {};
   const consent = {}, privacy = {}, mounted = [];
+  const inventory = Object.fromEntries(['inventory', 'rescan', 'cookie-search', 'cookie-source', 'cookie-kind', 'cookie-total', 'cookie-list']
+    .map(name => [name, Object.assign(new EventTarget(), { value: '' })]));
   const nodes = {
+    ...Object.fromEntries(Object.entries(inventory).map(([name, node]) => ['[data-' + name + ']', node])),
     '[data-cookie-settings]': opener, '.languages details': menu,
     '#resource-bar': player ? {} : null, '[data-cookie-language]': language,
     '[data-cookie-result]': result, '[data-cookie-ads]': consent,
@@ -64,9 +67,12 @@ function cookieSettings({ player = false, staff = false, blocked = false } = {})
   });
   const labels = Object.assign({}, ...['account', 'shell', 'gameplay', 'public'].map(area => JSON.parse(read('locales/en-US/' + area + '.json'))));
   const helpers = {
-    window: { location: { protocol: 'https:' } }, document, meta: () => staff ? 'staff' : '',
+    window: { location: { protocol: 'https:' },
+      sessionStorage: { length: 2, key: index => ['universus.colony', '<script>'][index], getItem: () => assert.fail('storage value read') },
+      get localStorage() { throw Error('blocked'); }
+    }, document, meta: () => staff ? 'staff' : '',
     $: key => key === '[data-forget-motion]' ? (dialog.innerHTML.includes(key.slice(1, -1)) ? forget : null) : nodes[key],
-    icon: String, escapeHtml: String, t: key => { assert.ok(labels[key], key); return labels[key]; },
+    icon: String, escapeHtml: value => value.replaceAll('<', '&lt;').replaceAll('>', '&gt;'), t: (key, vars = {}) => { assert.ok(labels[key], key); return labels[key].replace(/\{(\w+)\}/g, (_, name) => vars[name]); },
     accountMotion: () => player ? 'reduced' : '',
     openDialog: node => { node.shown = true; },
     ...(player ? { adConsentControl: target => mounted.push(target) } : {})
@@ -77,7 +83,7 @@ function cookieSettings({ player = false, staff = false, blocked = false } = {})
   assert.equal(dialog['aria-labelledby'], 'cookie-settings-title');
   assert.match(dialog.innerHTML, /href="\/privacy-policy"/);
   assert.match(dialog.innerHTML, /href="\/impressum"/);
-  return { document, dialog, cookies, menu, language, forget, result, consent, privacy, mounted };
+  return { inventory, document, dialog, cookies, menu, language, forget, result, consent, privacy, mounted };
 }
 
 test('cookie settings remove only a saved motion preference and open the language selector without losing the session', () => {
@@ -106,4 +112,56 @@ test('players use the real advertising choices and account preferences, staff ca
   const staff = cookieSettings({ player: true, staff: true });
   assert.equal(staff.mounted.length, 0);
   assert.doesNotMatch(staff.dialog.innerHTML, /data-cookie-ads|\/account\//);
+});
+
+test('browser inventory filters and rescans names only, with HttpOnly declarations apart', () => {
+  const { inventory, cookies } = cookieSettings();
+  const list = inventory['cookie-list'];
+  assert.match(list.innerHTML, /universus_session_mark/);
+  assert.match(list.innerHTML, /Session change/i);
+  assert.doesNotMatch(list.innerHTML, /01234|still|universus_token|<script>/);
+  assert.match(list.innerHTML, /&lt;script&gt;/);
+  assert.match(inventory.inventory.innerHTML, /universus_token/);
+  assert.match(inventory['cookie-total'].textContent, /Local storage/);
+  inventory['cookie-source'].value = 'sessionStorage';
+  inventory['cookie-source'].dispatchEvent(new Event('change'));
+  assert.doesNotMatch(list.innerHTML, /universus_session_mark/);
+  assert.match(list.innerHTML, /Selected colony/);
+  inventory['cookie-source'].value = '';
+  inventory['cookie-kind'].value = 'other';
+  inventory['cookie-kind'].dispatchEvent(new Event('change'));
+  assert.doesNotMatch(list.innerHTML, /universus.colony/);
+  cookies.set('extra', 'redacted==');
+  inventory.rescan.dispatchEvent(new Event('click'));
+  assert.match(list.innerHTML, /extra/);
+  assert.doesNotMatch(list.innerHTML, /redacted/);
+  inventory['cookie-search'].value = 'EXTRA';
+  inventory['cookie-search'].dispatchEvent(new Event('input'));
+  assert.doesNotMatch(list.innerHTML, /script/);
+  assert.equal(cookies.get('extra'), 'redacted==');
+});
+
+test('page counts use the privacy consent version and update live counting after a successful write', async () => {
+  const target = { isConnected: true };
+  const button = Object.assign(new EventTarget(), { focus() {} });
+  const commands = [];
+  let on = true, pending;
+  const helpers = {
+    startView: {}, $: () => button, escapeHtml: String, t: String, jsonBody: body => body,
+    withButtonLock: (_, run) => { pending = run(); }, failure: (_, error) => { throw error; },
+    api: async (path, command) => {
+      if (!command) return { pageCountsEnabled: on, currentPolicyVersion: 4, consents: [{ purpose: 'page_counts', channel: 'all', version: 3 }] };
+      commands.push([path, command]);
+      on = command.body.status === 'granted';
+    }
+  };
+  const code = read('src/client/cookie_settings.js').split('  function openCookieSettings')[0];
+  await new Function(...Object.keys(helpers), code + 'return cookiePageCounts;')(...Object.values(helpers))(target);
+  button.dispatchEvent(new Event('click'));
+  await pending;
+  assert.deepEqual(commands, [['/api/privacy/consents/all', { method: 'PUT', body: {
+    purpose: 'page_counts', status: 'withdrawn', policyVersion: 4, expectedVersion: 3, confirmed: false
+  } }]]);
+  assert.ok(helpers.startView.countsDisabled);
+  assert.match(target.innerHTML, /counts_off/);
 });
