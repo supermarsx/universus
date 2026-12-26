@@ -122,9 +122,24 @@
       if (!anchor.getClientRects().length || box.bottom < area.top || box.top > area.top + area.height) return hide();
       const body = bubble.firstElementChild;
       body.style.maxHeight = '';
+      // Stacked level actions must stay reachable when moving up or down.
+      const room = box.left - area.left - 16;
+      const beside = anchor.hasAttribute('data-level-action') && room >= 144;
+      bubble.classList.toggle('is-beside', beside);
+      bubble.style.maxWidth = beside ? `min(22rem, ${room}px)` : '';
       // Rounded up: half a pixel too little would bring a scrollbar.
       const sizeOf = () => ({ width: Math.ceil(bubble.getBoundingClientRect().width), height: Math.ceil(bubble.getBoundingClientRect().height) });
       const whole = sizeOf();
+      if (beside) {
+        const centre = box.top + box.height / 2;
+        const top = Math.max(area.top + 8, Math.min(centre - whole.height / 2, area.top + area.height - whole.height - 8));
+        body.style.maxHeight = `${area.height - 18}px`;
+        bubble.classList.remove('is-above');
+        bubble.style.left = `${box.left - whole.width - 8}px`;
+        bubble.style.top = `${top}px`;
+        bubble.style.setProperty('--tip-point', `${centre - top}px`);
+        return;
+      }
       let at = tipPlace(box, whole, area);
       if (at.height < whole.height) {
         body.style.maxHeight = `${at.height - (bubble.offsetHeight - body.offsetHeight)}px`;

@@ -39,6 +39,7 @@
   border-inline-end-color: transparent;
 }
 .tip.is-above::before { inset-block: auto -.375rem; rotate: 225deg; border-color: var(--line-strong) transparent transparent var(--line-strong); }
+.tip.is-beside::before { inset: var(--tip-point) -.375rem auto auto; translate: 0 -50%; rotate: 135deg; border-color: var(--line-strong) transparent transparent var(--line-strong); }
 .tip-body { position: relative; display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); overflow-y: auto; overflow-wrap: anywhere; border-radius: inherit; background: var(--raised) var(--lit); }
 .tip-title { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-m); font-stretch: var(--wide); line-height: 1.25; }
 .tip-title .icon { color: var(--sun); }
