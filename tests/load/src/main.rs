@@ -410,7 +410,7 @@ async fn run(options: Options) -> Result<bool, String> {
         "databaseLog": database_log,
         "books": books,
         "faults": faults.iter().map(|(name, found)| (name.clone(), json!({
-            "count": found.len(), "examples": found.iter().take(12).collect::<Vec<_>>(),
+            "count": found.len(), "examples": found.iter().take(64).collect::<Vec<_>>(),
         }))).collect::<serde_json::Map<_, _>>(),
         "indexes": indexes,
     });

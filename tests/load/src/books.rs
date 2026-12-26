@@ -375,7 +375,20 @@ pub async fn check(
     )
     .await
     .map_err(failed)?;
+    // Keep an independent coverage count, including losses after combat.
+    // A clean run with no such attempts cannot exercise the moon ledger.
+    let moon_attempts = rows(
+        owner,
+        "SELECT count(*) AS attempts,
+                count(*) FILTER (WHERE (moon_destruction->>'deathstarsLost')::bigint > 0) AS losses,
+                count(*) FILTER (WHERE (moon_destruction->>'fleetDestroyed')::boolean
+                    AND loot_metal + loot_crystal + loot_deuterium > 0) AS lost_loot
+         FROM combat_reports WHERE moon_destruction IS NOT NULL AND moon_destruction <> 'null'::jsonb",
+    )
+    .await
+    .map_err(failed)?;
     let summary = json!({
+        "moonDestruction": moon_attempts.first(),
         "resources": totals, "units": units, "darkMatter": dark_matter,
         "battlesThatSankCargo": sunk.len(),
         "confirmedOrders": game.promises.lock().unwrap().len(),
