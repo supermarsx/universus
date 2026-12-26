@@ -146,7 +146,7 @@
   function openAccept(listing, planets, planet, keys, root) {
     formDialog({
       title: t('social.market.accept_title'), submit: t('social.market.accept'),
-      fields: `<p>${tradeLine({ offered: listing.wanted, wanted: listing.offered })}</p><p>${escapeHtml(t('social.market.accept_text', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}</p>${planetChoice('accept-from', planets, planet)}<fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('accept', planet)}</fieldset><div data-quote aria-live="polite"></div>`,
+      fields: `<p><bdi>${escapeHtml(listing.seller.username)}</bdi> ${listing.place ? place(listing.place) : ''}</p><p>${tradeLine({ offered: listing.wanted, wanted: listing.offered })}</p><p>${escapeHtml(t('social.market.accept_text', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}</p>${planetChoice('accept-from', planets, planet)}<fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('accept', planet)}</fieldset><div data-quote aria-live="polite"></div>`,
       opened: (form) => wireQuote(form, $('[data-quote]', form), () => {
         const ships = shipsFrom(form.elements);
         return ships.small_cargo + ships.large_cargo ? { planetId: numeric(form.elements.from.value), ships } : null;
@@ -160,9 +160,8 @@
         if (!(ships.small_cargo + ships.large_cargo)) throw new Error(t('social.market.no_ships'));
         await send(`/api/marketplace/listings/${id(listing.id)}/accept`, keys.sign({ planetId: numeric(fields.from.value), ships }));
         keys.done();
-        root.dataset.tab = 'mine';
         shell.refresh();
-        loadMarketplace(root);
+        if (root) { root.dataset.tab = 'mine'; loadMarketplace(root); }
         return t('social.market.accepted');
       }
     });
