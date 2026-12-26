@@ -290,3 +290,60 @@ async fn no_route_of_play_is_open_while_the_universe_is_not() {
         }
     }
 }
+
+#[tokio::test]
+async fn preregistration_reserves_an_account_without_a_play_session() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let sql = db.client().await;
+    let token = platform_auth::generate_opaque_refresh_token();
+    let digest = platform_auth::refresh_token_digest(&token).to_vec();
+    let launch:i64=sql.query_one("UPDATE universes SET launch_at=date_trunc('second',now())+INTERVAL '1 hour', preregistration_open=TRUE,
+        invitation_only=TRUE,show_selector_when_single=FALSE WHERE id=1 RETURNING EXTRACT(EPOCH FROM launch_at)::BIGINT",&[]).await.unwrap().get(0);
+    sql.execute("INSERT INTO universe_invitations(universe_id,expires_at,max_uses,token_hash) VALUES(1,now()+INTERVAL '1 day',1,$1)",&[&digest]).await.unwrap();
+    let (status, summary) = call(&app, "GET", "/api/universe", &visitor(), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let row = &summary["data"][0];
+    assert_eq!(row["launchAt"], launch);
+    for flag in [
+        "registrationOpen",
+        "preregistrationOpen",
+        "invitationOnly",
+        "launchPending",
+    ] {
+        assert_eq!(row[flag], true, "{row}");
+    }
+    assert_eq!(row["showSelectorWhenSingle"], false);
+    assert!(!summary.to_string().contains(&token));
+    let (status, answer) = call(&app, "GET", "/api/planets", &ada, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(answer["code"], "universe_not_open");
+    let actor = visitor();
+    let send = |body| call(&app, "POST", "/api/auth/register", &actor, Some(body));
+    let mut form = registration("Reserve", Some(1));
+    let (status, answer) = platform_testkit::solving_challenges(form.clone(), send).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "invitation_invalid");
+    form["invitationToken"] = token.into();
+    let (status, answer) = platform_testkit::solving_challenges(form, send).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"]["preregistered"], true);
+    assert_eq!(answer["data"]["launchAt"], launch);
+    assert!(answer["data"].get("token").is_none());
+    assert!(answer["data"].get("refreshToken").is_none());
+    let login = json!({"email":"reserve@example.com","password":PASSWORD});
+    let (status, answer) = call(&app, "POST", "/api/auth/login", &actor, Some(login.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(answer["code"], "universe_not_open");
+    sql.execute(
+        "UPDATE universes SET launch_at=now()-INTERVAL '1 second' WHERE id=1",
+        &[],
+    )
+    .await
+    .unwrap();
+    let (status, answer) = call(&app, "POST", "/api/auth/login", &actor, Some(login)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, _) = call(&app, "GET", "/api/planets", &ada, None).await;
+    assert_eq!(status, StatusCode::OK);
+}

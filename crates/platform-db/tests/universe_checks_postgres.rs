@@ -223,3 +223,124 @@ async fn uni_006_due_fleets_wait_for_the_end_of_maintenance() {
         .unwrap();
     assert_eq!(due.len(), 1);
 }
+
+#[tokio::test]
+async fn invitations_are_atomic_scoped_and_honour_the_launch_clock() {
+    use platform_db::{RegistrationDetails, UniversePlayAccess};
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let sql = db.client().await;
+    let now: i64 = sql
+        .query_one("SELECT EXTRACT(EPOCH FROM clock_timestamp())::BIGINT", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let access = |at, early| UniverseChange::Access {
+        launch_at: at,
+        preregistration_open: early,
+        invitation_only: true,
+        show_selector_when_single: false,
+    };
+    let issue = |byte| UniverseChange::IssueInvitation {
+        expires_at: now + 3600,
+        max_uses: 1,
+        token_hash: vec![byte; 32],
+    };
+    let details = |byte| RegistrationDetails {
+        invitation_hash: Some(vec![byte; 32]),
+        ..RegistrationDetails::default()
+    };
+    let invited = details(7);
+    change(&database, access(Some(now + 1800), false)).await;
+    change(&database, issue(7)).await;
+    assert!(matches!(
+        database
+            .register_account_with(account("Before"), Some(1), &invited)
+            .await,
+        Err(AccountCreateError::RegistrationRefused(
+            RegistrationUniverseError::Closed { .. }
+        ))
+    ));
+    change(&database, access(Some(now + 1800), true)).await;
+    assert!(database.first_open_universe().await.unwrap().is_none());
+    assert_eq!(
+        database.universe_play_access(1).await.unwrap(),
+        UniversePlayAccess::NotOpenYet
+    );
+    let other:i64=sql.query_one("INSERT INTO universes(name,speed,state,registration_open,invitation_only) VALUES('Other',1,'online',TRUE,TRUE) RETURNING id",&[]).await.unwrap().get(0);
+    assert!(matches!(
+        database
+            .register_account_with(account("Other"), Some(other), &invited)
+            .await,
+        Err(AccountCreateError::RegistrationRefused(
+            RegistrationUniverseError::InvalidInvitation
+        ))
+    ));
+    let (a, b) = tokio::join!(
+        database.register_account_with(account("Alice"), Some(1), &invited),
+        database.register_account_with(account("Bruno"), Some(1), &invited)
+    );
+    let (winner, loser) = if a.is_ok() {
+        (a.unwrap(), b)
+    } else {
+        (b.unwrap(), a)
+    };
+    assert!(matches!(
+        loser,
+        Err(AccountCreateError::RegistrationRefused(
+            RegistrationUniverseError::InvalidInvitation
+        ))
+    ));
+    assert!(sql.query_one("SELECT last_resource_update=launch_at FROM planets JOIN universes ON universes.id=planets.universe_id WHERE universe_id=1",&[]).await.unwrap().get::<_,bool>(0));
+    change(&database, issue(8)).await;
+    assert!(matches!(
+        database
+            .register_account_with(account(&winner.username), Some(1), &details(8))
+            .await,
+        Err(AccountCreateError::Duplicate)
+    ));
+    let invitations = database.universe_invitations(1).await.unwrap();
+    assert_eq!((invitations[0].uses, invitations[1].uses), (0, 1));
+    change(
+        &database,
+        UniverseChange::RevokeInvitation {
+            id: invitations[0].id,
+        },
+    )
+    .await;
+    change(&database, access(None, false)).await;
+    assert_eq!(
+        database.universe_play_access(1).await.unwrap(),
+        UniversePlayAccess::Open
+    );
+    assert!(sql
+        .query_one(
+            "SELECT last_resource_update<=clock_timestamp() FROM planets WHERE universe_id=1",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, bool>(0));
+    change(&database, issue(9)).await;
+    sql.execute(
+        "UPDATE universe_invitations SET expires_at=now()-INTERVAL '1 second' WHERE token_hash=$1",
+        &[&vec![9u8; 32]],
+    )
+    .await
+    .unwrap();
+    for byte in [7, 8, 9] {
+        assert!(matches!(
+            database
+                .register_account_with(account("Late"), Some(1), &details(byte))
+                .await,
+            Err(AccountCreateError::RegistrationRefused(
+                RegistrationUniverseError::InvalidInvitation
+            ))
+        ));
+    }
+    change(&database, issue(10)).await;
+    database
+        .register_account_with(account("Late"), Some(1), &details(10))
+        .await
+        .unwrap();
+}

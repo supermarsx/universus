@@ -1,5 +1,7 @@
 //! Universe records, their settings and life cycle, and statistics.
 
+mod access;
+pub use access::*;
 mod landing;
 mod merge;
 
@@ -27,6 +29,11 @@ pub struct UniverseRow {
     pub speed: i32,
     /// The switch. New accounts also need the state `online`.
     pub registration_open: bool,
+    pub launch_at: Option<i64>,
+    pub launch_pending: bool,
+    pub preregistration_open: bool,
+    pub invitation_only: bool,
+    pub show_selector_when_single: bool,
     pub state: UniverseState,
     pub seed: i64,
     pub fleet_speed_multiplier_milli: i32,
@@ -46,7 +53,12 @@ impl UniverseRow {
     }
 
     pub fn accepts_registrations(&self) -> bool {
-        self.registration_open && self.state == UniverseState::Online
+        self.state == UniverseState::Online
+            && if self.launch_pending {
+                self.preregistration_open
+            } else {
+                self.registration_open
+            }
     }
 }
 
@@ -86,6 +98,20 @@ pub enum UniverseChange {
         fleet_speed_multiplier_milli: Option<i64>,
     },
     Registration(bool),
+    Access {
+        launch_at: Option<i64>,
+        preregistration_open: bool,
+        invitation_only: bool,
+        show_selector_when_single: bool,
+    },
+    IssueInvitation {
+        expires_at: i64,
+        max_uses: i32,
+        token_hash: Vec<u8>,
+    },
+    RevokeInvitation {
+        id: i64,
+    },
     /// An empty text removes the announcement.
     Announcement(LocalizedText),
     /// `notice` is used when maintenance starts.
@@ -161,12 +187,16 @@ pub enum RegistrationUniverseError {
     },
     /// No universe was asked for and none is open.
     NoneOpen,
+    InvalidInvitation,
     Database(String),
 }
 
 impl std::fmt::Display for RegistrationUniverseError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidInvitation => {
+                formatter.write_str("A valid invitation for this universe is required")
+            }
             Self::Unknown => formatter.write_str("This universe does not exist"),
             Self::Closed { name, .. } => {
                 write!(formatter, "Registration for {name} is closed")
@@ -184,14 +214,25 @@ pub async fn registration_universe(
     transaction: &Transaction<'_>,
     wanted: Option<i64>,
 ) -> Result<i64, RegistrationUniverseError> {
+    registration_with_invitation(transaction, wanted, None).await
+}
+
+pub(crate) async fn registration_with_invitation(
+    transaction: &Transaction<'_>,
+    wanted: Option<i64>,
+    invitation: Option<&[u8]>,
+) -> Result<i64, RegistrationUniverseError> {
     let row = transaction
         .query_opt(
-            "SELECT id, name, state, registration_open FROM universes
+            "SELECT id, name, state, invitation_only,
+                CASE WHEN launch_at > statement_timestamp() THEN preregistration_open ELSE registration_open END AS allowed
+             FROM universes
              WHERE id > 0
                AND CASE WHEN $1::BIGINT IS NULL
-                        THEN registration_open AND state = 'online'
+                        THEN state = 'online' AND NOT invitation_only
+                             AND CASE WHEN launch_at > statement_timestamp() THEN preregistration_open ELSE registration_open END
                         ELSE id = $1 END
-             ORDER BY id LIMIT 1 FOR SHARE",
+             ORDER BY (launch_at > statement_timestamp()) IS TRUE, id LIMIT 1 FOR SHARE",
             &[&wanted],
         )
         .await
@@ -203,8 +244,24 @@ pub async fn registration_universe(
         });
     };
     let state = state_of(&row).map_err(RegistrationUniverseError::Database)?;
-    if row.get::<_, bool>("registration_open") && state == UniverseState::Online {
-        Ok(row.get("id"))
+    if row.get::<_, bool>("allowed") && state == UniverseState::Online {
+        let id: i64 = row.get("id");
+        if row.get::<_, bool>("invitation_only") {
+            let hash = invitation.ok_or(RegistrationUniverseError::InvalidInvitation)?;
+            let changed = transaction
+                .execute(
+                    "UPDATE universe_invitations SET uses=uses+1
+                 WHERE universe_id=$1 AND token_hash=$2 AND NOT revoked
+                   AND expires_at > clock_timestamp() AND uses < max_uses",
+                    &[&id, &hash],
+                )
+                .await
+                .map_err(|error| RegistrationUniverseError::Database(error.to_string()))?;
+            if changed != 1 {
+                return Err(RegistrationUniverseError::InvalidInvitation);
+            }
+        }
+        Ok(id)
     } else {
         Err(RegistrationUniverseError::Closed {
             name: row.get("name"),
@@ -252,6 +309,7 @@ where
     let row = client
         .query_opt(
             "SELECT speed, fleet_speed_multiplier_milli, state, maintenance_notice, landing_notice,
+                    (launch_at > statement_timestamp()) IS TRUE AS pending,
                     EXTRACT(EPOCH FROM landing_until)::BIGINT AS landing_until
              FROM universes WHERE id = $1 FOR SHARE",
             &[&universe_id],
@@ -260,6 +318,9 @@ where
         .map_err(|error| UniverseFlightError::Database(error.to_string()))?
         .ok_or(UniverseFlightError::NotFound)?;
     match state_of(&row).map_err(UniverseFlightError::Database)? {
+        UniverseState::Online if row.get::<_, bool>("pending") => Err(
+            UniverseFlightError::NotOnline(UniversePlayAccess::NotOpenYet),
+        ),
         UniverseState::Online if row.get::<_, Option<i64>>("landing_until").is_some() => {
             Err(UniverseFlightError::Merging(Box::new(MergeAnnouncement {
                 until_unix: row.get("landing_until"),
@@ -286,6 +347,7 @@ pub enum UniversePlayAccess {
 
 fn play_access(state: UniverseState, row: &tokio_postgres::Row) -> UniversePlayAccess {
     match state {
+        UniverseState::Online if row.get::<_, bool>("pending") => UniversePlayAccess::NotOpenYet,
         UniverseState::Online => UniversePlayAccess::Open,
         UniverseState::Maintenance => UniversePlayAccess::Maintenance {
             notice: row.get("maintenance_notice"),
@@ -301,7 +363,7 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_opt(
-                "SELECT state, maintenance_notice FROM universes WHERE id = $1",
+                "SELECT state, maintenance_notice, (launch_at > statement_timestamp()) IS TRUE AS pending FROM universes WHERE id = $1",
                 &[&universe_id],
             )
             .await
@@ -479,6 +541,11 @@ pub(crate) async fn apply_universe_change(
         ));
     }
     let (action, before, after) = match change {
+        UniverseChange::Access { .. }
+        | UniverseChange::IssueInvitation { .. }
+        | UniverseChange::RevokeInvitation { .. } => {
+            access::apply_access(transaction, &current, change).await?
+        }
         UniverseChange::Seed(seed) => {
             let seed = validate_seed(*seed)?;
             let has_planets = transaction
@@ -597,6 +664,9 @@ async fn universe_rows<C: GenericClient + Sync>(
     let rows = client
         .query(
             "SELECT id, name, speed, registration_open, state, seed,
+                    EXTRACT(EPOCH FROM launch_at)::BIGINT AS launch_at,
+                    (launch_at > statement_timestamp()) IS TRUE AS launch_pending,
+                    preregistration_open, invitation_only, show_selector_when_single,
                     fleet_speed_multiplier_milli, announcement, maintenance_notice,
                     EXTRACT(EPOCH FROM maintenance_started_at)::BIGINT AS maintenance_started_at,
                     merged_into, landing_notice,
@@ -619,6 +689,11 @@ async fn universe_rows<C: GenericClient + Sync>(
                 name: row.get("name"),
                 speed: row.get("speed"),
                 registration_open: row.get("registration_open"),
+                launch_at: row.get("launch_at"),
+                launch_pending: row.get("launch_pending"),
+                preregistration_open: row.get("preregistration_open"),
+                invitation_only: row.get("invitation_only"),
+                show_selector_when_single: row.get("show_selector_when_single"),
                 state: state_of(row)?,
                 seed: row.get("seed"),
                 fleet_speed_multiplier_milli: row.get("fleet_speed_multiplier_milli"),

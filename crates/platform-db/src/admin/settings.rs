@@ -173,6 +173,10 @@ fn describe(row: &UniverseRow) -> Value {
         "speed": row.speed,
         "fleetSpeedMultiplierMilli": row.fleet_speed_multiplier_milli,
         "registrationOpen": row.registration_open,
+        "preregistrationOpen":row.preregistration_open,
+        "launchAt":row.launch_at,
+        "invitationOnly":row.invitation_only,
+        "showSelectorWhenSingle":row.show_selector_when_single,
         "seed": row.seed,
         "announcement": row.announcement,
         "maintenanceNotice": row.maintenance_notice,
@@ -213,6 +217,33 @@ pub(super) async fn change_universe(
     let before = crate::universes::one_universe(work.transaction, universe_id).await?;
     let actor = universe_actor(work).await?;
     let after = apply_universe_change(work.transaction, universe_id, change, actor).await?;
+    match change {
+        UniverseChange::IssueInvitation {
+            token_hash,
+            expires_at,
+            max_uses,
+        } => {
+            let id: i64 = work
+                .transaction
+                .query_one(
+                    "SELECT id FROM universe_invitations WHERE universe_id=$1 AND token_hash=$2",
+                    &[&universe_id, token_hash],
+                )
+                .await?
+                .get(0);
+            return Ok(Done::new(
+                json!({}),
+                json!({"issuedInvitationId":id,"expiresAt":expires_at,"maxUses":max_uses}),
+            ));
+        }
+        UniverseChange::RevokeInvitation { id } => {
+            return Ok(Done::new(
+                json!({"invitationId":id,"revoked":false}),
+                json!({"invitationId":id,"revoked":true}),
+            ))
+        }
+        _ => {}
+    }
     if before == after {
         return Err(StaffError::Conflict("no_change"));
     }

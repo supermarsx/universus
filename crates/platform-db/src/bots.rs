@@ -257,7 +257,8 @@ fn queue_of(kind: &str) -> Option<&'static str> {
 const MAY_PLAY: &str = "EXISTS (
         SELECT 1 FROM config_parameters
         WHERE parameter_key = 'bots.enabled' AND current_value = 'true'
-    ) AND NOT universe.bots_paused AND universe.state = 'online'";
+    ) AND NOT universe.bots_paused AND universe.state = 'online'
+      AND (universe.launch_at IS NULL OR universe.launch_at <= statement_timestamp())";
 
 impl Database {
     /// The bot that has waited longest for its turn, or `None` if no turn is

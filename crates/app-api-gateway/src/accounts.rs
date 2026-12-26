@@ -162,6 +162,7 @@ pub struct RegistrationRefusal {
 impl From<RegistrationUniverseError> for RegistrationError {
     fn from(error: RegistrationUniverseError) -> Self {
         let code = match &error {
+            RegistrationUniverseError::InvalidInvitation => "invitation_invalid",
             RegistrationUniverseError::Unknown => "universe_unknown",
             RegistrationUniverseError::Closed {
                 state: UniverseState::Maintenance,
@@ -528,6 +529,17 @@ impl AccountRepository {
         }
     }
 
+    /// A launch deadline exists only for a persistent universe.
+    pub(crate) async fn pending_launch(&self, id: i64) -> Result<Option<i64>, AuthSessionError> {
+        if matches!(self.backend, AccountBackend::Memory(_)) {
+            return Ok(None);
+        }
+        self.durable()?
+            .pending_universe_launch(id)
+            .await
+            .map_err(AuthSessionError::Database)
+    }
+
     /// The database behind durable accounts. Password, email and second factor
     /// changes exist only there; callers answer 503 without it.
     pub fn durable(&self) -> Result<&Database, AuthSessionError> {
@@ -666,6 +678,9 @@ impl AccountRepository {
         universe_id: Option<i64>,
         details: RegistrationDetails,
     ) -> Result<(Self, AccountRow), RegistrationError> {
+        if details.invitation_hash.is_some() && universe_id.is_none() {
+            return Err(RegistrationUniverseError::InvalidInvitation.into());
+        }
         let Some(router) = self.several_shards() else {
             return self
                 .create_here(input, universe_id, &details)

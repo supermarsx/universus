@@ -11,7 +11,7 @@ use crate::auth::{insert_terms_acceptance, mark_address_verified, BY_LINK};
 use crate::config::load_balance_settings;
 use crate::oauth::insert_provider_identity;
 use crate::{
-    normalize_account_email, post_dark_matter, registration_universe, AccountCreateError,
+    normalize_account_email, post_dark_matter, registration_with_invitation, AccountCreateError,
     AccountCreateInput, AccountRow, CommunicationEvidenceKey, Database, DbResult,
     GameplayStartingStock, ProviderPerson, RegistrationUniverseError,
 };
@@ -24,6 +24,7 @@ pub const COORDINATE_ALLOCATION_MAX_ATTEMPTS: usize = 3;
 pub struct RegistrationDetails {
     pub accepted_terms: Option<AcceptedTerms>,
     pub provider: Option<ProviderRegistration>,
+    pub invitation_hash: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
@@ -47,8 +48,9 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         client
             .query_opt(
-                "SELECT id FROM universes WHERE registration_open AND state = 'online'
-                 ORDER BY id LIMIT 1",
+                "SELECT id FROM universes WHERE id > 0 AND NOT invitation_only AND state = 'online'
+                   AND CASE WHEN launch_at > statement_timestamp() THEN preregistration_open ELSE registration_open END
+                 ORDER BY (launch_at > statement_timestamp()) IS TRUE, id LIMIT 1",
                 &[],
             )
             .await
@@ -104,12 +106,16 @@ impl Database {
         details: &RegistrationDetails,
     ) -> Result<AccountRow, AccountCreateError> {
         let input = input.normalized();
-        let universe_id = registration_universe(transaction, universe_id)
-            .await
-            .map_err(|error| match error {
-                RegistrationUniverseError::Database(error) => AccountCreateError::Database(error),
-                refused => AccountCreateError::RegistrationRefused(refused),
-            })?;
+        let universe_id = registration_with_invitation(
+            transaction,
+            universe_id,
+            details.invitation_hash.as_deref(),
+        )
+        .await
+        .map_err(|error| match error {
+            RegistrationUniverseError::Database(error) => AccountCreateError::Database(error),
+            refused => AccountCreateError::RegistrationRefused(refused),
+        })?;
 
         // A duplicate is an expected refusal. Raising a unique violation would
         // also write the conflicting email or username to PostgreSQL's log.
@@ -389,7 +395,8 @@ async fn create_home_planet(
                 "INSERT INTO planets
                     (user_id, universe_id, name, galaxy, system, position, metal, crystal,
                      deuterium, energy, last_resource_update)
-                 VALUES ($1, $2, 'New Terra', $3, $4, $5, $6, $7, $8, 0, now())
+                 VALUES ($1, $2, 'New Terra', $3, $4, $5, $6, $7, $8, 0,
+                         GREATEST(clock_timestamp(), (SELECT launch_at FROM universes WHERE id = $2)))
                  ON CONFLICT DO NOTHING",
                 &[
                     &account_id,

@@ -69,6 +69,8 @@ struct RegisterRequest {
     /// The first open universe if absent.
     #[serde(default, alias = "universeId")]
     universe_id: Option<i64>,
+    #[serde(default, alias = "invitationToken")]
+    invitation_token: Option<String>,
     /// The language of the page, for the first emails.
     #[serde(default)]
     language: Option<String>,
@@ -296,6 +298,13 @@ async fn legal_handler(
             ""
         };
         details.insert(field.into(), url.into());
+    }
+    for (field, key) in [
+        ("complaintsUrl", "legal.complaints_url"),
+        ("complaintsLabel", "legal.complaints_label"),
+        ("footerLinks", "legal.footer_links"),
+    ] {
+        details.insert(field.into(), value(key).into());
     }
     Ok(success(details))
 }
@@ -627,6 +636,7 @@ async fn register_handler(
         password: Some(input.password),
         device_label: input.device_label,
         universe_id: input.universe_id,
+        invitation_token: input.invitation_token,
         language: input.language,
         terms: input.terms,
         challenge: input.challenge,
@@ -650,6 +660,7 @@ pub(super) struct SignUp {
     pub(super) password: Option<String>,
     pub(super) device_label: Option<String>,
     pub(super) universe_id: Option<i64>,
+    pub(super) invitation_token: Option<String>,
     pub(super) language: Option<String>,
     pub(super) terms: TermsAnswer,
     pub(super) challenge: Option<ChallengeAnswer>,
@@ -751,6 +762,12 @@ pub(super) async fn register(
         password_hash,
     };
     let details = RegistrationDetails {
+        invitation_hash: input
+            .invitation_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(|token| platform_auth::refresh_token_digest(token).to_vec()),
         accepted_terms: Some(accepted_terms),
         provider: input.provider,
     };
@@ -778,6 +795,7 @@ pub(super) async fn register(
     let mut origin = SessionOrigin::new(&security, client.as_deref(), headers, &account);
     origin.device_label = device_label.or(origin.device_label);
     origin.verification_queued = verification_queued;
+    origin.registering = true;
     let response = create_session_payload(&accounts, &account, &security, origin).await;
     Ok((account, response))
 }
@@ -1220,6 +1238,7 @@ async fn revoke_all_sessions_handler(
 
 #[derive(Default)]
 pub(super) struct SessionOrigin {
+    registering: bool,
     pub(super) device_label: Option<String>,
     account_digest: Vec<u8>,
     client_network: Option<String>,
@@ -1261,6 +1280,20 @@ pub(super) async fn create_session_payload(
     security: &SessionSecurityConfig,
     origin: SessionOrigin,
 ) -> Response {
+    if let Some(id) = account.universe_id.filter(|_| account.role == "player") {
+        match accounts.pending_launch(id).await {
+            Ok(Some(launch)) if origin.registering => {
+                return success(serde_json::json!({
+                    "preregistered":true, "universeId":id, "launchAt":launch, "verificationQueued":origin.verification_queued
+                }))
+            }
+            Ok(Some(_)) => {
+                return super::universe::not_playable(platform_db::UniversePlayAccess::NotOpenYet)
+            }
+            Ok(None) => {}
+            Err(error) => return session_repository_error(error),
+        }
+    }
     let config = platform_auth::AuthConfig::from_env();
     let staff_config = match origin.staff_site_seconds {
         None => None,

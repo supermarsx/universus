@@ -190,6 +190,11 @@ struct UniverseSummary {
     player_count: i64,
     /// Whether a new account can join now.
     registration_open: bool,
+    launch_at: Option<i64>,
+    launch_pending: bool,
+    preregistration_open: bool,
+    invitation_only: bool,
+    show_selector_when_single: bool,
     announcement: Option<Value>,
     maintenance_notice: Option<Value>,
     /// Set while a merge is announced: nothing new starts.
@@ -217,6 +222,11 @@ impl From<UniverseRow> for UniverseSummary {
     fn from(row: UniverseRow) -> Self {
         Self {
             registration_open: row.accepts_registrations(),
+            launch_at: row.launch_at,
+            launch_pending: row.launch_pending,
+            preregistration_open: row.preregistration_open,
+            invitation_only: row.invitation_only,
+            show_selector_when_single: row.show_selector_when_single,
             merge: row.announced_merge().as_ref().map(announcement_view),
             id: row.id,
             name: row.name,

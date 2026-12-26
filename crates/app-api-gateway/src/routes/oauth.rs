@@ -83,6 +83,8 @@ struct RegisterRequest {
     #[serde(default)]
     universe_id: Option<i64>,
     #[serde(default)]
+    invitation_token: Option<String>,
+    #[serde(default)]
     language: Option<String>,
     #[serde(default)]
     device_label: Option<String>,
@@ -573,6 +575,7 @@ impl<'a> SignIn<'a> {
                 password: None,
                 device_label: input.device_label,
                 universe_id: input.universe_id,
+                invitation_token: input.invitation_token,
                 language: input.language,
                 terms: input.terms,
                 challenge: input.challenge,
