@@ -19,6 +19,8 @@ fn keys() -> Vec<&'static str> {
             crate::account_age::TRADE,
             crate::account_age::CHAT,
             crate::account_age::ATTACK,
+            "buildings.queue_forecasts",
+            "buildings.compare_forecasts",
         ])
         .collect()
 }

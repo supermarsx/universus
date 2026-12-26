@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = file => readFileSync(new URL('../../' + file, import.meta.url), 'utf8');
+const source = ['buildings', 'tips'].map(name => read('src/client/gameplay/' + name + '.js')).join('\n');
+const messages = Object.assign({}, ...['gameplay', 'forecast', 'tooltips'].map(name => JSON.parse(read('locales/en-US/' + name + '.json'))));
+const queue = [{ status: 'queued', finishesInSeconds: 30 }, { status: 'waiting', finishesInSeconds: 55 }];
+const item = {
+  currentLevel: 2, nextLevel: 5, quote: { metal: 300, timeSeconds: 60 },
+  levels: [{ level: 3, cost: { metal: 70 }, seconds: 15 }]
+};
+const energy = {
+  net: 8, mines: [{ building: 'metal_mine', perHour: 31 }],
+  afterQueue: {
+    net: -10, mines: [{ building: 'metal_mine', perHour: 90 }],
+    nextLevels: [{ building: 'metal_mine', gain: 8, net: -26 }],
+    withoutQueue: [{ building: 'metal_mine', gain: 9, net: 1 }]
+  }
+};
+
+function harness(preferences = {}) {
+  let now = 100000;
+  const tips = {};
+  const given = {
+    captureApi: async () => ({ ok: true, value: preferences }),
+    registerTip: (name, make) => { tips[name] = make; }, tipLive: (_, data) => data,
+    t: (key, values) => messages[key].replace(/\{(\w+)\}/g, (_, field) => values[field]),
+    priceOf: quote => ({ metal: quote.metal }), buildingName: String, numeric: Number,
+    serverNow: () => now, MINE_OF: { metal_mine: 'metal' },
+    RESOURCE_LABELS: { metal: () => 'Metal', energy: () => 'Energy' },
+    formatNumber: String, formatDuration: seconds => seconds + 's', signed: String,
+    shortMoment: epoch => '@' + epoch, amountsText: value => String(value.metal),
+    escapeHtml: String, icon: String
+  };
+  const methods = new Function(...Object.keys(given), source + '\nreturn { buildingPlan, buildingEstimates };')(...Object.values(given));
+  return { ...methods, tips, advance: () => { now += 9000; } };
+}
+
+test('default uses final cumulative queue ETA and compares the independent next level, price, output and power', async () => {
+  const { buildingPlan, buildingEstimates, tips, advance } = harness();
+  const plan = await buildingPlan(queue);
+  const result = buildingEstimates(item, 'metal_mine', energy, plan);
+  assert.match(result.time, /data-ends="215000">115s/);
+  assert.equal(result.outlook, energy.afterQueue);
+  const values = () => tips.order(result.hint).rows.map(row => row[1]);
+  assert.deepEqual(values(), ['Level 5', '300', '55s', '60s', '@215', '90 → 98', '-10 → -26', 'Level 3', '70', '15s', '@115', '31 → 40', '8 → 1']);
+  advance();
+  assert.equal(values()[2], '46s');
+  assert.equal(values()[4], '@215');
+  assert.match(buildingEstimates(item, 'lunar_base', null, plan).time, /data-ends="215000"/);
+});
+
+test('player can show only the next standalone level and no queue countdown', async () => {
+  const { buildingPlan, buildingEstimates, tips } = harness({ queueForecasts: false, compareForecasts: false });
+  const result = buildingEstimates(item, 'metal_mine', energy, await buildingPlan(queue));
+  assert.doesNotMatch(result.time, /data-ends/);
+  assert.match(result.time, />15s</);
+  assert.deepEqual(tips.order(result.hint).rows.map(row => row[1]), ['Level 3', '70', '15s', '@115', '31 → 40', '8 → 1']);
+  assert.equal(item.quote.metal, 300);
+});
+
+test('empty, paused or demolition queues have no speculative completion time', async () => {
+  const { buildingPlan } = harness();
+  for (const orders of [[], [{ status: 'paused' }], [{ status: 'queued', isDemolition: true }]]) {
+    assert.equal(await buildingPlan(orders), null);
+  }
+});

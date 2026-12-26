@@ -1,4 +1,8 @@
 {
+  "configuration.settings.queue_forecasts": "Inclure la file dans les prévisions de construction",
+  "configuration.settings.queue_forecasts_hint": "Afficher par défaut les effets et l’heure de fin après toutes les commandes. Les joueurs peuvent modifier ce choix dans Apparence.",
+  "configuration.settings.compare_forecasts": "Comparer les prévisions de construction",
+  "configuration.settings.compare_forecasts_hint": "Afficher par défaut les deux prévisions dans les infobulles. Les joueurs peuvent modifier ce choix dans Apparence.",
   "configuration.save": "Enregistrer",
   "configuration.review": "Vérifier les modifications",
   "configuration.back": "Retour",

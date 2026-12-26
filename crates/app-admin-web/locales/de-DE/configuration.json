@@ -1,4 +1,8 @@
 {
+  "configuration.settings.queue_forecasts": "Bauwarteschlange in Prognosen einbeziehen",
+  "configuration.settings.queue_forecasts_hint": "Standardmäßig die Auswirkungen und die Fertigstellung nach allen Bauaufträgen anzeigen. Spieler können dies unter Darstellung ändern.",
+  "configuration.settings.compare_forecasts": "Bauprognosen vergleichen",
+  "configuration.settings.compare_forecasts_hint": "Standardmäßig beide Prognosen in Tooltips anzeigen. Spieler können dies unter Darstellung ändern.",
   "configuration.save": "Speichern",
   "configuration.review": "Änderungen prüfen",
   "configuration.back": "Zurück",

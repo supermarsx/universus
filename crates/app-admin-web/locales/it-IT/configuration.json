@@ -1,4 +1,8 @@
 {
+  "configuration.settings.queue_forecasts": "Includi la coda nelle previsioni di costruzione",
+  "configuration.settings.queue_forecasts_hint": "Mostra per impostazione predefinita gli effetti e l’ora di fine dopo tutti gli ordini. I giocatori possono modificare la scelta in Aspetto.",
+  "configuration.settings.compare_forecasts": "Confronta le previsioni di costruzione",
+  "configuration.settings.compare_forecasts_hint": "Mostra per impostazione predefinita entrambe le previsioni nei suggerimenti. I giocatori possono modificare la scelta in Aspetto.",
   "configuration.save": "Salva",
   "configuration.review": "Rivedi modifiche",
   "configuration.back": "Indietro",

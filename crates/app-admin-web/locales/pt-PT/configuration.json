@@ -1,4 +1,8 @@
 {
+  "configuration.settings.queue_forecasts": "Incluir a fila nas previsões de construção",
+  "configuration.settings.queue_forecasts_hint": "Mostrar por predefinição os efeitos e a hora de conclusão após todas as ordens. Os jogadores podem alterar esta escolha em Aspeto.",
+  "configuration.settings.compare_forecasts": "Comparar previsões de construção",
+  "configuration.settings.compare_forecasts_hint": "Mostrar por predefinição ambas as previsões nas dicas. Os jogadores podem alterar esta escolha em Aspeto.",
   "configuration.save": "Guardar",
   "configuration.review": "Rever alterações",
   "configuration.back": "Voltar",

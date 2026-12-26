@@ -1,4 +1,8 @@
 {
+  "forecast.build.with": "Mit Warteschlange",
+  "forecast.build.without": "Ohne Warteschlange",
+  "forecast.build.assumption": "Alle Aufträge müssen bei Baubeginn bezahlt werden können. Preise und Bauschaltflächen gelten immer für den tatsächlichen Auftrag.",
+  "forecast.build.hour": "{name} pro Stunde",
   "forecast.missing": "Es fehlt: {amounts}.",
   "forecast.enough_in": "Genug in {time}",
   "forecast.day_time": "{day} {time}",

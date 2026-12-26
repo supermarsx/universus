@@ -36,8 +36,21 @@ pub struct EnergyOutlook {
     pub production_factor: f64,
     pub mines: Vec<MineOutput>,
     pub next_levels: Vec<NextLevel>,
+    /// Both scenarios use the same production sliders, fuel and active bonuses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_queue: Option<QueueOutlook>,
     /// Empty while there is enough energy.
     pub ways: Vec<EnergyWay>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueOutlook {
+    pub net: i64,
+    pub production_factor: f64,
+    pub mines: Vec<MineOutput>,
+    pub next_levels: Vec<NextLevel>,
+    pub without_queue: Vec<NextLevel>,
 }
 
 /// One mine as it works now, and as it would with enough energy. Without the
@@ -273,6 +286,40 @@ fn satellite_way(
     }))
 }
 
+// Waiting orders are conditional on payment. Apply their levels together so
+// that additional power, mine demand and Excavator limits interact correctly.
+// Times and prices remain the quotes fixed when an order is submitted.
+fn queue_outlook(
+    now: &ResourceMaterialization,
+    levels: [(Building, i32, i32); 5],
+) -> Result<Option<QueueOutlook>, String> {
+    if levels.iter().all(|(_, current, queued)| current == queued) {
+        return Ok(None);
+    }
+    let snapshot = levels
+        .iter()
+        .fold(now.settled, |snapshot, &(building, _, level)| {
+            snapshot.with_level(building, level)
+        });
+    let queued = at(snapshot)?;
+    let next = |base: &ResourceMaterialization, include_queue: bool| {
+        levels
+            .iter()
+            .filter_map(|&(building, current, planned)| {
+                let level = if include_queue { planned } else { current };
+                Some(next_level(base, building, level.checked_add(1)?))
+            })
+            .collect::<Result<Vec<_>, String>>()
+    };
+    Ok(Some(QueueOutlook {
+        net: finite_floor_to_i64(queued.energy_supply - queued.energy_demand)?,
+        production_factor: queued.production_factor,
+        mines: mines(&queued)?,
+        next_levels: next(&queued, true)?,
+        without_queue: next(now, false)?,
+    }))
+}
+
 pub(super) fn energy_outlook(
     user_id: &str,
     context: &GameplayOrderContext,
@@ -300,6 +347,18 @@ pub(super) fn energy_outlook(
         production_factor: now.production_factor,
         mines: mines(now)?,
         next_levels,
+        after_queue: queue_outlook(
+            now,
+            PRODUCERS.map(|building| {
+                let current = context.building_level(building);
+                let added = context
+                    .open_buildings
+                    .get(building.key())
+                    .copied()
+                    .unwrap_or_default();
+                (building, current, current.saturating_add(added))
+            }),
+        )?,
         ways,
     })
 }
@@ -335,6 +394,7 @@ impl Database {
                 production_factor: 1.0,
                 mines: Vec::new(),
                 next_levels: Vec::new(),
+                after_queue: None,
                 ways: Vec::new(),
             }));
         }
@@ -357,6 +417,32 @@ mod tests {
             .with_level(Building::FusionReactor, reactor);
         snapshot.energy_technology = 5;
         at(snapshot).unwrap()
+    }
+
+    #[test]
+    fn forecast_uses_the_whole_queue_and_keeps_an_isolated_next_level() {
+        let now = planet([12, 10, 8], 8, 0);
+        let levels = [
+            (Building::MetalMine, 12, 14),
+            (Building::CrystalMine, 10, 10),
+            (Building::DeuteriumSynthesizer, 8, 8),
+            (Building::SolarPlant, 8, 11),
+            (Building::FusionReactor, 0, 0),
+        ];
+        let projection = queue_outlook(&now, levels).unwrap().unwrap();
+        let planned = planet([14, 10, 8], 11, 0);
+        assert_eq!(projection.mines, mines(&planned).unwrap());
+        assert_eq!(
+            projection.next_levels[0],
+            next_level(&planned, Building::MetalMine, 15).unwrap()
+        );
+        assert_eq!(
+            projection.without_queue[0],
+            next_level(&now, Building::MetalMine, 13).unwrap()
+        );
+        assert!(queue_outlook(&now, levels.map(|(b, l, _)| (b, l, l)))
+            .unwrap()
+            .is_none());
     }
 
     #[test]

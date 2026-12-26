@@ -20,6 +20,7 @@
       const output = settings.ok ? { values: settings.value, paused: !vacation.ok || vacation.value.active } : null;
       // The page is of use without it, too.
       const energy = about.ok ? about.value : null;
+      const plan = await buildingPlan(queue);
       const running = queue.find(isRunning);
       const demolishing = queue.some((order) => order.isDemolition);
       pageHead.fill({
@@ -43,7 +44,8 @@
         })}
         ${output ? buildingProduction(output) : ''}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
-        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
+        ${forecastMode(plan)}
+        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, plan, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
       wireCatalogueTrees(root, nodes);
       $$('[data-output]', root).forEach(button => button.addEventListener('click', () =>
         withButtonLock(button, () => openProduction(planet, button, button.dataset.output))));
@@ -102,13 +104,71 @@
     $$('[data-building-tree]', root).forEach(button => buildingTrees.set(button, nodes));
   }
 
-  function forecastBadge(resource, label, before, after, deficit = false) {
+  // The server already includes every preceding order in each finish time.
+  // Never sum the waits, and never forecast a prohibited order during demolition.
+  async function buildingPlan(queue) {
+    if (!queue.length || queue.some(row => row.isDemolition || row.status === 'paused')) return null;
+    const until = serverNow() + Math.max(...queue.map(row => numeric(row.finishesInSeconds)), 0) * 1000;
+    const preferences = await captureApi('/api/themes/current');
+    const look = preferences.ok ? preferences.value : {};
+    return { until, queued: look.queueForecasts !== false, compare: look.compareForecasts !== false };
+  }
+
+  function forecastMode(plan) {
+    if (!plan) return '';
+    const label = plan.queued ? t('forecast.build.with') : t('forecast.build.without');
+    return `<p class="field-hint"><strong>${escapeHtml(label)}</strong> · ${escapeHtml(t('forecast.build.assumption'))} <a href="/account/appearance#building-forecasts">${escapeHtml(t('shell.settings'))}</a></p>`;
+  }
+
+  function buildingFigures(key, energy) {
+    const next = energy?.nextLevels.find(row => row.building === key);
+    const mine = energy?.mines.find(row => row.building === key);
+    const figures = [];
+    if (next?.gain != null && MINE_OF[key]) {
+      const rate = numeric(mine?.perHour ?? 0);
+      const resource = MINE_OF[key];
+      figures.push([resource, t('forecast.mine.now', { name: RESOURCE_LABELS[resource]() }), formatNumber(Math.round(rate)), formatNumber(Math.round(rate + numeric(next.gain)))]);
+    }
+    if (next && numeric(next.net) !== numeric(energy.net)) {
+      figures.push(['energy', RESOURCE_LABELS.energy(), signed(energy.net), signed(next.net), numeric(next.net) < 0]);
+    }
+    return figures;
+  }
+
+  // The unqueued level is illustrative. The price row and action always refer
+  // to the level the server would actually enqueue, even in comparison mode.
+  function buildingEstimates(item, key, energy, plan) {
+    const queued = energy?.afterQueue;
+    const current = queued ? { ...energy, nextLevels: queued.withoutQueue } : energy;
+    const level = numeric(item.currentLevel) + 1;
+    const first = item.levels?.find(row => numeric(row.level) === level);
+    const scenario = (withQueue) => {
+      const outlook = withQueue ? queued ?? energy : current;
+      const direct = !withQueue && first;
+      return {
+        label: withQueue ? t('forecast.build.with') : t('forecast.build.without'),
+        level: direct ? level : numeric(item.nextLevel), until: withQueue ? plan.until : 0,
+        cost: direct ? first.cost : priceOf(item.quote),
+        seconds: numeric(direct ? first.seconds : item.quote.timeSeconds),
+        figures: buildingFigures(key, outlook)
+      };
+    };
+    const selected = scenario(plan.queued);
+    const scenarios = plan.compare ? [selected, scenario(!plan.queued)] : [selected];
+    const hint = orderTip({ title: buildingName(key), symbol: `b-${key}`, scenarios });
+    const remaining = selected.seconds + Math.max(0, Math.ceil((selected.until - serverNow()) / 1000));
+    const ends = selected.until ? ` data-ends="${selected.until + selected.seconds * 1000}"` : '';
+    const time = `<span class="order-time">${icon('clock')}<button type="button" class="tip-word" aria-description="${escapeHtml(selected.label)}"${hint}${ends}>${escapeHtml(formatDuration(remaining))}</button></span>`;
+    return { outlook: plan.queued ? queued ?? energy : current, figures: selected.figures, hint, time };
+  }
+
+  function forecastBadge(resource, label, before, after, deficit = false, hint = '') {
     const values = `${before} → ${after}`;
-    return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${tipText(`${label} · ${values}`)}>${icon(resource)}<span class="sr-only">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
+    return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${hint || tipText(`${label} · ${values}`)}>${icon(resource)}<span class="sr-only">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
   }
 
   /** Works for planets and moons. A moon has no `energy`. */
-  function buildingCard(item, stock, { nodes, energy = null, output, busy = false, demolishing = false } = {}) {
+  function buildingCard(item, stock, { nodes, energy = null, output, plan = null, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
     const name = buildingName(key);
     const action = buildingActions(item, name, busy, demolishing, output);
@@ -121,21 +181,13 @@
           : `<p class="order-reason">${icon('info')}${escapeHtml(moonRefusal(item.refusalCode, item) || item.unavailableReason || '')}</p>`;
       return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge, body: reason + levels, action });
     }
-    const next = energy?.nextLevels.find(row => row.building === key);
-    const mine = energy?.mines.find(row => row.building === key);
-    const stats = [];
-    if (mine && next?.gain != null) {
-      const now = Math.round(numeric(mine.perHour));
-      const after = Math.round(numeric(mine.perHour) + numeric(next.gain));
-      const resource = MINE_OF[key];
-      stats.push(forecastBadge(resource, t('forecast.mine.now', { name: RESOURCE_LABELS[resource]() }), formatNumber(now), formatNumber(after)));
-    }
-    if (next && numeric(next.net) !== numeric(energy.net)) {
-      stats.push(forecastBadge('energy', RESOURCE_LABELS.energy(), signed(energy.net), signed(next.net), numeric(next.net) < 0));
-    }
+    const comparison = plan && !demolishing ? buildingEstimates(item, key, energy, plan) : null;
+    const figures = comparison?.figures ?? buildingFigures(key, energy);
+    const stats = figures.map(([resource, label, before, after, deficit]) =>
+      forecastBadge(resource, label, before, after, deficit, comparison?.hint));
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy), forecasts: stats.join(''), body: levels, action
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join(''), body: levels, action
     });
   }
 

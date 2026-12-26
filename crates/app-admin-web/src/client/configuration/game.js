@@ -77,6 +77,14 @@
           setting.description = t(`${label}_hint`);
         }
       }
+      if (setting.key === 'buildings.queue_forecasts') {
+        setting.name = t('configuration.settings.queue_forecasts');
+        setting.description = t('configuration.settings.queue_forecasts_hint');
+      }
+      if (setting.key === 'buildings.compare_forecasts') {
+        setting.name = t('configuration.settings.compare_forecasts');
+        setting.description = t('configuration.settings.compare_forecasts_hint');
+      }
       if (setting.key === 'buildings.demolition_enabled') {
         setting.name = t('configuration.settings.demolition');
         setting.description = t('configuration.settings.demolition_hint');

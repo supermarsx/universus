@@ -60,7 +60,25 @@
 
   /** About one order: `{ title, symbol, cost, seconds, planet }`, as text in the key. */
   registerTip('order', (key) => {
-    const { title, symbol, cost, seconds, planet } = JSON.parse(key);
+    const { title, symbol, cost, seconds, planet, scenarios } = JSON.parse(key);
+    if (scenarios) {
+      const now = serverNow();
+      const rows = [];
+      for (const estimate of scenarios) {
+        const delay = Math.max(0, Math.ceil((estimate.until - now) / 1000));
+        const price = Object.fromEntries(Object.entries(estimate.cost).filter(([, amount]) => numeric(amount) > 0));
+        rows.push([estimate.label, t('gameplay.level', { level: estimate.level }), 'total']);
+        rows.push([t('gameplay.levels.cost'), amountsText(price)]);
+        if (estimate.until) rows.push([t('gameplay.buildings.queue'), formatDuration(delay)]);
+        rows.push([t('gameplay.duration'), formatDuration(estimate.seconds)]);
+        rows.push([t('tooltips.done_at'), shortMoment(now / 1000 + delay + estimate.seconds)]);
+        for (const [resource, , before, after, deficit] of estimate.figures) {
+          const label = resource === 'energy' ? RESOURCE_LABELS.energy() : t('forecast.build.hour', { name: RESOURCE_LABELS[resource]() });
+          rows.push([label, `${before} → ${after}`, deficit ? 'danger' : '']);
+        }
+      }
+      return { title, icon: symbol, rows, note: t('forecast.build.assumption') };
+    }
     // Nothing is said about a colony whose figures no answer had.
     const outlook = outlooks.get(String(planet));
     const paid = outlook && waitFor(cost, outlook);

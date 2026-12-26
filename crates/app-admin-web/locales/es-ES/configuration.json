@@ -1,4 +1,8 @@
 {
+  "configuration.settings.queue_forecasts": "Incluir la cola en las previsiones de construcción",
+  "configuration.settings.queue_forecasts_hint": "Mostrar por defecto los efectos y la hora de finalización tras todos los pedidos. Cada jugador puede cambiarlo en Apariencia.",
+  "configuration.settings.compare_forecasts": "Comparar previsiones de construcción",
+  "configuration.settings.compare_forecasts_hint": "Mostrar por defecto ambas previsiones en la ayuda emergente. Cada jugador puede cambiarlo en Apariencia.",
   "configuration.save": "Guardar",
   "configuration.review": "Revisar cambios",
   "configuration.back": "Atrás",

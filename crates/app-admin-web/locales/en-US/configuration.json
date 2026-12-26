@@ -1,4 +1,8 @@
 {
+  "configuration.settings.queue_forecasts": "Include the queue in building forecasts",
+  "configuration.settings.queue_forecasts_hint": "Show the effects and completion time after all current construction orders by default. Players can change this in Appearance.",
+  "configuration.settings.compare_forecasts": "Compare building forecasts",
+  "configuration.settings.compare_forecasts_hint": "By default, show both estimates in tooltips. Players can change this in Appearance.",
   "configuration.save": "Save",
   "configuration.review": "Review changes",
   "configuration.back": "Back",

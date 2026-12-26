@@ -1,4 +1,8 @@
 {
+  "forecast.build.with": "Con coda",
+  "forecast.build.without": "Senza coda",
+  "forecast.build.assumption": "Si presume che ogni ordine venga pagato all’avvio. Prezzi e pulsanti di costruzione si riferiscono sempre all’ordine effettivo.",
+  "forecast.build.hour": "{name} all’ora",
   "forecast.missing": "Mancano: {amounts}.",
   "forecast.enough_in": "Abbastanza tra {time}",
   "forecast.day_time": "{day} {time}",

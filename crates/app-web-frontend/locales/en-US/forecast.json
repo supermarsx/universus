@@ -1,4 +1,8 @@
 {
+  "forecast.build.with": "With queue",
+  "forecast.build.without": "Without queue",
+  "forecast.build.assumption": "Assumes each order is paid when it starts. Prices and build buttons always refer to the actual order.",
+  "forecast.build.hour": "{name} per hour",
   "forecast.missing": "Missing: {amounts}.",
   "forecast.enough_in": "Enough in {time}",
   "forecast.day_time": "{day} {time}",

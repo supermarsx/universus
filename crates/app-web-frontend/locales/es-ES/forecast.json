@@ -1,4 +1,8 @@
 {
+  "forecast.build.with": "Con cola",
+  "forecast.build.without": "Sin cola",
+  "forecast.build.assumption": "Se supone que cada pedido se paga al empezar. Los precios y botones de construcción siempre corresponden al pedido real.",
+  "forecast.build.hour": "{name} por hora",
   "forecast.missing": "Falta: {amounts}.",
   "forecast.enough_in": "Suficiente en {time}",
   "forecast.day_time": "{day} {time}",
