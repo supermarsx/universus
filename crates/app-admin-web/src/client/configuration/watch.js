@@ -6,6 +6,13 @@
   const ago = (seconds) => seconds === null || seconds === undefined ? t('configuration.mcp.never') : t('watch.monitoring.ago', { time: formatDuration(seconds) });
   const megabytes = (bytes) => new Intl.NumberFormat(language, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 }).format(bytes / 1e6);
 
+  // A newer worker can report jobs this admin build hasn't seen yet.
+  function scheduledTaskName(task) {
+    const key = `watch.monitoring.job.${task}`;
+    const label = Object.prototype.hasOwnProperty.call(texts, key) ? t(key) : t('watch.monitoring.other_task');
+    return `${escapeHtml(label)}<code class="row-note long-text" dir="ltr">${escapeHtml(task)}</code>`;
+  }
+
   function shardState(shard) {
     const title = t('watch.monitoring.server', { name: shard.shardId });
     if (!shard.answers) return section(title, `<p class="callout" role="alert">${escapeHtml(t('watch.monitoring.silent'))}</p>`);
@@ -41,7 +48,7 @@
     root.innerHTML = `<div class="toolbar"><p>${escapeHtml(t('watch.monitoring.text', { time: when(Date.now() / 1000) }))}</p>${refreshButton()}</div>
       ${shards.map(shardState).join('')}
       ${section(t('watch.monitoring.tasks'), `${unavailableShards.length ? `<p class="callout" role="alert">${escapeHtml(t('watch.monitoring.tasks_missing', { names: unavailableShards.join(', ') }))}</p>` : ''}${dataTable({ caption: t('watch.monitoring.tasks_caption'), rows: tasks, empty: t('watch.monitoring.no_tasks'), columns: [
-        { label: t('watch.monitoring.task'), value: (task) => pretty(task.task) },
+        { label: t('watch.monitoring.task'), html: (task) => scheduledTaskName(task.task) },
         ...(several ? [{ label: t('configuration.shards.shard'), value: (task) => task.shardId }] : []),
         { label: t('watch.monitoring.waiting'), number: true, value: (task) => formatNumber(task.waiting) },
         { label: t('watch.monitoring.delay'), number: true, value: (task) => task.delaySeconds ? formatDuration(task.delaySeconds) : '–' },
