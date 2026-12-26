@@ -102,6 +102,11 @@
     $$('[data-building-tree]', root).forEach(button => buildingTrees.set(button, nodes));
   }
 
+  function forecastBadge(resource, label, before, after, deficit = false) {
+    const values = `${before} → ${after}`;
+    return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${tipText(`${label} · ${values}`)}>${icon(resource)}<span class="sr-only">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
+  }
+
   /** Works for planets and moons. A moon has no `energy`. */
   function buildingCard(item, stock, { nodes, energy = null, output, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
@@ -122,15 +127,15 @@
     if (mine && next?.gain != null) {
       const now = Math.round(numeric(mine.perHour));
       const after = Math.round(numeric(mine.perHour) + numeric(next.gain));
-      stats.push(t('forecast.mine.now', { name: RESOURCE_LABELS[MINE_OF[key]]() }) + ' · ' + formatNumber(now) + ' → ' + formatNumber(after));
+      const resource = MINE_OF[key];
+      stats.push(forecastBadge(resource, t('forecast.mine.now', { name: RESOURCE_LABELS[resource]() }), formatNumber(now), formatNumber(after)));
     }
     if (next && numeric(next.net) !== numeric(energy.net)) {
-      stats.push(RESOURCE_LABELS.energy() + ' · ' + signed(energy.net) + ' → ' + signed(next.net));
+      stats.push(forecastBadge('energy', RESOURCE_LABELS.energy(), signed(energy.net), signed(next.net), numeric(next.net) < 0));
     }
-    const body = stats.map(line => `<p class="card-output">${escapeHtml(line)}</p>`).join('') + levels;
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy), body, action
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy), forecasts: stats.join(''), body: levels, action
     });
   }
 

@@ -593,7 +593,17 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .card-tree[open] { padding-block-end: .5rem; border-block-end: 1px solid var(--line); }
 .card-tree strong, .card-tree a { display: block; margin-block-start: .5rem; }
 .card-tree .requirements { margin-block: .35rem; }
-.card-output { font-size: var(--text-s); font-variant-numeric: tabular-nums; color: var(--ice); }
+.order-line.with-forecasts { flex-wrap: wrap; justify-content: flex-start; gap: .35rem; }
+.with-forecasts .order-wait { margin-inline-start: auto; }
+:is(.order-line, .thing-window) .forecast-badge {
+  display: inline-flex; align-items: center; gap: .28rem; max-width: 100%; min-height: 1.65rem;
+  padding: .12rem .42rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--ice) 7%, transparent); color: var(--ice);
+  font-size: .78rem; font-variant-numeric: tabular-nums; cursor: help; overflow-wrap: anywhere;
+}
+.forecast-badge .icon { width: .9rem; height: .9rem; flex: none; }
+:is(.order-line, .thing-window) .forecast-badge.is-deficit { color: var(--danger); }
+:is(.order-line, .thing-window) .forecast-badge:is(:focus-visible, :hover) { border-color: currentColor; }
 
 .order-head:has(.building-tree) { align-items: center; gap: .35rem; }
 .order-head:has(.building-tree) h3 { flex: 1 1 7rem; }

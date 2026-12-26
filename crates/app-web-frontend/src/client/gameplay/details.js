@@ -15,7 +15,7 @@
     : escapeHtml(name));
 
   /** The parts of a card that are worth repeating. They have no ids and no controls. */
-  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-pay > .cost, .shop-card > .cost, .item-price, .money-list, .card-output, .cosmetic-kind';
+  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-pay > .cost, .shop-card > .cost, .item-price, .money-list, .forecast-badge, .cosmetic-kind';
 
   /**
    * The large picture once there is one, and until then the small design, only

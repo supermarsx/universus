@@ -5,12 +5,12 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = Object.assign({}, ...['gameplay', 'refusals'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const texts = Object.assign({}, ...['gameplay', 'refusals', 'forecast'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
 const parts = ['shared', 'fleet', 'buildings', 'moons'].map((part) => read(`src/client/gameplay/${part}.js`)).join('\n');
 const lock = read('src/client/core.js').match(/async function withButtonLock\([\s\S]*?\n {2}\}/)[0];
 const tips = read('src/client/tooltip.js').match(/^  const (?:tipText|refusal) = .*$/gm).join('\n');
 
-function page({ at = '/api/planets/9', buildingType = 'metalMine', confirm = true, busy = false, error } = {}) {
+function page({ at = '/api/planets/9', buildingType = 'metalMine', confirm = true, busy = false, energy = null, error } = {}) {
   const events = [];
   let click;
   const button = {
@@ -21,6 +21,8 @@ function page({ at = '/api/planets/9', buildingType = 'metalMine', confirm = tru
   const given = {
     document: { addEventListener() {} }, language: 'en-US', numeric: Number, pretty: String, texts, escapeHtml: String, icon: String,
     t: (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name])),
+    MINE_OF: { metal_mine: 'metal' }, RESOURCE_LABELS: { metal: () => 'Metal', energy: () => 'Energy' },
+    formatNumber: String, signed: n => n > 0 ? '+' + n : String(n), tipWord: html => html, orderTip: () => '',
     formatDuration: (seconds) => seconds + 's', art: { html: () => '' }, thingLink: String, energyLines: () => '', costList: () => '',
     $$: (selector) => selector === '[data-demolish]' ? [button] : [],
     confirmAction: async (options) => { events.push(options); return confirm; },
@@ -30,9 +32,22 @@ function page({ at = '/api/planets/9', buildingType = 'metalMine', confirm = tru
   };
   const { buildingCard, wireDemolition, buildingQueueItem } = new Function(...Object.keys(given), `${parts}\n${lock}\n${tips}\nreturn { buildingCard, wireDemolition, buildingQueueItem };`)(...Object.values(given));
   wireDemolition({ isConnected: true }, at, { name: 'Terra' }, () => events.push('reload'));
-  const card = (extra, busy, demolishing) => buildingCard({ buildingType, currentLevel: 2, nextLevel: 3, demolitionEnabled: true, demolitionSeconds: 83, ...extra }, null, { busy, demolishing });
+  const card = (extra, busy, demolishing) => buildingCard({ buildingType, currentLevel: 2, nextLevel: 3, demolitionEnabled: true, demolitionSeconds: 83, ...extra }, null, { busy, demolishing, energy });
   return { card, click, events, buildingQueueItem };
 }
+
+test('forecasts sit beside the timer with named tooltips and a signed deficit', () => {
+  const { card } = page({ energy: {
+    net: 1, mines: [{ building: 'metal_mine', perHour: 637 }],
+    nextLevels: [{ building: 'metal_mine', gain: 50, net: -46 }]
+  } });
+  const result = card({ quote: { timeSeconds: 30 } });
+  assert.match(result, /order-line with-forecasts.*order-time.*30s.*forecast-badge.*637 → 687.*forecast-badge is-deficit.*\+1 → -46/);
+  assert.match(result, /data-tip="Metal an hour now · 637 → 687"/);
+  assert.match(result, /data-tip="Energy · \+1 → -46"/);
+  assert.doesNotMatch(card({}), /forecast-badge/);
+  assert.doesNotMatch(page().card({ quote: { timeSeconds: 30 } }), /forecast-badge/);
+});
 
 test('only built levels with demolition enabled offer removal, even when no upgrade fits', () => {
   const { card } = page();
