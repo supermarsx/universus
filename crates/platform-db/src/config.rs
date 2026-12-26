@@ -926,6 +926,9 @@ async fn change_one(
         SettingChange::Reset => ("reset", default_value.as_str()),
     };
     let new_value = rule.accept(wanted).map_err(refused)?;
+    if key == "chat.floating_position" && !crate::CHAT_POSITIONS.contains(&new_value.as_str()) {
+        return Err(refused("must be left or right".into()));
+    }
     if matches!(key.as_str(), "legal.terms_url" | "legal.privacy_url")
         && !new_value.is_empty()
         && crate::https_host(&new_value).is_none()

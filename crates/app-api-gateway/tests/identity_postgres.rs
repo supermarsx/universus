@@ -1090,6 +1090,7 @@ async fn a_restricted_player_signs_in_lifts_the_restriction_and_plays() {
     // High contrast stays on the pages that are left to them.
     let look = site.get("/api/themes/current", &restricted).await;
     assert_eq!(look.status, StatusCode::OK, "{}", look.body);
+    assert_eq!(look.body["data"]["chatAllowed"], false);
     let state = site.get("/api/privacy/restriction", &restricted).await;
     assert_eq!(state.status, StatusCode::OK, "{}", state.body);
     assert_eq!(state.body["data"]["active"], true);

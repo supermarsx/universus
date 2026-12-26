@@ -7,7 +7,8 @@ The going-live list: what only the owner can supply or decide. The game runs wit
 | What | Setting or place | Until then |
 | --- | --- | --- |
 | Domain name, server, [reverse proxy](server-admin/reverse-proxy.md) with TLS | `PUBLIC_SITE_URL`, `REALTIME_ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `ADMIN_SITE_URL` | Registration over plain HTTP is refused |
-| Terms and privacy policy, written with legal advice, and their version | `TERMS_VERSION`, `TERMS_URL`, `PRIVACY_POLICY_URL` | Players see placeholders and accept a draft |
+| Public operator details and applicable disclosures | Fill in **Legal notice** in global server settings. Review `/impressum` while signed out. Only enter information intended for publication. | Empty fields are omitted |
+| Terms and privacy policy, written with legal advice, and their version | Set `TERMS_VERSION`. The two HTTPS links under **Legal notice** override `TERMS_URL` and `PRIVACY_POLICY_URL`. Check `/terms` and `/privacy-policy` from registration. | Players see placeholders and accept a draft if neither source provides links |
 | Minimum age | `MINIMUM_AGE` | 16 |
 | [Mail server](server-admin/providers.md#mail), sender address, and SPF, DKIM and DMARC for its domain | `EMAIL_PROVIDER_URL`, `EMAIL_FROM`, `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` | Nobody can reset a password or verify an address, and accounts stop after 7 days |
 | [Backup](server-admin/backups.md) keys, two safe places for the private one, a second disk | `BACKUP_ENCRYPTION_RECIPIENT`, `BACKUP_DATABASE_PASSWORD`, `BACKUP_LOCATION` | No backups, and upgrades that change the database are refused |

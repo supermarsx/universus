@@ -29,6 +29,105 @@ async fn put(app: &Router, player: &Actor, path: &str, body: Value) -> (u16, Val
     (status.as_u16(), body[part].clone())
 }
 
+#[tokio::test]
+async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_master_switch() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Listener", "player").await;
+    let other = sign_in(&db, "Sibling", "player").await;
+    let settings = db.database();
+    let defaults = get(&app, &player, CHOICE).await;
+    assert_eq!(defaults["chatAllowed"], true);
+    assert_eq!(defaults["floatingChat"], true);
+    assert_eq!(defaults["chatPosition"], "right");
+    assert_eq!(defaults["chatUnread"], true);
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"themeKey":"polar"}))
+            .await
+            .0,
+        200
+    );
+    for (key, value) in [
+        ("chat.floating_default", "false"),
+        ("chat.floating_position", "left"),
+        ("chat.floating_unread", "false"),
+    ] {
+        settings
+            .set_setting(key, value, player.id, Some("Chat defaults"))
+            .await
+            .unwrap();
+    }
+    let inherited = get(&app, &player, CURRENT).await;
+    assert_eq!(inherited["floatingChat"], false);
+    assert_eq!(inherited["chatPosition"], "left");
+    assert_eq!(inherited["chatUnread"], false);
+    let (status, chosen) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"floatingChat":true,"chatPosition":"right"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(chosen["themeKey"], "polar");
+    assert_eq!(chosen["chatUnread"], false);
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"chatAllowed":true}))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        put(
+            &app,
+            &player,
+            CHOICE,
+            json!({"chatPosition":"top","floatingChat":false})
+        )
+        .await
+        .0,
+        400
+    );
+    assert!(matches!(
+        settings
+            .set_setting("chat.floating_position", "top", player.id, None)
+            .await,
+        Err(platform_db::SettingChangeError::Invalid(_))
+    ));
+    settings
+        .set_setting("chat.floating_enabled", "false", player.id, None)
+        .await
+        .unwrap();
+    assert_eq!(get(&app, &player, CHOICE).await["chatAllowed"], false);
+    assert_eq!(get(&app, &other, CURRENT).await["chatAllowed"], false);
+    settings
+        .reset_setting("chat.floating_enabled", player.id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"chatUnread":true}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"highContrast":true}))
+            .await
+            .0,
+        200
+    );
+    let saved = get(&app, &player, CURRENT).await;
+    assert_eq!(saved["chatAllowed"], true);
+    assert_eq!(saved["floatingChat"], true);
+    assert_eq!(saved["chatPosition"], "right");
+    assert_eq!(saved["chatUnread"], true);
+    assert_eq!(saved["style"], "polar");
+    let untouched = get(&app, &other, CHOICE).await;
+    assert_eq!(untouched["floatingChat"], false);
+    assert_eq!(untouched["chatPosition"], "left");
+    assert_eq!(untouched["chatUnread"], false);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_theme_is_free_or_owned() {
     let db = TestDatabase::create().await;
@@ -63,7 +162,8 @@ async fn a_theme_is_free_or_owned() {
     assert_eq!(
         look,
         json!({"style": "ember", "highContrast": true, "motion": "reduced", "motionAsked": true,
-               "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": ""})
+               "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
+               "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatUnread":true})
     );
     // UIX-027: "as my device" is an answer, too, and nobody asks again.
     let (_, answer) = put(&app, &player, CHOICE, json!({"motion": "auto"})).await;

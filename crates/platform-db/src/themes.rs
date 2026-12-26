@@ -33,6 +33,8 @@ fn light_style(code: &str) -> Option<&'static str> {
         .map(|(_, light)| *light)
 }
 
+pub const CHAT_POSITIONS: [&str; 2] = ["left", "right"];
+
 pub const MAX_CUSTOM_CSS_BYTES: usize = 32 * 1024;
 
 /// The choices of the player besides the theme. The first is what an account
@@ -59,6 +61,10 @@ pub struct PlayerLook {
     pub page_header: String,
     /// One of [`BACKDROPS`].
     pub backdrop: String,
+    /// A missing choice follows the relevant global default.
+    pub floating_chat: Option<bool>,
+    pub chat_position: Option<String>,
+    pub chat_unread: Option<bool>,
     /// As the player typed it. It must pass the filter before anybody uses it.
     pub custom_css: String,
     pub custom_css_enabled: bool,
@@ -82,6 +88,9 @@ pub struct LookChange {
     pub high_contrast: Option<bool>,
     pub page_header: Option<String>,
     pub backdrop: Option<String>,
+    pub floating_chat: Option<bool>,
+    pub chat_position: Option<String>,
+    pub chat_unread: Option<bool>,
 }
 
 fn read(row: Option<Row>) -> PlayerLook {
@@ -94,6 +103,9 @@ fn read(row: Option<Row>) -> PlayerLook {
             high_contrast: false,
             page_header: PAGE_HEADERS[0].to_string(),
             backdrop: BACKDROPS[0].to_string(),
+            floating_chat: None,
+            chat_position: None,
+            chat_unread: None,
             custom_css: String::new(),
             custom_css_enabled: false,
         };
@@ -121,12 +133,44 @@ fn read(row: Option<Row>) -> PlayerLook {
         high_contrast: row.get("high_contrast"),
         page_header: row.get("page_header"),
         backdrop: row.get("backdrop"),
+        floating_chat: row.get("floating_chat"),
+        chat_position: row.get("chat_position"),
+        chat_unread: row.get("chat_unread"),
         custom_css: row.get("custom_css"),
         custom_css_enabled: row.get("custom_css_enabled"),
     }
 }
 
+pub struct FloatingChat {
+    pub allowed: bool,
+    pub enabled: bool,
+    pub position: String,
+    pub unread: bool,
+}
+
 impl Database {
+    /// Read all defaults from one snapshot on the global settings shard.
+    pub async fn floating_chat(&self, look: &PlayerLook) -> Result<FloatingChat, PremiumShopError> {
+        let row = self.cosmetic_client().await?.query_one(
+            "SELECT (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_enabled'),
+                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_default'),
+                    (SELECT current_value FROM config_parameters WHERE parameter_key = 'chat.floating_position'),
+                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_unread')",
+            &[],
+        ).await?;
+        Ok(FloatingChat {
+            allowed: row.get::<_, Option<bool>>(0).unwrap_or(false),
+            enabled: look.floating_chat.or_else(|| row.get(1)).unwrap_or(true),
+            position: look
+                .chat_position
+                .clone()
+                .or_else(|| row.get(2))
+                .filter(|side| CHAT_POSITIONS.contains(&side.as_str()))
+                .unwrap_or_else(|| "right".into()),
+            unread: look.chat_unread.or_else(|| row.get(3)).unwrap_or(true),
+        })
+    }
+
     pub async fn player_look(&self, user_id: i32) -> Result<PlayerLook, PremiumShopError> {
         let row = self
             .cosmetic_client()
@@ -139,6 +183,7 @@ impl Database {
                         COALESCE(look.high_contrast, FALSE) AS high_contrast,
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
+                        look.floating_chat, look.chat_position, look.chat_unread,
                         COALESCE(look.custom_css, '') AS custom_css,
                         COALESCE(look.custom_css_enabled, FALSE) AS custom_css_enabled
                  FROM users
@@ -195,6 +240,7 @@ impl Database {
             (&change.page_header, PAGE_HEADERS.as_slice()),
             (&change.motion, MOTIONS.as_slice()),
             (&change.backdrop, BACKDROPS.as_slice()),
+            (&change.chat_position, CHAT_POSITIONS.as_slice()),
         ] {
             if chosen
                 .as_deref()
@@ -247,11 +293,11 @@ impl Database {
                 // `reduce_motion` is what a program of the version before reads.
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
-                     page_header, backdrop)
+                     page_header, backdrop, floating_chat, chat_position, chat_unread)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
-                         COALESCE($6::TEXT, 'auto'))
+                         COALESCE($6::TEXT, 'auto'), $7::BOOLEAN, $8::TEXT, $9::BOOLEAN)
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
                     motion = COALESCE($3::TEXT, theme_preferences.motion),
@@ -260,7 +306,10 @@ impl Database {
                                              theme_preferences.reduce_motion),
                     high_contrast = COALESCE($4::BOOLEAN, theme_preferences.high_contrast),
                     page_header = COALESCE($5::TEXT, theme_preferences.page_header),
-                    backdrop = COALESCE($6::TEXT, theme_preferences.backdrop)",
+                    backdrop = COALESCE($6::TEXT, theme_preferences.backdrop),
+                    floating_chat = COALESCE($7::BOOLEAN, theme_preferences.floating_chat),
+                    chat_position = COALESCE($8::TEXT, theme_preferences.chat_position),
+                    chat_unread = COALESCE($9::BOOLEAN, theme_preferences.chat_unread)",
                 &[
                     &user_id,
                     &free,
@@ -268,6 +317,9 @@ impl Database {
                     &change.high_contrast,
                     &change.page_header,
                     &change.backdrop,
+                    &change.floating_chat,
+                    &change.chat_position,
+                    &change.chat_unread,
                 ],
             )
             .await?;

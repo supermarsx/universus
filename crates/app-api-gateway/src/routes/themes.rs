@@ -8,13 +8,14 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, put};
 use axum::{Extension, Router};
-use platform_auth::Claims;
-use platform_db::{LookChange, PlayerLook, PremiumShopError, FREE_THEMES};
+use platform_auth::{Claims, LiveSession};
+use platform_db::{FloatingChat, LookChange, PlayerLook, PremiumShopError, FREE_THEMES};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::messages::{body, caller, Body, Db, Handled};
 use super::staff_view::is_view;
+use crate::accounts::AccountRepository;
 use crate::auth_guard::{refusal, AuthUser};
 use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::custom_css::{self, CleanCss};
@@ -93,15 +94,48 @@ async fn theme_by_key_handler(Path(key): Path<String>) -> Response {
     }
 }
 
+/// Settings are managed on the first shard. A problem there may hide the
+/// launcher, but must not prevent a player loading their saved theme.
+async fn chat_settings(
+    accounts: &AccountRepository,
+    local: &platform_db::Database,
+    claims: &Claims,
+    look: &PlayerLook,
+) -> FloatingChat {
+    let settings = accounts
+        .several_shards()
+        .map(|router| router.first_shard().database())
+        .unwrap_or(local);
+    if !is_view(claims) {
+        match settings.floating_chat(look).await {
+            Ok(chat) => return chat,
+            Err(error) => tracing::warn!(%error, "floating chat settings unavailable"),
+        }
+    }
+    FloatingChat {
+        allowed: false,
+        enabled: false,
+        position: "right".into(),
+        unread: false,
+    }
+}
+
 /// What the site needs to draw a page. The CSS has passed the filter now, not
 /// only when it was saved.
 async fn current_theme_handler(
     AuthUser(user): AuthUser,
+    Extension(accounts): Extension<AccountRepository>,
     Extension(claims): Extension<Claims>,
     Extension(db): Db,
+    session: Option<Extension<LiveSession>>,
 ) -> Handled {
     let (user_id, database) = caller(&user, db)?;
     let look = database.player_look(user_id).await.map_err(failed)?;
+    let mut chat = chat_settings(&accounts, &database, &claims, &look).await;
+    // Restricted players can still load their appearance on privacy pages.
+    if session.is_some_and(|s| s.restricted || s.conditions.verification_overdue) {
+        chat.allowed = false;
+    }
     // Staff who look at the game see the theme, but a player's own CSS reaches
     // nobody else: it could hide the banner of the view.
     let css = if look.custom_css_enabled && !is_view(&claims) {
@@ -118,11 +152,20 @@ async fn current_theme_handler(
         "reduceMotion": look.motion == "reduced",
         "pageHeader": look.page_header,
         "backdrop": look.backdrop,
+        "chatAllowed": chat.allowed,
+        "floatingChat": chat.enabled,
+        "chatPosition": chat.position,
+        "chatUnread": chat.unread,
         "customCss": css,
     })))
 }
 
-async fn preferences(database: &platform_db::Database, user_id: i32, look: PlayerLook) -> Handled {
+async fn preferences(
+    database: &platform_db::Database,
+    user_id: i32,
+    look: PlayerLook,
+    chat: FloatingChat,
+) -> Handled {
     let owned = database.owned_themes(user_id).await.map_err(failed)?;
     let mut themes = FREE_THEMES.map(free_theme).to_vec();
     themes.extend(owned.iter().map(|theme| {
@@ -143,14 +186,24 @@ async fn preferences(database: &platform_db::Database, user_id: i32, look: Playe
         "highContrast": look.high_contrast,
         "pageHeader": look.page_header,
         "backdrop": look.backdrop,
+        "chatAllowed": chat.allowed,
+        "floatingChat": chat.enabled,
+        "chatPosition": chat.position,
+        "chatUnread": chat.unread,
         "themes": themes,
     })))
 }
 
-async fn get_preferences_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+async fn get_preferences_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Extension(accounts): Extension<AccountRepository>,
+    Extension(claims): Extension<Claims>,
+) -> Handled {
     let (user_id, database) = caller(&user, db)?;
     let look = database.player_look(user_id).await.map_err(failed)?;
-    preferences(&database, user_id, look).await
+    let chat = chat_settings(&accounts, &database, &claims, &look).await;
+    preferences(&database, user_id, look, chat).await
 }
 
 #[derive(Deserialize)]
@@ -163,11 +216,16 @@ struct UpdateThemePreferencesRequest {
     high_contrast: Option<bool>,
     page_header: Option<String>,
     backdrop: Option<String>,
+    floating_chat: Option<bool>,
+    chat_position: Option<String>,
+    chat_unread: Option<bool>,
 }
 
 async fn update_preferences_handler(
     AuthUser(user): AuthUser,
     Extension(db): Db,
+    Extension(accounts): Extension<AccountRepository>,
+    Extension(claims): Extension<Claims>,
     payload: Body<UpdateThemePreferencesRequest>,
 ) -> Handled {
     let (user_id, database) = caller(&user, db)?;
@@ -184,11 +242,15 @@ async fn update_preferences_handler(
                 high_contrast: input.high_contrast,
                 page_header: input.page_header,
                 backdrop: input.backdrop,
+                floating_chat: input.floating_chat,
+                chat_position: input.chat_position,
+                chat_unread: input.chat_unread,
             },
         )
         .await
         .map_err(failed)?;
-    preferences(&database, user_id, look).await
+    let chat = chat_settings(&accounts, &database, &claims, &look).await;
+    preferences(&database, user_id, look, chat).await
 }
 
 /// `applied` is what a browser gets, `removed` what the filter left out.
