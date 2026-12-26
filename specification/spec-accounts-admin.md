@@ -85,8 +85,8 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 
 | Role | Purpose | Permissions |
 | --- | --- | --- |
-| superadmin | Everything | all; the only role with security settings, migrations, viewing the game as a player, the MCP server for staff and approving its requests |
-| super_game_master | Runs the game | Player read, personal data, write, ban, tag; settings; events; resources; monitoring; reports; alliances; fleets; manage admins; shop; universes; bots; SMS settings; analytics with export. Not: mute, warn, moderate content, audit |
+| superadmin | Everything | All rights. Only this role controls security settings, migrations, the MCP server for staff and approval of its requests. |
+| super_game_master | Runs the game | Read-only player view (ACT-011), player read, personal data, write, ban, tag; settings; events; resources; monitoring; reports; alliances; fleets; manage admins; shop; universes; bots; SMS settings; analytics with export. Not: mute, warn, moderate content, audit |
 | game_master | Runs events and helps players | As above without monitoring write, reports write, managing admins, shop settings, bots, changing settings, SMS settings and analytics export |
 | super_mod | Leads moderation | Player read, mute, warn, tag; moderate content; reports read and write; monitoring read; analytics |
 | mod | Moderates | As super_mod without writing reports and analytics |
@@ -126,6 +126,30 @@ Every action must really change the database and write one audit entry naming th
 - **ACT-024** [NEW] Whoever has the right to refund can give a player an achievement, a badge or a reward from the player's page. The choice shows secret entries and what the player already has, also to staff who may not read the catalogue. These are presents, and a player who is banned or on legal hold gets none, both when it is asked for and when a second person approves it. An adjustment of Dark Matter is a correction or a refund, not a present, and stays possible for them. Whether there is a legal hold is told only to staff who may read about them (`privacy:read`): they are told the cause (`player_held`, `player_banned`). Everybody else gets one refusal for both (`gift_not_possible`), because a code of its own for a ban would give the hold away. The answer to an assistant and the audit log always hold that one. The entry `privacy.hold`, written when staff set or end a hold, stays visible to everybody who may read the audit log: checking what staff did is the task of an auditor.
 - **ACT-025** [NEW] Whatever staff can do through the admin API they can do on a page of the admin site. A route that no page calls is on a short list with the reason, for example because it is for another service or for an assistant. A test compares both and fails if a route is on neither side.
 - **ACT-026** [NEW] Everybody can read about incidents on the page `/status` of the player site, also without signing in: the open ones and those that ended in the last 30 days. Public are title, text, state and times, and nothing else: no name of staff, no note, no severity, no affected part and no number. Title and text appear as staff wrote them, marked as their own words; everything around them is in the language of the reader. Before staff publish an incident or a change of it they see a preview of what everybody will read, and confirm it with a reason. While an incident is open, every page of the game shows one line with a link. The answer is kept for 15 seconds, and each address or player may ask 120 times a minute. If the status cannot be read, the page `/status` says so, and the pages of the game go on without the line. With several databases, incidents are kept in the first one only, and all players read them there.
+
+### Account age and inactivity
+
+The minimum age for an action counts hours since registration. The global
+defaults are zero. Each universe can override each limit separately from
+0 to 8,760 hours. The server checks the age when accepting the action.
+
+| Setting | Restricted actions | Still available |
+| --- | --- | --- |
+| `access.trade_min_age_hours` | Posting an offer and completing a trade for either party | Cancelling an offer |
+| `access.chat_min_age_hours` | Sending messages to chat channels | Reading and reporting |
+| `access.attack_min_age_hours` | Attacks, joint attacks, moon destruction and missile strikes | Flights already launched |
+
+The global `auth.inactivity_enabled` switch adds a staff review filter to
+Players for staff with personal data access. It starts off. With the default
+thresholds, a warning appears after 23 full days without activity, the account
+becomes inactive at 30 days and long inactive at 90 days. The warning lead,
+inactivity threshold and additional grace period are configurable. Activity
+uses the latest recorded registration, sign-in or session use.
+
+Vacation, staff and paying accounts are exempt by default. Staff can change
+these exemptions. Bots, banned accounts and accounts under privacy restriction,
+erasure or pending erasure are always excluded. Review flags do not send
+messages, block access or delete player data.
 
 ## 5. Anti-cheat
 
