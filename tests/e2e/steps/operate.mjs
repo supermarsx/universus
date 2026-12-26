@@ -7,6 +7,15 @@ import { sleep } from '../world.mjs';
 
 const number = async (world, name, query) => Number(Object.values((await world.ofPerson(name, query))[0])[0]);
 
+/** Use the destination database clock. A move must preserve the launch schedule. */
+export function returnWait(fleet, journey) {
+  if (!journey || journey.remaining == null || !Number.isFinite(Number(journey.remaining))
+      || Date.parse(journey.returns_at) !== Date.parse(fleet.returns_at)) {
+    throw Error('the return schedule is missing or changed during the move');
+  }
+  return Math.max(0, Math.ceil(Number(journey.remaining) * 1000));
+}
+
 /** Money that is not booked, and orders that never end, on both servers. */
 async function sound(world) {
   const wrong = await world.both(`SELECT count(*) FROM users u WHERE dark_matter <> (SELECT coalesce(sum(amount), 0) FROM dark_matter_ledger l WHERE l.user_id = u.id)`);
@@ -274,11 +283,7 @@ export default [
           extract(epoch FROM returns_at - now()) AS remaining,
           returns_at
           FROM fleets WHERE id = ${fleet.id} AND user_id = ${world.people.Mira.id}`);
-      if (!journey || journey.remaining == null || !Number.isFinite(Number(journey.remaining))
-          || Date.parse(journey.returns_at) !== Date.parse(fleet.returns_at)) {
-        throw Error('the return schedule is missing or changed during the move');
-      }
-      await sleep(Math.max(0, Math.ceil(Number(journey.remaining) * 1000)));
+      await sleep(returnWait(fleet, journey));
       await landed(world, 'Mira', fleet.id, 30_000);
       const [cargo] = await world.ofPerson('Mira', `SELECT launched_cargo_metal, cargo_metal FROM fleets WHERE id = ${fleet.id}`);
       world.check('the flight went on and brought its load', Number(cargo.launched_cargo_metal) === 5000 && Number(cargo.cargo_metal) === 0, cargo);
