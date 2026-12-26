@@ -48,7 +48,7 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         client
             .query_opt(
-                "SELECT id FROM universes WHERE id > 0 AND NOT invitation_only AND state = 'online'
+                "SELECT id FROM universes WHERE id > 0 AND NOT invitation_only AND state = 'online' AND season_access(id,0)<>'ended'
                    AND CASE WHEN launch_at > statement_timestamp() THEN preregistration_open ELSE registration_open END
                  ORDER BY (launch_at > statement_timestamp()) IS TRUE, id LIMIT 1",
                 &[],

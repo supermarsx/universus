@@ -1283,6 +1283,11 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         )
         .erase(&[Erase::Delete(MINE)])
         .account(),
+    table("season_passes", "One-time season entry passes.")
+        .people(&["user_id"])
+        .rows("seasonPasses", MINE, &[])
+        .erase(&[Erase::Delete(MINE)])
+        .keep_with("users"),
     table("ladder_entries", "Places in competitions.")
         .people(&["user_id"])
         .rows("ladderEntries", MINE, &[])
@@ -2342,7 +2347,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("users", "The account.")
         .people(&["id"])
         .personal(&[
-            "username", "email", "password_hash", "admin_notes", "admin_flags", "last_ip",
+            "username", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
             "country_code", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
         ])

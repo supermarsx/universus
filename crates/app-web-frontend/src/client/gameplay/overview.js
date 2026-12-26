@@ -1,21 +1,42 @@
 
   // --- Overview -------------------------------------------------------------
 
+  function seasonPanel(season) {
+    if (!season) return '';
+    const needsPass = season.access === 'pass';
+    const label = season.ended ? t('shell.ended') : !season.price ? t('shell.free')
+      : needsPass ? t('shell.pass', { amount: formatNumber(season.price) }) : t('shell.active');
+    const awards = (season.rewards || []).map(step => `<li><strong>≤ #${numeric(step.toRank)}</strong>
+      ${step.darkMatter ? darkMatter(step.darkMatter) : ''}
+      ${step.cosmetic ? shopLine(shopArt(step.cosmetic, 'cosmetic'), escapeHtml(cosmeticName({code: step.cosmetic}))) : ''}</li>`).join('');
+    return `<section class="panel season-panel"><div class="panel-heading"><h2>${escapeHtml(t('shell.season'))} · ${escapeHtml(season.name)}</h2>
+      <a href="/achievements?tab=seasons">${escapeHtml(t('shell.standings'))}</a></div>
+      <p>${escapeHtml(season.description)}</p><p class="button-row">${statusChip(t(`shell.boosts_${season.paidBoosts}`), 'info')}
+      ${statusChip('×' + formatNumber(season.speed))} ${escapeHtml(formatDateTime(season.startsAtUnix*1000))} – ${escapeHtml(formatDateTime(season.endsAtUnix*1000))}</p>
+      ${awards ? `<details><summary>${escapeHtml(t('shell.prizes'))}</summary><ul class="plain-list">${awards}</ul></details>` : ''}
+      <p><strong>${escapeHtml(label)}</strong></p>
+      ${needsPass ? `<p>${escapeHtml(t('shell.terms'))}</p><div class="button-row">${darkMatter(season.balance)}
+       <button type="button" data-season-pass${season.balance < season.price ? ' disabled' : ''}>${escapeHtml(t('shell.purchase'))}</button>
+       <a href="/shop?tab=buy">${escapeHtml(t('commerce.tab.buy'))}</a></div>` : ''}</section>`;
+  }
+
   async function loadOverview(root) {
     const reload = () => loadOverview(root);
     loading(root, t('gameplay.loading'));
     try {
       const { planet, planets } = await chosenPlanet(root);
       const at = `/api/planets/${id(planet.id)}`;
-      const [projection, builds, research, units, fleets, moons, dock, vacation, attacks, rules] = await Promise.all([
+      const [projection, builds, research, units, fleets, moons, dock, vacation, attacks, rules, entry] = await Promise.all([
         planet.resources ?? api(`${at}/resources`), api(`${at}/build-queue`), api('/api/research/queue'), api(`/api/shipyard/${id(planet.id)}/queue`),
-        api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks(), jointRules()
+        api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks(), jointRules(), captureApi('/api/season-pass')
       ]);
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
       const under = fleets.filter(isFlying).sort((a, b) => a.phaseDueAt - b.phaseDueAt);
       const saved = presentUnits(dock.ships);
       const delay = vacationDelay(vacation);
+      const season = entry.ok ? entry.value : null;
       root.innerHTML = `
+        ${seasonPanel(season)}
         ${planetHero(planet, moon)}
         ${energyStrip(shortageOf(projection), waysLink())}
         ${vacation.active ? `<p class="callout">${escapeHtml(t('gameplay.vacation.on'))} <a href="/vacation">${escapeHtml(t('gameplay.vacation.open'))}</a></p>` : ''}
@@ -35,6 +56,14 @@
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
         </div>`;
+      $('[data-season-pass]',root)?.addEventListener('click', event => withButtonLock(event.currentTarget, async () => {
+        if (!await confirmAction({title: season.name, text: t('shell.pass', {amount: formatNumber(season.price)}) + ' · ' + t('shell.terms'), confirm: t('shell.purchase')})) return;
+        try {
+          await send('/api/season-pass', { ladderId: season.id, price: season.price });
+          notify({tone:'good',text:t('shell.active')});
+          await reload();
+        } catch (error) { notify({tone:'danger',text:error.message}); }
+      }));
       homeworld.start(root, { at: planet, kind: 'planet', moon, fleets, attacks, builds, units });
       $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick)));
       const claim = $('#claim-dock', root);

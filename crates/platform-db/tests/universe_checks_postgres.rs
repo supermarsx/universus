@@ -344,3 +344,76 @@ async fn invitations_are_atomic_scoped_and_honour_the_launch_clock() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn season_pass_locks_rules_and_charges_once_only_while_open() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let sql = db.client().await;
+    let ladder:i32=sql.query_one("INSERT INTO ladders(code,name,description,universe_id,category,basis,rewards,start_time,end_time)
+    VALUES('spring','Spring','Contest',1,'total','score','[]',now()+interval '1 hour',now()+interval '1 day') RETURNING id",&[]).await.unwrap().get(0);
+    change(
+        &database,
+        UniverseChange::Season {
+            ladder_id: ladder,
+            price: 200,
+        },
+    )
+    .await;
+    let world = database
+        .list_universes()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == 1)
+        .unwrap();
+    assert!(world.launch_pending && world.preregistration_open);
+    assert_eq!(world.season.unwrap()["price"], 200);
+    let player = database
+        .register_account_in_universe(account("FirstPilot"), Some(1))
+        .await
+        .unwrap();
+    let user = player.id.parse::<i32>().unwrap();
+    assert!(database
+        .change_universe(
+            1,
+            UniverseChange::Speed {
+                speed: Some(4),
+                fleet_speed_multiplier_milli: None
+            },
+            UniverseActor::HOST
+        )
+        .await
+        .is_err());
+    sql.execute("UPDATE users SET email_verified=true WHERE id=$1", &[&user])
+        .await
+        .unwrap();
+    assert!(database.buy_season_pass(user, ladder, 200).await.is_err());
+    sql.batch_execute("UPDATE ladders SET start_time=now()-interval '5 minutes'; UPDATE universes SET launch_at=now()-interval '5 minutes' WHERE id=1").await.unwrap();
+    assert_eq!(database.season_access(1, user).await.unwrap(), "pass");
+    let mut wallet = db.client().await;
+    let tx = wallet.transaction().await.unwrap();
+    platform_db::post_dark_matter(&tx, 1, user, 1000, "achievement", "prize")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let original = database.player_season(user).await.unwrap()["balance"]
+        .as_i64()
+        .unwrap();
+    assert!(database.buy_season_pass(user, ladder, 1).await.is_err());
+    let (a, b) = tokio::join!(
+        database.buy_season_pass(user, ladder, 200),
+        database.buy_season_pass(user, ladder, 200)
+    );
+    assert_eq!(a.unwrap() as i64, original - 200);
+    assert_eq!(b.unwrap() as i64, original - 200);
+    assert_eq!(database.season_access(1, user).await.unwrap(), "open");
+    sql.batch_execute("UPDATE ladders SET end_time=now()-interval '1 minute'")
+        .await
+        .unwrap();
+    assert_eq!(database.season_access(1, user).await.unwrap(), "ended");
+    assert!(database
+        .register_account_in_universe(account("LatePilot"), Some(1))
+        .await
+        .is_err());
+}

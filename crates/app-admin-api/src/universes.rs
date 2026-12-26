@@ -88,6 +88,8 @@ async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>)
             Err(cause) => return staff_error(StaffError::Database(cause)),
         };
         rows.push(json!({
+            "season": universe.season,
+            "paidBoosts": universe.paid_boosts,
             "launchAt": universe.launch_at,
             "preregistrationOpen": universe.preregistration_open,
             "invitationOnly": universe.invitation_only,
@@ -161,6 +163,10 @@ async fn create(
     deny_unknown_fields
 )]
 enum UpdateBody {
+    Season {
+        ladder_id: i32,
+        price: i32,
+    },
     Rename {
         name: String,
     },
@@ -208,6 +214,9 @@ async fn update(
         Ok(StaffChange::ChangeUniverse {
             universe_id,
             change: match body {
+                UpdateBody::Season { ladder_id, price } => {
+                    UniverseChange::Season { ladder_id, price }
+                }
                 UpdateBody::Rename { name } => UniverseChange::Rename(name),
                 UpdateBody::Seed { seed } => UniverseChange::Seed(seed),
                 UpdateBody::Speed {

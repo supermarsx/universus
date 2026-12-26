@@ -251,7 +251,57 @@ async fn refuse_unless_playable(request: &Request<Body>) -> Result<(), Rejection
     if path == "/api/users/me" {
         return Ok(());
     }
-    check_universe_is_playable(database, &claims.role, claims.universe_id, path).await
+    check_universe_is_playable(database, &claims.role, claims.universe_id, path).await?;
+    if claims.role == "player"
+        && !matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS")
+        && ![
+            "/api/auth/",
+            "/api/season-pass",
+            "/api/privacy/",
+            "/api/notifications",
+            "/api/achievements/",
+            "/api/payments/",
+            "/api/themes/",
+            "/api/account/",
+            "/api/mcp/",
+            "/api/analytics/",
+            "/api/messages",
+            "/api/chat/",
+        ]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+    {
+        if let Some(world) = claims.universe_id {
+            let user = claims
+                .sub
+                .parse::<i32>()
+                .map_err(|_| crate::response::unauthorized("Invalid account"))?;
+            let state = database
+                .season_access(world, user)
+                .await
+                .map_err(|_| crate::response::service_unavailable("Season unavailable"))?;
+            match state.as_str() {
+                "open" => {}
+                "pass" => {
+                    return Err(crate::auth_guard::refusal(
+                        axum::http::StatusCode::FORBIDDEN,
+                        "season_pass_required",
+                        "Get your season pass on Overview before playing.",
+                    )
+                    .into())
+                }
+                _ => {
+                    return Err(crate::auth_guard::refusal(
+                        axum::http::StatusCode::FORBIDDEN,
+                        "season_ended",
+                        "The season has ended.",
+                    )
+                    .into())
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Runs a request, and ends it when its shard turns out to be stopped. Without

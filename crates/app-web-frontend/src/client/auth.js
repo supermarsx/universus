@@ -554,7 +554,11 @@
       if (!item) return;
       field.hidden = universe.options.length === 1 && item.showSelectorWhenSingle === false;
       const notice = $('[data-signup-announcement]', form);
-      notice.textContent = item.signupAnnouncement || '';
+      const season = item.season;
+      notice.textContent = [item.signupAnnouncement, item.paidBoosts && t(`shell.boosts_${item.paidBoosts}`),
+        season && [season.name, season.description, season.price ? t('shell.pass', { amount: formatNumber(season.price) }) : t('shell.free'),
+          formatDateTime(season.startsAtUnix * 1000) + ' – ' + formatDateTime(season.endsAtUnix * 1000)].filter(Boolean).join(' · ')
+      ].filter(Boolean).join(' · ');
       notice.hidden = !notice.textContent;
       const approval = $('[data-approval]', form);
       approval.hidden = !item.approvalRequired;

@@ -27,6 +27,8 @@ use crate::response::{
 };
 
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/season-pass", ActorPolicy::Player),
+    rule!("POST", "/api/season-pass", ActorPolicy::Player),
     rule!("GET", "/api/universe", ActorPolicy::Public),
     rule!("GET", "/api/universe/:id", ActorPolicy::Public),
     rule!("POST", "/api/universe/create", ActorPolicy::Admin),
@@ -70,6 +72,12 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
+        .route(
+            "/api/season-pass",
+            get(pass_info)
+                .post(purchase_pass)
+                .route_layer(axum::middleware::from_fn(super::shop::purchase_session)),
+        )
         .route("/api/universe", get(list_universes_handler))
         .route("/api/universe/create", post(create_handler))
         .route("/api/universe/:id", get(detail_handler))
@@ -183,6 +191,8 @@ pub(super) fn not_playable(access: UniversePlayAccess) -> Response {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UniverseSummary {
+    paid_boosts: String,
+    season: Option<Value>,
     id: i64,
     name: String,
     speed: i32,
@@ -224,6 +234,8 @@ impl From<UniverseRow> for UniverseSummary {
     fn from(row: UniverseRow) -> Self {
         Self {
             registration_open: row.accepts_registrations(),
+            paid_boosts: row.paid_boosts.clone(),
+            season: row.season.clone(),
             signup_announcement: row.signup_announcement.clone(),
             approval_required: row.approval_required,
             launch_at: row.launch_at,
@@ -336,6 +348,42 @@ fn actor(user: &platform_auth::AuthUser) -> Result<UniverseActor, Rejection> {
 // ---------------------------------------------------------------------------
 // Reading
 // ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PassRequest {
+    ladder_id: i32,
+    price: i32,
+}
+
+async fn pass_info(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+) -> Result<Response, Rejection> {
+    let db = db.ok_or_else(|| service_unavailable("Universe unavailable"))?;
+    Ok(success(
+        db.player_season(super::shop::player(&user)?)
+            .await
+            .map_err(fault)?,
+    ))
+}
+
+async fn purchase_pass(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Json(request): Json<PassRequest>,
+) -> Result<Response, Rejection> {
+    let db = db.ok_or_else(|| service_unavailable("Universe unavailable"))?;
+    let balance = db
+        .buy_season_pass(
+            super::shop::player(&user)?,
+            request.ladder_id,
+            request.price,
+        )
+        .await
+        .map_err(super::shop::failed)?;
+    Ok(success(json!({"balance":balance})))
+}
 
 async fn list_universes_handler(Extension(database): Extension<Option<Database>>) -> Response {
     let Some(database) = database else {

@@ -377,6 +377,7 @@ impl StaffChange {
                     "universe.registration"
                 }
                 UniverseChange::RegistrationReview { .. } => "universe.registration.review",
+                UniverseChange::Season { .. } => "universe.season",
                 UniverseChange::Access { .. } => "universe.access",
                 UniverseChange::IssueInvitation { .. } => "universe.invitation.issue",
                 UniverseChange::RevokeInvitation { .. } => "universe.invitation.revoke",

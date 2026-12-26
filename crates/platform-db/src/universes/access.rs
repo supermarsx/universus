@@ -247,3 +247,61 @@ pub(super) async fn apply_access(
         _ => unreachable!(),
     }
 }
+
+impl Database {
+    pub async fn season_access(&self, world: i64, user: i32) -> DbResult<String> {
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        let row = client
+            .query_one("SELECT season_access($1,$2)", &[&world, &user])
+            .await
+            .map_err(|e| e.to_string())?;
+        row.try_get(0).map_err(|e| e.to_string())
+    }
+
+    pub async fn player_season(&self, user: i32) -> DbResult<Value> {
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        let row=client.query_one(
+          "SELECT CASE WHEN u.season_id IS NULL THEN 'null'::jsonb ELSE season_details(u.id) ||
+            jsonb_build_object('access',season_access(u.id,p.id),'balance',p.dark_matter,
+                'paidBoosts',paid_boosts_policy(u.id),'speed',u.speed) END
+           FROM users p JOIN universes u ON u.id=p.universe_id WHERE p.id=$1", &[&user]).await.map_err(|e|e.to_string())?;
+        Ok(row.get(0))
+    }
+
+    pub async fn buy_season_pass(
+        &self,
+        user: i32,
+        ladder: i32,
+        price: i32,
+    ) -> Result<i32, crate::PremiumShopError> {
+        use crate::PremiumShopError as Error;
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| Error::Database(e.to_string()))?;
+        let tx = client.transaction().await?;
+        let row=tx.query_opt("SELECT p.dark_matter,p.email_verified,season_access(u.id,p.id) AS access
+          FROM users p JOIN universes u ON u.id=p.universe_id JOIN ladders l ON l.id=u.season_id
+          WHERE p.id=$1 AND u.season_id=$2 AND u.season_price=$3 AND u.state='online' AND u.merged_into IS NULL
+          AND NOT p.is_banned AND NOT p.is_bot AND p.privacy_erased_at IS NULL
+          FOR NO KEY UPDATE OF p FOR SHARE OF u,l",&[&user,&ladder,&price]).await?.ok_or(Error::Conflict("season_unavailable"))?;
+        if !row.get::<_, bool>("email_verified") {
+            return Err(Error::EmailUnverified);
+        }
+        match row.get::<_, &str>("access") {
+            "open" => return Ok(row.get("dark_matter")),
+            "pass" if price > 0 => {}
+            _ => return Err(Error::Conflict("season_unavailable")),
+        }
+        let inserted=tx.execute("INSERT INTO season_passes(ladder_id,user_id,price) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",&[&ladder,&user,&price]).await?;
+        if inserted == 0 {
+            return Ok(row.get("dark_matter"));
+        }
+        let balance =
+            crate::spend_dark_matter(&tx, user, price, "season_pass", &format!("{ladder}:{user}"))
+                .await?;
+        tx.commit().await?;
+        Ok(balance)
+    }
+}

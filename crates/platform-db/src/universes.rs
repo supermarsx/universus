@@ -30,6 +30,8 @@ pub struct UniverseRow {
     /// The switch. New accounts also need the state `online`.
     pub approval_required: bool,
     pub signup_announcement: String,
+    pub paid_boosts: String,
+    pub season: Option<Value>,
     pub registration_open: bool,
     pub launch_at: Option<i64>,
     pub launch_pending: bool,
@@ -101,6 +103,10 @@ pub enum UniverseChange {
         fleet_speed_multiplier_milli: Option<i64>,
     },
     Registration(bool),
+    Season {
+        ladder_id: i32,
+        price: i32,
+    },
     SignupPolicy {
         announcement: String,
         approval_required: bool,
@@ -238,11 +244,11 @@ pub(crate) async fn registration_with_invitation(
     let row = transaction
         .query_opt(
             "SELECT id, name, state, invitation_only,
-                CASE WHEN launch_at > statement_timestamp() THEN preregistration_open ELSE registration_open END AS allowed
+                season_access(id,0) <> 'ended' AND CASE WHEN launch_at > statement_timestamp() THEN preregistration_open ELSE registration_open END AS allowed
              FROM universes
              WHERE id > 0
                AND CASE WHEN $1::BIGINT IS NULL
-                        THEN state = 'online' AND NOT invitation_only
+                        THEN state = 'online' AND NOT invitation_only AND season_access(id,0) <> 'ended'
                              AND CASE WHEN launch_at > statement_timestamp() THEN preregistration_open ELSE registration_open END
                         ELSE id = $1 END
              ORDER BY (launch_at > statement_timestamp()) IS TRUE, id LIMIT 1 FOR SHARE",
@@ -564,7 +570,65 @@ pub(crate) async fn apply_universe_change(
             "A merge with this universe is running".to_string(),
         ));
     }
+    if current.season.is_some()
+        && matches!(
+            change,
+            UniverseChange::Speed { .. } | UniverseChange::Seed(_) | UniverseChange::Season { .. }
+        )
+    {
+        return Err(UniverseWriteError::Conflict(
+            "Published season rules are fixed".into(),
+        ));
+    }
+    if let UniverseChange::Access { launch_at, .. } = change {
+        if current.season.is_some() && current.launch_at != *launch_at {
+            return Err(UniverseWriteError::Conflict(
+                "The launch follows the season calendar".into(),
+            ));
+        }
+    }
     let (action, before, after) = match change {
+        UniverseChange::Season { ladder_id, price } => {
+            if current.player_count != 0
+                || !(0..=50000).contains(price)
+                || current.state == UniverseState::Closed
+            {
+                return Err(UniverseWriteError::Invalid(
+                    "Choose an empty universe and a valid pass price".into(),
+                ));
+            }
+            let keys = crate::config::BALANCE_KEYS
+                .iter()
+                .copied()
+                .filter(|k| !k.starts_with("universe."))
+                .collect::<Vec<_>>();
+            let start = transaction
+                .query_opt(
+                    "SELECT EXTRACT(epoch FROM start_time)::bigint FROM ladders
+                 WHERE id=$1 AND universe_id=$2 AND cancelled_at IS NULL AND closed_at IS NULL
+                   AND start_time > now() AT TIME ZONE 'UTC' FOR UPDATE",
+                    &[ladder_id, &id],
+                )
+                .await?
+                .ok_or_else(|| {
+                    UniverseWriteError::Invalid(
+                        "Choose a scheduled season for this universe".into(),
+                    )
+                })?
+                .get::<_, i64>(0);
+            transaction.execute(
+                "UPDATE universes SET season_id=$2, season_price=$3, launch_at=to_timestamp($4::BIGINT::DOUBLE PRECISION),
+                    preregistration_open=TRUE, game_settings_revision=game_settings_revision+1,
+                    game_settings=COALESCE((SELECT jsonb_object_agg(parameter_key,current_value)
+                     FROM config_parameters WHERE parameter_key=ANY($5) AND retired_at IS NULL AND NOT is_secret), '{}'::jsonb)
+                     || game_settings || jsonb_build_object('gameplay.paid_boosts', paid_boosts_policy(id)),updated_at=now()
+                 WHERE id=$1", &[&id,ladder_id,price,&start,&keys]).await?;
+            (
+                "season",
+                Value::Null,
+                json!({"ladderId":ladder_id,"price":price,"launchAt":start,"paidBoosts":current.paid_boosts}),
+            )
+        }
         UniverseChange::Rename(proposed) => {
             let name = available_name(transaction, proposed, Some(id)).await?;
             transaction
@@ -699,7 +763,8 @@ async fn universe_rows<C: GenericClient + Sync>(
 ) -> DbResult<Vec<UniverseRow>> {
     let rows = client
         .query(
-            "SELECT id, name, speed, registration_open, approval_required, signup_announcement, state, seed,
+            "SELECT id, name, speed, registration_open AND season_access(id,0)<>'ended' AS registration_open, approval_required, signup_announcement, state, seed,
+                    paid_boosts_policy(id) AS paid_boosts, season_details(id) AS season,
                     EXTRACT(EPOCH FROM launch_at)::BIGINT AS launch_at,
                     (launch_at > statement_timestamp()) IS TRUE AS launch_pending,
                     preregistration_open, invitation_only, show_selector_when_single,
@@ -726,6 +791,8 @@ async fn universe_rows<C: GenericClient + Sync>(
                 speed: row.get("speed"),
                 approval_required: row.get("approval_required"),
                 signup_announcement: row.get("signup_announcement"),
+                paid_boosts: row.get("paid_boosts"),
+                season: row.get("season"),
                 registration_open: row.get("registration_open"),
                 launch_at: row.get("launch_at"),
                 launch_pending: row.get("launch_pending"),

@@ -20,6 +20,7 @@ fn keys() -> Vec<&'static str> {
             crate::account_age::CHAT,
             crate::account_age::ATTACK,
             "notifications.default_preset",
+            "gameplay.paid_boosts",
             "buildings.queue_forecasts",
             "buildings.compare_forecasts",
             "buildings.forecast_notice",
@@ -64,14 +65,14 @@ pub(crate) async fn apply_universe_setting(
             &[],
         )
         .await?;
-    let mut local: Value = transaction
+    let world = transaction
         .query_opt(
-            "SELECT game_settings FROM universes WHERE id = $1 FOR UPDATE",
+            "SELECT game_settings, season_id IS NOT NULL FROM universes WHERE id = $1 FOR UPDATE",
             &[&id],
         )
         .await?
-        .ok_or(StaffError::NotFound)?
-        .get(0);
+        .ok_or(StaffError::NotFound)?;
+    let mut local: Value = world.get(0);
     let rows = transaction.query(
         "SELECT parameter_key, data_type, min_value::TEXT AS min_value, max_value::TEXT AS max_value,
                 COALESCE((validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer
@@ -88,6 +89,11 @@ pub(crate) async fn apply_universe_setting(
     let mut after = json!({});
     for row in &rows {
         let name: &str = row.get("parameter_key");
+        if world.get::<_, bool>(1)
+            && (name == "gameplay.paid_boosts" || super::BALANCE_KEYS.contains(&name))
+        {
+            return Err(StaffError::Conflict("season_rules_locked"));
+        }
         let previous = local[name].clone();
         match change {
             SettingChange::Set(value) => {
