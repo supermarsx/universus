@@ -854,7 +854,7 @@ pub(super) fn finite_floor_to_i64(value: f64) -> Result<i64, String> {
     }
 }
 
-fn resource_projection_row(
+pub(super) fn resource_projection_row(
     materialized: ResourceMaterialization,
     on_vacation: bool,
 ) -> Result<GameplayResourceProjectionRow, String> {
@@ -892,6 +892,62 @@ pub(crate) async fn materialize_planet(
     planet_id: i32,
     level_column: Option<&str>,
 ) -> Result<(LockedPlanet, ResourceMaterialization), GameplayWriteError> {
+    let (planet, materialized, elapsed_seconds) =
+        planet_accrual(transaction, user_id, planet_id, level_column, true).await?;
+    transaction
+        .execute(
+            "UPDATE planets
+             SET metal = $2,
+                 crystal = $3,
+                 deuterium = $4,
+                 metal_production_remainder = $5,
+                 crystal_production_remainder = $6,
+                 deuterium_production_remainder = $7,
+                 energy = $8,
+                 last_resource_update = CASE
+                     WHEN $9::BIGINT > 0 THEN
+                         last_resource_update
+                         + ($9::DOUBLE PRECISION * INTERVAL '1 second')
+                     ELSE last_resource_update
+                 END
+             WHERE id = $1",
+            &[
+                &planet_id,
+                &materialized.metal.units,
+                &materialized.crystal.units,
+                &materialized.deuterium.units,
+                &materialized.metal.remainder,
+                &materialized.crystal.remainder,
+                &materialized.deuterium.remainder,
+                &materialized.energy,
+                &elapsed_seconds,
+            ],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    Ok((planet, materialized))
+}
+
+/// Simulate settlement in a read-only repeatable snapshot. No planet lock,
+/// resource update, event, or command reservation is needed for a preview.
+pub(super) async fn preview_snapshot(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    planet_id: i32,
+) -> Result<(ResourceAccrualSnapshot, Option<f64>), GameplayWriteError> {
+    let (planet, current, _) = planet_accrual(transaction, user_id, planet_id, None, false).await?;
+    planet.refuse_vacation()?;
+    Ok((current.settled, planet.loot_fraction))
+}
+
+async fn planet_accrual(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    planet_id: i32,
+    level_column: Option<&str>,
+    lock: bool,
+) -> Result<(LockedPlanet, ResourceMaterialization, i64), GameplayWriteError> {
+    let lock_clause = if lock { "FOR UPDATE OF p" } else { "" };
     let level = level_column
         .map(|column| format!("COALESCE(p.{column}, 0) AS current_level,"))
         .unwrap_or_default();
@@ -934,7 +990,7 @@ pub(crate) async fn materialize_planet(
                         )::BIGINT AS elapsed_seconds
                  FROM planets p
                  WHERE p.id = $1 AND p.user_id = $2
-                 FOR UPDATE OF p"
+                 {lock_clause}"
                 ),
                 &[&planet_id, &user_id],
             ),
@@ -1003,38 +1059,6 @@ pub(crate) async fn materialize_planet(
         materialized.stop_production();
     }
 
-    transaction
-        .execute(
-            "UPDATE planets
-             SET metal = $2,
-                 crystal = $3,
-                 deuterium = $4,
-                 metal_production_remainder = $5,
-                 crystal_production_remainder = $6,
-                 deuterium_production_remainder = $7,
-                 energy = $8,
-                 last_resource_update = CASE
-                     WHEN $9::BIGINT > 0 THEN
-                         last_resource_update
-                         + ($9::DOUBLE PRECISION * INTERVAL '1 second')
-                     ELSE last_resource_update
-                 END
-             WHERE id = $1",
-            &[
-                &planet_id,
-                &materialized.metal.units,
-                &materialized.crystal.units,
-                &materialized.deuterium.units,
-                &materialized.metal.remainder,
-                &materialized.crystal.remainder,
-                &materialized.deuterium.remainder,
-                &materialized.energy,
-                &elapsed_seconds,
-            ],
-        )
-        .await
-        .map_err(map_write_db_error)?;
-
     Ok((
         LockedPlanet {
             metal: materialized.metal.units,
@@ -1047,6 +1071,7 @@ pub(crate) async fn materialize_planet(
             loot_fraction,
         },
         materialized,
+        elapsed_seconds,
     ))
 }
 

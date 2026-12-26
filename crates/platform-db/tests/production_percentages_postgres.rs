@@ -107,11 +107,32 @@ async fn settle_then_adjust_mines_power_and_fuel_together() {
     sql.batch_execute(&format!(
         "UPDATE planets SET last_resource_update = clock_timestamp() - interval '1 hour' WHERE id = {planet}"
     )).await.unwrap();
+    let before = || async {
+        sql.query_one("SELECT to_jsonb(p), (SELECT COUNT(*) FROM live_events WHERE event_type = 'production.changed' AND user_id = p.user_id) FROM planets p WHERE id = $1", &[&world.attacker.planet_id]).await.unwrap()
+    };
+    let original = before().await;
+    let preview = db
+        .gameplay_preview_production_percentages(user, &planet, &rates, false)
+        .await
+        .unwrap();
+    let after = before().await;
+    assert_eq!(
+        original.get::<_, serde_json::Value>(0),
+        after.get::<_, serde_json::Value>(0)
+    );
+    assert_eq!(original.get::<_, i64>(1), after.get::<_, i64>(1));
+    assert!((preview.forecast.stock.metal - full.forecast.per_hour.metal).abs() < 2.0);
     let save = || db.gameplay_set_production_percentages(user, &planet, &rates, "first");
     let (a, b) = tokio::join!(save(), save());
     a.unwrap();
     b.unwrap();
     let partial = projection().await;
+    assert_eq!(preview.percentages, rates);
+    assert_eq!(preview.energy_supply, partial.energy_supply);
+    assert_eq!(preview.energy_demand, partial.energy_demand);
+    assert_eq!(preview.energy_net, partial.energy_net);
+    assert_eq!(preview.forecast.per_hour, partial.forecast.per_hour);
+    assert_eq!(preview.fusion_fuel_per_hour, partial.fusion_fuel_per_hour);
     assert_eq!(partial.percentages, rates);
     assert!((partial.forecast.stock.metal - full.forecast.per_hour.metal).abs() < 2.0);
     assert_eq!(partial.metal_per_hour, full.base_metal_per_hour);
@@ -189,6 +210,11 @@ async fn percentages_require_a_valid_complete_set_and_an_active_owner() {
     for n in [-10, 5, 99, 110] {
         rates.insert("solar_plant".into(), n);
         assert!(matches!(
+            db.gameplay_preview_production_percentages(user, &planet, &rates, true)
+                .await,
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
             db.gameplay_set_production_percentages(user, &planet, &rates, "invalid")
                 .await,
             Err(Error::Invalid(_))
@@ -226,6 +252,11 @@ async fn percentages_require_a_valid_complete_set_and_an_active_owner() {
             .await,
         Err(Error::NotFound)
     );
+    assert_eq!(
+        db.gameplay_preview_production_percentages(&world.defender.id, &planet, &full, true)
+            .await,
+        Err(Error::NotFound)
+    );
     world
         .client
         .execute(
@@ -239,4 +270,76 @@ async fn percentages_require_a_valid_complete_set_and_an_active_owner() {
             .await,
         Err(Error::Conflict(_))
     ));
+    assert!(matches!(
+        db.gameplay_preview_production_percentages(user, &planet, &full, false)
+            .await,
+        Err(Error::Conflict(_))
+    ));
+}
+
+#[tokio::test]
+async fn auto_balance_shares_power_and_preserves_generators_and_unbuilt_mines() {
+    let world = World::create().await;
+    let db = &world.database;
+    let user = &world.attacker.id;
+    let planet = world.attacker.planet_id.to_string();
+    world.stock(world.attacker.planet_id, "metal_mine = 1, crystal_mine = 1, deuterium_synthesizer = 1, solar_plant = 1, solar_satellite = 0, fusion_reactor = 0, excavator = 0").await;
+    let mut rates = db
+        .gameplay_resource_projection_for_user(user, &planet)
+        .await
+        .unwrap()
+        .unwrap()
+        .percentages;
+    rates.insert("fusion_reactor".into(), 80);
+    rates.insert("solar_satellite".into(), 40);
+    let manual = db
+        .gameplay_preview_production_percentages(user, &planet, &rates, false)
+        .await
+        .unwrap();
+    assert_eq!(manual.energy_net, -22);
+    assert_eq!(manual.production_factor, 0.5);
+    for (solar, expected) in [(100, [50, 50, 50]), (50, [30, 30, 20]), (0, [0, 0, 0])] {
+        rates.insert("solar_plant".into(), solar);
+        let auto = db
+            .gameplay_preview_production_percentages(user, &planet, &rates, true)
+            .await
+            .unwrap();
+        let mut wanted = rates.clone();
+        for (name, value) in ["metal_mine", "crystal_mine", "deuterium_synthesizer"]
+            .into_iter()
+            .zip(expected)
+        {
+            wanted.insert(name.into(), value);
+        }
+        assert_eq!(auto.percentages, wanted);
+        assert_eq!(auto.production_factor, 1.0);
+        assert_eq!(auto.energy_net, 0);
+        let manual = db
+            .gameplay_preview_production_percentages(user, &planet, &wanted, false)
+            .await
+            .unwrap();
+        assert_eq!(auto.forecast.per_hour, manual.forecast.per_hour);
+    }
+
+    // Empty tank, no synthesizer, no sunlight. Nameplate fusion output
+    // cannot run the remaining mines until fuel is added.
+    world.stock(world.attacker.planet_id,"deuterium_synthesizer = 0, fusion_reactor = 5, deuterium = 0, deuterium_production_remainder = 0").await;
+    rates.insert("deuterium_synthesizer".into(), 70);
+    let empty = db
+        .gameplay_preview_production_percentages(user, &planet, &rates, true)
+        .await
+        .unwrap();
+    assert_eq!(empty.energy_supply, 0);
+    assert_eq!(empty.percentages["metal_mine"], 0);
+    assert_eq!(empty.percentages["crystal_mine"], 0);
+    assert_eq!(empty.percentages["deuterium_synthesizer"], 70);
+    world
+        .stock(world.attacker.planet_id, "deuterium = 10000")
+        .await;
+    let fueled = db
+        .gameplay_preview_production_percentages(user, &planet, &rates, true)
+        .await
+        .unwrap();
+    assert_eq!(fueled.percentages, rates);
+    assert!(fueled.deuterium_per_hour < 0 && fueled.energy_net > 0);
 }
