@@ -720,6 +720,88 @@ async fn cosmetics_are_owned_once_and_seen_by_others() {
     );
 }
 
+#[tokio::test]
+async fn matrix_portraits_are_purchased_once_and_persist_when_switched_or_delisted() {
+    let bazaar = Bazaar::open().await;
+    let (owner, viewer) = (bazaar.player("Owner").await, bazaar.player("Viewer").await);
+    bazaar.give(owner, 20_000).await;
+    let portraits = [
+        ("redditor", 300),
+        ("doomer", 300),
+        ("veteran", 500),
+        ("starfan", 500),
+        ("matrixfan", 500),
+        ("fortress", 800),
+        ("fedora", 300),
+        ("troll", 500),
+        ("memester", 300),
+        ("catpilot", 800),
+        ("voidwhale", 1200),
+        ("solaris", 1200),
+        ("archivist", 800),
+        ("spore", 800),
+        ("eclipse", 1200),
+    ];
+    let shop = bazaar.database.cosmetic_shop(owner).await.unwrap();
+    let mut shelf = shop.iter().filter(|item| item.cosmetic.kind == "avatar");
+    assert_eq!(shelf.next().unwrap().cosmetic.code, "comet-avatar");
+    let mut expected = balance(&bazaar.client, owner).await;
+    for (name, price) in portraits {
+        let code = format!("{name}-avatar");
+        let offer = shelf.next().unwrap();
+        assert_eq!(offer.cosmetic.code, code);
+        assert!(offer.unlocked && !offer.owned);
+        assert_eq!(offer.cosmetic.style, code);
+        assert_eq!(offer.cosmetic.price, Some(price));
+        assert_eq!(
+            bazaar.database.wear_cosmetic(viewer, &code).await,
+            Err(PremiumShopError::NotFound("cosmetic"))
+        );
+        let command = format!("purchase-{code}");
+        let receipt = bazaar
+            .buy(owner, &command, &code, price, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            bazaar
+                .buy(owner, &command, &code, price, None)
+                .await
+                .unwrap(),
+            receipt
+        );
+        expected -= i64::from(price);
+        assert_eq!(balance(&bazaar.client, owner).await, expected);
+        bazaar.database.wear_cosmetic(owner, &code).await.unwrap();
+        assert_eq!(bazaar.seen(viewer, owner).await, [code]);
+    }
+    assert!(shelf.next().is_none());
+    assert_eq!(
+        bazaar
+            .buy(owner, "duplicate", "eclipse-avatar", 1200, None)
+            .await,
+        Err(refused("already_owned"))
+    );
+    assert_eq!(balance(&bazaar.client, owner).await, expected);
+    bazaar
+        .sql("UPDATE cosmetics SET active=FALSE WHERE code='eclipse-avatar'")
+        .await;
+    bazaar
+        .sql(include_str!(
+            "../../../database/sql/steps/360_matrix_avatars.sql"
+        ))
+        .await;
+    let reopened = bazaar.db.database();
+    let owned = reopened.owned_cosmetics(owner).await.unwrap();
+    assert_eq!(owned.len(), portraits.len());
+    let worn = owned.iter().filter(|item| item.worn).collect::<Vec<_>>();
+    assert_eq!(worn.len(), 1);
+    assert_eq!(worn[0].cosmetic.code, "eclipse-avatar");
+    assert!(!worn[0].cosmetic.active);
+    reopened.take_off_cosmetic(owner, "avatar").await.unwrap();
+    assert!(bazaar.seen(viewer, owner).await.is_empty());
+    assert_eq!(bazaar.owns(owner).await.len(), portraits.len());
+}
+
 /// GEN-011, COS-001: everything worn, nothing gained.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cosmetics_change_nothing_in_the_game() {
