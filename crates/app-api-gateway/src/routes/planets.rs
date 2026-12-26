@@ -204,6 +204,7 @@ struct BuildingCatalogItem {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ConstructionQueuePayload {
+    resource_estimate: Option<platform_db::QueueResourceEstimate>,
     queue_id: String,
     planet_id: String,
     building_type: String,
@@ -766,28 +767,22 @@ async fn get_construction_queue_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    match database
-        .gameplay_planet_for_user(&user.user_id, &planet_id)
-        .await
-    {
-        Ok(Some(_)) => {}
-        Ok(None) => return not_found("Planet not found"),
-        Err(_) => return repository_unavailable(),
-    }
     let queue = match database
-        .gameplay_construction_queue_for_user(&user.user_id)
+        .planet_build_queue_with_estimates(&user.user_id, &planet_id)
         .await
     {
-        Ok(queue) => queue,
+        Ok(Some(queue)) => queue,
+        Ok(None) => return not_found("Planet not found"),
         Err(_) => return repository_unavailable(),
     };
     success(
         queue
             .into_iter()
-            .filter(|item| item.planet_id == planet_id)
-            .map(|item| {
+            .map(|projected| {
+                let item = projected.order;
                 let building = parse_building(&item.item_type);
                 ConstructionQueuePayload {
+                    resource_estimate: projected.estimate,
                     queue_id: item.id,
                     planet_id: item.planet_id,
                     building_type: building

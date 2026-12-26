@@ -198,6 +198,13 @@ async fn buildings_and_units_are_ordered_at_the_price_of_the_rules() {
         (&json!(8_980_000), &json!(8_960_000))
     );
     let (_, queue) = world.get(&world.owner, &world.path("build-queue")).await;
+    let estimate = &queue["data"][0]["resourceEstimate"];
+    assert_eq!(estimate["status"], "active", "{queue}");
+    assert_eq!(estimate["paid"], true);
+    assert_eq!(estimate["cost"]["metal"], 20_000);
+    assert_eq!(estimate["completion"]["metal"], 8_980_000);
+    assert_eq!(estimate["completion"]["crystal"], 8_960_000);
+    assert!(estimate["after"].is_null());
     let order_id = queue["data"][0]["orderId"].as_str().unwrap().to_string();
     let cancel = world.path(&format!("build-queue/{order_id}/cancel"));
     let (status, refund) = world.post(&world.owner, &cancel, json!({})).await;

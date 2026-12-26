@@ -29,9 +29,11 @@ use crate::{premium_bonuses, Database, DbResult};
 
 /// Open orders of one player on planets, and on one moon. The time of a waiting
 /// order includes everything before it.
-const OPEN_ORDERS: &str = "
+pub(super) const OPEN_ORDERS: &str = "
     SELECT q.id::TEXT AS id, q.planet_id::TEXT AS planet_id,
            q.building_type AS item_type, q.level AS target_level, q.is_demolition,
+           q.paid, q.metal_cost, q.crystal_cost, q.deuterium_cost,
+           COALESCE(q.energy_required, 0)::BIGINT AS energy_required,
            NULL::BIGINT AS quantity, NULL::BIGINT AS delivered,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
@@ -44,11 +46,14 @@ const OPEN_ORDERS: &str = "
     FROM construction_queue q
     JOIN planets p ON p.id = q.planet_id
     WHERE p.user_id = $1 AND q.location_type = 'planet'
+      AND ($2::INTEGER IS NULL OR q.planet_id = $2)
       AND q.status IN ('queued', 'processing', 'waiting')
     ORDER BY q.planet_id, q.status = 'waiting', q.ordered_at NULLS FIRST, q.id";
-const OPEN_MOON_ORDERS: &str = "
+pub(super) const OPEN_MOON_ORDERS: &str = "
     SELECT q.id::TEXT AS id, m.planet_id::TEXT AS planet_id,
            q.building_type AS item_type, q.level AS target_level, q.is_demolition,
+           q.paid, q.metal_cost, q.crystal_cost, q.deuterium_cost,
+           COALESCE(q.energy_required, 0)::BIGINT AS energy_required,
            NULL::BIGINT AS quantity, NULL::BIGINT AS delivered,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
@@ -71,7 +76,12 @@ impl Database {
         let Some(user_id) = parse_optional_id(user_id) else {
             return Ok(Vec::new());
         };
-        self.query_gameplay_queue(OPEN_ORDERS, user_id).await
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(OPEN_ORDERS, &[&user_id, &None::<i32>])
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(rows.iter().map(map_queue_row).collect())
     }
 
     /// Open building orders of one moon of the player.
@@ -250,7 +260,7 @@ impl Database {
         // Orders can wait behind one that ended outside this module.
         start_next_order(&transaction, GameplayCompletionKind::Building, site, None).await?;
         let queued = match site {
-            Site::Planet(_) => transaction.query(OPEN_ORDERS, &[&user_id]).await,
+            Site::Planet(id) => transaction.query(OPEN_ORDERS, &[&user_id, &id]).await,
             Site::Moon(moon_id) => {
                 transaction
                     .query(OPEN_MOON_ORDERS, &[&user_id, &moon_id])

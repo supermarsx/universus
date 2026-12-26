@@ -1,5 +1,8 @@
 //! Planet reads and resource accrual.
 
+mod queue_estimates;
+pub use queue_estimates::*;
+
 use std::collections::BTreeMap;
 
 use game_economy::{Building, Unit, UnitClass};
@@ -453,7 +456,10 @@ impl ResourceAccrualSnapshot {
             Building::DeuteriumSynthesizer => self.deuterium_synthesizer = level,
             Building::SolarPlant => self.solar_plant = level,
             Building::FusionReactor => self.fusion_reactor = level,
-            // Nothing else changes what is made in an hour.
+            Building::MetalStorage => self.metal_storage = level,
+            Building::CrystalStorage => self.crystal_storage = level,
+            Building::DeuteriumTank => self.deuterium_tank = level,
+            // Nothing else changes production or its caps.
             _ => {}
         }
         self
@@ -931,7 +937,7 @@ pub(crate) async fn materialize_planet(
     planet_id: i32,
     level_column: Option<&str>,
 ) -> Result<(LockedPlanet, ResourceMaterialization), GameplayWriteError> {
-    let (planet, materialized, elapsed_seconds) =
+    let (planet, materialized, elapsed_seconds, _) =
         planet_accrual(transaction, user_id, planet_id, level_column, true).await?;
     transaction
         .execute(
@@ -974,7 +980,8 @@ pub(super) async fn preview_snapshot(
     user_id: i32,
     planet_id: i32,
 ) -> Result<(ResourceAccrualSnapshot, Option<f64>), GameplayWriteError> {
-    let (planet, current, _) = planet_accrual(transaction, user_id, planet_id, None, false).await?;
+    let (planet, current, _, _) =
+        planet_accrual(transaction, user_id, planet_id, None, false).await?;
     planet.refuse_vacation()?;
     Ok((current.settled, planet.loot_fraction))
 }
@@ -985,7 +992,15 @@ async fn planet_accrual(
     planet_id: i32,
     level_column: Option<&str>,
     lock: bool,
-) -> Result<(LockedPlanet, ResourceMaterialization, i64), GameplayWriteError> {
+) -> Result<
+    (
+        LockedPlanet,
+        ResourceMaterialization,
+        i64,
+        ProductionHistory,
+    ),
+    GameplayWriteError,
+> {
     let lock_clause = if lock { "FOR UPDATE OF p" } else { "" };
     let level = level_column
         .map(|column| format!("COALESCE(p.{column}, 0) AS current_level,"))
@@ -1112,6 +1127,7 @@ async fn planet_accrual(
         },
         materialized,
         elapsed_seconds,
+        history,
     ))
 }
 

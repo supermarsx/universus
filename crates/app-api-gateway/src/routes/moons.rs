@@ -249,6 +249,8 @@ struct MoonUnitPayload {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MoonOrderPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resource_estimate: Option<platform_db::QueueResourceEstimate>,
     order_id: String,
     moon_id: i32,
     /// The building or unit.
@@ -699,15 +701,24 @@ async fn build_queue(
     let Some(database) = database else {
         return unavailable();
     };
-    let moon = match load_moon(&database, &user.user_id, &moon_id).await {
-        Ok(moon) => moon,
-        Err(response) => return response,
+    let Ok(id) = moon_id.parse::<i32>() else {
+        return not_found(NO_MOON);
     };
     match database
-        .moon_construction_queue(&user.user_id, &moon_id)
+        .moon_build_queue_with_estimates(&user.user_id, id)
         .await
     {
-        Ok(orders) => queue_payload(moon.id, orders),
+        Ok(Some(orders)) => success(
+            orders
+                .into_iter()
+                .map(|projected| {
+                    let mut item = order_payload(id, projected.order);
+                    item.resource_estimate = projected.estimate;
+                    item
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Ok(None) => not_found(NO_MOON),
         Err(_) => unavailable(),
     }
 }
@@ -1020,6 +1031,7 @@ fn queue_payload(moon_id: i32, orders: Vec<platform_db::GameplayQueueRow>) -> Re
 
 fn order_payload(moon_id: i32, order: platform_db::GameplayQueueRow) -> MoonOrderPayload {
     MoonOrderPayload {
+        resource_estimate: None,
         order_id: order.id,
         moon_id,
         item_type: camel_case(&order.item_type),

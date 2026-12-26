@@ -1627,3 +1627,68 @@ async fn production_percentages_reduce_energy_use_and_persist() {
             < number(&before["productionPerHour"], "metal")
     );
 }
+
+#[tokio::test]
+async fn building_queue_estimates_payment_and_failure_from_a_read_only_snapshot() {
+    let api = Api::create().await;
+    api.client
+        .batch_execute(
+            "UPDATE planets SET metal=500, crystal=500, deuterium=100,
+                 solar_plant=8, metal_mine=0, crystal_mine=0, fusion_reactor=0,
+                 deuterium_synthesizer=0, last_resource_update=now();
+         INSERT INTO construction_queue (planet_id,building_type,level,start_time,end_time,
+             metal_cost,crystal_cost,deuterium_cost,energy_required,status,paid)
+         SELECT p.id,q.item,q.level,now(),now()+interval '1 hour',q.metal,10,q.fuel,q.energy,
+                CASE WHEN n=1 THEN 'queued' ELSE 'waiting' END,n=1
+           FROM planets p CROSS JOIN (VALUES
+             (1,'metal_mine',1,400,80,0),
+             (2,'crystal_mine',1,50,20,0),
+             (3,'fusion_reactor',1,10,120,1000000),
+             (4,'fusion_reactor',2,10,40,0),
+             (5,'solar_plant',9,20,5,0)
+           ) q(n,item,level,metal,fuel,energy) ORDER BY n",
+        )
+        .await
+        .unwrap();
+    let queue = api
+        .data("GET", "/api/planets/:planet/build-queue", None)
+        .await;
+    let estimates = queue
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["resourceEstimate"])
+        .collect::<Vec<_>>();
+    let [active, next, short, skipped, last] = estimates[..] else {
+        panic!("{queue}")
+    };
+    assert_eq!(active["status"], "active");
+    assert_eq!(active["completion"]["deuterium"], 100, "already paid");
+    assert!(active["after"].is_null() && active["before"].is_null());
+    assert_eq!(next["status"], "ready");
+    assert_eq!(next["before"], active["completion"]);
+    assert_eq!(next["after"]["deuterium"], 80);
+    let metal = |stock: &Value| stock["metal"].as_i64().unwrap();
+    assert_eq!(metal(&next["before"]) - metal(&next["after"]), 50);
+    assert!(
+        metal(&next["completion"]) - metal(&next["after"]) > metal(&active["completion"]) - 500,
+        "finished mine produces: {queue}"
+    );
+    assert_eq!(short["status"], "short");
+    assert_eq!(short["shortfall"]["deuterium"], 40);
+    assert!(short["shortfall"]["energy"].as_i64().unwrap() > 0);
+    assert!(short["completion"].is_null() && short["after"].is_null());
+    assert_eq!(skipped["status"], "skipped");
+    assert_eq!(last["startsInSeconds"], next["finishesInSeconds"]);
+    assert_eq!(last["before"], next["completion"]);
+    assert_eq!(last["completion"]["deuterium"], 75);
+    let stored=api.client.query_one("SELECT metal::BIGINT, deuterium::BIGINT, (SELECT count(*) FROM construction_queue WHERE paid) FROM planets",&[]).await.unwrap();
+    assert_eq!(
+        (
+            stored.get::<_, i64>(0),
+            stored.get::<_, i64>(1),
+            stored.get::<_, i64>(2)
+        ),
+        (500, 100, 1)
+    );
+}
