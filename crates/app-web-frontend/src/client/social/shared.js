@@ -74,6 +74,70 @@
     return `<div class="field"><label for="${fieldId}">${escapeHtml(label)}</label>${input}${hint ? `<p class="field-hint" id="${fieldId}-hint">${escapeHtml(hint)}</p>` : ''}<p class="field-error" id="${fieldId}-error" hidden></p></div>`;
   }
 
+  // A leading line break immediately after <textarea> is consumed by the HTML
+  // parser. Supply one ourselves so even the first line of an artwork survives.
+  function communityEditor(fieldId, name, label, value = '') {
+    const button = (kind, title) => `<button type="button" class="secondary compact-button" data-insert-ref="${kind}">${escapeHtml(title)}</button>`;
+    return `<div class="community-editor" data-community-editor>
+      <div class="field"><label for="${fieldId}">${escapeHtml(label)}</label>
+        <textarea id="${fieldId}" name="${name}" rows="8" wrap="off" spellcheck="false" autocapitalize="off" aria-describedby="${fieldId}-hint ${fieldId}-count ${fieldId}-error">
+${escapeHtml(value ?? '')}</textarea>
+        <p class="field-error" id="${fieldId}-error" hidden></p>
+      </div>
+      <div class="community-tools">
+        ${button('player', t('social.community.player'))}${button('alliance', t('social.community.alliance'))}
+        <button type="button" class="secondary compact-button" data-community-preview aria-expanded="false" aria-controls="${fieldId}-preview">${escapeHtml(t('social.community.preview'))}</button>
+        <span class="field-hint" data-community-count id="${fieldId}-count"></span>
+      </div>
+      <p class="field-hint" id="${fieldId}-hint">${escapeHtml(t('social.community.hint'))}</p>
+      <div class="community-output" id="${fieldId}-preview" data-community-output hidden></div>
+    </div>`;
+  }
+
+  function wireCommunityEditors(root) {
+    for (const editor of $$('[data-community-editor]', root)) {
+      const field = $('textarea', editor);
+      const count = $('[data-community-count]', editor);
+      const preview = $('[data-community-preview]', editor);
+      const output = $('[data-community-output]', editor);
+      const update = () => {
+        // Count Unicode scalar values like the server, not UTF-16 code units.
+        const size = Array.from(field.value).length;
+        count.textContent = formatNumber(size) + ' / ' + formatNumber(5000);
+        count.classList.toggle('field-error', size > 5000);
+        field.setCustomValidity(size > 5000 ? count.textContent : '');
+        preview.disabled = size > 5000 || !field.value.trim();
+        preview.setAttribute('aria-expanded', 'false');
+        output.hidden = true;
+        output.replaceChildren();
+      };
+      field.addEventListener('input', update);
+      update();
+      for (const button of $$('[data-insert-ref]', editor)) {
+        button.addEventListener('click', () => {
+          const start = field.selectionStart;
+          const end = field.selectionEnd;
+          const selected = field.value.slice(start, end);
+          const isId = /^[1-9][0-9]*$/.test(selected);
+          const prefix = '[[' + button.dataset.insertRef + ':';
+          const ref = prefix + (isId ? selected : '123') + ']]';
+          // Keep unrelated selected text intact and highlight the sample ID.
+          field.setRangeText(ref, isId ? start : end, end, 'end');
+          field.focus();
+          if (!isId) field.setSelectionRange(end + prefix.length, end + prefix.length + 3);
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      }
+      preview.addEventListener('click', () => {
+        output.hidden = !output.hidden;
+        preview.setAttribute('aria-expanded', String(!output.hidden));
+        if (output.hidden) return;
+        output.innerHTML = communityText(field.value);
+        wireCommunityText(output);
+      });
+    }
+  }
+
   /** Nothing is chosen until the player chooses: the first option is empty unless there is a `value`. */
   function choiceHtml({ fieldId, name, label, options, value = '', empty = '', required = true }) {
     const items = options.map(([key, text]) => `<option value="${escapeHtml(key)}"${String(key) === String(value) ? ' selected' : ''}>${escapeHtml(text)}</option>`);

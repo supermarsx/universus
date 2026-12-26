@@ -15,7 +15,7 @@
         ${row(t('public.field.email'), profile.email, `<a href="/account/email">${text('account.change')}</a>`)}
         ${row(t('page.alliance'), profile.allianceTag || t('account.profile.no_alliance'))}
         ${row(t('account.profile.rank'), profile.rank ? formatNumber(profile.rank) : t('account.profile.no_rank'))}
-        ${row(t('account.profile.number'), String(profile.id))}</dl></section>
+        ${row(t('account.profile.number'), String(profile.id), `<a href="/players">${text('social.profile.bio')}</a>`)}</dl></section>
       <section class="panel"><h2>${text('account.language.title')}</h2><p>${text('account.language.text')}</p><form method="post" class="stacked-form" data-language novalidate>
         <div class="field"><label for="language">${text('account.language.label')}</label><select id="language" name="language">${languages.map(({ tag, name }) => `<option value="${escapeHtml(tag)}" lang="${escapeHtml(tag)}"${tag === language ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select></div>
         <button type="submit">${text('account.save')}</button>${FORM_FEEDBACK}</form></section></div>

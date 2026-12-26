@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { browser } from '../admin-configuration/driver.mjs';
+
+const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
+const css = ['tokens', 'base', 'components', 'gameplay', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n');
+const scripts = ['shared', 'community', 'players'].map(name => read('src/client/social/' + name + '.js')).join('\n');
+const words = JSON.parse(read('locales/en-US/social.json'));
+
+test('public bios preserve artwork, preview internal references on demand and save only on the owner profile', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  await page.size(320, 720);
+  const original = '\n  ' + '*'.repeat(100) + '\n  </textarea><img> 42';
+  await page.js(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div id="root"></div>';
+    const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+    const texts = ${JSON.stringify(words)}, t = key => texts[key] || key, formatNumber = String, id = String;
+    const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const icon = () => '', playerName = escapeHtml, emptyState = String, dataTable = () => '', SCORE_KINDS = [], scoreName = String;
+    const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, feedback = () => {}, notify = () => {};
+    const numeric = Number, validateForm = form => form.checkValidity(), withButtonLock = (_, f) => f(), openDialog = d => d.showModal();
+    const jsonBody = JSON.stringify, query = () => new URLSearchParams(window.search || '');
+    window.lookups = []; window.orders = [];
+    const captureApi = async path => {
+      if (path === '/api/users/42/profile') {
+        lookups.push(path);
+        return {ok:true, value:{id:42,username:'Mira'}};
+      }
+      return {ok:true,value:[]};
+    };
+    const api = async (path, opts) => {
+      if (opts) { orders.push({path, ...opts}); return JSON.parse(opts.body); }
+      return {id:7,username:'Joe',badges:[],bio:${JSON.stringify(original)}};
+    };
+    ${scripts}
+    window.load = () => loadPlayer($('#root'));
+    await load();
+  })()`);
+  assert.equal(await page.js('document.querySelector("[data-bio]").textContent'), original);
+  assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
+  await page.js('document.querySelector("[data-edit-bio]").click()');
+  assert.equal(await page.js('document.querySelector("textarea").value'), original);
+  assert.equal(await page.js('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth'), true);
+  await page.js(`window.area = document.querySelector('textarea'), area.setSelectionRange(area.value.length - 2, area.value.length),
+    document.querySelector('[data-insert-ref="player"]').click()`);
+  assert.deepEqual(await page.js('lookups'), []);
+  await page.js('document.querySelector("[data-community-preview]").click()');
+  assert.deepEqual(await page.js('lookups'), ['/api/users/42/profile']);
+  assert.equal(await page.js('document.querySelector("[data-community-output] a").getAttribute("href")'), '/players?id=42');
+  const expected = original.slice(0, -2) + '[[player:42]]';
+  assert.equal(await page.js('area.value'), expected);
+  await page.js(`window.change = s => { area.value = s; area.dispatchEvent(new Event('input')); },
+    change(String.fromCodePoint(128640).repeat(5000))`);
+  assert.equal(await page.js('area.checkValidity() && document.querySelector("[data-community-output]").hidden'), true);
+  await page.js('change(area.value + "x"), document.querySelector("dialog form").requestSubmit()');
+  assert.deepEqual(await page.js('orders'), []);
+  await page.js(`change(${JSON.stringify(expected)}), document.querySelector('dialog form').requestSubmit()`);
+  assert.deepEqual(await page.js('orders'), [{path:'/api/users/me/bio',method:'PUT',body:JSON.stringify({bio:expected})}]);
+  assert.equal(await page.js('document.querySelector("[data-bio] a").textContent'), '@Mira');
+  await page.js('window.search = "id=8", load()');
+  assert.equal(await page.js('document.querySelectorAll("[data-edit-bio], img").length'), 0);
+});

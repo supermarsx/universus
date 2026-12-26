@@ -24,6 +24,8 @@
       root.innerHTML = `
         <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}</h2><p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}${player.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</p>${cosmetics.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${cosmetics.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" ${block ? 'data-unblock' : 'data-block'}>${escapeHtml(block ? t('social.block.undo') : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
+        ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio>${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
+          <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div></section>` : ''}
         <div class="columns"><section class="panel">${panelHead(t('social.profile.standing'))}${dataTable({
           caption: t('social.profile.standing_caption'), rows: SCORE_KINDS, empty: '', columns: [
             { label: t('social.rank.category'), value: scoreName },
@@ -32,6 +34,20 @@
           ]
         })}</section>
         <section class="panel">${panelHead(t('page.achievements'))}<p class="big-number">${escapeHtml(t('social.achievements.points', { count: numeric(player.achievementPoints) }))}</p><p>${escapeHtml(t('social.profile.earned', { count: numeric(player.achievementsEarned) }))}</p><h3>${escapeHtml(t('social.badges'))}</h3>${player.badges.length ? badgeTiles(player.badges) : emptyState(t('social.profile.no_badges'))}</section></div>`;
+      wireCommunityText(root);
+      if (isMe) $('[data-edit-bio]', root).addEventListener('click', () => formDialog({
+        title: t('social.profile.edit_bio'), submit: t('social.save'),
+        fields: communityEditor('player-bio', 'bio', t('social.profile.bio'), player.bio),
+        opened: wireCommunityEditors,
+        task: async fields => {
+          const saved = await api('/api/users/me/bio', { method: 'PUT', body: jsonBody({ bio: fields.bio.value }) });
+          player.bio = saved.bio;
+          const output = $('[data-bio]', root);
+          output.innerHTML = player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'));
+          wireCommunityText(output);
+          return t('social.saved');
+        }
+      }));
       $('[data-block]', root)?.addEventListener('click', () => openBlock(player.username, reload));
       wireDeeds(root, '[data-unblock]', async () => { await unblock(player.id); return t('social.block.undone', { name: player.username }); }, reload);
       $('[data-report]', root)?.addEventListener('click', () => openReport({ title: t('social.report.name_title', { name: player.username }), address: '/api/player-reports', target: { kind: 'player_name', targetId: player.id } }));

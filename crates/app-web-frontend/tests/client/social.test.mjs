@@ -49,20 +49,17 @@ test('Matrix filters preserve the active tab and tolerate an empty collection', 
   assert.ok(cards.every(card => !card.hidden));
 });
 
-test('a description knows a small markup and no HTML (ALL-013)', () => {
-  const { markupHtml } = functions(['social/alliance.js'], ['markupHtml'], { registerView() {}, URL });
-  assert.equal(markupHtml('We **win** and *share*.\nSecond line\n\n- one\n- **two**'),
-    '<p>We <strong>win</strong> and <em>share</em>.\nSecond line</p><ul><li>one</li><li><strong>two</strong></li></ul>');
-  assert.equal(markupHtml('[Our rules](https://example.test/a?b=1&c=2)'),
-    '<p><a href="https://example.test/a?b=1&amp;c=2" rel="nofollow ugc noopener noreferrer">Our rules</a> (example.test)</p>');
-  // What is no markup stays as it was written.
-  assert.equal(markupHtml('2 * 3 * 4 ** 5'), '<p>2 * 3 * 4 ** 5</p>');
-  for (const address of ['javascript:alert`1`', 'data:text/html,x', '//example.test', 'https://bank.test@evil.test/', '/account', 'ftp://example.test']) {
-    assert.ok(!markupHtml(`[here](${address})`).includes('<a'), address);
+test('alliance descriptions and legacy artwork preserve whitespace without active HTML or outside links (ALL-013)', () => {
+  const { allianceWords } = functions(['social/community.js', 'social/alliance.js'], ['allianceWords']);
+  const description = '\n  **stars**\n\n- <img>  [[player:42]]  \n';
+  const html = allianceWords({description});
+  assert.ok(html.includes('\n  **stars**\n\n- &lt;img>  <span data-community-ref="player:42">[[player:42]]</span>  \n'));
+  for (const address of ['https://example.test/a?b=1&c=2', 'javascript:alert(1)', 'data:text/html,x', '//example.test', 'https://bank.test@evil.test/', '/account', 'ftp://example.test']) {
+    assert.ok(!allianceWords({description: `[here](${address})`}).includes('<a'), address);
   }
   for (const attack of ['<img src=x onerror=alert(1)>', '**<script>x</script>**', '- <b>x</b>', '[<i>x</i>](https://example.test/"onclick="x)', '[x](https://example.test/<svg>)']) {
-    const html = markupHtml(attack).replace(/<\/?(?:p|ul|li|strong|em)>|<a href="[^"<>]*" rel="nofollow ugc noopener noreferrer">|<\/a>/g, '');
-    assert.ok(!html.includes('<'), `${attack}: ${html}`);
+    const safe = allianceWords({description: attack}).replace(/<\/?(?:pre|span)\b[^>]*>/g, '');
+    assert.ok(!safe.includes('<'), attack);
   }
 });
 
@@ -403,7 +400,7 @@ test('alliance dashboard owns invitations, applications and founding while the d
   let profile = '';
   const rules = { acsAttackEnabled: true, acsDefendEnabled: true };
   const { loadAlliance, loadAllianceSearch } = functions(['social/shared.js', 'social/alliance.js'], ['loadAlliance', 'loadAllianceSearch'], {
-    jointRules: async () => rules,
+    wireCommunityText() {}, jointRules: async () => rules,
     query: () => new URLSearchParams(profile),
     api: async (path) => {
       calls.push(path);

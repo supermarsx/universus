@@ -14,6 +14,18 @@
 .danger-panel { border-color: var(--danger); }
 .roomy-form { display: grid; gap: var(--space-4); margin-block-start: var(--space-3); }
 .roomy-form > button { justify-self: start; }
+.community-editor, .community-output, .community-panel { min-width: 0; max-width: 100%; }
+.community-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.community-editor textarea {
+  width: 100%; min-width: 0; resize: vertical; overflow: auto; white-space: pre;
+  font: 1rem/1.35 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-variant-ligatures: none; letter-spacing: normal; tab-size: 4;
+}
+.community-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.community-tools button { white-space: normal; }
+.community-tools [data-community-count] { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.community-output:not(:empty) { margin-block-start: var(--space-2); }
+.community-output .community-text { padding: .6rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--tint); }
 .roomy-form .form-feedback, dialog .form-feedback { min-height: 0; }
 .roomy-form .form-feedback:empty, dialog .form-feedback:empty { display: none; }
 .check-line { display: flex; align-items: center; gap: var(--space-2); }
@@ -589,6 +601,18 @@ html[data-motion="full"] .chat-popup { animation: chat-open .16s ease-out; }
   gap: .3rem;
 }
 .chat-trade-bar[hidden] { display: none; }
+.chat-alliance-bar:not([hidden]) {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+  font-size: var(--text-s);
+}
+.chat-alliance-bar span { display: inline-flex; gap: .35rem; align-items: center; color: var(--muted); }
+.chat-alliance-bar button { min-width: 0; white-space: normal; }
+.chat-line .alliance-command { color: var(--sun); }
+.chat-line .alliance-command ~ a { white-space: nowrap; }
 .chat-form .chat-trade-bar button { min-width: 2rem; min-height: 2rem; padding: .3rem .45rem; }
 .chat-trade-bar [data-trade="auto"] { margin-inline-start: auto; }
 .chat-line .chat-listing { display: inline-flex; gap: .3rem; align-items: center; vertical-align: middle; }
