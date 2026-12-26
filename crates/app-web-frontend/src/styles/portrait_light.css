@@ -4,8 +4,8 @@
 .art[data-art="deuterium_synthesizer"] { --light-at: 50% 47%; }
 .art[data-art="solar_plant"] { --light-at: 52% 16%; --lamp: var(--sun-bright); }
 .art[data-art="fusion_reactor"] { --light-at: 50% 42%; }
-.art[data-art="metal_storage"] { --light-at: 53% 58%; }
-.art[data-art="crystal_storage"] { --light-at: 51% 47%; }
+.art[data-art="metal_storage"] { --light-at: 34% 40%; }
+.art[data-art="crystal_storage"] { --light-at: 44% 32%; }
 .art[data-art="deuterium_tank"] { --light-at: 51% 34%; --lamp: var(--sun-bright); }
 .art[data-art="robotics_factory"] { --light-at: 60% 51%; --lamp: var(--sun-bright); }
 .art[data-art="shipyard"] { --light-at: 36% 35%; }
