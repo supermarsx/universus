@@ -352,16 +352,64 @@
 
   const typedCode = (method, { code, backup }) => method === 'backup' ? backup.value : code.value.replaceAll(' ', '');
 
+  // The browser handles the WebAuthn JSON conversion. Never put a challenge,
+  // assertion or attestation in a form field, URL or browser storage.
+  function supportsPasskeys(enrol = false) {
+    const key = globalThis.PublicKeyCredential;
+    const method = enrol ? 'create' : 'get';
+    const parser = enrol ? 'parseCreationOptionsFromJSON' : 'parseRequestOptionsFromJSON';
+    return Boolean(globalThis.isSecureContext && globalThis.navigator?.credentials?.[method]
+      && key?.[parser] && key.prototype?.toJSON);
+  }
+
+  async function browserPasskey(options, enrol = false) {
+    const { challengeId, publicKey } = options;
+    try {
+      const key = globalThis.PublicKeyCredential;
+      const credential = enrol
+        ? await navigator.credentials.create({ publicKey: key.parseCreationOptionsFromJSON(publicKey) })
+        : await navigator.credentials.get({ publicKey: key.parseRequestOptionsFromJSON(publicKey) });
+      return { challengeId, credential: credential.toJSON() };
+    } catch (error) {
+      if (error.name === 'InvalidStateError') throw new Error(t('public.passkey.duplicate'));
+      throw new Error(t('public.passkey.cancelled'));
+    }
+  }
+
+  // Share the submit lock with the code button. A user can still switch to
+  // a backup code after cancelling the browser sheet.
+  function wirePasskey(form, complete) {
+    const button = $('[data-passkey]', form);
+    let options;
+    function offer(value) {
+      options = value;
+      button.hidden = !(options?.challengeId && options?.publicKey && supportsPasskeys());
+    }
+    button.addEventListener('click', () => {
+      if (button.hidden) return;
+      submitForm(form, t('public.login.progress'), async () => {
+        const requested = options;
+        const assertion = await browserPasskey(requested);
+        if (!form.isConnected || requested !== options) return;
+        offer(null);
+        await complete('webauthn:' + jsonBody(assertion));
+      });
+    });
+    return offer;
+  }
+
   function wireLogin(form) {
     const steps = Object.fromEntries($$('[data-step]', form).map((node) => [node.dataset.step, node]));
     const methods = Object.fromEntries($$('[data-method]', form).map((node) => [node.dataset.method, node]));
     const { email, password, code, backup } = form.elements;
     const switcher = $('[data-switch-method]', form);
     let method = null;
+    const offer = wirePasskey(form, (assertion) => login(assertion));
 
     // Fields that are not shown are disabled: not checked and not filled in.
     function show(next) {
       method = next;
+      if (!next) offer(null);
       steps.password.hidden = next !== null;
       steps.code.hidden = next === null;
       methods.authenticator.hidden = next !== 'authenticator';
@@ -376,29 +424,34 @@
     switcher.addEventListener('click', () => show(method === 'backup' ? 'authenticator' : 'backup'));
     $('[data-back]', form).addEventListener('click', () => { password.value = ''; show(null); });
 
+    async function login(assertion) {
+      const body = { email: email.value, password: password.value };
+      if (method) body.code = assertion || typedCode(method, form.elements);
+      try {
+        await postForm(form, '/api/auth/login', body);
+      } catch (error) {
+        if (error.code === 'second_factor_required') {
+          offer(error.answer?.data?.passkey);
+          return show('authenticator');
+        }
+        if (error.code === 'account_banned' && error.answer.appealToken) return showAppeal(form, error.answer);
+        if (error.code === 'second_factor_invalid') {
+          if (assertion) throw new Error(t('public.passkey.rejected'));
+          return codeRefused(form, method === 'backup' ? backup : code, error);
+        }
+        if (error.status === 401) {
+          if (method) show(null);
+          password.focus();
+          throw new Error(t('public.login.wrong'));
+        }
+        throw error;
+      }
+      feedback(form, t('public.login.done'));
+      await enterGame(form.dataset.next);
+    }
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (!validateForm(form)) return;
-      const body = { email: email.value, password: password.value };
-      if (method) body.code = typedCode(method, form.elements);
-      submitForm(form, t('public.login.progress'), async () => {
-        try {
-          await postForm(form, '/api/auth/login', body);
-        } catch (error) {
-          if (error.code === 'second_factor_required') return show('authenticator');
-          if (error.code === 'account_banned' && error.answer.appealToken) return showAppeal(form, error.answer);
-          if (error.code === 'second_factor_invalid') return codeRefused(form, method === 'backup' ? backup : code, error);
-          if (error.status === 401) {
-            // The password may also have been changed since the first step.
-            if (method) show(null);
-            password.focus();
-            throw new Error(t('public.login.wrong'));
-          }
-          throw error;
-        }
-        feedback(form, t('public.login.done'));
-        await enterGame(form.dataset.next);
-      });
+      if (validateForm(form)) submitForm(form, t('public.login.progress'), () => login());
     });
   }
 
@@ -549,20 +602,32 @@
     }
     switcher.addEventListener('click', () => show(method === 'backup' ? 'authenticator' : 'backup'));
     show('authenticator');
+    const endpoint = '/api/auth/oauth/second-factor';
+    const offer = wirePasskey(form, submit);
+    // The provider already checked the first factor. An empty code requests
+    // the same optional challenge as the password step and spends no attempt.
+    if (supportsPasskeys()) {
+      api(endpoint, { method: 'POST', body: jsonBody({ code: '' }) }).catch((error) => {
+        if (error.code === 'second_factor_required') offer(error.answer?.data?.passkey);
+      });
+    }
+    async function submit(assertion) {
+      try {
+        const { next } = await api(endpoint, { method: 'POST', body: jsonBody({ code: assertion || typedCode(method, form.elements) }) });
+        feedback(form, t('public.login.done'));
+        await enterGame(next === '/' ? '' : next);
+      } catch (error) {
+        if (error.code === 'second_factor_invalid') {
+          if (assertion) throw new Error(t('public.passkey.rejected'));
+          return codeRefused(form, method === 'backup' ? backup : code, error);
+        }
+        if (error.code === 'sign_in_expired') return showResult(form, error.message, signInLink());
+        throw error;
+      }
+    }
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (!validateForm(form)) return;
-      submitForm(form, t('public.login.progress'), async () => {
-        try {
-          const { next } = await api('/api/auth/oauth/second-factor', { method: 'POST', body: jsonBody({ code: typedCode(method, form.elements) }) });
-          feedback(form, t('public.login.done'));
-          await enterGame(next === '/' ? '' : next);
-        } catch (error) {
-          if (error.code === 'second_factor_invalid') return codeRefused(form, method === 'backup' ? backup : code, error);
-          if (error.code === 'sign_in_expired') return showResult(form, error.message, signInLink());
-          throw error;
-        }
-      });
+      if (validateForm(form)) submitForm(form, t('public.login.progress'), () => submit());
     });
   }
 

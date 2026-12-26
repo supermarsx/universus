@@ -694,11 +694,13 @@ mod tests {
             }
         }
         // Names of keys, headers and browser functions.
-        const NAMES: [&str; 14] = [
+        const NAMES: [&str; 16] = [
             "Id",
             // Outside the address of the staff site nothing tells that there is one.
             "Not found",
             "BroadcastChannel",
+            "InvalidStateError",
+            "Arrow",
             "Escape",
             "ArrowDown",
             "ArrowUp",

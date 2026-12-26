@@ -41,6 +41,56 @@
     });
   }
 
+  function passkeyPanel(info) {
+    if (!info || (!info.available && !info.keys.length)) return '';
+    const label = (key, values) => escapeHtml(t(key, values));
+    const list = info.keys.map(({ name }, index) => `<li><bdi>${escapeHtml(name)}</bdi>
+        <button type="button" class="secondary compact-button" data-remove-key="${index}" aria-label="${label('account.passkey.remove_named', { name })}">${label('account.passkey.remove')}</button></li>`).join('');
+    const canAdd = info.available && supportsPasskeys(true);
+    const add = !canAdd ? `<p class="field-hint">${label('account.passkey.unsupported')}</p>`
+      : info.keys.length >= 10 ? `<p class="field-hint">${label('account.passkey.limit')}</p>`
+        : `<form method="post" class="stacked-form narrow-form" novalidate>
+            ${accountField({ id: 'key-name', label: t('account.passkey.name'), attributes: 'type="text" name="keyName" required maxlength="64" autocomplete="off"' })}
+            <button type="submit">${label('account.passkey.add')}</button>${FORM_FEEDBACK}</form>`;
+    return `<section class="panel" data-passkeys><h2>${label('account.passkey.title')}</h2>
+      <p>${label('account.passkey.about')}</p>${list ? `<ul class="plain-list">${list}</ul>` : ''}${add}</section>`;
+  }
+
+  function wirePasskeySettings(root, info) {
+    const panel = $('[data-passkeys]', root);
+    if (!panel) return;
+    const change = (route, body) => withIdentity(() => api('/api/auth/passkeys/' + route, {
+      method: 'POST', body: jsonBody(body)
+    }), '/account/2fa');
+    const changed = () => { if (panel.isConnected) reopenView(root, loadTwoStep, t('account.saved')); };
+    const form = $('form', panel);
+    if (form) onSubmit(form, t('public.email.progress'), async () => {
+      const name = form.elements.keyName.value.trim();
+      if (!name) {
+        fieldError(form.elements.keyName, t('shell.field.required'));
+        feedback(form, '');
+        return form.elements.keyName.focus();
+      }
+      const challenge = await change('register/options', {});
+      if (!challenge || !panel.isConnected) return;
+      const response = await browserPasskey(challenge, true);
+      if (panel.isConnected && await change('register/finish', { ...response, name })) changed();
+    });
+    $$('[data-remove-key]', panel).forEach((button) => {
+      button.addEventListener('click', () => withButtonLock(button, async () => {
+        const { id, name } = info.keys[button.dataset.removeKey];
+        const sure = await confirmAction({ title: t('account.passkey.remove_named', { name }),
+          text: t('account.passkey.remove_text'), confirm: t('account.passkey.remove'), danger: true });
+        if (!sure || !panel.isConnected) return;
+        try {
+          if (await change('remove', { id })) changed();
+        } catch (error) {
+          notify({ tone: 'danger', id: 'passkeys', text: error.message });
+        }
+      }));
+    });
+  }
+
   async function loadTwoStep(root) {
     loading(root, t('account.two_step.loading'));
     let state;
@@ -57,13 +107,16 @@
       if (form) onSubmit(form, t('public.email.progress'), async () => showEnrolment(root, await api('/api/auth/second-factor/enrolment', { method: 'POST', body: jsonBody({ password: form.elements.current.value }) })));
       return;
     }
+    const passkeys = await api('/api/auth/passkeys').catch(() => null);
     root.innerHTML = `<section class="panel"><h2>${text('account.two_step.on')} ${statusChip(t('account.on'), 'good')}</h2>
         <p>${text('account.two_step.codes_left', { count: state.recoveryCodesLeft })}</p>
         <p>${text('account.two_step.renew_text')}</p><div class="button-row"><button type="button" class="secondary" data-renew>${text('account.two_step.renew')}</button></div>${FORM_FEEDBACK}</section>
-      <section class="panel"><h2>${text('account.two_step.remove_title')}</h2><p>${text('account.two_step.remove_text')}</p>
+      ${passkeyPanel(passkeys)}
+      <section class="panel" data-remove-factor><h2>${text('account.two_step.remove_title')}</h2><p>${text('account.two_step.remove_text')}</p>
         <form method="post" class="stacked-form narrow-form" novalidate>${currentPasswordField()}${accountField({ id: 'remove-code', label: t('account.sign_in.confirm_code'), attributes: 'type="text" name="code" required maxlength="64" autocomplete="one-time-code" spellcheck="false"' })}<button type="submit" class="danger">${text('account.two_step.remove')}</button>${FORM_FEEDBACK}</form></section>`;
     finish(root);
     takeProviderResult();
+    wirePasskeySettings(root, passkeys);
     const renew = $('[data-renew]', root);
     renew.addEventListener('click', () => withButtonLock(renew, async () => {
       feedback(root, '');
@@ -72,7 +125,7 @@
         if (fresh) showRecoveryCodes(root, fresh.recoveryCodes);
       } catch (error) { feedback(root, error.message, true); }
     }));
-    onSubmit($('form', root), t('public.email.progress'), async (form) => {
+    onSubmit($('[data-remove-factor] form', root), t('public.email.progress'), async (form) => {
       const { current, code } = form.elements;
       try { await api('/api/auth/second-factor/removal', { method: 'POST', body: jsonBody({ password: current.value, code: code.value.trim() }) }); }
       catch (error) {

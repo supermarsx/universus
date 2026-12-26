@@ -5,6 +5,7 @@
       dialog.setAttribute('aria-labelledby', 'proof-title');
       dialog.innerHTML = `<form method="post" class="stacked-form" novalidate><h2 id="proof-title">${escapeHtml(t('account.sign_in.confirm_title'))}</h2>
         <div class="field"><label for="proof-password">${escapeHtml(t('account.sign_in.password'))}</label><input id="proof-password" type="password" name="password" required autocomplete="current-password" aria-describedby="proof-password-error" autofocus><p class="field-error" id="proof-password-error" hidden></p></div>
+        <button type="button" class="secondary" data-passkey hidden>${escapeHtml(t('public.passkey.use'))}</button>
         <div class="field" data-code hidden><label for="proof-code">${escapeHtml(t('account.sign_in.confirm_code'))}</label><input id="proof-code" type="text" name="code" required disabled maxlength="64" autocomplete="one-time-code" spellcheck="false" aria-describedby="proof-code-error"><p class="field-error" id="proof-code-error" hidden></p></div>
         <p class="form-feedback" role="status" aria-live="polite"></p>
         <div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit">${escapeHtml(t('account.sign_in.confirm_submit'))}</button></div></form>`;
@@ -12,26 +13,35 @@
       const form = $('form', dialog);
       const { password, code } = form.elements;
       let confirmed = false;
+      const offer = wirePasskey(form, verify);
+      password.addEventListener('input', () => {
+        offer(null);
+        code.value = '';
+        code.disabled = true;
+        $('[data-code]', form).hidden = true;
+      });
+      async function verify(assertion) {
+        const body = { password: password.value };
+        if (!code.disabled) body.code = assertion || code.value.trim();
+        try {
+          await api('/api/auth/step-up', { method: 'POST', body: jsonBody(body) });
+        } catch (error) {
+          if (error.code === 'second_factor_required') {
+            offer(error.answer?.data?.passkey);
+            $('[data-code]', form).hidden = false;
+            code.disabled = false;
+            feedback(form, error.message);
+            return code.focus();
+          }
+          if (assertion && error.code === 'second_factor_invalid') throw new Error(t('public.passkey.rejected'));
+          throw error;
+        }
+        confirmed = true;
+        dialog.close();
+      }
       form.addEventListener('submit', (event) => {
         event.preventDefault();
-        if (!validateForm(form)) return;
-        submitForm(form, t('public.email.progress'), async () => {
-          const body = { password: password.value };
-          if (!code.disabled) body.code = code.value.trim();
-          try {
-            await api('/api/auth/step-up', { method: 'POST', body: jsonBody(body) });
-          } catch (error) {
-            if (error.code === 'second_factor_required') {
-              $('[data-code]', form).hidden = false;
-              code.disabled = false;
-              feedback(form, error.message);
-              return code.focus();
-            }
-            throw error;
-          }
-          confirmed = true;
-          dialog.close();
-        });
+        if (validateForm(form)) submitForm(form, t('public.email.progress'), () => verify());
       });
       dialog.addEventListener('close', () => { dialog.remove(); resolve(confirmed); }, { once: true });
       openDialog(dialog);

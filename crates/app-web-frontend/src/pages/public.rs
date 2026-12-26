@@ -147,6 +147,7 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
   </div>
   <div data-step="code" hidden>
     <h2 tabindex="-1">{{{{public.login.second_title}}}}</h2>
+    <button type="button" class="secondary wide" data-passkey hidden>{{{{public.passkey.use}}}}</button>
     <div data-method="authenticator">{authenticator}</div>
     <div data-method="backup" hidden>{backup}</div>
     <div class="button-row">
@@ -274,6 +275,7 @@ pub(crate) async fn second_factor_page(
     let (authenticator, backup) = code_fields();
     let body = format!(
         r#"<form id="provider-code-form" class="auth-form" data-auth-form="provider-code" method="post" novalidate>
+  <button type="button" class="secondary wide" data-passkey hidden>{{{{public.passkey.use}}}}</button>
   <div data-method="authenticator">{authenticator}</div>
   <div data-method="backup" hidden>{backup}</div>
   <div class="button-row"><button type="button" class="link-button" data-switch-method>{{{{public.login.use_backup}}}}</button></div>
@@ -890,6 +892,9 @@ mod tests {
         let (_, html) = page(Request::get("/login")).await;
         assert!(html.contains(r#"autocomplete="one-time-code""#));
         assert!(html.contains(r#"name="backup""#));
+        assert!(html.contains("data-passkey hidden"));
+        let (_, provider) = page(Request::get("/oauth/second-factor")).await;
+        assert!(provider.contains("data-passkey hidden"));
         // Hidden and disabled until the API asks for a code.
         assert!(html.contains(r#"<div data-step="code" hidden>"#));
     }
