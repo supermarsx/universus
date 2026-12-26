@@ -55,7 +55,7 @@ fn category_permission(category: &str) -> Permission {
         "alliances" | "events" | "gameplay" | "leaderboards" | "moderation" => {
             Permission::GameConfigFeatures
         }
-        "notifications" => Permission::ConfigWrite,
+        "notifications" | "legal" => Permission::ConfigWrite,
         _ => Permission::GameConfigWrite,
     }
 }

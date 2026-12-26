@@ -926,6 +926,12 @@ async fn change_one(
         SettingChange::Reset => ("reset", default_value.as_str()),
     };
     let new_value = rule.accept(wanted).map_err(refused)?;
+    if matches!(key.as_str(), "legal.terms_url" | "legal.privacy_url")
+        && !new_value.is_empty()
+        && crate::https_host(&new_value).is_none()
+    {
+        return Err(refused("must be an HTTPS URL".into()));
+    }
     let old_value = row.get::<_, String>("current_value");
     if rule.accept(&old_value).as_ref() == Ok(&new_value) {
         return Ok(());

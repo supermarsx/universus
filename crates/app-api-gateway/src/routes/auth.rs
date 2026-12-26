@@ -181,6 +181,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/auth/login", ActorPolicy::Public),
     rule!("POST", "/api/auth/register", ActorPolicy::Public),
     rule!("GET", "/api/auth/options", ActorPolicy::Public),
+    rule!("GET", "/api/auth/legal", ActorPolicy::Public),
     rule!("GET", "/api/auth/conditions", ActorPolicy::Player),
     rule!("POST", "/api/auth/terms", ActorPolicy::Player),
     rule!("POST", "/api/auth/refresh", ActorPolicy::Public),
@@ -202,6 +203,7 @@ pub fn router() -> Router {
         .route("/api/auth/login", post(login_handler))
         .route("/api/auth/register", post(register_handler))
         .route("/api/auth/options", get(options_handler))
+        .route("/api/auth/legal", get(legal_handler))
         .route("/api/auth/conditions", get(conditions_handler))
         .route("/api/auth/terms", post(accept_terms_handler))
         .route("/api/auth/logout", post(logout_handler))
@@ -215,6 +217,71 @@ pub fn router() -> Router {
             "/api/auth/sessions/:session_id",
             delete(revoke_session_handler),
         )
+}
+
+/// Only the public disclosures below may leave the legal settings category.
+/// Use the same first shard as the global settings editor, even before sign-in.
+async fn legal_handler(
+    Extension(database): Extension<Option<platform_db::Database>>,
+    Extension(accounts): Extension<AccountRepository>,
+) -> Result<Response, Rejection> {
+    let terms = terms_settings()?;
+    let database = accounts
+        .several_shards()
+        .map(|router| router.first_shard().database())
+        .or(database.as_ref());
+    let settings = match database {
+        Some(database) => database
+            .settings(Some("legal"))
+            .await
+            .map_err(|_| service_unavailable("Legal information is unavailable"))?,
+        None => Vec::new(),
+    };
+    let value = |key: &str| {
+        settings
+            .iter()
+            .find(|row| row.key == key && !row.is_secret && row.data_type == "string")
+            .and_then(|row| row.value.as_deref())
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    let mut details = serde_json::Map::new();
+    for field in [
+        "operator",
+        "address",
+        "email",
+        "phone",
+        "representative",
+        "register",
+        "vat",
+        "authority",
+        "dpo",
+        "adr",
+        "accessibility",
+        "notice",
+        "withdrawal",
+        "report",
+        "regulated",
+    ] {
+        details.insert(field.into(), value(&format!("legal.{field}")).into());
+    }
+    for (field, key, fallback) in [
+        ("termsUrl", "legal.terms_url", terms.terms_url),
+        ("privacyUrl", "legal.privacy_url", terms.privacy_url),
+    ] {
+        let address = value(key);
+        let url = if platform_db::https_host(address).is_some() {
+            address
+        } else if crate::terms::is_local_path(&fallback)
+            || platform_db::https_host(&fallback).is_some()
+        {
+            &fallback
+        } else {
+            ""
+        };
+        details.insert(field.into(), url.into());
+    }
+    Ok(success(details))
 }
 
 /// What the pages for signing in and signing up have to offer.
