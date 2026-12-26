@@ -224,3 +224,22 @@ html:has(body.app.admin) { scroll-padding-block-end: calc(var(--admin-bottom, 3r
 .bot-clock i { height: .7rem; border-radius: 2px; background: var(--line); }
 .bot-clock .on { background: var(--good); }
 .bot-ticks { display: flex; justify-content: space-between; font-size: var(--text-s); color: var(--muted); }
+
+#find-page kbd { font: inherit; font-size: .75rem; border: 1px solid var(--line); padding-inline: .35rem; border-radius: .25rem; }
+#page-picker { width: min(36rem, 100% - 1.5rem); }
+#page-picker input { width: 100%; margin-block: .65rem; }
+#page-picker nav { max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; }
+#page-picker a, .overview-links a { display: flex; align-items: center; gap: .75rem; padding: .65rem .8rem; border-radius: var(--radius); text-decoration: none; }
+#page-picker a:is(:hover, :focus, [aria-current]), .overview-links a:hover { background: var(--line); }
+#page-picker small { margin-inline-start: auto; color: var(--muted); text-align: end; }
+.overview-links { display: flex; flex-wrap: wrap; gap: .45rem; margin-block-end: var(--gap); }
+.overview-links a { border: 1px solid var(--line); background: var(--surface); font-size: var(--text-s); }
+@media (max-width: 62rem) {
+  #find-page kbd, #find-page span { display: none; }
+  #find-page { padding-inline: .55rem; }
+  .overview-links a { flex: 1 1 9rem; }
+}
+@media (max-width: 26rem) {
+  .admin .deck-tools { gap: .2rem; }
+  .admin #lock-button span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+}

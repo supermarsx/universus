@@ -37,8 +37,14 @@ try {
     assert(await page.js('!!document.querySelector("#content [data-view],#content h1")'));
     console.log('Same shell', path, await page.js('document.title'));
   };
-  await page.click('.rail a[href$="/settings"]');
+  await page.click('#find-page');
+  await page.type('no_result_for_this_page');
+  assert(await page.js("!document.querySelector('#page-picker [role=status]').hidden"));
+  await page.fill({ '#page-picker input': 'settings' });
+  assert(await page.js("!!document.querySelector('#page-picker a[href$=\"/settings\"]')"));
+  await page.click('#page-picker a[href$="/settings"]');
   await current('/settings');
+  assert(await page.js("!document.querySelector('#page-picker').open"));
   assert.deepEqual(await page.js('window.firstFade'), ['none', '1', 'blend-page', 'normal']);
   await page.click('#tab-resources');
   await page.click('.rail a[href$="/players"]');

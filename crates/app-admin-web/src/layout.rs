@@ -229,6 +229,7 @@ pub(crate) fn shell(
         .render(before)
         .replace("@base", base)
         .replace("@icon-brand", &icon("brand"))
+        .replace("@icon-search", &icon("search"))
         .replace("@icon-lock", &icon("lock"))
         .replace("@icon-user", &icon("account"))
         .replace("@nav", &nav)
@@ -275,6 +276,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
 <header class="deck">
   <a class="brand" href="@base">@icon-brand<span>Universus</span><small>{{admin.area}}</small></a>
   <div class="deck-tools">
+    <button type="button" id="find-page" class="secondary compact-button" aria-label="{{admin.find}}" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">@icon-search<span>{{admin.find}}</span><kbd>Ctrl K</kbd></button>
     <button type="button" class="secondary compact-button" id="lock-button">@icon-lock<span>{{admin.lock}}</span></button>
     <div class="menu">
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
@@ -305,4 +307,10 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
 </footer>
 <nav class="tab-bar" aria-label="{{shell.nav.quick}}"><ul>@tabs<li><button type="button" class="nav-link" id="menu-button" aria-haspopup="dialog">@icon-menu<span>{{shell.menu}}</span></button></li></ul></nav>
 </div>
+<dialog id="page-picker" aria-labelledby="finder-title">
+  <div class="dialog-heading"><h2 id="finder-title">{{admin.find}}</h2><button class="tool" type="button" data-close aria-label="{{shell.close}}">@icon-close</button></div>
+  <input type="search" aria-label="{{admin.find}}" placeholder="{{admin.find_hint}}" autocomplete="off" autofocus>
+  <nav aria-label="{{shell.nav.main}}"></nav>
+  <p role="status" hidden>{{admin.find_empty}}</p>
+</dialog>
 <dialog id="menu-dialog" class="sheet" aria-labelledby="menu-title"><div class="dialog-heading"><h2 id="menu-title">{{shell.menu}}</h2><button type="button" class="tool" data-close aria-label="{{shell.close}}">@icon-close</button></div><nav aria-label="{{shell.nav.main}}">@nav</nav></dialog>"##;

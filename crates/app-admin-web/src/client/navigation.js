@@ -14,7 +14,61 @@
   let pendingVisit;
   let shownPath = location.pathname + location.search;
 
+  // Build from the authorized menu. No extra request or saved search terms.
+  function startPagePicker() {
+    const picker = $('#page-picker');
+    if (!picker) return;
+    const search = $('input', picker);
+    const results = $('nav', picker);
+    const simplify = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+    const show = () => {
+      const terms = simplify(search.value.trim()).split(/\s+/);
+      results.replaceChildren();
+      for (const link of $$('.rail .nav-group a')) {
+        const group = link.closest('ul').previousElementSibling.textContent;
+        const words = simplify(group + ' ' + link.textContent + ' ' + link.pathname.slice(apiPrefix.length));
+        if (!terms.every(term => words.includes(term))) continue;
+        const entry = link.cloneNode(true);
+        entry.classList.remove('nav-link');
+        const context = document.createElement('small');
+        context.textContent = group;
+        entry.append(context);
+        results.append(entry);
+      }
+      $('[role="status"]', picker).hidden = !!results.childElementCount;
+      results.scrollTop = 0;
+    };
+    const open = () => {
+      if (signedOut || $('dialog[open]')) return;
+      search.value = '';
+      show();
+      picker.showModal();
+      search.focus();
+    };
+    $('#find-page').addEventListener('click', open);
+    document.addEventListener('keydown', event => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
+      if ($('dialog[open]')) return;
+      event.preventDefault();
+      open();
+    });
+    search.addEventListener('input', show);
+    picker.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && event.target === search && !event.isComposing) {
+        event.preventDefault();
+        $('a', results)?.click();
+      }
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      const items = [search, ...$$('a', results)];
+      const offset = event.key === 'ArrowDown' ? 1 : -1;
+      items[(items.indexOf(event.target) + offset + items.length) % items.length].focus();
+    });
+    $('[data-close]', picker).addEventListener('click', () => picker.close());
+  }
+
   function startNavigation() {
+    startPagePicker();
     signedOutHandlers.add(() => pendingVisit?.abort());
     document.addEventListener('click', (event) => {
       if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || signedOut) return;

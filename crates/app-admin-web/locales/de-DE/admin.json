@@ -1,4 +1,8 @@
 {
+  "admin.find": "Seite finden",
+  "admin.find_hint": "Seiten oder Bereiche suchen",
+  "admin.find_empty": "Keine Seite gefunden",
+  "admin.shortcuts": "Schnellzugriff",
   "admin.chat.title": "Teamchat",
   "admin.chat.general": "Allgemein",
   "admin.chat.loading": "Teamchat wird geladen",
