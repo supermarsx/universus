@@ -1298,3 +1298,62 @@ async fn the_session_list_names_device_and_coarse_address() {
     assert_eq!(current["deviceLabel"], "Firefox on Windows");
     assert_eq!(current["address"], "198.51.100.0/24");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn email_login_is_opt_in_password_bound_and_one_use() {
+    let site = Site::open().await;
+    let session = site.register("Alice").await.access();
+    let path = "/api/auth/second-factor/email-login";
+    let enable = || {
+        site.post(
+            path,
+            Some(&session),
+            json!({"password":PASSWORD,"enabled":true}),
+        )
+    };
+    assert_ne!(enable().await.status, StatusCode::OK);
+    let verify = site.mailed_token("email_verification").await;
+    assert_eq!(
+        site.post("/api/auth/email/verify", None, json!({"token":verify}))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let enabled = enable().await;
+    assert_eq!(enabled.status, StatusCode::OK, "{}", enabled.body);
+    let email = "alice@example.test";
+    let challenge = site.login(email, PASSWORD, None).await;
+    assert_eq!(challenge.code(), "second_factor_required");
+    assert_eq!(challenge.body["data"]["emailLogin"], true);
+    assert_eq!(challenge.body["data"]["enrolledApp"], false);
+    assert_eq!(
+        site.login(email, "WrongPassword1", Some("email:send"))
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        site.count("SELECT COUNT(*) FROM auth_action_tokens WHERE purpose='email_login'")
+            .await,
+        0
+    );
+    let sent = site.login(email, PASSWORD, Some("email:send")).await;
+    assert_eq!(sent.code(), "email_login_sent", "{}", sent.body);
+    assert!(sent.headers.get(ACCESS_TOKEN_HEADER).is_none());
+    assert_eq!(
+        site.login(email, PASSWORD, Some("email:send")).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let token = site.mailed_token("email_login").await;
+    let proof = format!("email:{token}");
+    let signed = site.login(email, PASSWORD, Some(&proof)).await;
+    assert_eq!(signed.status, StatusCode::OK, "{}", signed.body);
+    assert_eq!(
+        site.get("/api/auth/session", &signed.access()).await.body["data"]["secondFactorVerified"],
+        false
+    );
+    assert_eq!(
+        site.login(email, PASSWORD, Some(&proof)).await.code(),
+        "second_factor_invalid"
+    );
+}

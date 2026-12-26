@@ -26,6 +26,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/auth/second-factor", ActorPolicy::Player),
     rule!(
         "POST",
+        "/api/auth/second-factor/email-login",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
         "/api/auth/second-factor/enrolment",
         ActorPolicy::Player
     ),
@@ -49,6 +54,10 @@ pub const POLICIES: &[RouteAuthorization] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/auth/second-factor", get(status_handler))
+        .route(
+            "/api/auth/second-factor/email-login",
+            post(email_login_handler),
+        )
         .route("/api/auth/second-factor/enrolment", post(enrol_handler))
         .route(
             "/api/auth/second-factor/confirmation",
@@ -82,6 +91,8 @@ struct RemoveRequest {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StatusPayload {
+    email_login: bool,
+    email_login_allowed: bool,
     enrolled: bool,
     recovery_codes_left: i64,
 }
@@ -116,16 +127,73 @@ async fn status_handler(
 ) -> Response {
     finish(
         async {
-            let status = accounts
-                .durable()
-                .map_err(session_repository_error)?
+            let database = accounts.durable().map_err(session_repository_error)?;
+            let status = database
                 .second_factor_status(&user.user_id)
                 .await
                 .map_err(session_repository_error)?;
             Ok(success(StatusPayload {
+                email_login: database.email_login_enabled(&user.user_id).await.map_err(
+                    |cause| {
+                        session_repository_error(platform_db::AuthSessionError::Database(cause))
+                    },
+                )?,
+                email_login_allowed: database.email_login_allowed(&user.user_id).await.map_err(
+                    |cause| {
+                        session_repository_error(platform_db::AuthSessionError::Database(cause))
+                    },
+                )?,
                 enrolled: status.enrolled,
                 recovery_codes_left: status.recovery_codes_left,
             }))
+        }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+struct EmailLoginRequest {
+    enabled: bool,
+    password: String,
+    code: Option<String>,
+}
+
+async fn email_login_handler(
+    Extension(accounts): Extension<AccountRepository>,
+    AuthUser(user): AuthUser,
+    session: Option<Extension<LiveSession>>,
+    payload: Result<Json<EmailLoginRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Password and email login choice required");
+    };
+    finish(
+        async {
+            let security = session_security()?;
+            let db = accounts.durable().map_err(session_repository_error)?;
+            confirm_password(&accounts, &security, &user.user_id, &input.password).await?;
+            if !super::auth::confirm_second_factor(
+                &accounts,
+                &security,
+                &user.user_id,
+                input.code.as_deref(),
+            )
+            .await?
+            {
+                require_recent_proof(session.as_deref())?;
+            }
+            if !db
+                .set_email_login_enabled(&user.user_id, input.enabled)
+                .await
+                .map_err(|cause| {
+                    session_repository_error(platform_db::AuthSessionError::Database(cause))
+                })?
+            {
+                return Err(
+                    conflict("Email login requires a verified player email address.").into(),
+                );
+            }
+            Ok(success(serde_json::json!({ "emailLogin":input.enabled })))
         }
         .await,
     )
@@ -286,6 +354,21 @@ async fn remove_handler(
                 SecondFactorOutcome::Accepted => {
                     clear_attempts(&accounts, AuthAttemptScope::SecondFactor, &digest).await?;
                     Ok(success(StatusPayload {
+                        email_login: database.email_login_enabled(&user.user_id).await.map_err(
+                            |cause| {
+                                session_repository_error(platform_db::AuthSessionError::Database(
+                                    cause,
+                                ))
+                            },
+                        )?,
+                        email_login_allowed: database
+                            .email_login_allowed(&user.user_id)
+                            .await
+                            .map_err(|cause| {
+                                session_repository_error(platform_db::AuthSessionError::Database(
+                                    cause,
+                                ))
+                            })?,
                         enrolled: false,
                         recovery_codes_left: 0,
                     }))

@@ -502,12 +502,18 @@ async fn login_handler(
             Err(error) => session_repository_error(error),
         };
     };
-    let second_factor =
-        match confirm_second_factor(&on_shard, &security, &account.id, input.code.as_deref()).await
-        {
-            Ok(used) => used,
-            Err(rejection) => return rejection.into_response(),
-        };
+    let second_factor = match password_login_factor(
+        &on_shard,
+        &security,
+        &account,
+        input.code.as_deref(),
+        headers.contains_key(STAFF_SITE_HEADER),
+    )
+    .await
+    {
+        Ok(used) => used,
+        Err(rejection) => return rejection.into_response(),
+    };
     if account.is_banned {
         return banned(&on_shard, &account.id).await;
     }
@@ -997,6 +1003,98 @@ pub(super) async fn confirm_password(
     Ok(account)
 }
 
+// Email is restricted to opted-in player password login. It cannot issue
+// strong proof for a purchase, staff sign-in or a subsequent step-up.
+async fn password_login_factor(
+    accounts: &AccountRepository,
+    security: &SessionSecurityConfig,
+    account: &AccountRow,
+    input: Option<&str>,
+    staff: bool,
+) -> Result<bool, Rejection> {
+    let owner = &account.id;
+    if !accounts.is_durable() {
+        return confirm_second_factor(accounts, security, owner, input).await;
+    }
+    let db = accounts.durable().map_err(session_repository_error)?;
+    let enabled = db.email_login_enabled(owner).await.map_err(|cause| {
+        session_repository_error(platform_db::AuthSessionError::Database(cause))
+    })?;
+    let code = input.unwrap_or_default().trim();
+    if !enabled {
+        if code.starts_with("email:") {
+            return Err(invalid_code().into());
+        }
+        return confirm_second_factor(accounts, security, owner, input).await;
+    }
+    let app = db
+        .second_factor_status(owner)
+        .await
+        .map_err(session_repository_error)?
+        .enrolled;
+    let eligible = !staff
+        && !account.is_banned
+        && account.role == "player"
+        && db.email_login_allowed(owner).await.map_err(|cause| {
+            session_repository_error(platform_db::AuthSessionError::Database(cause))
+        })?;
+    if code.is_empty() && eligible {
+        return Err(
+            super::passkeys::second_factor_required(db, owner, true, app)
+                .await
+                .into(),
+        );
+    }
+    if let Some(proof) = code.strip_prefix("email:").filter(|_| eligible) {
+        let keys = identity_keys()?;
+        if proof == "send" {
+            let seed = keys
+                .action_tokens
+                .generate(AuthActionPurpose::EmailLogin.as_str());
+            if !db
+                .issue_email_login(owner, &seed, &keys.evidence)
+                .await
+                .map_err(|cause| {
+                    session_repository_error(platform_db::AuthSessionError::Database(cause))
+                })?
+            {
+                return Err(
+                    rate_limited_with_message(60, "Wait before requesting another email.").into(),
+                );
+            }
+            return Err(refusal(
+                StatusCode::FORBIDDEN,
+                "email_login_sent",
+                "Check your email to finish signing in.",
+            )
+            .into());
+        }
+        let digest = security.digest_account_id(owner);
+        admit(
+            accounts,
+            AuthAttemptScope::SecondFactor,
+            &digest,
+            CONFIRMATION_LIMIT,
+        )
+        .await?;
+        if !db
+            .consume_email_login(owner, proof, &keys.action_tokens)
+            .await
+            .map_err(|cause| {
+                session_repository_error(platform_db::AuthSessionError::Database(cause))
+            })?
+        {
+            return Err(invalid_code().into());
+        }
+        clear_attempts(accounts, AuthAttemptScope::SecondFactor, &digest).await?;
+        return Ok(false);
+    }
+    if !app || !confirm_second_factor(accounts, security, owner, input).await? {
+        return Err(invalid_code().into());
+    }
+    Ok(true)
+}
+
 /// Demands and uses up a code if the account has a second factor. Returns
 /// whether it has one.
 pub(super) async fn confirm_second_factor(
@@ -1019,7 +1117,7 @@ pub(super) async fn confirm_second_factor(
     }
     let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
         return Err(
-            super::passkeys::second_factor_required(database, account_id)
+            super::passkeys::second_factor_required(database, account_id, false, true)
                 .await
                 .into(),
         );

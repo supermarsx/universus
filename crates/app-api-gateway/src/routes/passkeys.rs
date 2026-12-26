@@ -240,16 +240,22 @@ async fn begin_login(db: &Database, owner: &str) -> Option<Value> {
         .then(|| json!({"challengeId":id,"publicKey":options.public_key}))
 }
 
-pub(super) async fn second_factor_required(db: &Database, owner: &str) -> Response {
+pub(super) async fn second_factor_required(
+    db: &Database,
+    owner: &str,
+    email: bool,
+    app: bool,
+) -> Response {
     let code = "second_factor_required";
     let message = "Enter the code from your authenticator app or a recovery code.";
-    let Some(options) = begin_login(db, owner).await else {
+    let options = begin_login(db, owner).await;
+    if options.is_none() && !email {
         return refusal(StatusCode::FORBIDDEN, code, message);
-    };
+    }
     let mut response = (
         StatusCode::FORBIDDEN,
         Json(json!({
-            "success":false,"code":code,"error":message,"data":{"passkey":options}
+            "success":false,"code":code,"error":message,"data":{"passkey":options,"emailLogin":email,"enrolledApp":app}
         })),
     )
         .into_response();
