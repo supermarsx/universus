@@ -66,7 +66,12 @@
         </form>
         <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.galaxy'))}">${tab('system', t('gameplay.galaxy.system_map'), true)}${tab('stars', t('gameplay.galaxy.galaxy_map'), false)}${tab('debris', t('gameplay.galaxy.debris'), false)}</div>
         <div id="panel-system" role="tabpanel" aria-labelledby="tab-system"><div class="map-frame"><canvas id="system-map" aria-hidden="true"></canvas></div><div id="slot-choice" aria-live="polite"></div><section class="panel" id="system-list"></section></div>
-        <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p><div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
+        <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p>
+          <div class="inline-form">
+            <label>${escapeHtml(t('gameplay.galaxy.system'))}<select id="star-system" required></select></label>
+            <div><button type="button" id="star-choice">${escapeHtml(t('gameplay.galaxy.go'))}</button></div>
+          </div>
+          <div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
         <div id="panel-debris" role="tabpanel" aria-labelledby="tab-debris" hidden></div>`;
       const map = galaxyPage(root, { planets, moons, galaxies, rules, here: { ...here } });
       root._map = map;
@@ -103,6 +108,33 @@
       return `<div class="slot-actions">${actionsOf(slot).map((action) => `<a class="${wide ? 'button secondary compact' : 'tool'}" href="${escapeHtml(action.path)}"${wide ? '' : `${tipText(action.label)} aria-label="${escapeHtml(t('gameplay.galaxy.action_at', { action: action.label, place: `[${at}]` }))}"`}>${icon(action.symbol)}${wide ? `<span>${escapeHtml(action.label)}</span>` : ''}</a>`).join('')}</div>`;
     };
     const debrisOf = (slot) => ({ metal: slot.debrisMetal, crystal: slot.debrisCrystal, deuterium: slot.debrisDeuterium });
+
+    // Give each dot a native, keyboard-selectable text equivalent. Avoid
+    // building hundreds of options until the galaxy tab is actually used.
+    function drawStars() {
+      if (!view || tab !== 'stars') return;
+      const select = $('#star-system', root);
+      if (select.dataset.galaxy !== String(view.galaxy)) {
+        const galaxy = galaxies.find(item => item.galaxy === view.galaxy);
+        const names = new Map();
+        for (const planet of planets) {
+          if (planet.galaxy !== view.galaxy) continue;
+          const group = names.get(planet.system) || [];
+          group.push(planet.name);
+          names.set(planet.system, group);
+        }
+        select.innerHTML = Array.from({ length: galaxy?.systems ?? 1 }, (_, index) => {
+          const system = index + 1;
+          const letter = galaxy?.stars?.[index];
+          const star = letter && STAR_TONES[letter] ? t(`gameplay.galaxy.star_${letter.toLowerCase()}`) : '';
+          const own = names.get(system);
+          const label = [`[${view.galaxy}:${system}]`, star, own && t('gameplay.galaxy.yours'), ...(own || [])].filter(Boolean).join(' \u00b7 ');
+          return `<option value="${system}">${escapeHtml(label)}</option>`;
+        }).join('');
+        select.dataset.galaxy = String(view.galaxy);
+      }
+      select.value = String(view.system);
+    }
 
     function drawList() {
       const rows = Array.from({ length: view.positions }, (_, index) => slotAt(index + 1));
@@ -156,6 +188,7 @@
       $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: t('gameplay.galaxy.planets', { count: numeric(about?.planets) }), players: t('gameplay.galaxy.players', { count: numeric(about?.players) }) })} ${t('gameplay.galaxy.star', { star: t(`gameplay.galaxy.star_${view.star.letter.toLowerCase()}`), kelvin: numeric(view.star.kelvin) })}`;
       systemMap.draw(view, moved);
       starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '' });
+      drawStars();
       drawList();
       choose(here.position && here.position <= view.positions ? here.position : 0, false);
       if (tab === 'debris') await drawDebris(null);
@@ -194,10 +227,22 @@
       const at = parsePlace(event.target.value);
       if (at) { Object.assign(here, at); go(); }
     });
+    $('#star-choice', root).addEventListener('click', async () => {
+      const requested = Number($('#star-system', root).value);
+      if (!requested) return;
+      Object.assign(here, { system: requested, position: 0 });
+      try { await open(); }
+      catch (error) { notify({ tone: 'danger', id: 'galaxy', text: error.message }); return; }
+      if (root.isConnected && tab === 'stars' && view?.system === requested && here.system === requested) {
+        const systemTab = $('#tab-system', root);
+        systemTab.focus();
+        systemTab.click();
+      }
+    });
     wireTabs($('.tabs', root), (chosen) => {
       tab = chosen.dataset.tab;
       if (tab === 'system') systemMap.resize();
-      if (tab === 'stars') starMap.resize();
+      if (tab === 'stars') { drawStars(); starMap.resize(); }
       if (tab === 'debris') drawDebris(null).catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
     });
     return { open, stop: () => { systemMap.stop(); starMap.stop(); } };
