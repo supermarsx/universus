@@ -7,4 +7,5 @@ edition = "2021"
 path = "src/lib.rs"
 
 [dependencies]
+game-messaging = { path = "../game-messaging" }
 serde = { workspace = true, features = ["derive"] }

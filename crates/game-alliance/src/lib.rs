@@ -163,6 +163,8 @@ pub fn check_name(value: &str) -> Result<String, &'static str> {
     if value.chars().any(is_forbidden) {
         return Err("The alliance name contains characters that cannot be shown");
     }
+    game_messaging::check_player_text(&value)
+        .map_err(|_| "Links and requests for credentials are not allowed")?;
     Ok(value)
 }
 
@@ -190,6 +192,7 @@ pub fn check_text(value: &str, max_chars: usize) -> Result<String, String> {
     {
         return Err("The text contains characters that cannot be shown".to_string());
     }
+    game_messaging::check_player_text(value)?;
     Ok(value.to_string())
 }
 

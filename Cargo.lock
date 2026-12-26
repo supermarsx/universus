@@ -2145,6 +2145,7 @@ version = "0.1.0"
 name = "game-alliance"
 version = "0.1.0"
 dependencies = [
+ "game-messaging",
  "serde",
 ]
 
@@ -2239,6 +2240,9 @@ version = "0.1.0"
 [[package]]
 name = "game-messaging"
 version = "0.1.0"
+dependencies = [
+ "unicode-normalization",
+]
 
 [[package]]
 name = "game-moon"

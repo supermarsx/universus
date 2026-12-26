@@ -3,6 +3,9 @@
 //! Player text is kept as plain text and escaped where it is shown. What a page
 //! could not show faithfully is refused here, never changed silently.
 
+mod safety;
+pub use safety::check_player_text;
+
 pub const SUBJECT_MAX_CHARS: usize = 100;
 pub const BODY_MAX_CHARS: usize = 5_000;
 pub const REPORT_NOTE_MAX_CHARS: usize = 500;
@@ -106,6 +109,7 @@ pub fn check_subject(value: &str) -> Result<String, String> {
     if is_blank(&value) {
         return Err("The message has no subject".to_string());
     }
+    check_player_text(&value)?;
     Ok(value)
 }
 
@@ -119,6 +123,7 @@ pub fn check_body(value: &str) -> Result<String, String> {
     if is_blank(value) {
         return Err("The message has no text".to_string());
     }
+    check_player_text(value)?;
     Ok(value.to_string())
 }
 

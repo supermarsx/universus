@@ -246,6 +246,7 @@ impl Database {
         let user_id = parse_id(user_id)?;
         let planet_id = parse_id(planet_id)?;
         let new_name = new_name.trim();
+        game_messaging::check_player_text(new_name).map_err(GameplayWriteError::Invalid)?;
         if !(1..=MAX_PLANET_NAME).contains(&new_name.chars().count())
             || new_name.chars().any(char::is_control)
         {
