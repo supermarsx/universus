@@ -46,6 +46,21 @@
 
   const CHANNELS = ['inApp', 'sound', 'browser', 'email', 'sms'];
 
+  const notificationPresets = ['default', 'standard', 'essentials', 'balanced', 'everything', 'quiet'];
+
+  function currentNotificationPreset(rows) {
+    if (!rows.length) return 'custom';
+    if (rows.every((row) => row.inherited)) return 'default';
+    if (rows.some((row) => row.inherited)) return 'custom';
+    return notificationPresets.slice(1).find((key) => rows.every((row) => {
+      const urgent = ['under_attack', 'order_failed'].includes(row.type);
+      const essential = urgent || row.group === 'system' || ['combat_report', 'joint_attack_invitation', 'private_message'].includes(row.type);
+      const inApp = row.mandatory || (key === 'essentials' ? essential : key !== 'quiet');
+      const sound = key === 'everything' || (key === 'balanced' && urgent);
+      return row.inApp === inApp && row.sound === sound;
+    })) || 'custom';
+  }
+
   async function loadChannels(root) {
     loading(root, t('account.loading'));
     let types;
@@ -60,7 +75,18 @@
       return `<input type="checkbox" data-type="${escapeHtml(type.type)}" data-channel="${channel}"${type[channel] ? ' checked' : ''}${fixed ? refusal(t('tooltips.notice_fixed')) : ''} aria-label="${escapeHtml(`${nameOf(type)}: ${channelName(channel)}`)}">`;
     };
     const groups = [...new Set(types.map((type) => type.group))];
-    root.innerHTML = `<p class="lead">${text('account.notify.text')}</p><p class="field-hint">${text('account.notify.email_hint')} <a href="/account/privacy#messages">${text('page.account.privacy')}</a></p>${groups.map((group) => `<section class="panel">${dataTable({
+    const presetName = (key) => t(`account.notify.preset.${key}`);
+    const presetLabel = (key) => key === 'default' ? `${presetName(key)} · ${presetName(types[0]?.defaultPreset || 'standard')}` : presetName(key);
+    root.innerHTML = `<p class="lead">${text('account.notify.text')}</p>
+      <section class="panel">
+        <fieldset aria-describedby="preset-hint">
+          <legend>${text('account.notify.preset.title')}</legend>
+          <p id="preset-hint" class="field-hint">${text('account.notify.preset.hint')}</p>
+          ${notificationPresets.map((key) => `<label class="switch-row"><input type="radio" name="notice-preset" value="${key}"><span>${escapeHtml(presetLabel(key))}</span></label>`).join('')}
+        </fieldset>
+        <p role="status" data-current-preset></p>
+        <div class="button-row"><button type="button" class="primary" data-apply-preset disabled>${text('account.notify.preset.apply')}</button></div>
+      </section><p class="field-hint">${text('account.notify.email_hint')} <a href="/account/privacy#messages">${text('page.account.privacy')}</a></p>${groups.map((group) => `<section class="panel">${dataTable({
       caption: texts[`account.notify.group.${group}`] || pretty(group),
       columns: [
         { label: t('account.notify.kind'), html: (type) => `${escapeHtml(nameOf(type))}${type.mandatory ? ` <small>${text('account.notify.mandatory')}</small>` : ''}` },
@@ -71,7 +97,48 @@
     })}</section>`).join('')}`;
     $$('table', root).forEach((table) => table.classList.add('channel-table'));
     finish(root);
-    const save = (type, change) => api(`/api/notifications/preferences/${encodeURIComponent(type)}`, { method: 'PUT', body: jsonBody(change) });
+    const choices = $$('input[name="notice-preset"]', root);
+    const apply = $('[data-apply-preset]', root);
+    let active;
+    const selected = () => choices.find((choice) => choice.checked)?.value;
+    const refresh = () => {
+      active = currentNotificationPreset(types);
+      $('[data-current-preset]', root).textContent = `${t('account.notify.preset.current')}: ${presetLabel(active)}`;
+      for (const choice of choices) choice.checked = choice.value === active;
+      apply.disabled = true;
+    };
+    refresh();
+    choices.forEach((choice) => choice.addEventListener('change', () => { apply.disabled = selected() === active; }));
+    // Serialize bulk and individual edits. Keep the existing controls and focus.
+    const save = async (type, change) => {
+      const controls = $$('input, select', root).filter((control) => !control.disabled);
+      controls.forEach((control) => { control.disabled = true; });
+      apply.disabled = true;
+      try {
+        const path = '/api/notifications/preferences' + (type ? '/' + encodeURIComponent(type) : '');
+        const result = await api(path, { method: 'PUT', body: jsonBody(change) });
+        if (type) Object.assign(types.find((row) => row.type === type), result);
+        else types = result;
+        for (const input of $$('input[data-channel]', root)) {
+          const row = types.find((item) => item.type === input.dataset.type);
+          if (row) input.checked = row[input.dataset.channel];
+        }
+        refresh();
+      } finally {
+        controls.forEach((control) => { control.disabled = false; });
+        apply.disabled = !selected() || selected() === active;
+      }
+    };
+    apply.addEventListener('click', () => withButtonLock(apply, async () => {
+      const preset = selected();
+      if (!preset || preset === active) return;
+      try {
+        await save(null, { preset });
+        notify({ tone: 'good', id: 'account', text: t('account.saved') });
+      } catch (error) {
+        notify({ tone: 'danger', id: 'account', text: error.message });
+      }
+    }));
     $$('input[data-channel]', root).forEach((input) => onSwitch(input, (on) => save(input.dataset.type, { [input.dataset.channel]: on })));
     $$('select[data-priority]', root).forEach((select) => {
       let saved = select.value;

@@ -14,6 +14,55 @@ function make(files, wanted, helpers) {
   return new Function(...Object.keys(all), `${files.map(read).join('')}\nreturn { ${wanted} };`)(...Object.values(all));
 }
 
+test('notification presets preserve external delivery and priority, and reflect overrides', async () => {
+  const button = (value) => ({ value, addEventListener(event, handler) { this[event] = handler; } });
+  const choices = ['default', 'standard', 'essentials', 'balanced', 'everything', 'quiet'].map(button);
+  const apply = button();
+  const status = {};
+  const rows = ['under_attack', 'research_complete', 'staff_action', 'security_notice'].map((type, i) => ({
+    type, group: i > 1 ? 'system' : 'construction', mandatory: i === 3, inApp: true, sound: false, inherited: true,
+    minPriority: 4, email: true, sms: true, browser: false, defaultPreset: 'standard'
+  }));
+  const requests = [];
+  let failed = true;
+  const { currentNotificationPreset, loadChannels } = make(['profile'], 'currentNotificationPreset, loadChannels', {
+    $: (s) => s === '[data-apply-preset]' ? apply : status,
+    $$: (s) => s.includes('notice-preset') || s === 'input, select' ? choices : [],
+    pretty: String, dataTable: () => '', finish() {}, loading() {}, notify() {}, withButtonLock: (_, fn) => fn(),
+    api: async (url, opts) => {
+      if (!opts) return rows;
+      requests.push([url, opts]);
+      if (failed) throw new Error('offline');
+      return rows.map((row) => ({ ...row, inherited: false, inApp: row.mandatory }));
+    }
+  });
+  await loadChannels({});
+  assert.equal(choices[0].checked, true);
+  choices[0].checked = false;
+  choices[5].checked = true;
+  choices[5].change();
+  assert.equal(requests.length, 0);
+  await apply.click();
+  assert.equal(apply.disabled, false);
+  assert.match(status.textContent, /preset.default/);
+  failed = false;
+  await apply.click();
+  assert.deepEqual(requests[1], ['/api/notifications/preferences', { method: 'PUT', body: { preset: 'quiet' } }]);
+  assert.match(status.textContent, /preset.quiet/);
+  assert.equal(apply.disabled, true);
+  const edited = rows.map((r) => ({ ...r, inherited: false }));
+  assert.equal(currentNotificationPreset(edited), 'standard');
+  edited[0].sound = true;
+  assert.equal(currentNotificationPreset(edited), 'balanced');
+  edited.forEach((r) => { r.sound = true; });
+  assert.equal(currentNotificationPreset(edited), 'everything');
+  edited.forEach((r) => { r.sound = false; });
+  edited[1].inApp = false;
+  assert.equal(currentNotificationPreset(edited), 'essentials');
+  edited[0].inherited = true;
+  assert.equal(currentNotificationPreset(edited), 'custom');
+});
+
 test('a change is repeated after a fresh proof, and only then', async () => {
   const setUp = (links, api = {}) => {
     const seen = { proofs: 0, provider: null, tries: 0 };
