@@ -205,7 +205,7 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
         .achievement_catalogue_for_staff()
         .await
         .unwrap();
-    assert_eq!(catalogue.len(), 32);
+    assert_eq!(catalogue.len(), 136);
     let me = world.attacker.user_id;
     let mut paid_kinds = BTreeSet::new();
     for entry in &catalogue {
@@ -269,9 +269,11 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
             "dark_matter_ledger",
             format!("kind = 'achievement' AND reference = 'achievement:{code}'"),
         );
-        let boosters = world.number_owned(format!(
-            "SELECT COUNT(*) FROM gameplay_modifiers WHERE source = 'achievement:{code}'"
-        ));
+        // Trade milestones can unlock simultaneously for buyer and seller.
+        let boosters = count(
+            "gameplay_modifiers",
+            format!("source = 'achievement:{code}'"),
+        );
         match &earned.reward {
             Some(AchievementReward::DarkMatter(amount)) => {
                 paid_kinds.insert("dark_matter");
@@ -580,6 +582,7 @@ async fn a_new_entry_counts_what_was_done_before() {
         .await
         .unwrap();
     do_things(&world, "battles_won", 0, 3).await;
+    // The three-victory career badge remains active while first_victory is off.
     assert_eq!(
         world
             .database
@@ -587,7 +590,7 @@ async fn a_new_entry_counts_what_was_done_before() {
             .await
             .unwrap()
             .unlocked,
-        0
+        1
     );
     world
         .client
@@ -790,5 +793,17 @@ async fn an_upgrade_counts_what_is_already_stored() {
         .filter(|row| row.unlocked_at_unix.is_some())
         .filter_map(|row| row.code)
         .collect();
-    assert_eq!(earned, ["first_colony", "first_victory", "battle_hardened"]);
+    assert_eq!(
+        earned,
+        [
+            "first_colony",
+            "first_victory",
+            "battle_hardened",
+            "career_first_victory_1",
+            "career_first_victory_2",
+            "career_first_victory_3",
+            "career_first_victory_4",
+            "career_first_victory_5"
+        ]
+    );
 }

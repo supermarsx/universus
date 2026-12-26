@@ -432,3 +432,7 @@ html[data-motion="full"] .chat-popup { animation: chat-open .16s ease-out; }
 .chat-suggestions { bottom: calc(100% + .25rem); inset-inline-start: 0; max-height: min(11rem, 30dvh); padding: .25rem; }
 .chat-suggestions li { padding: .5rem; cursor: pointer; border-radius: var(--radius); }
 .chat-suggestions li:hover, .chat-suggestions [aria-selected="true"] { background: var(--sun); color: var(--on-sun); }
+.achievement-list .career { align-self: start; min-width: 0; }
+.career ul { list-style: none; padding: 0; margin: 0; }
+.career summary { padding-block: .6rem; color: var(--muted); cursor: pointer; font-size: var(--text-s); }
+.career summary:hover, .career details[open] summary { color: var(--sun); }

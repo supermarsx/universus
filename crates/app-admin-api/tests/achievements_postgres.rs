@@ -152,9 +152,9 @@ async fn changing_an_entry_takes_nothing_away() {
     assert!(database.achievements_of(early).await.unwrap()[0]
         .unlocked_at_unix
         .is_some());
-    assert_eq!(database.achievement_catalogue().await.unwrap().len(), 31);
+    assert_eq!(database.achievement_catalogue().await.unwrap().len(), 135);
     let (_, list) = call(&app, "GET /api/admin/achievements", &boss, json!({})).await;
-    assert_eq!(list["data"]["achievements"].as_array().unwrap().len(), 32);
+    assert_eq!(list["data"]["achievements"].as_array().unwrap().len(), 136);
     assert_eq!(list["data"]["achievements"][0]["reward"], Value::Null);
 }
 

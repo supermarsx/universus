@@ -35,8 +35,15 @@
 
   // --- Achievements, badges, seasons and the hall of fame ---------------------
 
-  const achievementName = (item) => (item.code ? named(`social.achievement.${item.code}.name`, item.name) : t('social.achievements.secret'));
+  const career = (item) => /^career_(.+)_([1-8])$/.exec(item.code);
+  const achievementName = (item) => {
+    const track = career(item);
+    if (track) return named('social.achievement.' + track[1] + '.name', item.name) + ' · ' + ['I','II','III','IV','V','VI','VII','VIII'][Number(track[2]) - 1];
+    return (item.code ? named(`social.achievement.${item.code}.name`, item.name) : t('social.achievements.secret'));
+  };
   const achievementAbout = (item) => {
+    const track = career(item);
+    if (track && texts['social.career.' + track[1]]) return t('social.career.' + track[1], { target: formatNumber(numeric(item.threshold)) });
     if (!item.code) return t('social.achievements.secret_about');
     return texts[`social.achievement.${item.code}.description`] ? t(`social.achievement.${item.code}.description`) : item.description;
   };
@@ -58,7 +65,8 @@
     'alliance_member', 'first_war_won', 'alliance_diplomat', 'season_podium'
   ];
   function goalPicture(item) {
-    const index = goalPictures.indexOf(item.code);
+    const icon = /^career_(.+)_[1-8]$/.exec(item.code)?.[1] || item.code;
+    const index = goalPictures.indexOf(icon);
     if (!item.code) return '<span class="goal-picture goal-locked" aria-hidden="true"></span>';
     if (index < 0) return '<span class="goal-picture sheet-b col-3 row-3" aria-hidden="true"></span>';
     return `<span aria-hidden="true" class="goal-picture sheet-${index < 16 ? 'a' : 'b'} col-${index % 4} row-${Math.floor(index / 4) % 4}"></span>`;
@@ -67,8 +75,32 @@
   function achievementItem(item) {
     const goal = numeric(item.threshold);
     const progress = Math.min(numeric(item.progress), goal);
-    const reward = rewardText(item.reward);
+    const reward = rewardText(item.reward) || (item.badge ? t('social.badges') + ' · ' + badgeName({ code: item.badge, name: item.name }) : '');
     return `<li class="achievement${item.unlocked ? ' is-earned' : ''}">${goalPicture(item)}<div><h3>${escapeHtml(achievementName(item))}</h3><p>${escapeHtml(achievementAbout(item))}</p>${item.unlocked ? `<small>${escapeHtml(t('social.achievements.earned_at'))} ${momentOf(item.unlockedAt)}</small>` : goal ? `<progress max="${goal}" value="${progress}" aria-label="${escapeHtml(t('social.achievements.progress_of', { name: achievementName(item) }))}"></progress><small>${escapeHtml(t('gameplay.of', { amount: progress, total: goal }))}</small>` : ''}</div><div class="achievement-worth">${item.points ? `<strong>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</strong>` : ''}${reward ? `<small>${escapeHtml(reward)}</small>` : ''}</div></li>`;
+  }
+
+  // Show the next reachable rank for each track. Build the other ranks
+  // only when the player opens that track.
+  function goalList(items, tracks) {
+    const individual = [];
+    const families = new Map();
+    for (const item of items) {
+      const key = career(item)?.[1];
+      if (!key) individual.push(item);
+      else {
+        if (!families.has(key)) families.set(key, []);
+        families.get(key).push(item);
+      }
+    }
+    const cards = individual.sort((a, b) => Number(b.unlocked) - Number(a.unlocked)).map(achievementItem);
+    for (const ranks of families.values()) {
+      ranks.sort((a,b) => numeric(a.threshold) - numeric(b.threshold));
+      const next = ranks.find(rank => !rank.unlocked) || ranks.at(-1);
+      const index = tracks.push(ranks) - 1;
+      const progress = t('gameplay.of', { amount: ranks.filter(rank => rank.unlocked).length, total: ranks.length });
+      cards.push(`<li class="career"><ul>${achievementItem(next)}</ul><details data-career="${index}"><summary>${escapeHtml(t('page.achievements'))} · ${escapeHtml(progress)}</summary></details></li>`);
+    }
+    return cards.join('');
   }
 
   async function loadAchievements(root) {
@@ -84,13 +116,18 @@
       const tabs = [['goals', t('page.achievements')], ['badges', t('social.badges'), badges.length], ['seasons', t('social.seasons')], ['fame', t('social.fame')]];
       const chosen = wantedTab(root, tabs);
       // A secret one does not tell its group; those come last.
+      const tracks = [];
       const groups = [...new Set(list.map((item) => item.category))].sort((a, b) => Number(!a) - Number(!b));
       const running = ladders.find((season) => season.isRunning) || ladders[0];
       root.innerHTML = `${tabStrip(t('page.achievements'), tabs, chosen)}
-        ${tabPanel('goals', chosen, `<section class="panel achievement-sum"><p class="big-number">${escapeHtml(t('social.achievements.points', { count: earned.reduce((total, item) => total + numeric(item.points), 0) }))}</p><p>${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}</p><progress max="${list.length}" value="${earned.length}" aria-label="${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}"></progress></section>${groups.map((group) => `<section class="panel"><h2>${escapeHtml(group ? named(`social.achievement_group.${group}`, group) : t('social.achievements.secret'))}</h2><ul class="achievement-list">${list.filter((item) => item.category === group).sort((a, b) => Number(b.unlocked) - Number(a.unlocked)).map(achievementItem).join('')}</ul></section>`).join('')}`)}
+        ${tabPanel('goals', chosen, `<section class="panel achievement-sum"><p class="big-number">${escapeHtml(t('social.achievements.points', { count: earned.reduce((total, item) => total + numeric(item.points), 0) }))}</p><p>${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}</p><progress max="${list.length}" value="${earned.length}" aria-label="${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}"></progress></section>${groups.map((group) => `<section class="panel"><h2>${escapeHtml(group ? named(`social.achievement_group.${group}`, group) : t('social.achievements.secret'))}</h2><ul class="achievement-list">${goalList(list.filter((item) => item.category === group), tracks)}</ul></section>`).join('')}`)}
         ${tabPanel('badges', chosen, `<section class="panel">${panelHead(t('social.badges'))}${badges.length ? `<p>${escapeHtml(t('social.badges_text'))}</p><form method="post" id="badge-form" class="badge-form" novalidate><ul class="badge-choice">${badges.map((badge) => `<li><label class="field-check"><input type="checkbox" name="badge" value="${escapeHtml(badge.id)}"${badge.displaySlot ? ' checked' : ''}><span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></label></li>`).join('')}</ul><p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.badges_save'))}</button></form>` : emptyState(t('social.badges_none'))}</section>`)}
         ${tabPanel('seasons', chosen, `<section class="panel">${panelHead(t('social.seasons'))}${ladders.length ? `<div class="season-pick">${choiceHtml({ fieldId: 'season', name: 'season', label: t('social.season'), value: running.id, options: ladders.map((season) => [season.id, season.name]) })}</div><div id="season-table"></div>` : emptyState(t('social.seasons_none'))}</section>`)}
         ${tabPanel('fame', chosen, fame.length ? fame.map(({ season, winners }) => `<section class="panel"><h2>${escapeHtml(season.name)}</h2><p class="field-hint">${momentOf(season.startsAt)} – ${momentOf(season.endsAt)}</p><ol class="winner-list">${winners.map((winner) => `<li><span class="rank-badge">${formatNumber(winner.rank)}</span>${playerLink(winner.userId, winner.name)}<strong>${formatNumber(winner.score)}</strong></li>`).join('')}</ol></section>`).join('') : `<section class="panel">${emptyState(t('social.fame_none'))}</section>`)}`;
+      $$('[data-career]', root).forEach(details => details.addEventListener('toggle', () => {
+        if (!details.open || $('ul', details)) return;
+        details.insertAdjacentHTML('beforeend', `<ul>${tracks[Number(details.dataset.career)].map(achievementItem).join('')}</ul>`);
+      }));
       keepTab(root);
       const form = $('#badge-form', root);
       if (form) {
