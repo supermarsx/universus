@@ -10,7 +10,7 @@ const read = (name) => readFileSync(new URL(`../../src/client/account/${name}.js
 const failWith = (code, message = code) => Object.assign(new Error(message), { code });
 
 function make(files, wanted, helpers) {
-  const all = { registerView() {}, t: (key) => key, texts: {}, escapeHtml: String, numeric: Number, jsonBody: (value) => value, ...helpers };
+  const all = { registerView() {}, floatingChat: { apply() {} }, t: (key) => key, texts: {}, escapeHtml: String, numeric: Number, jsonBody: (value) => value, ...helpers };
   return new Function(...Object.keys(all), `${files.map(read).join('')}\nreturn { ${wanted} };`)(...Object.values(all));
 }
 
@@ -188,4 +188,17 @@ test('appearance offers only owned pairs, saves a light variant and restores it 
   await change({ target: { value: 'spring-dark' } });
   assert.deepEqual(inputs.filter((input) => input.checked).map((input) => input.value), ['spring-light']);
   assert.deepEqual(notices, ['good', 'danger']);
+});
+
+test('floating chat controls reflect the effective account and staff policy', () => {
+  let staff = false;
+  const { chatSettings } = make(['fields', 'look'], 'chatSettings', { meta: key => key === 'staff-view' && staff });
+  const look = { chatAllowed: true, floatingChat: true, chatUnread: false };
+  const enabled = chatSettings(look, name => name);
+  assert.match(enabled, /data-flag="floatingChat" checked/);
+  assert.match(enabled, /chatPosition/);
+  assert.match(enabled, /data-flag="chatUnread">/);
+  assert.equal(chatSettings({ ...look, chatAllowed: false }), '');
+  staff = true;
+  assert.equal(chatSettings(look), '');
 });

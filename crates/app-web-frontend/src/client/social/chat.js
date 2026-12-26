@@ -9,12 +9,14 @@
     return mute.reason ? `${until} ${t('shell.error.account_banned_reason', { reason: mute.reason })}` : until;
   }
 
-  async function loadChat(root) {
-    const reload = () => loadChat(root);
+  async function loadChat(root, drafts = new Map()) {
+    root._chatStop?.();
+    const reload = () => loadChat(root, drafts);
     loading(root, t('gameplay.loading'));
     let channels; let me;
     try { [channels, me] = await Promise.all([api('/api/chat/channels'), api('/api/users/me')]); }
     catch (error) { return failure(root, error, reload); }
+    if (!root.isConnected) return;
     if (!channels.length) {
       root.innerHTML = `<section class="panel">${emptyState(t('social.chat.none'))}</section>`;
       return finish(root);
@@ -30,6 +32,15 @@
     const scroll = $('.chat-scroll', root);
     const form = $('#chat-form', root);
     const older = $('[data-older]', root);
+    const input = form.elements.text;
+    const restoreDraft = () => {
+      root.dataset.channel = current.id;
+      input.value = drafts.get(current.id) || '';
+      const full = root.closest('.chat-popup')?.querySelector('a');
+      if (full) full.href = '/chat?channel=' + id(current.id);
+    };
+    restoreDraft();
+    input.addEventListener('input', () => drafts.set(current.id, input.value));
     const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 60;
     const toEnd = () => { scroll.scrollTop = scroll.scrollHeight; };
     const known = (line) => $$('[data-line]', log).some((node) => node.dataset.line === String(line));
@@ -69,7 +80,7 @@
       loading(log, t('gameplay.loading'));
       drawForm();
       try {
-        const history = await api(`/api/chat/channels/${id(channel.id)}/lines?limit=${CHAT_PAGE}`);
+        const history = await api(`/api/chat/channels/${id(channel.id)}/lines?limit=${CHAT_PAGE}`, { method: 'GET' });
         if (channel !== current) return;
         log.innerHTML = `${history.lines.length ? '' : emptyState(t('social.chat.empty'))}<ol class="chat-lines">${history.lines.map(lineHtml).join('')}</ol>`;
         older.hidden = !history.hasMore;
@@ -94,7 +105,7 @@
       const answer = await captureApi('/api/chat/channels');
       if (!answer.ok || !root.isConnected) return;
       const same = answer.value.map((channel) => channel.id).join() === channels.map((channel) => channel.id).join();
-      if (!same) { root.dataset.channel = current.id; stop?.(); return loadChat(root); }
+      if (!same) return reload();
       channels = answer.value;
       current = channels.find((channel) => channel.id === current.id);
       drawForm();
@@ -104,7 +115,7 @@
       const next = channels.find((channel) => String(channel.id) === tab.dataset.channel);
       if (!next || next === current) return;
       current = next;
-      root.dataset.channel = next.id;
+      restoreDraft();
       $('[data-new]', tab).hidden = true;
       $('#chat-room', root).setAttribute('aria-labelledby', tab.id);
       delete log.dataset.loaded;
@@ -138,24 +149,27 @@
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const input = form.elements.text;
+      const channel = current;
       const text = input.value.trim();
       if (!text) return input.focus();
       withButtonLock($('[type="submit"]', form), async () => {
         feedback(form, '');
         try {
-          const { line } = await send(`/api/chat/channels/${id(current.id)}/lines`, keys.sign({ text }));
+          const { line } = await send(`/api/chat/channels/${id(channel.id)}/lines`, keys.sign({ text }));
           keys.done();
+          if (drafts.get(channel.id)?.trim() === text) drafts.delete(channel.id);
+          if (!root.isConnected || channel.id !== current.id) return;
           if (input.value.trim() === text) input.value = '';
           add([line]);
           toEnd();
         } catch (error) {
+          if (!root.isConnected || channel.id !== current.id) return;
           if (error.answer?.mute) { current.mute = error.answer.mute; drawForm(); } else feedback(form, reasonOf(error), true);
         }
         input.focus();
       });
     });
 
-    root._chatStop?.();
     const stop = root._chatStop = realtime.on((event) => {
       if (!root.isConnected) return stop();
       if (event.type === 'resync') { drawChannels(); return catchUp(); }
@@ -168,7 +182,136 @@
       else if (type === 'chat.changed' && isHere) catchUp();
       else if (['chat.mute_changed', 'alliance.membership_changed'].includes(type)) drawChannels();
     });
+    if (root.dataset.view === 'chat') whenLeft(root, stop);
     finish(root);
     await draw();
   }
 
+  // One shell per document. Only the small unread listener runs while closed.
+  // Never leave a second set of room controls beside the full Chat page.
+  const floatingChat = (() => {
+    let dock;
+    let room;
+    let stop;
+    let look;
+    let generation = 0;
+    let channel = '';
+    const drafts = new Map();
+
+    function close(refocus = false) {
+      if (!room) return;
+      channel = room.dataset.channel || channel;
+      room._chatStop?.();
+      room.remove();
+      room = null;
+      const button = $('.chat-bubble', dock);
+      $('.chat-popup', dock).hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      button.hidden = false;
+      if (refocus) button.focus({ preventScroll: true });
+    }
+
+    function open() {
+      if (room) return;
+      const popup = $('.chat-popup', dock);
+      const button = $('.chat-bubble', dock);
+      button.hidden = true;
+      button.setAttribute('aria-expanded', 'true');
+      $('[data-new]', button).hidden = true;
+      popup.hidden = false;
+      room = document.createElement('div');
+      room.className = 'chat-compact';
+      room.dataset.channel = channel;
+      popup.append(room);
+      $('[data-fold]', popup).focus({ preventScroll: true });
+      loadChat(room, drafts);
+    }
+
+    function mount() {
+      dock = document.createElement('aside');
+      dock.className = 'chat-dock';
+      dock.setAttribute('aria-label', t('account.look.chat'));
+      dock.innerHTML = `<button type="button" class="chat-bubble" aria-controls="chat-popup" aria-expanded="false"${tipText(t('social.chat.open'))}>${icon('chat')}<span class="sr-only">${escapeHtml(t('social.chat.open'))}</span><span class="new-dot" data-new hidden><span class="sr-only">${escapeHtml(t('social.chat.new_lines'))}</span></span></button>
+        <section class="chat-popup" id="chat-popup" aria-labelledby="chat-caption" hidden>
+          <div class="chat-caption"><h2 id="chat-caption">${icon('chat')}${escapeHtml(t('page.chat'))}</h2>
+          <a href="/chat">${escapeHtml(t('social.chat.full'))}</a>
+          <button type="button" class="tool" data-fold aria-label="${escapeHtml(t('shell.close'))}"${tipText(t('shell.close'))}>${icon('close')}</button></div>
+        </section>`;
+      $('.chat-bubble', dock).addEventListener('click', open);
+      $('[data-fold]', dock).addEventListener('click', () => close(true));
+      dock.addEventListener('keydown', (event) => {
+        if (room && event.key === 'Escape') { event.preventDefault(); close(true); }
+      });
+      document.body.append(dock);
+      stop = realtime.on((event) => {
+        const type = event.data?.eventType;
+        if (room || !look.chatUnread || type !== 'chat.line') return;
+        $('[data-new]', dock).hidden = false;
+      });
+    }
+
+    function remove() {
+      if (!dock) return;
+      close();
+      stop();
+      dock.remove();
+      dock = null;
+    }
+
+    function draw() {
+      if (!look?.chatAllowed || !look.floatingChat || meta('staff-view') || signedOut) {
+        remove();
+        drafts.clear();
+        channel = '';
+        return;
+      }
+      if ($('#content [data-view="chat"]')) return remove();
+      if (!dock) mount();
+      dock.dataset.side = look.chatPosition === 'left' ? 'left' : 'right';
+      if (!look.chatUnread) $('[data-new]', dock).hidden = true;
+    }
+
+    function apply(value) {
+      generation++;
+      look = value;
+      draw();
+    }
+
+    async function read() {
+      const turn = ++generation;
+      const answer = await captureApi('/api/themes/current', { fresh: true });
+      if (turn === generation && answer.ok) apply(answer.value);
+    }
+
+    function start() {
+      if (meta('staff-view')) return;
+      const observer = new MutationObserver(draw);
+      observer.observe(document.body, { attributes: true, attributeFilter: ['data-page'] });
+      const outside = (event) => {
+        if (room && !dock.contains(event.target) && !event.target.closest('dialog')) close();
+      };
+      const keyboard = () => {
+        const seen = window.visualViewport;
+        if (!dock || !seen) return;
+        const hidden = window.innerHeight - seen.height - seen.offsetTop;
+        dock.style.setProperty('--chat-keyboard', seen.scale < 1.05 && hidden > 120 ? Math.round(hidden) + 'px' : '0px');
+      };
+      document.addEventListener('pointerdown', outside);
+      document.addEventListener('focusin', outside);
+      window.visualViewport?.addEventListener('resize', keyboard);
+      window.visualViewport?.addEventListener('scroll', keyboard);
+      const sync = realtime.on((event) => { if (event.type === 'resync') read(); });
+      signedOutHandlers.add(() => {
+        observer.disconnect();
+        sync();
+        document.removeEventListener('pointerdown', outside);
+        document.removeEventListener('focusin', outside);
+        window.visualViewport?.removeEventListener('resize', keyboard);
+        window.visualViewport?.removeEventListener('scroll', keyboard);
+        apply(null);
+      });
+      read();
+    }
+
+    return { start, apply };
+  })();

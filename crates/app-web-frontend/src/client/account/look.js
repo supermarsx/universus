@@ -69,6 +69,14 @@
     return grid([...remaining.values()]) + (families ? `<div class="theme-families">${families}</div>` : '');
   }
 
+  function chatSettings(look, choice) {
+    if (!look.chatAllowed || meta('staff-view')) return '';
+    return `<section class="panel stacked-form" data-chat-settings><h2>${escapeHtml(t('account.look.chat'))}</h2>
+      ${switchRow({ label: t('account.look.chat_show'), checked: look.floatingChat, data: { flag: 'floatingChat' } })}
+      ${choice('chatPosition')}
+      ${switchRow({ label: t('account.look.chat_unread'), checked: look.chatUnread, data: { flag: 'chatUnread' } })}</section>`;
+  }
+
   async function loadAppearance(root) {
     loading(root, t('account.loading'));
     let look;
@@ -84,13 +92,14 @@
     };
     const selected = (name) => name === 'daytime' ? daytime.choice() : look[name];
     const choice = (name) => {
-      const [key, values] = LOOK_CHOICES[name];
+      const [key, values] = name === 'chatPosition' ? ['chat_side', ['right', 'left']] : LOOK_CHOICES[name];
       return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
     };
     const lessTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
     root.innerHTML = `<form method="post" class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend>${themePicker(look)}</fieldset><p class="field-hint">${text('account.look.more')} <a href="/matrix-shop?kind=theme">${text('page.matrix-shop')}</a></p></form>
       <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}</section>
       <section class="panel stacked-form"><h2>${text('account.look.pictures')}</h2>${Object.keys(LOOK_CHOICES).map(choice).join('')}</section>
+      ${chatSettings(look, choice)}
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
         <form method="post" class="stacked-form" data-css novalidate><div class="field"><label for="own-css">${text('account.look.css_label')}</label><textarea id="own-css" class="code-field" name="css" rows="12" spellcheck="false" autocapitalize="off" dir="ltr" aria-describedby="own-css-hint own-css-error"></textarea><p class="field-hint" id="own-css-hint">${text('account.look.css_hint', { max: Math.round(numeric(own.maxBytes) / 1024) })}</p><p class="field-error" id="own-css-error" hidden></p></div>
         ${switchRow({ label: t('account.look.css_on'), checked: own.enabled, data: { css: 'enabled' } })}
@@ -104,11 +113,13 @@
       target.innerHTML = removed.length ? `<h3>${text('account.look.removed', { count: removed.length })}</h3><p>${text(applied ? 'account.look.removed_text' : 'account.look.removed_all')}</p><ul class="plain-list">${removed.map((item) => `<li><span><small>${text('account.look.line', { line: item.line })}</small> <code>${escapeHtml(item.what)}</code></span><span>${text(`account.look.reason.${item.reason}`)}</span></li>`).join('')}</ul>` : customCss.trim() && !applied ? `<p>${text('account.look.removed_all')}</p>` : '';
     }
     showRemoved(own);
+    floatingChat.apply(look);
     finish(root);
 
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
-      refreshLook();
+      floatingChat.apply(look);
+      if (!['floatingChat', 'chatPosition', 'chatUnread'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };

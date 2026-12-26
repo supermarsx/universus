@@ -37,4 +37,5 @@
   startOnPage.push(() => {
     noticeAlerts.start();
     visits.start();
+    floatingChat.start();
   });

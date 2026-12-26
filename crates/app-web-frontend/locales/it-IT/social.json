@@ -197,6 +197,8 @@
   "social.report.note": "Che cosa dovrebbe sapere il moderatore? (facoltativo)",
   "social.report.send": "Invia segnalazione",
   "social.report.done": "La tua segnalazione è stata inviata ai moderatori.",
+  "social.chat.open": "Apri la chat",
+  "social.chat.full": "Chat completa",
   "social.chat.channels": "Canali",
   "social.chat.channel_global": "Tutti",
   "social.chat.channel_trade": "Commercio",

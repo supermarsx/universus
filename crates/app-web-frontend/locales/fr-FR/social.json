@@ -197,6 +197,8 @@
   "social.report.note": "Que doit savoir le modérateur\u00a0? (facultatif)",
   "social.report.send": "Envoyer le signalement",
   "social.report.done": "Votre signalement a été envoyé aux modérateurs.",
+  "social.chat.open": "Ouvrir la discussion",
+  "social.chat.full": "Plein écran",
   "social.chat.channels": "Canaux",
   "social.chat.channel_global": "Général",
   "social.chat.channel_trade": "Commerce",
