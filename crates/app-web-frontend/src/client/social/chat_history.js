@@ -5,6 +5,18 @@
   const CHAT_KEPT = 5000;
   const CHAT_AGE = 48 * 60 * 60 * 1000;
 
+  // Only fold adjacent messages from the same identity within two minutes.
+  // Keep the first visible name on history prepend, expiry and moderation.
+  function groupChatLine(row, prior) {
+    const current = row.dataset;
+    const previous = prior?.dataset;
+    const elapsed = Number(current.sent) - Number(previous?.sent);
+    if (current.author && current.author === previous?.author && current.handle === previous.handle
+        && current.day === previous.day && current.role === previous.role && current.hasReply === undefined && elapsed >= 0 && elapsed < 120) {
+      current.continued = '';
+    } else delete current.continued;
+  }
+
   /** Preserve a visible line, including its partial scroll offset. Measuring
    * the whole log would also count unrelated messages arriving at the end. */
   function chatAnchor(scroll, rows) {
@@ -68,6 +80,7 @@
       }
       if (!rows.length || rows.length >= CHAT_KEPT) older.hidden = true;
       if (changed) {
+        for (let i = 0; i < rows.length; i++) groupChatLine(rows[i], rows[i - 1]);
         pruneChatReplies(root);
         restore();
       }
@@ -86,7 +99,11 @@
       }
       if (!fresh.length) return;
       $('.empty-state', log)?.remove();
+      const rows = list.children;
+      const start = before ? 0 : rows.length;
       list.insertAdjacentHTML(before ? 'afterbegin' : 'beforeend', fresh.map(lineHtml).join(''));
+      const end = before ? Math.min(fresh.length + 1, rows.length) : rows.length;
+      for (let i = start; i < end; i++) groupChatLine(rows[i], rows[i - 1]);
       prune();
       pruneChatReplies(root);
     }

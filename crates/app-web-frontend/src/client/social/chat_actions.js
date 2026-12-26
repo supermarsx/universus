@@ -14,6 +14,8 @@
     }).join('');
   }
 
+  const chatClock = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
   function chatBadge(badge) {
     if (!['admin', 'moderator'].includes(badge)) return '';
     return `<span class="chat-role role-${badge}">${escapeHtml(badge === 'admin' ? t('social.chat.admin') : t('social.chat.moderator'))}</span>`;
@@ -26,16 +28,30 @@
     const tool = (attr, title, symbol) => `<button type="button" class="tool" ${attr} aria-label="${escapeHtml(title)}"${tipText(title)}>${icon(symbol)}</button>`;
     const tools = [
       tool('data-chat-reply', t('social.chat.reply', { name }), 'm-return'),
-      global ? tool('data-reaction-picker aria-expanded="false"', t('social.chat.react'), 'react') : '',
-      ...(!mine && line.author && line.authorId ? [
-        tool('data-chat-private', t('social.chat.private', { name }), 'messages'),
-        tool(`data-report-line="${escapeHtml(line.id)}"`, t('social.chat.report_line', { name }), 'flag'),
-        tool(`data-block-author="${escapeHtml(name)}"`, t('social.block.title', { name }), 'block')
-      ] : [])
-    ].join('');
-    const quote = line.replyToId ? `<button type="button" class="chat-quote" data-quote="${numeric(line.replyToId)}" disabled>${escapeHtml(t('social.chat.earlier'))}</button>` : '';
-    return `<li class="chat-line${mine ? ' is-mine' : ''}" tabindex="-1" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}" data-handle="${escapeHtml(name)}">
-      <div class="chat-meta"><span>${chatAuthor(line.authorId, line.author)} ${chatBadge(line.staffBadge)} <small>${escapeHtml(shortOf(line.sentAt))}</small></span><span class="line-tools">${tools}</span></div>
+      global ? tool('data-reaction-picker aria-expanded="false"', t('social.chat.react'), 'react') : ''
+    ];
+    let more = '';
+    if (!mine && line.author && line.authorId) {
+      const label = t('social.manage.actions') + ' · ' + name;
+      tools.push(`<button type="button" class="tool" data-chat-more aria-expanded="false" aria-label="${escapeHtml(label)}"${tipText(label)}><span aria-hidden="true">•••</span></button>`);
+      const action = (attr, title, symbol, text) => `<button type="button" class="secondary compact-button" ${attr} aria-label="${escapeHtml(title)}">${icon(symbol)}${escapeHtml(t(text))}</button>`;
+      more = `<div class="chat-extra" hidden>
+        ${action('data-chat-private', t('social.chat.private', { name }), 'messages', 'social.messages.write')}
+        ${action(`data-report-line="${escapeHtml(line.id)}"`, t('social.chat.report_line', { name }), 'flag', 'social.report.open')}
+        ${action(`data-block-author="${escapeHtml(name)}"`, t('social.block.title', { name }), 'block', 'social.block.open')}
+      </div>`;
+    }
+    const quote = line.replyToId ? `<button type="button" class="chat-quote" dir="auto" data-quote="${numeric(line.replyToId)}" disabled>${escapeHtml(t('social.chat.earlier'))}</button>` : '';
+    const role = ['admin', 'moderator'].includes(line.staffBadge) ? line.staffBadge : '';
+    const initial = Array.from(name.trim())[0]?.toUpperCase() || '';
+    const sent = unixOf(line.sentAt);
+    const date = new Date(sent * 1000);
+    const today = date.toDateString() === new Date(serverNow()).toDateString();
+    const stamp = today ? chatClock.format(date) : shortOf(line.sentAt);
+    return `<li class="chat-line${mine ? ' is-mine' : ''}" tabindex="-1" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}" data-handle="${escapeHtml(name)}" data-role="${role}" data-sent="${sent}" data-day="${date.toDateString()}"${quote ? ' data-has-reply' : ''}>
+      <span class="chat-initial" aria-hidden="true">${escapeHtml(initial)}</span>
+      <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${role ? escapeHtml(role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator')) : ''}</span><small${today ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time></small></div>
+      <span class="line-tools">${tools.join('')}</span>${more}
       ${quote}<p dir="auto" data-chat-body>${channel.kind === 'trade' ? chatTradeText(line, me.username) : chatText(line.text, me.username)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;
   }
 
@@ -93,6 +109,16 @@
     const jump = row => { row?.focus({ preventScroll: true }); row?.scrollIntoView({ block: 'nearest' }); };
     label.addEventListener('click', () => jump(find(replying)));
 
+    let expanded;
+    function closeTools(focus = false) {
+      if (!expanded) return;
+      const row = expanded;
+      expanded = null;
+      const toggle = $('[data-chat-more]', row);
+      toggle.setAttribute('aria-expanded', 'false');
+      $('.chat-extra', row).hidden = true;
+      if (focus) toggle.focus({ preventScroll: true });
+    }
     let menu;
     function closePicker() {
       if (!menu) return;
@@ -122,9 +148,15 @@
       }, 350));
     }
     root.addEventListener('focusout', event => {
+      if (expanded && event.relatedTarget && !expanded.contains(event.relatedTarget)) closeTools();
       if (menu && !menu.contains(event.relatedTarget) && !event.relatedTarget?.closest?.('[data-reaction-picker]')) closePicker();
     });
     log.addEventListener('keydown', event => {
+      if (expanded && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        return closeTools(true);
+      }
       if (menu && event.key === 'Escape') {
         menu.closest('[data-line]')?.querySelector('[data-reaction-picker]').focus();
         closePicker();
@@ -133,12 +165,22 @@
     log.addEventListener('click', async event => {
       const button = event.target.closest('button');
       const row = button?.closest('[data-line]');
+      const showTools = button?.hasAttribute('data-chat-more') && row !== expanded;
+      closeTools(!!button?.closest('.chat-extra'));
       if (!row) return closePicker();
       const id = Number(row.dataset.line);
       const same = menu?.closest('[data-line]') === row;
       const picker = button.hasAttribute('data-reaction-picker');
       const fromMenu = menu?.contains(button);
       closePicker();
+      if (showTools) {
+        expanded = row;
+        button.setAttribute('aria-expanded', 'true');
+        const panel = $('.chat-extra', row);
+        panel.hidden = false;
+        $('button', panel).focus();
+        return;
+      }
       if (button.hasAttribute('data-quote')) return jump(find(button.dataset.quote));
       if (button.hasAttribute('data-chat-private')) return privateChatMessage(row.dataset.handle, row.dataset.author, row);
       if (button.hasAttribute('data-chat-reply')) {
@@ -176,6 +218,7 @@
     return { reset, refresh, target: () => replying, stop() {
       for (const timer of pending.values()) clearTimeout(timer);
       pending.clear();
+      closeTools();
       closePicker();
     } };
   }

@@ -6,6 +6,21 @@ const source = readFileSync(new URL('../../src/client/social/chat_history.js', i
 const start = Date.UTC(2026, 0, 3);
 const line = (id, age = 0) => ({ id, authorId: id % 2, sentAt: new Date(start - age).toISOString() });
 
+test('group only recent lines from the same author on the same day without hiding replies or roles', () => {
+  const group = new Function(source + '\nreturn groupChatLine;')();
+  const row = (changes = {}) => ({dataset:{author:'9',handle:'Mira',sent:'120',role:'moderator',day:'Tue',...changes}});
+  const current = row();
+  for (const prior of [undefined, row({author:'8'}), row({role:'admin'}), row({handle:'Max'}), row({day:'Mon'}), row({sent:'0'}), row({sent:'121'})]) {
+    group(current, row({sent:'1'}));
+    assert.equal(current.dataset.continued, '');
+    group(current, prior);
+    assert.equal(current.dataset.continued, undefined);
+  }
+  current.dataset.hasReply = '';
+  group(current, row());
+  assert.equal(current.dataset.continued, undefined);
+});
+
 function room(request) {
   const children = [];
   const listeners = {};
