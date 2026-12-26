@@ -2,11 +2,7 @@
 .art[data-art="metal_mine"] { --light-at: 66% 49%; --lamp: var(--ice); }
 .art[data-art="crystal_mine"] { --light-at: 50% 49%; }
 .art[data-art="deuterium_synthesizer"] { --light-at: 49% 28%; }
-.art[data-art="solar_plant"] { --light-at: 64.4% 6.2%; --beam: 2% 3%; --lamp: var(--danger); }
 .art[data-art="fusion_reactor"] { --light-at: 44% 53%; }
-.art[data-art="metal_storage"] { --light-at: 34% 40%; }
-.art[data-art="crystal_storage"] { --light-at: 32% 35%; }
-.art[data-art="deuterium_tank"] { --light-at: 66% 42%; --lamp: var(--sun-bright); }
 .art[data-art="robotics_factory"] { --light-at: 60% 51%; --lamp: var(--sun-bright); }
 .art[data-art="shipyard"] { --light-at: 36% 35%; }
 .art[data-art="research_lab"] { --light-at: 56% 43%; }
@@ -275,15 +271,38 @@
   --effect: drill-sparks; --cycle: 4.7s;
 }
 .art[data-art="deathstar"] {
-  --light-at: 36.2% 52.8%; --trace-origin: var(--light-at); --trace-inset: var(--square-inset, 0);
-  /* The beam joins opposite corners of the box from the aperture to the cloud deck. */
-  --trace: radial-gradient(ellipse 25% 1.2% at var(--light-at), white, transparent),
-    radial-gradient(circle at var(--light-at), white 1.8%, var(--fx-arc-8) 3%, var(--fx-arc-1) 4%, transparent 11%),
-    radial-gradient(ellipse 19% 9% at 43% 51%, color-mix(in srgb,var(--fx-arc-5) 45%,transparent), transparent),
-    radial-gradient(ellipse 18% 1% at 8.2% 70.8%, white, transparent),
-    radial-gradient(ellipse 15% 11% at 8.2% 70.8%, white 8%, var(--fx-arc-8) 20%, var(--fx-arc-1) 33%, transparent),
-    linear-gradient(to bottom right, transparent 29%, var(--fx-arc-1) 44%, var(--fx-arc-2) 46%, white 48% 52%, var(--fx-arc-2) 54%, var(--fx-arc-1) 56%, transparent 71%) 11.39% 64.39% / 28% 18% no-repeat;
-  --effect: fortress-fire; --cycle: 9.5s; --trace-direction: normal; --phase: -4s;
+  /* Coordinates in the square photo, including the cropped card view. */
+  --light-at: 55.2% 45.8%; --trace-origin: var(--light-at); --trace-inset: var(--square-inset, 0);
+  --trace:
+    radial-gradient(ellipse 20% 1.1% at var(--light-at), white, transparent),
+    radial-gradient(circle at var(--light-at), white 1.3%, var(--fx-laser-red) 3%, transparent 12%),
+    radial-gradient(ellipse 18% 1% at 10% 67.5%, white, transparent),
+    radial-gradient(ellipse 13% 9% at 10% 67.5%, white 7%, var(--fx-laser-red) 27%, transparent),
+    linear-gradient(to bottom right, transparent 37%, var(--fx-laser-red) 46%, white 49% 51%,
+      var(--fx-laser-red) 54%, transparent 63%) 18.248% 58.493% / 45.2% 21.7% no-repeat;
+  --effect: fortress-fire; --cycle: 9.5s; --trace-direction: normal; --phase: -2.5s;
+}
+/* Eight rays close in from the lip of the dish. The mask follows the
+   recessed optic while the beam travels separately towards the planet. */
+:root[data-motion="full"] .art[data-art="deathstar"]::after {
+  content: ""; position: absolute; inset: var(--trace-inset); pointer-events: none;
+  box-shadow: none; mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at var(--light-at), white 1%, var(--fx-laser-red) 2%, transparent 8%),
+    repeating-conic-gradient(from 6deg at var(--light-at), transparent 0deg 17deg,
+      var(--fx-laser-red) 21deg, white 22deg, var(--fx-laser-red) 23deg, transparent 27deg 45deg),
+    radial-gradient(ellipse 13% 14% at 52.6% 42.6%, transparent 55%, var(--fx-laser-red) 89%, transparent);
+  mask-image: radial-gradient(circle at var(--light-at), transparent calc(var(--shot-reach) * 17%),
+    black calc(var(--shot-reach) * 17% + 1%)), radial-gradient(ellipse 13% 14% at 52.6% 42.6%, black 88%, transparent);
+  mask-composite: intersect;
+  animation: fortress-focus var(--cycle) ease-in-out var(--phase) infinite;
+}
+@keyframes fortress-focus {
+  0%, 28%, 100% { opacity: 0; --shot-reach: 1; }
+  41% { opacity: .62; --shot-reach: .5; }
+  53%, 60% { opacity: 1; --shot-reach: 0; }
+  70% { opacity: .55; --shot-reach: 0; }
+  79% { opacity: 0; --shot-reach: 0; }
 }
 @keyframes dish-signal {
   0%, 19%, 48%, 100% { opacity: .03; transform: scale(.55); }
@@ -296,13 +315,12 @@
   28%, 64% { opacity: .22; transform: scale(.82); }
 }
 @keyframes fortress-fire {
-  0%, 34%, 86%, 100% { opacity: 0; clip-path: circle(1% at var(--light-at)); }
-  54% { opacity: .74; clip-path: circle(5% at var(--light-at)); }
+  0%, 44%, 100% { opacity: 0; clip-path: circle(0% at var(--light-at)); }
+  56% { opacity: .9; clip-path: circle(6% at var(--light-at)); }
   59% { opacity: 1; clip-path: circle(3% at var(--light-at)); }
-  60.5%, 68% { opacity: 1; clip-path: circle(50% at var(--light-at)); }
-  64% { opacity: .84; clip-path: circle(50% at var(--light-at)); }
-  72% { opacity: .94; clip-path: circle(50% at var(--light-at)); }
-  75% { opacity: .23; clip-path: circle(50% at var(--light-at)); }
+  61%, 69% { opacity: 1; clip-path: circle(66% at var(--light-at)); }
+  74% { opacity: .22; clip-path: circle(66% at var(--light-at)); }
+  80% { opacity: 0; clip-path: circle(66% at var(--light-at)); }
 }
 .art[data-art="light_laser"] { --light-at: 58% 26%; }
 .art[data-art="heavy_laser"] {
@@ -400,7 +418,7 @@
 .art:is([data-art="metal_mine"], [data-art="robotics_factory"], [data-art="energy"]) {
   --beam: 20% 11%; --cycle: 3.8s; --effect: furnace;
 }
-.art:is([data-art="fusion_reactor"], [data-art="deuterium_tank"]) {
+.art[data-art="fusion_reactor"] {
   --beam: 12% 6%; --effect: core-trace;
 }
 .art:is([data-art="crystal_mine"], [data-art="terraformer"]) {
@@ -648,8 +666,71 @@
 :root[data-motion="full"] .art[data-art="gauss_cannon"]::before {
   --beam: 14% 18%; animation: capacitor 8s linear infinite;
 }
+/* Local motion uses the same building geometry in both exposures. */
+.art[data-art="deuterium_tank"] {
+  --light-at: 76% 65%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 6% 3% at 75% 64%, white, transparent),
+    radial-gradient(ellipse 9% 5% at 69% 63%, var(--ice), transparent),
+    radial-gradient(ellipse 7% 4% at 62% 60%, white, transparent),
+    radial-gradient(ellipse 11% 6% at 58% 64%, var(--ice), transparent);
+  --effect: tank-vent; --cycle: 7.8s; --trace-direction: normal; --phase: -2s;
+}
+@keyframes tank-vent {
+  0%, 12%, 100% { opacity: 0; transform: scale(.2); }
+  24% { opacity: .48; transform: scale(.58); }
+  43% { opacity: .34; transform: translate(-2%, -2%) scale(1.05); }
+  74% { opacity: 0; transform: translate(-10%, -8%) scale(1.4); }
+}
+.art[data-art="metal_storage"] {
+  --light-at: 84% 21%;
+  --trace: radial-gradient(ellipse 1.1% 1.6% at var(--light-at), white 15%, var(--fx-fire-2) 53%, transparent),
+    radial-gradient(ellipse 4% 5% at var(--light-at), var(--fx-fire-3), transparent),
+    radial-gradient(ellipse 7% 2% at 85% 43%, white, transparent);
+  --effect: crane-beacon; --cycle: 4.8s; --trace-direction: normal;
+}
+@keyframes crane-beacon {
+  0%, 24%, 68%, 100% { opacity: .04; }
+  38% { opacity: .94; }
+  46% { opacity: .68; }
+}
+.art[data-art="crystal_storage"] {
+  --light-at: 32% 80%; --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 1.25% 1.1% at 30% 82%, white 22%, var(--fx-fire-1) 60%, transparent),
+    radial-gradient(ellipse 1.25% 1.1% at 33% 82%, white 22%, var(--fx-fire-1) 60%, transparent),
+    radial-gradient(ellipse 5% 7% at 31.5% 81%, var(--fx-fire-1), transparent),
+    radial-gradient(ellipse 9% 3% at 31% 87%, white, transparent);
+  --effect: loading-bay; --cycle: 8s; --trace-direction: normal; --phase: -3s;
+}
+@keyframes loading-bay {
+  0%, 14%, 100% { opacity: 0; transform: translate(2%, -1%) scale(.6); }
+  35% { opacity: .38; }
+  50% { opacity: .86; transform: translate(0, 0) scale(1); }
+  73% { opacity: 0; transform: translate(-2%, 1%) scale(1.08); }
+}
+.art[data-art="solar_plant"] {
+  --light-at: 64.2% 12%;
+  --trace: radial-gradient(ellipse 9% 1% at var(--light-at), white, transparent),
+    radial-gradient(ellipse 5% 8% at var(--light-at), white 18%, var(--fx-fire-1) 40%, transparent),
+    radial-gradient(ellipse 4% 1.4% at 62% 47%, white, transparent),
+    radial-gradient(ellipse 5% 1% at 59% 61%, white, transparent),
+    radial-gradient(ellipse 5% 2% at 58% 66%, var(--fx-fire-1), transparent);
+  --effect: collector-glint; --cycle: 6.8s; --trace-direction: normal;
+}
+.art[data-art="solar_plant"][data-portrait-light="night"] {
+  --trace: radial-gradient(ellipse 1% 1.4% at 64.2% 7%, var(--fx-laser-red), transparent),
+    radial-gradient(ellipse 4% 3% at 90% 55%, white, transparent),
+    radial-gradient(ellipse 4% 2% at 82% 61%, var(--ice), transparent),
+    radial-gradient(ellipse 5% 2% at 68% 71%, var(--ice), transparent);
+}
+@keyframes collector-glint {
+  0%, 18%, 88%, 100% { opacity: .04; }
+  38% { opacity: .83; }
+  55% { opacity: .26; }
+  64% { opacity: .46; }
+}
+
 /* Let the night photography supply the ambient light. */
-:root[data-motion="full"] .art[data-portrait-light="night"]::before {
+:root[data-motion="full"] .art[data-portrait-light="night"]:where(:not([data-art="solar_plant"], [data-art="deuterium_tank"], [data-art="metal_storage"], [data-art="crystal_storage"]))::before {
   background: radial-gradient(ellipse 6% 7% at var(--light-at), rgb(235 244 255 / .32), transparent);
   animation: instrument-light var(--cycle, 6s) ease-in-out var(--phase, -1s) infinite alternate;
 }

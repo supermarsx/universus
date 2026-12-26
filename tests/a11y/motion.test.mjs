@@ -74,7 +74,7 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
     }).sort(([a], [b]) => a - b);
     return { name: animation.animationName, duration, direction, frames };
   })`);
-  for (const name of ['wing-burst', 'deck-salvo', 'spinal-cannon', 'bomb-release', 'shield-waver', 'shield-volley', 'missile-exhaust', 'ignition', 'metal-sheen', 'crystal-glint', 'deuterium-rise', 'energy-flare', 'dark-orbit', 'shop-glint', 'scene-light']) {
+  for (const name of ['wing-burst', 'deck-salvo', 'spinal-cannon', 'tank-vent', 'loading-bay', 'crane-beacon', 'collector-glint', 'fortress-focus', 'fortress-fire', 'bomb-release', 'shield-waver', 'shield-volley', 'missile-exhaust', 'ignition', 'metal-sheen', 'crystal-glint', 'deuterium-rise', 'energy-flare', 'dark-orbit', 'shop-glint', 'scene-light']) {
     assert.ok(tracks.some(track => track.name === name), name);
   }
   assert.equal(Math.max(...tracks.filter(track => track.name === 'deck-salvo').map(pulses)), 3);
