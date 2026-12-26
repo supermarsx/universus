@@ -52,7 +52,7 @@
       <span class="chat-initial" aria-hidden="true">${escapeHtml(initial)}</span>
       <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${role ? escapeHtml(role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator')) : ''}</span><small${today ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time></small></div>
       <span class="line-tools">${tools.join('')}</span>${more}
-      ${quote}<p dir="auto" data-chat-body>${channel.kind === 'trade' ? chatTradeText(line, me.username) : chatText(line.text, me.username)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;
+      ${quote}<p dir="auto" data-chat-body>${channel.kind === 'trade' ? chatTradeText(line, me.username) : channel.kind === 'alliance' ? allianceChatText(line.text, me.username) : chatText(line.text, me.username)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;
   }
 
   function chatSnippet(row) {

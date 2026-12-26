@@ -257,6 +257,22 @@ impl Database {
         if account.get("restricted") {
             return Err(ChatError::Restricted);
         }
+        // Leaving the alliance, or being thrown out, comes first or waits.
+        transaction
+            .execute(
+                "SELECT 1 FROM alliance_members WHERE user_id = $1 FOR SHARE",
+                &[&user_id],
+            )
+            .await?;
+        let channel = transaction
+            .query_opt(
+                "SELECT id, channel_type, max_message_length, rate_limit_seconds
+                 FROM chat_channels
+                 WHERE id = $1 AND chat_channel_is_open_to(id, $2)",
+                &[&channel_id, &user_id],
+            )
+            .await?
+            .ok_or(ChatError::ChannelNotFound)?;
         let earlier = transaction
             .query_opt(
                 &format!(
@@ -281,23 +297,7 @@ impl Database {
                 already_sent: true,
             });
         }
-        // Leaving the alliance, or being thrown out, comes first or waits.
-        transaction
-            .execute(
-                "SELECT 1 FROM alliance_members WHERE user_id = $1 FOR SHARE",
-                &[&user_id],
-            )
-            .await?;
         let mutes = active_chat_mutes(&*transaction, user_id).await?;
-        let channel = transaction
-            .query_opt(
-                "SELECT id, channel_type, max_message_length, rate_limit_seconds
-                 FROM chat_channels
-                 WHERE id = $1 AND chat_channel_is_open_to(id, $2)",
-                &[&channel_id, &user_id],
-            )
-            .await?
-            .ok_or(ChatError::ChannelNotFound)?;
         if !email_is_verified(&*transaction, user_id).await? {
             return Err(ChatError::EmailUnverified);
         }
@@ -312,6 +312,18 @@ impl Database {
         }
         let max_chars = usize::try_from(channel.max_chars).unwrap_or_default();
         let text = check_line(text, max_chars).map_err(ChatError::Invalid)?;
+        // A pasted alliance request must never silently become a public message.
+        if channel.kind != ChatChannelKind::Alliance
+            && text.split_whitespace().next().is_some_and(|word| {
+                ["/resources", "/support", "/reinforce", "/coords"]
+                    .iter()
+                    .any(|command| word.eq_ignore_ascii_case(command))
+            })
+        {
+            return Err(ChatError::Invalid(
+                "This command is only for alliance chat".into(),
+            ));
+        }
         ensure_pause(
             &transaction,
             user_id,

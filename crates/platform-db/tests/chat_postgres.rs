@@ -341,6 +341,15 @@ async fn cht_004_alliance_chat_is_for_members_only() {
     }
     world.join(anna, "Ben", ben).await;
     assert_eq!(world.texts(ben, channel).await, ["secret plan"]);
+    let public = world.channel(ben, ChatChannelKind::Global).await.unwrap();
+    for command in ["/resources", "/SUPPORT", "/reinforce", "/coords"] {
+        let request = format!("{command} [1:2:3]");
+        assert!(matches!(
+            world.send(ben, public, &request).await,
+            Err(ChatError::Invalid(_))
+        ));
+        world.send(ben, channel, &request).await.unwrap();
+    }
     let line = world.send(ben, channel, "hello").await.unwrap();
 
     world
@@ -348,6 +357,11 @@ async fn cht_004_alliance_chat_is_for_members_only() {
         .kick_alliance_member(anna, ben)
         .await
         .unwrap();
+    assert_eq!(
+        world.send(ben, channel, "/resources [1:2:3]").await,
+        Err(ChatError::ChannelNotFound),
+        "retrying a previously successful command must recheck membership"
+    );
     assert_eq!(
         world.send(ben, channel, "still here").await,
         Err(ChatError::ChannelNotFound)

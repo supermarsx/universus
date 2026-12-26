@@ -8,8 +8,13 @@ const css = ['tokens', 'base', 'components', 'shell', 'social'].map(name => read
 const scripts = ['mentions', 'chat_actions', 'chat_history', 'chat_trade', 'chat']
   .map(name => read('src/client/social/' + name + '.js').split('  // One shell per document.')[0]).join('\n');
 const words = Object.assign({}, ...['social', 'gameplay', 'shell', 'commerce'].map(area => JSON.parse(read('locales/en-US/' + area + '.json'))));
+const shared = read('src/client/social/shared.js');
+const allianceFields = ['fieldHtml', 'choiceHtml'].map(name => {
+  const start = shared.indexOf('  function ' + name + '(');
+  return shared.slice(start, shared.indexOf('\n  }', start) + 4);
+}).join('\n');
 
-test('public replies, private replies, reports, staff labels, trade shortcuts and global reactions', async t => {
+test('public replies, private replies, reports, staff labels, trade shortcuts, member-only alliance requests and global reactions', async t => {
   const b = await browser();
   t.after(() => b.close());
   const page = await b.tab();
@@ -27,16 +32,32 @@ test('public replies, private replies, reports, staff labels, trade shortcuts an
     const orderKeys = () => ({sign: a => a, done() {}}), realtime = { on: f => { window.pushLine = f; return () => {}; } };
     const TRADE_GOODS = ['metal','crystal','deuterium'], RESOURCE_LABELS = Object.fromEntries(TRADE_GOODS.map(k => [k, () => k]));
     const one = { id: 8, author: 'Mira', authorId: 7, text: '<img> Scout', staffBadge: 'moderator', sentAt: Date.now()/1000 };
-    const channels = [{id:1,kind:'global'}, {id:2,kind:'trade'}];
+    const channels = [{id:1,kind:'global'}, {id:2,kind:'trade'}, {id:3,kind:'alliance'}];
     const api = async path => path.endsWith('channels') ? channels : path.endsWith('/me') ? {id: 42, username:'Joe'} : { lines:path.includes('/channels/2/') ? [one, {...one,id:11,text:'A'.repeat(650)}, {...one,id:12,replyToId:8,text:'test'}, {...one,id:13,staffBadge:'admin',author:'A'.repeat(32), text:'test'}] : [one], hasMore:false };
-    const captureApi = async () => ({ok:false}), withButtonLock = (_, f) => f(), openReport = data => window.report = data.address;
+    const captureApi = async () => ({ok:true,value:channels.slice()}), withButtonLock = (_, f) => f(), openReport = data => window.report = data.address;
+    window.kick = () => { channels.splice(2, 1); return loadChat($('#root')); };
     window.sent = [];
     const send = async (path, body) => {
       sent.push({path,body});
       if (path.endsWith('reactions')) return {lineId:8,reactions:{clap:1},myReactions:['clap']};
       return {line:{...one, id:9, author:'Joe', authorId:42, staffBadge:null, ...body}};
     };
-    const fieldHtml = () => '', formDialog = ({task}) => task({subject:{value:'About chat'},body:{value:'Private answer'}});
+    ${allianceFields}
+    const place = () => '[2:177:6]', planet = {id:11}, chosenPlanet = async () => ({planet,planets:[planet]});
+    const goodsOptions = () => TRADE_GOODS.map(key => [key, key]);
+    const planetChoice = () => '<select name="from"><option value="11">Orion</option></select>';
+    const galaxyLink = at => '<a href="/galaxy?at='+at.galaxy+':'+at.system+':'+at.position+'">'+place()+'</a>';
+    const amountOf = ({resource,amount}) => amount + ' ' + resource;
+    const formDialog = ({task,fields,opened}) => {
+      if (!fields.includes('aid-type')) return task({subject:{value:'About chat'},body:{value:'Private answer'}});
+      const box = document.createElement('dialog');
+      box.innerHTML = '<form>' + fields + '<button type="submit">Insert</button></form>';
+      document.body.append(box);
+      const form = $('form', box);
+      opened(form);
+      form.onsubmit = event => { event.preventDefault(); task(form.elements); box.remove(); };
+      box.showModal();
+    };
     ${scripts}
     await loadChat($('#root'));
     window.hit = selector => $(selector).click();
@@ -83,4 +104,34 @@ test('public replies, private replies, reports, staff labels, trade shortcuts an
   await page.js('document.querySelector("#root").classList.remove("chat-compact")');
   assert.equal(await fits(), true);
   assert.equal(await page.js('getComputedStyle(document.querySelector("[data-continued] .chat-identity")).display'), 'none');
+  assert.equal(await page.js('document.querySelector(".chat-alliance-bar").hidden'), true);
+  await hit('[data-channel="3"]');
+  assert.equal(await page.js('document.querySelector(".chat-alliance-bar").hidden'), false);
+  await page.size(320, 720);
+  await page.js('document.querySelector("#root").classList.add("chat-compact")');
+  assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
+  await page.js('document.querySelector("#chat-text").value = "before 20 UTC <img>"');
+  await page.click('[data-alliance-request]');
+  assert.equal(await page.js('document.querySelector("#aid-count").disabled'), true);
+  await page.js(`(() => { const cmd = document.querySelector('#aid-type'); cmd.value = 'resources'; cmd.dispatchEvent(new Event('change'));
+    document.querySelector('#aid-count').value = '1200'; document.querySelector('#aid-good').value = 'crystal'; })()`);
+  await hit('dialog [type="submit"]');
+  const draft = '/resources [2:177:6] [crystal:1200] before 20 UTC <img>';
+  assert.equal(await page.js('document.querySelector("#chat-text").value'), draft);
+  assert.equal(await page.js('sent.length'), 3);
+  await hit('[data-channel="1"]');
+  assert.equal(await page.js('document.querySelector("#chat-text").value'), '');
+  await page.js('document.querySelector("#chat-text").value = "/support [2:177:6]"');
+  await hit('#chat-form [type="submit"]');
+  assert.equal(await page.js('sent.length'), 3);
+  await hit('[data-channel="3"]');
+  await hit('#chat-form [type="submit"]');
+  assert.deepEqual(await page.js('sent.at(-1)'), { path: '/api/chat/channels/3/lines', body: { text: draft } });
+  assert.equal(await page.js('document.querySelector(".alliance-command + a").getAttribute("href")'), '/galaxy?at=2:177:6');
+  assert.match(await page.js('document.querySelector(".chat-log").textContent'), /1200 crystal/);
+  assert.equal(await page.js('document.querySelectorAll(".chat-log img").length'), 0);
+  assert.equal(await fits(), true);
+  await page.js('kick()');
+  assert.equal(await page.js('document.querySelector("#chat-form")'), null);
+  assert.match(await page.js('document.querySelector("#root").textContent'), /no longer available/);
 });

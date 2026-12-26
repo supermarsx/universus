@@ -1,5 +1,89 @@
   // --- Chat ------------------------------------------------------------------------
 
+  // Requests are ordinary editable messages. They never dispatch a fleet or transfer stock.
+  const allianceCommands = {
+    support: () => t('social.chat.support'),
+    reinforce: () => t('social.chat.reinforce'),
+    resources: () => t('social.chat.resources'),
+    coords: () => t('social.chat.coords')
+  };
+  const allianceCommand = text => /^\/(support|reinforce|resources|coords)(?=\s|$)/i.exec(text)?.[1].toLowerCase();
+
+  function allianceChatText(text, mine) {
+    const command = allianceCommand(text);
+    if (!command) return chatText(text, mine);
+    const content = text.slice(command.length + 1).trim();
+    const match = /^\[([1-9]\d{0,3}):([1-9]\d{0,3}):([1-9]\d{0,2})\](?=\s|$)/.exec(content);
+    const parts = ['<strong class="alliance-command">' + escapeHtml(allianceCommands[command]()) + '</strong>'];
+    let note = content;
+    if (match) {
+      const [token, galaxy, system, position] = match;
+      parts.push(galaxyLink({ galaxy, system, position }));
+      note = content.slice(token.length).trim();
+    }
+    const good = command === 'resources' && /^\[(metal|crystal|deuterium):([1-9]\d{0,14})\](?=\s|$)/.exec(note);
+    if (good) {
+      parts.push(amountOf({ resource: good[1], amount: Number(good[2]) }));
+      note = note.slice(good[0].length).trim();
+    }
+    if (note) parts.push(chatText(note, mine));
+    return parts.join(' ');
+  }
+
+  function wireAllianceRequests(root, input, current) {
+    const bar = document.createElement('div');
+    bar.className = 'chat-alliance-bar';
+    bar.innerHTML = `<span>${icon('alliance')}${escapeHtml(t('social.chat.members'))}</span>
+      <button type="button" class="secondary compact-button" aria-haspopup="dialog" data-alliance-request>${icon('plus')}${escapeHtml(t('social.chat.request'))}</button>`;
+    input.form.prepend(bar);
+    const button = $('button', bar);
+    const enabled = () => current().kind === 'alliance' && !current().mute && !input.disabled;
+    button.addEventListener('click', () => withButtonLock(button, async () => {
+      if (!enabled()) return;
+      const room = current().id;
+      const active = () => input.isConnected && current().id === room && enabled();
+      try {
+        const { planets, planet } = await chosenPlanet(root);
+        if (!active()) return;
+        const commands = Object.entries(allianceCommands).map(([key, label]) => [key, label() + ' · /' + key]);
+        formDialog({
+          title: t('social.chat.request'), text: t('social.chat.request_hint'), submit: t('commerce.trade.insert'),
+          fields: choiceHtml({ fieldId: 'aid-type', name: 'command', label: t('social.chat.request'), value: allianceCommand(input.value.trim()) || 'support', options: commands })
+            + planetChoice('aid-planet', planets, planet)
+            + `<div data-aid-stock><div class="field-grid">${choiceHtml({ fieldId: 'aid-good', name: 'resource', label: t('social.market.wanted'), options: goodsOptions() })}${fieldHtml({ fieldId: 'aid-count', name: 'amount', label: t('social.amount'), kind: 'number', more: 'min="1" max="999999999999999" step="1" inputmode="numeric"' })}</div></div>`,
+          opened(form) {
+            const refresh = () => {
+              const hidden = form.elements.command.value !== 'resources';
+              $('[data-aid-stock]', form).hidden = hidden;
+              form.elements.resource.disabled = form.elements.amount.disabled = hidden;
+            };
+            form.elements.command.addEventListener('change', refresh);
+            refresh();
+          },
+          task(fields) {
+            if (!active()) throw new Error(t('social.chat.alliance_only'));
+            const target = planets.find(item => String(item.id) === fields.from.value);
+            const kind = fields.command.value;
+            const request = ['/' + kind, place(target)];
+            if (kind === 'resources') {
+              const count = Number(fields.amount.value);
+              if (!Number.isSafeInteger(count) || count < 1 || count >= 1e15) return false;
+              request.push(`[${fields.resource.value}:${count}]`);
+            }
+            const existing = input.value.trim();
+            const note = allianceCommand(existing) ? existing.replace(/^\/\w+\s*(?:\[\d+:\d+:\d+\]\s*)?(?:\[(?:metal|crystal|deuterium):\d+\]\s*)?/, '') : existing;
+            const value = request.join(' ') + ' ' + note;
+            if (value.length > input.maxLength) throw new Error(t('commerce.trade.full'));
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            window.setTimeout(() => { if (active()) input.focus(); }, 0);
+          }
+        });
+      } catch (error) { if (active()) tellRefusal(error); }
+    }));
+    return () => { bar.hidden = !enabled(); };
+  }
+
   function muteText(mute) {
     const until = mute.until ? t('social.chat.muted_until', { time: formatDateTime(unixOf(mute.until) * 1000) }) : t('social.chat.muted');
     return mute.reason ? `${until} ${t('shell.error.account_banned_reason', { reason: mute.reason })}` : until;
@@ -19,7 +103,17 @@
     }
     const keys = orderKeys();
     const wanted = root.dataset.channel || query().get('channel');
-    let current = channels.find((channel) => String(channel.id) === wanted || channel.kind === wanted) || channels[0];
+    let current = channels.find((channel) => String(channel.id) === wanted || channel.kind === wanted);
+    // Never open a public composer in place of a private room that disappeared.
+    if (wanted && !current) {
+      for (const key of drafts.keys()) {
+        if (!channels.some(channel => channel.id === key)) drafts.delete(key);
+      }
+      root.innerHTML = `<section class="panel"><p role="status">${escapeHtml(t('social.chat.unavailable'))}</p><button type="button" class="secondary">${escapeHtml(t('social.chat.channels'))}</button></section>`;
+      $('button', root).addEventListener('click', () => { root.dataset.channel = channels[0].id; reload(); });
+      return finish(root);
+    }
+    current ||= channels[0];
     const channelName = (channel) => named(`social.chat.channel_${channel.kind}`, channel.kind);
     root.innerHTML = `<div class="chat"><div class="tabs" role="tablist" aria-label="${escapeHtml(t('social.chat.channels'))}">${channels.map((channel) => `<button type="button" class="tab" role="tab" id="channel-${escapeHtml(channel.id)}" aria-controls="chat-room" aria-selected="${channel === current}" data-channel="${escapeHtml(channel.id)}">${escapeHtml(channelName(channel))} <span class="new-dot" data-new hidden><span class="sr-only">${escapeHtml(t('social.chat.new_lines'))}</span></span></button>`).join('')}</div>
       <section class="panel chat-room" id="chat-room" role="tabpanel" aria-labelledby="channel-${escapeHtml(current.id)}"><div class="chat-scroll" tabindex="0" role="region" aria-label="${escapeHtml(t('social.chat.lines'))}"><button type="button" class="secondary compact-button" data-older hidden>${escapeHtml(t('social.older'))}</button><div class="chat-log" role="log" aria-live="polite" aria-relevant="additions"></div></div>
@@ -32,6 +126,7 @@
     wireChatMentions(log, input, me);
     const actions = wireChatActions(root, log, input, () => current);
     const refreshTrade = wireChatTrade(root, input, () => current);
+    const refreshRequests = wireAllianceRequests(root, input, () => current);
     const restoreDraft = () => {
       root.dataset.channel = current.id;
       actions.reset();
@@ -52,6 +147,7 @@
       input.maxLength = numeric(current.maxLength) || 500;
       input.disabled = Boolean(current.mute);
       refreshTrade();
+      refreshRequests();
       refuse($('[type="submit"]', form), current.mute ? muteText(current.mute) : '');
       feedback(form, current.mute ? muteText(current.mute) : '', Boolean(current.mute));
     }
@@ -114,6 +210,10 @@
       const text = input.value.trim();
       const replyToId = actions.target();
       if (!text) return input.focus();
+      if (allianceCommand(text) && channel.kind !== 'alliance') {
+        feedback(form, t('social.chat.alliance_only'), true);
+        return input.focus();
+      }
       withButtonLock($('[type="submit"]', form), async () => {
         feedback(form, '');
         try {
