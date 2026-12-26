@@ -131,8 +131,12 @@ async function openPage(address) {
     const point = `(()=>{const n=document.querySelector(${quoted(selector)});
       if(!n||document.documentElement.hasAttribute('data-crossfade'))return null;
       n.scrollIntoView({block:'center',behavior:'instant'});
-      const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
-      return n.contains(document.elementFromPoint(x,y))?[x,y]:null})()`;
+      // A wrapped link can have empty space at the centre of its bounding box.
+      for(const r of n.getClientRects()){
+        const x=r.x+r.width/2,y=r.y+r.height/2;
+        if(r.width&&r.height&&n.contains(document.elementFromPoint(x,y)))return [x,y];
+      }
+      return null})()`;
     await page.expect(`!!${point}`, `button covered: ${selector}`, ms);
     const at = await js(point);
     if (!at) throw Error(`button moved before click: ${selector}`);
