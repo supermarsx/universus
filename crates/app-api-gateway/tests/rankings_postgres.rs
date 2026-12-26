@@ -270,6 +270,8 @@ async fn positions_ignore_higher_scores_in_other_universes() {
          INSERT INTO player_scores (user_id, total_score)
          SELECT id, 100 + substr(username, 7)::BIGINT FROM users WHERE username LIKE 'pilot_%'
          ON CONFLICT (user_id) DO UPDATE SET total_score = EXCLUDED.total_score;
+         INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+         SELECT id, universe_id, 'Other home', 1, 1, 1 FROM users WHERE username = 'pilot_1';
          UPDATE users SET privacy_erasure_pending = true WHERE username = 'pilot_53';
          UPDATE users SET privacy_restriction_active = true WHERE username = 'pilot_52';
          INSERT INTO account_suspensions (user_id, reason) SELECT id, 'permanent' FROM users WHERE username = 'pilot_51';"
@@ -280,6 +282,7 @@ async fn positions_ignore_higher_scores_in_other_universes() {
     assert_eq!(board["scope"], "universe");
     assert_eq!(board["total"], 1);
     assert_eq!(board["ownRank"], 1);
+    assert_eq!(board["personalPosition"], json!({"rank":2,"total":2}));
     assert_eq!(board["pages"], 1);
     assert_eq!(board["entries"].as_array().unwrap().len(), 1);
     assert_eq!(
@@ -293,6 +296,36 @@ async fn positions_ignore_higher_scores_in_other_universes() {
     assert_eq!(economy["data"]["ownRank"], 1);
     let local = read(&app, "/api/leaderboard", &ada).await;
     assert_eq!(local["data"]["total"], 1);
+    assert_eq!(local["data"]["personalPosition"], board["personalPosition"]);
+    // Neither a forged viewer nor a universe parameter can change the comparison.
+    let uri_own = format!(
+        "/api/leaderboard/players?page=own&userId={}&universeId=2",
+        ada.id
+    );
+    let personal = read(&app, &uri_own, &boss).await;
+    assert_eq!(
+        personal["data"]["personalPosition"],
+        json!({"rank":1,"total":2})
+    );
+    assert!(personal["data"]["ownRank"].is_null());
+    assert_eq!(personal["data"]["total"], 1);
+    assert_eq!(personal["data"]["entries"], local["data"]["entries"]);
+    assert!(!local.to_string().contains("Boss"));
+    let alliances = read(&app, "/api/leaderboard/alliances", &boss).await;
+    assert!(alliances["data"].get("personalPosition").is_none());
+    run(
+        &db,
+        &format!(
+            "UPDATE player_scores SET research_score = 4 WHERE user_id = {}",
+            ada.id
+        ),
+    )
+    .await;
+    let research = read(&app, "/api/leaderboard?category=research", &boss).await;
+    assert_eq!(
+        research["data"]["personalPosition"],
+        json!({"rank":2,"total":2})
+    );
     for invalid in ["category=bad", "page=0"] {
         let (status, _) = call(&app, "GET", &format!("{uri}?{invalid}"), &ada, None).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);

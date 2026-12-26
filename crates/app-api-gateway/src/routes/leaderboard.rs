@@ -58,27 +58,8 @@ async fn global_handler(
     Extension(accounts): Extension<AccountRepository>,
     parameters: Parameters,
 ) -> Response {
-    let Ok(Query(parameters)) = parameters else {
-        return bad_request("Invalid ranking parameters");
-    };
-    // Keep existing bookmarks but use the same universe and cache as the Players tab.
-    match ranking(Board::Players, &user.user_id, db, &accounts, &parameters).await {
-        Ok((category, page)) => success(json!({
-            "scope": "universe",
-            "category": category.key(),
-            "page": page.page,
-            "pageSize": PAGE_SIZE,
-            "pages": (page.total + PAGE_SIZE - 1) / PAGE_SIZE,
-            "total": page.total,
-            "ownRank": page.own_rank,
-            "entries": page.entries.iter().map(|entry| json!({
-                "rank": entry.rank,
-                "name": entry.name,
-                "points": entry.scores.get(category),
-            })).collect::<Vec<_>>(),
-        })),
-        Err(error) => error.into_response(),
-    }
+    // Keep the compact universe view for existing bookmarks.
+    board(View::Universe, &user.user_id, db, &accounts, parameters).await
 }
 
 fn parse(parameters: &RankingParameters) -> Result<(ScoreCategory, Option<i64>), Rejection> {
@@ -107,7 +88,14 @@ async fn players_handler(
     Extension(accounts): Extension<AccountRepository>,
     parameters: Parameters,
 ) -> Response {
-    board(Board::Players, &user.user_id, db, &accounts, parameters).await
+    board(
+        View::Full(Board::Players),
+        &user.user_id,
+        db,
+        &accounts,
+        parameters,
+    )
+    .await
 }
 
 async fn alliances_handler(
@@ -116,11 +104,23 @@ async fn alliances_handler(
     Extension(accounts): Extension<AccountRepository>,
     parameters: Parameters,
 ) -> Response {
-    board(Board::Alliances, &user.user_id, db, &accounts, parameters).await
+    board(
+        View::Full(Board::Alliances),
+        &user.user_id,
+        db,
+        &accounts,
+        parameters,
+    )
+    .await
+}
+
+enum View {
+    Universe,
+    Full(Board),
 }
 
 async fn board(
-    board: Board,
+    view: View,
     subject: &str,
     db: Option<Database>,
     accounts: &AccountRepository,
@@ -129,23 +129,46 @@ async fn board(
     let Ok(Query(parameters)) = parameters else {
         return bad_request("Invalid ranking parameters");
     };
-    match ranking(board, subject, db, accounts, &parameters).await {
-        Ok((category, page)) => success(json!({
-            "scope": board.key(),
-            "category": category.key(),
-            "page": page.page,
-            "pageSize": PAGE_SIZE,
-            "pages": (page.total + PAGE_SIZE - 1) / PAGE_SIZE,
-            "total": page.total,
-            "ownRank": page.own_rank,
-            "entries": page
-                .entries
-                .iter()
-                .map(|entry| entry_json(entry, board, category))
-                .collect::<Vec<_>>(),
-        })),
-        Err(refused) => refused.into_response(),
+    let (board, scope) = match view {
+        View::Universe => (Board::Players, "universe"),
+        View::Full(board) => (board, board.key()),
+    };
+    let (category, page) = match ranking(board, subject, db.clone(), accounts, &parameters).await {
+        Ok(answer) => answer,
+        Err(refused) => return refused.into_response(),
+    };
+    let entries = page
+        .entries
+        .iter()
+        .map(|entry| match view {
+            View::Full(_) => entry_json(entry, board, category),
+            View::Universe => json!({
+                "rank": entry.rank,
+                "name": entry.name,
+                "points": entry.scores.get(category),
+            }),
+        })
+        .collect::<Vec<_>>();
+    let mut payload = json!({
+        "scope": scope,
+        "category": category.key(),
+        "page": page.page,
+        "pageSize": PAGE_SIZE,
+        "pages": (page.total + PAGE_SIZE - 1) / PAGE_SIZE,
+        "total": page.total,
+        "ownRank": page.own_rank,
+        "entries": entries,
+    });
+    // This comparison includes unranked players. Resolve only the authenticated
+    // subject and never put that result into the shared ordering cache.
+    if let (Board::Players, Some(database)) = (board, db) {
+        payload["personalPosition"] = match database.personal_ranking(subject, category).await {
+            Ok(Some((rank, total))) => json!({ "rank": rank, "total": total }),
+            Ok(None) => Value::Null,
+            Err(error) => return unavailable("personal ranking", &error).into_response(),
+        };
     }
+    success(payload)
 }
 
 /// The page that the parameters ask for, in the universe of the caller.
