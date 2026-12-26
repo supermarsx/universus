@@ -205,3 +205,38 @@ async fn those_who_may_not_write_learn_why() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body.get("data").is_none());
 }
+
+#[tokio::test]
+async fn account_age_limits_chat_sends_but_not_reading_or_retrying() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = verified(&db, "Anna").await;
+    let channels = ok(&app, "GET", "/api/chat/channels", &anna, None).await;
+    let lines = |index: usize| format!("/api/chat/channels/{}/lines", channels[index]["id"]);
+    let sql = db.client().await;
+    ok(&app, "POST", &lines(0), &anna, line("before", "Hello")).await;
+    sql.execute("UPDATE config_parameters SET current_value='2' WHERE parameter_key='access.chat_min_age_hours'",&[]).await.unwrap();
+    let replay = ok(&app, "POST", &lines(0), &anna, line("before", "Hello")).await;
+    assert_eq!(replay["alreadySent"], true);
+    for index in 0..3 {
+        ok(&app, "GET", &lines(index), &anna, None).await;
+        let (status, answer) = call(
+            &app,
+            "POST",
+            &lines(index),
+            &anna,
+            line("later", "Hello again"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert_eq!(answer["code"], "chat_account_age");
+        assert!((1..=7200).contains(&answer["retryAfterSeconds"].as_i64().unwrap()));
+    }
+    sql.execute(
+        "UPDATE users SET created_at=now()-INTERVAL '2 hours' WHERE id=$1",
+        &[&anna.id],
+    )
+    .await
+    .unwrap();
+    ok(&app, "POST", &lines(1), &anna, line("later", "Hello again")).await;
+}

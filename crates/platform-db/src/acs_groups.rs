@@ -6,7 +6,7 @@ use tokio_postgres::Transaction;
 
 use crate::fleet::acs::{ensure_verified, group_id_from};
 use crate::fleet::config::load_fleet_server_config;
-use crate::fleet::launch::{alliance_rule_error, lock_account, lock_players};
+use crate::fleet::launch::{alliance_rule_error, lock_account, lock_players, require_attack_age};
 use crate::fleet::notices::{append_fleet_event, notify_player, Notice, NoticeSubject};
 use crate::fleet::types::{map_fleet_db_error, parse_i32};
 use crate::{
@@ -195,6 +195,7 @@ impl Database {
         if let (Some(group_id), "acs_attack") = (fleet.get("acs_group_id"), mission.as_str()) {
             return Ok(group_id);
         }
+        require_attack_age(&transaction, user_id).await?;
         if mission != "attack" {
             return refuse("only an attack can become a joint attack");
         }
@@ -302,6 +303,7 @@ impl Database {
         lock_players(&transaction, &[user_id, invited]).await?;
         lock_account(&transaction, user_id, universe_id).await?;
         ensure_verified(&transaction, user_id).await?;
+        require_attack_age(&transaction, user_id).await?;
         if !may_be_invited(&transaction, &group, universe_id, user_id, invited, &rules).await? {
             return refuse(CANNOT_INVITE);
         }

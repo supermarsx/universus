@@ -1041,6 +1041,7 @@ async fn an_existing_database_keeps_its_history() {
         "336_specialist_ships.sql",
         "340_acs_settings.sql",
         "347_universe_access.sql",
+        "349_account_age.sql",
     ] {
         let path = format!(
             "{}/../../database/sql/steps/{step}",

@@ -852,3 +852,106 @@ async fn orders_that_waited_while_the_merge_began_hear_of_the_maintenance() {
             .await;
     }
 }
+
+#[tokio::test]
+async fn account_age_limits_apply_to_new_actions_and_preserve_committed_orders() {
+    let w = World::create().await;
+    let leader = &w.leader;
+    let home = w.planet(leader).await;
+    let old = w
+        .flight(leader, "attack", ("planet", 3), ("light_fighter", 10), 0)
+        .await;
+    let sent = w.act(leader, "/api/fleet/send", old.clone()).await;
+    let group = w
+        .act(
+            leader,
+            "/api/acs",
+            json!({"fleetId":sent["data"]["fleet"]["fleetId"]}),
+        )
+        .await;
+    let path = format!("/api/acs/{}", group["data"]["groupId"]);
+    w.act(
+        leader,
+        &format!("{path}/invitations"),
+        json!({"username":"Ally"}),
+    )
+    .await;
+    let listing = w.listing(w.planet(&w.dora).await, "before");
+    let market = "/api/marketplace/listings";
+    let offered = w.act(&w.dora, market, listing.clone()).await;
+    let buy = format!("{market}/{}/accept", offered["data"]["listing"]["id"]);
+    let payment =
+        json!({"commandId":"buy","planetId":w.planet(&w.emil).await,"ships":{"large_cargo":500}});
+    w.sql("UPDATE config_parameters SET current_value='24' WHERE parameter_key IN ('access.attack_min_age_hours','access.trade_min_age_hours')").await;
+    w.act(&w.dora, market, listing).await;
+    w.act(leader, "/api/fleet/send", old.clone()).await;
+    let mut attack = old;
+    attack["commandId"] = json!("second-attack");
+    let destroy = w
+        .flight(leader, "destroy", ("moon", 3), ("deathstar", 2), 0)
+        .await;
+    for (actor, uri, order, code) in [
+        (
+            leader,
+            "/api/fleet/preview",
+            attack.clone(),
+            "attack_account_age",
+        ),
+        (
+            leader,
+            "/api/fleet/send",
+            attack.clone(),
+            "attack_account_age",
+        ),
+        (leader, "/api/fleet/send", destroy, "attack_account_age"),
+        (
+            leader,
+            "/api/missiles/preview",
+            w.strike(home, "one"),
+            "attack_account_age",
+        ),
+        (
+            leader,
+            "/api/missiles/launch",
+            w.strike(home, "two"),
+            "attack_account_age",
+        ),
+        (
+            &w.ally,
+            &format!("{path}/join"),
+            json!({"commandId":"join","originPlanetId":w.planet(&w.ally).await.to_string(),
+            "ships":[{"shipType":"light_fighter","count":50}]}),
+            "attack_account_age",
+        ),
+        (
+            &w.dora,
+            market,
+            w.listing(w.planet(&w.dora).await, "another"),
+            "trade_account_age",
+        ),
+        (&w.emil, &buy, payment.clone(), "trade_account_age"),
+    ] {
+        let (status, answer) = w.post(actor, uri, order).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
+        assert_eq!(answer["code"], code, "{uri}: {answer}");
+        assert!((1..=86400).contains(&answer["retryAfterSeconds"].as_i64().unwrap()));
+    }
+    for (mission, ship) in [
+        ("transport", "large_cargo"),
+        ("espionage", "espionage_probe"),
+    ] {
+        let flight = w.flight(leader, mission, ("planet", 3), (ship, 1), 0).await;
+        w.act(leader, "/api/fleet/preview", flight).await;
+    }
+    w.sql(&format!(
+        "UPDATE users SET created_at=now()-INTERVAL '1 day' WHERE id={}",
+        w.emil.id
+    ))
+    .await;
+    let (_, answer) = w.post(&w.emil, &buy, payment.clone()).await;
+    assert_eq!(answer["code"], "seller_cannot_trade", "{answer}");
+    w.sql(&format!("UPDATE universes SET game_settings=jsonb_build_object('access.attack_min_age_hours','0') WHERE id={}",w.source)).await;
+    w.act(leader, "/api/fleet/send", attack).await;
+    w.sql("UPDATE config_parameters SET current_value='0' WHERE parameter_key='access.trade_min_age_hours'").await;
+    w.act(&w.emil, &buy, payment).await;
+}

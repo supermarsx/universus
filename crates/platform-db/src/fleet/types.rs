@@ -88,6 +88,7 @@ pub enum FleetWriteError {
     Restricted,
     /// IDN-005: joint attacks and help for others need a verified address.
     EmailUnverified,
+    AccountTooNew(i64),
     VacationMode,
     /// A merge of the universe is announced: nothing new starts.
     UniverseMerging(Box<MergeAnnouncement>),
@@ -126,6 +127,9 @@ impl fmt::Display for FleetWriteError {
                 formatter.write_str("command id was already used with a different launch request")
             }
             Self::Restricted => formatter.write_str("account is restricted from fleet actions"),
+            Self::AccountTooNew(seconds) => {
+                write!(formatter, "Attacking unlocks in {seconds} seconds")
+            }
             Self::EmailUnverified => {
                 formatter.write_str("verify your email address before you join others")
             }

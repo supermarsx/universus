@@ -230,6 +230,7 @@ fn report_payload(report: &MissileReportRow) -> serde_json::Value {
 fn refused(error: FleetWriteError) -> Response {
     match error {
         FleetWriteError::NotFound => not_found("Planet or target not found"),
+        FleetWriteError::AccountTooNew(_) => super::fleet::fleet_error_response(error),
         FleetWriteError::IdempotencyConflict => conflict(&error.to_string()),
         FleetWriteError::UniverseMerging(ref merge) => {
             super::universe::merging_refusal(merge, &error.to_string())

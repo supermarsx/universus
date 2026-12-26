@@ -326,3 +326,65 @@ async fn acs_controls_inherit_global_rules_until_pinned_and_reset_together() {
         .all(|r| !r.is_modified));
     assert_eq!(hold(reset), "7200");
 }
+
+#[tokio::test]
+async fn account_age_settings_are_bounded_and_inherited_per_universe() {
+    let (office, game) = setup().await;
+    let keys = [
+        "access.attack_min_age_hours",
+        "access.chat_min_age_hours",
+        "access.trade_min_age_hours",
+    ];
+    for key in keys {
+        let row = game
+            .universe_settings(1)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.key == key)
+            .unwrap();
+        assert_eq!(row.category, "account_age");
+        assert_eq!(row.value.as_deref(), Some("0"));
+        for value in ["-1", "2.5", "8761"] {
+            assert!(office
+                .change(StaffChange::SetUniverseSetting {
+                    universe_id: 1,
+                    key: key.into(),
+                    value: value.into(),
+                })
+                .await
+                .is_err());
+        }
+        local(&office, key, "8").await;
+        global(&office, key, "24").await;
+        for (world, expected) in [(1, "8"), (2, "24")] {
+            let row = game
+                .universe_settings(world)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|row| row.key == key)
+                .unwrap();
+            assert_eq!(row.value.as_deref(), Some(expected));
+            assert_eq!(row.default_value.as_deref(), Some("24"));
+        }
+    }
+    office
+        .change(StaffChange::ResetUniverseSettingCategory {
+            universe_id: 1,
+            category: "account_age".into(),
+        })
+        .await
+        .unwrap();
+    let rows = game.universe_settings(1).await.unwrap();
+    for key in keys {
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.key == key)
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("24")
+        );
+    }
+}

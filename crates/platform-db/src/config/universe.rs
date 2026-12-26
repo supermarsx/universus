@@ -15,6 +15,11 @@ fn keys() -> Vec<&'static str> {
         .iter()
         .copied()
         .filter(|key| !key.starts_with("universe."))
+        .chain([
+            crate::account_age::TRADE,
+            crate::account_age::CHAT,
+            crate::account_age::ATTACK,
+        ])
         .collect()
 }
 

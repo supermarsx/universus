@@ -48,6 +48,7 @@ pub enum MarketError {
     Forbidden(&'static str),
     /// Only accounts with a verified address trade (IDN-005).
     EmailUnverified,
+    AccountTooNew(i64),
     /// A merge of the universe is announced: no new trades.
     UniverseMerging(Box<MergeAnnouncement>),
     /// The universe left play after the request was let in.
@@ -76,6 +77,9 @@ impl fmt::Display for MarketError {
             Self::Invalid(message) => formatter.write_str(message),
             Self::UniverseMerging(_) => formatter.write_str(UNIVERSE_MERGING),
             Self::UniverseNotOnline(_) => formatter.write_str(UNIVERSE_NOT_ONLINE),
+            Self::AccountTooNew(seconds) => {
+                write!(formatter, "Trading unlocks in {seconds} seconds")
+            }
             Self::EmailUnverified => {
                 formatter.write_str("Verify your email address before you trade")
             }
@@ -368,6 +372,7 @@ impl Database {
                 ))
             };
         }
+        require_trading_age(&transaction, user_id).await?;
         let settings = MarketSettings::load(&transaction).await?;
         terms
             .check(settings.ratio_factor_milli)
@@ -466,6 +471,15 @@ impl Database {
         let buyer_site = delivery_site(user_id, universe_id, input.planet_id);
         let buyer = lock_launch_account(&transaction, &buyer_site).await?;
         require_verified(&transaction, user_id).await?;
+        require_trading_age(&transaction, user_id).await?;
+        // A newly tightened limit can also affect the owner of an existing
+        // listing. Do not disclose the seller's registration time.
+        if crate::account_age::wait(&transaction, listing.seller_id, crate::account_age::TRADE)
+            .await?
+            .is_some()
+        {
+            return Err(MarketError::Conflict("The seller cannot trade at present"));
+        }
         if either_has_blocked(&transaction, user_id, listing.seller_id).await? {
             return Err(MarketError::Conflict(
                 "Trade with this player is not possible",
@@ -909,6 +923,15 @@ async fn universe_of(transaction: &Transaction<'_>, user_id: i32) -> MarketResul
         .await?
         .map(|row| row.get("universe_id"))
         .ok_or(MarketError::NotFound("Player"))
+}
+
+async fn require_trading_age(transaction: &Transaction<'_>, user_id: i32) -> MarketResult<()> {
+    if let Some(wait) =
+        crate::account_age::wait(transaction, user_id, crate::account_age::TRADE).await?
+    {
+        return Err(MarketError::AccountTooNew(wait));
+    }
+    Ok(())
 }
 
 async fn require_verified(transaction: &Transaction<'_>, user_id: i32) -> MarketResult<()> {

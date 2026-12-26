@@ -38,6 +38,7 @@ pub enum ChatError {
     /// Reading is allowed before the email address is confirmed, sending is not
     /// (IDN-005).
     EmailUnverified,
+    AccountTooNew(i64),
     /// The key was used for another line.
     IdempotencyConflict,
     Invalid(String),
@@ -59,6 +60,7 @@ impl fmt::Display for ChatError {
                 formatter.write_str("The line contains a word that is not allowed here")
             }
             Self::Restricted => formatter.write_str("This account is restricted"),
+            Self::AccountTooNew(seconds) => write!(formatter, "Chat unlocks in {seconds} seconds"),
             Self::EmailUnverified => {
                 formatter.write_str("Confirm your email address before you write in the chat")
             }
@@ -248,6 +250,11 @@ impl Database {
             .ok_or(ChatError::ChannelNotFound)?;
         if !email_is_verified(&*transaction, user_id).await? {
             return Err(ChatError::EmailUnverified);
+        }
+        if let Some(wait) =
+            crate::account_age::wait(&transaction, user_id, crate::account_age::CHAT).await?
+        {
+            return Err(ChatError::AccountTooNew(wait));
         }
         let channel = channel_row(&channel, &mutes)?;
         if let Some(mute) = channel.mute {

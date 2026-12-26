@@ -193,6 +193,7 @@ fn refuse(error: MarketError) -> Rejection {
     let refusal = |status: StatusCode| (status, Json(crate::refusals::body(&message)));
     match error {
         MarketError::NotFound(_) => not_found(&message),
+        MarketError::AccountTooNew(_) => crate::response::refused(StatusCode::FORBIDDEN, &message),
         MarketError::EmailUnverified => {
             crate::auth_guard::refusal(StatusCode::FORBIDDEN, "email_unverified", &message)
         }

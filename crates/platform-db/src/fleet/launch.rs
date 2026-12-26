@@ -907,6 +907,19 @@ pub(crate) async fn lock_source_location(
     }
 }
 
+pub(crate) async fn require_attack_age(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+) -> Result<(), FleetWriteError> {
+    if let Some(wait) = crate::account_age::wait(transaction, user_id, crate::account_age::ATTACK)
+        .await
+        .map_err(map_fleet_db_error)?
+    {
+        return Err(FleetWriteError::AccountTooNew(wait));
+    }
+    Ok(())
+}
+
 async fn lock_and_validate_target(
     transaction: &Transaction<'_>,
     input: &FleetLaunchInput,
@@ -915,6 +928,10 @@ async fn lock_and_validate_target(
     target_kind: FleetTargetKind,
     config: &FleetServerConfig,
 ) -> Result<Option<LocationState>, FleetWriteError> {
+    // Also used for missile previews and launches via admit_attack.
+    if is_hostile_mission(mission_type) && mission_type != FleetMissionType::Espionage {
+        require_attack_age(transaction, account.user_id).await?;
+    }
     if mission_type == FleetMissionType::AcsJoin {
         validate_join(transaction, input, account, &config.rules).await?;
     } else if input.acs_group_id.is_some() {

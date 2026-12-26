@@ -58,6 +58,7 @@ fn refuse(error: ChatError) -> Rejection {
     match &error {
         ChatError::ChannelNotFound | ChatError::LineNotFound => not_found(&message),
         ChatError::Muted(mute) => forbidden("muted", Some(mute)),
+        ChatError::AccountTooNew(_) => crate::response::refused(StatusCode::FORBIDDEN, &message),
         ChatError::EmailUnverified => forbidden("email_unverified", None),
         ChatError::Restricted => forbidden("account_restricted", None),
         ChatError::BlockedWord | ChatError::Invalid(_) => bad_request(&message),
