@@ -155,6 +155,9 @@ async fn create(
     deny_unknown_fields
 )]
 enum UpdateBody {
+    Rename {
+        name: String,
+    },
     Seed {
         seed: i64,
     },
@@ -199,6 +202,7 @@ async fn update(
         Ok(StaffChange::ChangeUniverse {
             universe_id,
             change: match body {
+                UpdateBody::Rename { name } => UniverseChange::Rename(name),
                 UpdateBody::Seed { seed } => UniverseChange::Seed(seed),
                 UpdateBody::Speed {
                     speed: None,

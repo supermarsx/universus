@@ -370,6 +370,7 @@ impl StaffChange {
             Self::RestoreSetting { .. } => "setting.restore",
             Self::CreateUniverse { .. } => "universe.create",
             Self::ChangeUniverse { change, .. } => match change {
+                UniverseChange::Rename(_) => "universe.rename",
                 UniverseChange::Seed(_) => "universe.seed",
                 UniverseChange::Speed { .. } => "universe.speed",
                 UniverseChange::Registration(_) => "universe.registration",

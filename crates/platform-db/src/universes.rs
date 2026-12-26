@@ -89,6 +89,7 @@ impl UniverseActor {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UniverseChange {
+    Rename(String),
     /// Only before the universe has planets.
     Seed(i64),
     /// Production until now is credited at the old speed when a planet is next
@@ -472,15 +473,13 @@ impl Database {
     }
 }
 
-/// Creates a universe as part of the caller's transaction, and records it.
-pub(crate) async fn apply_universe_creation(
+/// Serialize creates and renames so neither can take the same name.
+async fn available_name(
     transaction: &Transaction<'_>,
-    input: &UniverseCreateInput,
-    actor: UniverseActor,
-) -> Result<UniverseRow, UniverseWriteError> {
-    let name = validate_name(&input.name)?;
-    let speed = validate_speed(input.speed)?;
-    let seed = input.seed.map(validate_seed).transpose()?;
+    proposed: &str,
+    current: Option<i64>,
+) -> Result<String, UniverseWriteError> {
+    let name = validate_name(proposed)?;
     // Names that differ only in case are the same to a player.
     transaction
         .query_one(
@@ -490,8 +489,9 @@ pub(crate) async fn apply_universe_creation(
         .await?;
     let taken = transaction
         .query_opt(
-            "SELECT 1 FROM universes WHERE lower(btrim(name)) = lower($1) LIMIT 1",
-            &[&name],
+            "SELECT 1 FROM universes WHERE lower(btrim(name)) = lower($1)
+                AND id IS DISTINCT FROM $2::BIGINT LIMIT 1",
+            &[&name, &current],
         )
         .await?;
     if taken.is_some() {
@@ -499,6 +499,18 @@ pub(crate) async fn apply_universe_creation(
             "There is already a universe named {name}"
         )));
     }
+    Ok(name)
+}
+
+/// Creates a universe as part of the caller's transaction, and records it.
+pub(crate) async fn apply_universe_creation(
+    transaction: &Transaction<'_>,
+    input: &UniverseCreateInput,
+    actor: UniverseActor,
+) -> Result<UniverseRow, UniverseWriteError> {
+    let name = available_name(transaction, &input.name, None).await?;
+    let speed = validate_speed(input.speed)?;
+    let seed = input.seed.map(validate_seed).transpose()?;
     let id = transaction
         .query_one(
             "INSERT INTO universes (name, speed, registration_open, state, seed)
@@ -541,6 +553,16 @@ pub(crate) async fn apply_universe_change(
         ));
     }
     let (action, before, after) = match change {
+        UniverseChange::Rename(proposed) => {
+            let name = available_name(transaction, proposed, Some(id)).await?;
+            transaction
+                .execute(
+                    "UPDATE universes SET name = $2, updated_at = now() WHERE id = $1",
+                    &[&id, &name],
+                )
+                .await?;
+            ("renamed", json!(current.name), json!(name))
+        }
         UniverseChange::Access { .. }
         | UniverseChange::IssueInvitation { .. }
         | UniverseChange::RevokeInvitation { .. } => {

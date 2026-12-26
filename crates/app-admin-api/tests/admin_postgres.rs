@@ -1523,6 +1523,58 @@ async fn act_014_and_015_universes_are_created_maintained_and_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn universe_rename_keeps_identity_and_audits_the_name() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let original = site.read("/api/admin/universes", &boss).await["universes"][0]["name"]
+        .as_str()
+        .unwrap()
+        .to_uppercase();
+    let created = site
+        .change(
+            "POST /api/admin/universes",
+            &boss,
+            json!({"name":"Vega", "speed":2, "registrationOpen":false}),
+        )
+        .await;
+    let id = created["createdUniverseId"].as_i64().unwrap();
+    let route = format!("PATCH /api/admin/universes/{id}");
+    let rename = |name: &str| json!({"change":"rename","name":name});
+    assert_eq!(
+        site.call(&route, &helper, Some(command(rename("Atlas"))))
+            .await
+            .0,
+        403
+    );
+    for invalid in ["  a ", original.as_str(), "Vega"] {
+        site.refused(&route, &boss, rename(invalid)).await;
+    }
+    let answer = site.change(&route, &boss, rename("  Atlas  ")).await;
+    assert_eq!(answer["name"], "Atlas");
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "universe.rename");
+    assert_eq!(audit.before["name"], "Vega");
+    assert_eq!(audit.after["name"], "Atlas");
+    let rows = site.read("/api/admin/universes", &boss).await;
+    let renamed = rows["universes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(renamed["name"], "Atlas");
+    assert_eq!(renamed["speed"], 2);
+    assert_eq!(
+        site.number(&format!(
+            "SELECT COUNT(*) FROM universe_changes WHERE universe_id = {id} AND action = 'renamed'"
+        ))
+        .await,
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn invitation_links_are_issued_once_and_listed_without_secrets() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;
