@@ -113,7 +113,7 @@
   "refusals.out_of_phalanx_range": "El objetivo está fuera de alcance.",
   "refusals.target_on_vacation": "El dueño de este planeta está de vacaciones, así que no se puede escanear.",
   "refusals.scan_fuel_missing": "Un escaneo cuesta {cost} de deuterio. La luna tiene {available}.",
-  "refusals.deathstar_required": "Necesitas al menos una estación de combate.",
+  "refusals.deathstar_required": "Necesitas al menos una Deathstar.",
   "refusals.speed_invalid": "Elige una velocidad del 10 al 100 por ciento.",
   "refusals.target_occupied": "Ahí ya vive alguien.",
   "refusals.too_many_colonies": "Tu nivel de astrofísica no permite otra colonia.",

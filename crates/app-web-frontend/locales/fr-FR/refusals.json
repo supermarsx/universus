@@ -113,7 +113,7 @@
   "refusals.out_of_phalanx_range": "La cible est hors de portée.",
   "refusals.target_on_vacation": "Le propriétaire de cette planète est en vacances\u00a0: elle ne peut pas être scannée.",
   "refusals.scan_fuel_missing": "Un scan coûte {cost} unités de deutérium. La lune en a {available}.",
-  "refusals.deathstar_required": "Il vous faut au moins une station de combat.",
+  "refusals.deathstar_required": "Il vous faut au moins une Deathstar.",
   "refusals.speed_invalid": "Choisissez une vitesse de 10 à 100 pour cent.",
   "refusals.target_occupied": "Quelqu’un habite déjà ici.",
   "refusals.too_many_colonies": "Votre niveau d’astrophysique ne permet pas de colonie supplémentaire.",

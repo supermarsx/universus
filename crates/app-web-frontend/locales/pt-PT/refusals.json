@@ -113,7 +113,7 @@
   "refusals.out_of_phalanx_range": "O alvo está fora de alcance.",
   "refusals.target_on_vacation": "O dono deste planeta está de férias, por isso não é possível observá-lo.",
   "refusals.scan_fuel_missing": "Uma observação custa {cost} de deutério. A lua tem {available}.",
-  "refusals.deathstar_required": "Precisas de, pelo menos, uma estação de combate.",
+  "refusals.deathstar_required": "Precisas de, pelo menos, uma Deathstar.",
   "refusals.speed_invalid": "Escolhe uma velocidade de 10 a 100 por cento.",
   "refusals.target_occupied": "Já lá vive alguém.",
   "refusals.too_many_colonies": "O teu nível de astrofísica não permite outra colónia.",

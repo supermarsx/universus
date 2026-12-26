@@ -113,7 +113,7 @@
   "refusals.out_of_phalanx_range": "The target is out of range.",
   "refusals.target_on_vacation": "The owner of this planet is on vacation, so it cannot be scanned.",
   "refusals.scan_fuel_missing": "A scan costs {cost} deuterium. The moon has {available}.",
-  "refusals.deathstar_required": "You need at least one battle station.",
+  "refusals.deathstar_required": "You need at least one Deathstar.",
   "refusals.speed_invalid": "Choose a speed from 10 to 100 percent.",
   "refusals.target_occupied": "Somebody already lives there.",
   "refusals.too_many_colonies": "Your astrophysics level does not allow another colony.",

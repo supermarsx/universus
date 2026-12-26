@@ -113,7 +113,7 @@
   "refusals.out_of_phalanx_range": "Das Ziel ist außer Reichweite.",
   "refusals.target_on_vacation": "Dieser Planet gehört jemandem, der im Urlaub ist, und kann deshalb nicht gescannt werden.",
   "refusals.scan_fuel_missing": "Ein Scan kostet {cost} Deuterium. Auf dem Mond gibt es {available}.",
-  "refusals.deathstar_required": "Du brauchst mindestens eine Kampfstation.",
+  "refusals.deathstar_required": "Du brauchst mindestens eine Deathstar.",
   "refusals.speed_invalid": "Wähle eine Geschwindigkeit von 10 bis 100 Prozent.",
   "refusals.target_occupied": "Dort lebt schon jemand.",
   "refusals.too_many_colonies": "Deine Stufe in Astrophysik erlaubt keine weitere Kolonie.",

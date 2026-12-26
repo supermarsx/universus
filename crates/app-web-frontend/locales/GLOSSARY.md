@@ -60,7 +60,7 @@ Do not guess the player's gender. pt "Sessão iniciada", not "Estás ligado"; es
 | gameplay.unit.battlecruiser | Battlecruiser | Cruzador de batalha | Crucero de batalla | Croiseur de bataille | Schlachtkreuzer | Incrociatore da battaglia |
 | gameplay.unit.bomber | Bomber | Bombardeiro | Bombardero | Bombardier | Bomber | Bombardiere |
 | gameplay.unit.destroyer | Destroyer | Destruidor | Destructor | Destroyer | Zerstörer | Cacciatorpediniere |
-| gameplay.unit.deathstar | Battle station | Estação de combate | Estación de combate | Station de combat | Kampfstation | Stazione da combattimento |
+| gameplay.unit.deathstar | Deathstar | Deathstar | Deathstar | Deathstar | Deathstar | Deathstar |
 | gameplay.unit.recycler | Recycler | Reciclador | Reciclador | Recycleur | Recycler | Riciclatrice |
 | gameplay.unit.espionage_probe | Espionage probe | Sonda de espionagem | Sonda de espionaje | Sonde d’espionnage | Spionagesonde | Sonda spia |
 | gameplay.unit.colony_ship | Colony ship | Nave de colonização | Nave colonizadora | Vaisseau de colonisation | Kolonieschiff | Nave coloniale |
