@@ -1369,6 +1369,58 @@ mod tests {
         assert!(taller > 10, "only {taller} restored roof samples");
     }
 
+    // Sample the landscape before lighting and post-processing. These are world
+    // coordinates, so a change of exposure or display size cannot move a hill.
+    #[test]
+    fn familiar_landscapes_keep_their_hills_and_shores() {
+        let size = RenderSize {
+            width: 256,
+            height: 96,
+        };
+        let lod = Lod {
+            max_frequency: 64.0,
+        };
+        // A header names the world, camera origin and water level. Its five
+        // rows give heights across the scene, nearest row first.
+        let mut lines = include_str!("landscapes.txt").lines();
+        let mut worlds = 0;
+        while let Some(header) = lines.next() {
+            let mut fields = header.split_whitespace();
+            let key = fields.next().unwrap();
+            let seed = fields.next().unwrap().parse().unwrap();
+            let profile = planet(key, seed);
+            let vista = Vista::new(&profile, size, SurfaceScene::default(), 1);
+            let shape = &vista.scene.shape;
+            let origin = (
+                fields.next().unwrap().parse().unwrap(),
+                fields.next().unwrap().parse().unwrap(),
+            );
+            assert_eq!(shape.origin, origin, "{header}");
+            let water = match fields.next().unwrap() {
+                "None" => None,
+                value => Some(value.parse().unwrap()),
+            };
+            assert_eq!(shape.water, water, "{header}");
+            for z in [0.25, 0.75, 1.5, 3.0, 6.0] {
+                let mut row = lines.next().unwrap().split_whitespace();
+                for across in [-0.75, -0.375, 0.0, 0.375, 0.75] {
+                    let expected: f32 = row.next().unwrap().parse().unwrap();
+                    let actual = shape.at(across * z, z, lod).h;
+                    assert!(
+                        (actual - expected).abs() < 0.0001,
+                        "{header} across {across} at {z}: {actual} instead of {expected}"
+                    );
+                    if let Some(level) = water {
+                        assert_eq!(actual < level, expected < level, "shore moved on {header}");
+                    }
+                }
+                assert!(row.next().is_none());
+            }
+            worlds += 1;
+        }
+        assert_eq!(worlds, 6);
+    }
+
     #[test]
     fn construction_moves_neither_the_land_nor_the_sun() {
         let size = RenderSize {
