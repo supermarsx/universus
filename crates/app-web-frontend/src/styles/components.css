@@ -22,6 +22,19 @@
 a.button, a.button:hover { color: var(--on-sun); }
 button.secondary, .button.secondary { background: var(--raised); border-color: var(--line-strong); color: var(--text); }
 button.secondary:hover, .button.secondary:hover { background: var(--hover); border-color: var(--sun); color: var(--text); }
+/* Keep selection distinct from both hover and focus when colours coincide. */
+:is(.output-choices, .category-picker, .vacation-starts) button[aria-pressed="true"],
+.chat-suggestions [aria-selected="true"] {
+  text-decoration: underline;
+  text-decoration-thickness: .12em;
+  text-underline-offset: .18em;
+}
+@media (forced-colors: active) {
+  :is(.tab[aria-selected="true"], .tab.active, .colony-choice[aria-current="true"], .message-line[aria-current="true"], .tree-choice[aria-current="true"], .segmented :checked + span) {
+    text-decoration: underline;
+    text-underline-offset: .18em;
+  }
+}
 button.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
 button.danger:hover { background: var(--danger-tint); }
 button.compact-button { min-height: 2rem; padding: .25rem .65rem; font-size: var(--text-s); }

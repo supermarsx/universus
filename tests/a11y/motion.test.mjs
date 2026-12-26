@@ -1,0 +1,110 @@
+// A11-011. Run with node --test tests/a11y/motion.test.mjs and CHROME set.
+// Exercise the real CSS and motion controller in an isolated browser tab.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { browser } from '../admin-configuration/driver.mjs';
+
+const source = path => readFileSync(new URL('../../crates/app-web-frontend/src/' + path, import.meta.url), 'utf8');
+const styles = ['base', 'components', 'shell', 'gameplay', 'page_head', 'homeworld', 'account', 'social', 'resource_pictures', 'portrait_light'];
+const css = styles.map(name => source('styles/' + name + '.css')).join('\n');
+const portraits = [...new Set([...css.matchAll(/\[data-art="([a-z0-9_]+)"\]/g)].map(match => match[1]))];
+const resources = ['metal', 'crystal', 'deuterium', 'energy', 'darkMatter'];
+const weapons = ['gauss_cannon', 'light_laser', 'heavy_laser', 'ion_cannon', 'plasma_turret'];
+const effects = [
+  ...portraits.map(name => `<div class="order-card"><div class="art" data-art="${name}" data-effects-ready>${weapons.includes(name) ? '<span class="rest-frame"></span>' : ''}</div></div>`),
+  ...resources.map(name => `<div class="resource"><span class="i-${name} resource-picture" data-effects-ready><img alt=""></span></div>`),
+  '<div class="shop-card"><div class="shop-art"></div></div>',
+  '<div class="page-head" data-head="buildings"><div class="page-picture" data-effects-ready></div></div>',
+  '<div class="art" id="loading" data-art="cruiser"></div>',
+  '<div class="homeworld is-moving"><div class="scene-impact has-smoke has-shield"><span></span></div></div>'
+].join('');
+const selectors = ['output-choices', 'category-picker', 'vacation-starts'];
+const choices = selectors.map(name => `<div class="${name}"><button aria-pressed="true">A</button><button aria-pressed="false">B</button></div>`).join('')
+  + '<ul class="chat-suggestions"><li aria-selected="true">Alpha</li><li aria-selected="false">Beta</li></ul>'
+  + '<span class="tab active">A</span><button class="colony-choice" aria-current="true">B</button>'
+  + '<label class="segmented"><input type="radio" checked><span>C</span></label>';
+
+// Count even slight intensity peaks, including across iteration boundaries.
+// This guards authored pulse cadence per channel, not pixel luminance or area.
+function pulses({ duration, direction, frames }) {
+  const samples = [];
+  for (let cycle = 0; cycle < 6; cycle++) {
+    const reverse = direction.startsWith('alternate') ? (cycle % 2 === 1) !== direction.endsWith('reverse') : direction === 'reverse';
+    for (const [offset, value] of reverse ? frames.toReversed() : frames) {
+      if (value === samples.at(-1)?.value) continue;
+      samples.push({ time: duration * (cycle + (reverse ? 1 - offset : offset)), value });
+    }
+  }
+  const peaks = samples.filter(({ value }, i) => value > samples[i - 1]?.value && value > samples[i + 1]?.value);
+  return Math.max(0, ...peaks.map(({ time }, i) => peaks.slice(i).filter(peak => peak.time - time < 1000).length));
+}
+
+test('a fast burst across a cycle boundary fails the flash guard', () => {
+  const frames = [[0, 0], [.05, 1], [.1, 0], [.15, 1], [.2, 0], [.8, 0], [.85, 1], [.9, 0], [.95, 1], [1, 0]];
+  assert.equal(pulses({ duration: 2000, direction: 'normal', frames }), 4);
+});
+
+test('game effects respect motion changes, pulse limits and non-colour cues', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.device({ 'prefers-reduced-motion': 'no-preference' });
+  const components = source('client/components.js');
+  const costs = components.slice(components.indexOf('  const RESOURCE_LABELS'), components.indexOf('  function queueItem'));
+  await page.js(`(() => {
+    const meta = () => '', motionChoice = { get: () => '' };
+    const t = (key, values) => key + (values?.amount ?? ''), icon = name => '<i class="icon i-' + name + '"></i>';
+    const escapeHtml = String, numeric = Number, formatNumber = String;
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    ${costs}
+    document.body.innerHTML = ${JSON.stringify(effects + choices)} + costList({ metal: 60, crystal: 15 }, { metal: 55, crystal: 15 });
+    ${source('client/motion_setting.js')}
+    document.addEventListener('motionchange', () => document.querySelector('.homeworld').classList.toggle('is-moving', moves()));
+  })()`);
+  assert.equal(await page.js("document.querySelector('#loading').getAnimations({subtree:true}).length"), 0);
+  const tracks = await page.js(`document.getAnimations().map(animation => {
+    const {duration, direction} = animation.effect.getTiming();
+    // Chromium omits custom properties from computed Web Animation keyframes.
+    const rule = [...document.styleSheets[0].cssRules].find(css => css instanceof CSSKeyframesRule && css.name === animation.animationName);
+    if (!rule) throw Error('missing keyframes for ' + animation.animationName);
+    const frames = [...rule.cssRules].flatMap(key => {
+      const value = key.style.getPropertyValue('--shot-power') || key.style.opacity;
+      return value ? key.keyText.split(',').map(offset => [parseFloat(offset) / 100, Number(value)]) : [];
+    }).sort(([a], [b]) => a - b);
+    return { name: animation.animationName, duration, direction, frames };
+  })`);
+  for (const name of ['wing-burst', 'deck-salvo', 'spinal-cannon', 'bomb-release', 'shield-waver', 'shield-volley', 'missile-exhaust', 'ignition', 'metal-sheen', 'crystal-glint', 'deuterium-rise', 'energy-flare', 'dark-orbit', 'shop-glint', 'scene-light']) {
+    assert.ok(tracks.some(track => track.name === name), name);
+  }
+  assert.equal(Math.max(...tracks.filter(track => track.name === 'deck-salvo').map(pulses)), 3);
+  for (const track of tracks) assert.ok(pulses(track) <= 3, JSON.stringify(track));
+  t.diagnostic(`${portraits.length} portraits and ${tracks.length} animation tracks exercised`);
+  const still = `document.documentElement.dataset.motion === 'reduced' && document.getAnimations().length === 0`;
+  await page.device({ 'prefers-reduced-motion': 'reduce' });
+  assert.ok(await page.until(still, 3000), 'device preference stops active effects');
+  await page.js("document.documentElement.style.setProperty('--motion','reduced')");
+  await page.device({ 'prefers-reduced-motion': 'no-preference' });
+  await page.js("document.dispatchEvent(new Event('lookchange'))");
+  assert.ok(await page.until(still, 3000), 'account preference keeps effects off');
+  for (const value of ['none', 'active']) {
+    await page.device({ 'forced-colors': value });
+    assert.ok(await page.js(`matchMedia('(forced-colors: ${value})').matches`));
+    const result = await page.js(`(() => {
+      const all = selector => [...document.querySelectorAll(selector)];
+      const line = node => getComputedStyle(node).textDecorationLine;
+      return {
+        chosen: all('[aria-pressed=true],[aria-selected=true]').map(line),
+        others: all('[aria-pressed=false],[aria-selected=false]').map(line),
+        tabs: all('.tab.active,.colony-choice,.segmented span').map(line),
+        warning: all('.cost .i-warning').length,
+        shortage: document.querySelector('.cost .is-short .sr-only:last-child')?.textContent
+      };
+    })()`);
+    assert.deepEqual(result.chosen, Array(4).fill('underline'));
+    assert.deepEqual(result.others, Array(4).fill('none'));
+    if (value === 'active') assert.deepEqual(result.tabs, Array(3).fill('underline'));
+    assert.equal(result.warning, 1);
+    assert.equal(result.shortage, 'shell.cost.missing5');
+  }
+});
