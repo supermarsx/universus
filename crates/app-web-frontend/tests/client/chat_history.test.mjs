@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const source = readFileSync(new URL('../../src/client/social/chat_history.js', import.meta.url), 'utf8');
+const start = Date.UTC(2026, 0, 3);
+const line = (id, age = 0) => ({ id, authorId: id % 2, sentAt: new Date(start - age).toISOString() });
+
+function room(request) {
+  const children = [];
+  const listeners = {};
+  const timers = new Map();
+  let now = start;
+  const element = {
+    isConnected: true, setAttribute() {}, removeAttribute() {},
+    addEventListener(type, cb) { listeners[type] = cb; }, removeEventListener(type) { delete listeners[type]; }
+  };
+  const older = { ...element };
+  const scroll = {
+    ...element, scrollTop: 0, clientHeight: 75, getBoundingClientRect: () => ({ top: 0 }),
+    get scrollHeight() { return children.length * 25 + (older.hidden ? 0 : 20); }
+  };
+  const list = {
+    children,
+    get lastElementChild() { return children.at(-1); },
+    querySelector(selector) { return children.find(row => selector === '[data-line="' + row.dataset.line + '"]'); },
+    insertAdjacentHTML(where, html) {
+      if (where === 'beforebegin') return;
+      const rows = html.trim().split(' ').map(key => ({
+        isConnected: true, dataset: { line: key, author: String(Number(key) % 2) },
+        getBoundingClientRect() {
+          const top = children.indexOf(this) * 25 + (older.hidden ? 0 : 20) - scroll.scrollTop;
+          return { top, bottom: top + 25 };
+        },
+        remove() { children.splice(children.indexOf(this), 1); this.isConnected = false; }
+      }));
+      if (where === 'afterbegin') children.unshift(...rows);
+      else children.push(...rows);
+    }
+  };
+  const bindings = {
+    $: selector => selector === '.chat-lines' ? list : null,
+    id: String, CSS: { escape: String }, serverNow: () => now, unixOf: date => Date.parse(date) / 1000,
+    api: request, captureApi: async path => ({ ok: true, value: await request(path) }),
+    tellRefusal: assert.fail, document: {}, pruneChatReplies() {}, emptyState: String, t: String,
+    window: { clearTimeout: key => timers.delete(key), setTimeout(cb, delay) { timers.set(cb, now + delay); return cb; } }
+  };
+  const create = new Function(...Object.keys(bindings), source + '\nreturn chatHistory;')(...Object.values(bindings));
+  const history = create({ root: element, log: element, channel: { id: 8 }, scroll, older, lineHtml: line => line.id + ' ', toEnd() {} });
+  return {
+    ...history, older, scroll, listeners, children, ids: () => children.map(row => Number(row.dataset.line)),
+    advance(ms) { now += ms; for (const [cb, due] of [...timers]) if (due <= now) cb(); }
+  };
+}
+
+test('scrolling up loads one page and preserves a partially visible line even as Older disappears', async () => {
+  const fetched = Promise.withResolvers();
+  const calls = [];
+  const chat = room(path => { calls.push(path); return fetched.promise; });
+  chat.loaded({ lines: [3, 4, 5, 6, 7].map(n => line(n)), hasMore: true });
+  chat.scroll.scrollTop = 55;
+  chat.listeners.scroll();
+  chat.scroll.scrollTop = 31;
+  const row = chat.children[0];
+  const before = row.getBoundingClientRect().top;
+  chat.listeners.scroll();
+  chat.listeners.click();
+  chat.append([line(8)]);
+  fetched.resolve({ lines: [line(1), line(2), line(3)], hasMore: false });
+  await fetched.promise;
+  assert.deepEqual(calls, ['/api/chat/channels/8/lines?before=3&limit=50']);
+  assert.equal(row.getBoundingClientRect().top, before);
+  assert.equal(chat.older.hidden, true);
+  assert.deepEqual(chat.ids(), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
+test('reconnect fills all missing pages without resetting history or duplicating live arrivals', async () => {
+  const chat = room(async path => {
+    if (path.includes('after=2&')) return { lines: [line(3), line(4)], hasMore: true };
+    assert.match(path, /after=4&/);
+    return { lines: [line(5)], hasMore: false };
+  });
+  chat.loaded({ lines: [line(1), line(2)] });
+  const next = chat.catchUp();
+  chat.append([line(5), line(6)]);
+  chat.remove(4);
+  await next;
+  assert.deepEqual(chat.ids(), [1, 2, 3, 5, 6]);
+  chat.block(1);
+  assert.deepEqual(chat.ids(), [2, 6]);
+});
+
+test('a late history response cannot repopulate a folded dock or another channel', async () => {
+  const fetched = Promise.withResolvers();
+  const chat = room(() => fetched.promise);
+  chat.loaded({ lines: [line(3)], hasMore: true });
+  const loading = chat.listeners.click();
+  chat.stop();
+  fetched.resolve({ lines: [line(1), line(2)] });
+  await loading;
+  assert.deepEqual(chat.ids(), [3]);
+  assert.deepEqual(chat.listeners, {});
+});
+
+test('both the 48-hour horizon and 5000-row limit apply while a room stays open', () => {
+  const chat = room();
+  const hours = 48 * 3600000;
+  chat.loaded({ lines: [line(1, hours), line(2, hours - 1), line(3)] });
+  assert.deepEqual(chat.ids(), [2, 3]);
+  chat.advance(1);
+  assert.deepEqual(chat.ids(), [3]);
+  chat.append(Array.from({ length: 5001 }, (_, index) => line(index + 4)));
+  assert.equal(chat.children.length, 5000);
+  assert.equal(chat.ids()[0], 5);
+  assert.equal(chat.older.hidden, true);
+});
