@@ -30,7 +30,7 @@ function page(drawn = '') {
     $: () => null, $$: (_, source) => source.facts ?? []
   };
   const parts = ['art', 'shared', 'details'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink };`)(...Object.values(known));
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks };`)(...Object.values(known));
   made.image = (thing, name) => {
     let focused = false;
     const button = { dataset: { thing }, textContent: name, closest: () => null, focus() { focused = true; } };
@@ -47,6 +47,20 @@ function page(drawn = '') {
   };
   return made;
 }
+
+test('unlock chains sort by level and deduplicate branches and cycles', () => {
+  const nodes = new Map([
+    ['research_lab', { requirements: [{ id: 'advanced', level: 2 }] }],
+    ['higher', { requirements: [{ id: 'researchLab', level: 8 }] }],
+    ['basic', { requirements: [{ id: 'researchLab', level: 1 }] }],
+    ['advanced', { requirements: [{ id: 'basic', level: 2 }, { id: 'higher', level: 3 }] }],
+    ['ship', { requirements: [{ id: 'advanced', level: 6 }] }],
+    ['unrelated', { requirements: [] }]
+  ]);
+  const { direct, later } = page().buildingUnlocks(nodes, 'research_lab');
+  assert.deepEqual(direct.map(edge => edge.id), ['basic', 'higher']);
+  assert.deepEqual(later.map(edge => edge.id), ['advanced', 'ship']);
+});
 
 test('every name on a card or line is a button, and only the name of a thing', () => {
   const { orderCard, unitTiles } = page();

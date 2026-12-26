@@ -29,11 +29,11 @@ Some units are good against others: after hitting them they may fire again, and 
 | Battlecruiser | Espionage probe 5, Solar satellite 5, Small cargo ship 3, Large cargo ship 3, Heavy fighter 4, Cruiser 4, Battleship 7 |
 | Bomber | Espionage probe 5, Solar satellite 5, Rocket launcher 20, Light laser 20, Heavy laser 10, Ion cannon 10 |
 | Destroyer | Espionage probe 5, Solar satellite 5, Light laser 10, Battlecruiser 2 |
-| Battle station | Espionage probe 1,250, Solar satellite 1,250, Small cargo ship 250, Large cargo ship 250, Colony ship 250, Recycler 250, Salvager 8, Surveyor 60, Excavator 300, Light fighter 200, Heavy fighter 100, Cruiser 33, Battleship 30, Bomber 25, Battlecruiser 15, Destroyer 5, Rocket launcher 200, Light laser 200, Heavy laser 100, Ion cannon 100, Gauss cannon 50 |
+| Battle station | Espionage probe 1,250, Solar satellite 1,250, Small cargo ship 250, Large cargo ship 250, Colony ship 250, Recycler 250, Reaper 8, Pathfinder 60, Crawler 300, Light fighter 200, Heavy fighter 100, Cruiser 33, Battleship 30, Bomber 25, Battlecruiser 15, Destroyer 5, Rocket launcher 200, Light laser 200, Heavy laser 100, Ion cannon 100, Gauss cannon 50 |
 | Recycler | Espionage probe 5, Solar satellite 5 |
 | Colony ship | Espionage probe 5, Solar satellite 5 |
-| Salvager | Espionage probe 5, Solar satellite 5 |
-| Surveyor | Espionage probe 5, Solar satellite 5 |
+| Reaper | Espionage probe 5, Solar satellite 5 |
+| Pathfinder | Espionage probe 5, Solar satellite 5 |
 
 ## An example
 

@@ -37,17 +37,17 @@
         const key = ruleKey(tech.techId);
         const quote = quotes.get(key);
         const node = nodes.get(key);
-        const info = cardTree(nodes, key);
         const level = numeric(tech.level);
+        const { levels: info, badge } = catalogueInfo(quote?.levels, node, techName(key), level);
         if (!isOpen(tech)) return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true,
-          badge: levelChip(level), body: requirementList(node.requirements, { onlyMissing: true }) + info
+          badge, body: requirementList(node.requirements, { onlyMissing: true }) + info
         });
-        if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true, badge: levelChip(level), body: info + `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
+        if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true, badge, body: info + `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
         const payer = planets.find((item) => String(item.id) === String(quote.planetId)) || planet;
         const cost = priceOf(quote);
         return orderCard({
-          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, badge: levelChip(level), cost, stock: stockOf(payer), seconds: quote.timeSeconds,
+          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, badge, cost, stock: stockOf(payer), seconds: quote.timeSeconds,
           body: info + (payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`),
           action: `<button type="button" data-research="${escapeHtml(tech.techId)}"${queue.length ? ' data-queue-busy' + refusal(t('tooltips.research_busy')) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
         });
@@ -66,6 +66,7 @@
         <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.research'))}">${tab('list', t('gameplay.research.list'))}${tab('tree', t('gameplay.research.tree'))}</div>
         <div id="panel-list" role="tabpanel" aria-labelledby="tab-list"${researchTab === 'list' ? '' : ' hidden'}>${TECH_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${levels.filter((tech) => (keys ? keys.includes(ruleKey(tech.techId)) : !grouped.includes(ruleKey(tech.techId)))).map(card).join('')}</ul></section>`).join('')}</div>
         <div id="panel-tree" role="tabpanel" aria-labelledby="tab-tree"${researchTab === 'tree' ? '' : ' hidden'}></div>`;
+      wireCatalogueTrees(root, nodes);
       drawTree($('#panel-tree', root), nodes);
       wireTabs($('.tabs', root), (chosen) => { researchTab = chosen.dataset.tab; });
       wireOrder(root, '[data-research]', async (button) => {
@@ -86,26 +87,6 @@
   ];
   const nodeKind = (node) => NODE_KINDS.find(([kind]) => kind === node.kind) || NODE_KINDS[2];
   const nodeName = (node) => nodeKind(node)[3](node.id);
-
-  // Direct requirements and what each level contributes to other branches.
-  function cardTree(nodes, key) {
-    const node = nodes?.get(key);
-    if (!node) return '';
-    const needs = node.requirements;
-    const uses = [];
-    for (const other of nodes.values()) {
-      const requirement = other.requirements.find(item => ruleKey(item.id) === key);
-      if (requirement) uses.push({ other, level: numeric(requirement.level), met: requirement.met });
-    }
-    uses.sort((a, b) => a.level - b.level);
-    const count = needs.length ? ' · ' + t('gameplay.of', { amount: needs.filter(r => r.met).length, total: needs.length }) : '';
-    const rows = uses.map(({ other, level, met }) =>
-      `<li class="${met ? 'is-met' : ''}">${icon(met ? 'check' : 'lock')}<span>${escapeHtml(t('gameplay.level', { level }))} · ${escapeHtml(nodeName(other))}</span></li>`).join('');
-    return `<details class="card-tree"><summary>${escapeHtml(t('gameplay.research.tree') + count)}</summary>
-      ${needs.length ? requirementList(needs) : `<p>${escapeHtml(t('gameplay.research.no_needs'))}</p>`}
-      ${rows ? `<strong>${escapeHtml(t('gameplay.research.required_by'))}</strong><ul class="requirements">${rows}</ul>` : ''}
-      <a href="/research?for=${encodeURIComponent(key)}">${escapeHtml(t('gameplay.research.tree'))} · ${escapeHtml(nodeName(node))}</a></details>`;
-  }
 
   /** Everything on one side; on the other, all that the chosen thing needs, down to the first step. */
   function drawTree(panel, nodes) {

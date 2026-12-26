@@ -44,6 +44,7 @@
         ${output ? buildingProduction(output) : ''}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
         ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
+      wireCatalogueTrees(root, nodes);
       $$('[data-output]', root).forEach(button => button.addEventListener('click', () =>
         withButtonLock(button, () => openProduction(planet, button, button.dataset.output))));
       wireOrder(root, '[data-build]', async (button) => {
@@ -90,20 +91,30 @@
     return `<button class="secondary" type="button" data-output="${field}" aria-haspopup="dialog" aria-label="${escapeHtml(label + ' · ' + name)}"${tipText(label)}${output.paused ? ' disabled' : ''}>${icon('adjust-output')}</button>`;
   }
 
+  function catalogueInfo(rows, node, name, level) {
+    const levels = rows?.length ? `<template data-levels="${escapeHtml(JSON.stringify(rows))}"></template>` : '';
+    const tree = node ? `<button type="button" class="tool building-tree" data-building-tree aria-haspopup="dialog" aria-label="${escapeHtml(t('gameplay.research.tree') + ' · ' + name)}"${tipText(t('gameplay.research.tree'))}>${icon('tech-tree')}</button>` : '';
+    const badge = tree + levelChip(level);
+    return { levels, badge };
+  }
+
+  function wireCatalogueTrees(root, nodes) {
+    $$('[data-building-tree]', root).forEach(button => buildingTrees.set(button, nodes));
+  }
+
   /** Works for planets and moons. A moon has no `energy`. */
   function buildingCard(item, stock, { nodes, energy = null, output, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
     const name = buildingName(key);
     const action = buildingActions(item, name, busy, demolishing, output);
     const node = nodes?.get(key);
-    const levels = item.levels?.length ? `<button type="button" class="link-button level-link" aria-haspopup="dialog" data-levels="${escapeHtml(JSON.stringify(item.levels))}">${icon('info')}${escapeHtml(t('gameplay.levels.title'))}</button>` : '';
-    const tree = levels + (node ? cardTree(nodes, key) : '');
+    const { levels, badge } = catalogueInfo(item.levels, node, name, item.currentLevel);
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
       const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
         : item.missingRequirements?.length ? requirementList(item.missingRequirements)
           : `<p class="order-reason">${icon('info')}${escapeHtml(moonRefusal(item.refusalCode, item) || item.unavailableReason || '')}</p>`;
-      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge: levelChip(item.currentLevel), body: reason + tree, action });
+      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge, body: reason + levels, action });
     }
     const next = energy?.nextLevels.find(row => row.building === key);
     const mine = energy?.mines.find(row => row.building === key);
@@ -116,10 +127,10 @@
     if (next && numeric(next.net) !== numeric(energy.net)) {
       stats.push(RESOURCE_LABELS.energy() + ' · ' + signed(energy.net) + ' → ' + signed(next.net));
     }
-    const body = stats.map(line => `<p class="card-output">${escapeHtml(line)}</p>`).join('') + tree;
+    const body = stats.map(line => `<p class="card-output">${escapeHtml(line)}</p>`).join('') + levels;
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge: levelChip(item.currentLevel), cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy), body, action
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, energy), body, action
     });
   }
 

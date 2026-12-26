@@ -48,7 +48,7 @@ test('salvagers collect alone or with recyclers and excavators stay at home', ()
   const { missingShips } = fleet();
   assert.equal(missingShips('harvest', { salvager: 1 }, { salvager: 1 }), '');
   assert.equal(missingShips('harvest', { recycler: 1 }, { salvager: 1, recycler: 1 }), '');
-  assert.match(missingShips('harvest', { surveyor: 1 }, { surveyor: 1, salvager: 1 }), /Salvager/);
+  assert.match(missingShips('harvest', { surveyor: 1 }, { surveyor: 1, salvager: 1 }), /Reaper/);
   const { unitsFor } = page(['src/client/gameplay/shared.js', 'src/client/gameplay/simulator.js'], 'unitsFor');
   for (const key of ['salvager', 'surveyor']) assert.ok(unitsFor('attackers', 0).includes(key));
   assert.ok(unitsFor('defenders', 0).includes('excavator'));

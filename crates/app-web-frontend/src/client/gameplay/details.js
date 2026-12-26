@@ -15,7 +15,7 @@
     : escapeHtml(name));
 
   /** The parts of a card that are worth repeating. They have no ids and no controls. */
-  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-pay > .cost, .shop-card > .cost, .item-price, .money-list, .card-output';
+  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-pay > .cost, .shop-card > .cost, .item-price, .money-list, .card-output, .cosmetic-kind';
 
   /**
    * The large picture once there is one, and until then the small design, only
@@ -28,7 +28,7 @@
       || `<span class="thing-design">${icon(symbol[0] === 'r' ? key : symbol)}</span>`;
   }
 
-  function buildingLevels(dialog, source, table) {
+  function catalogueLevels(dialog, source, table, technology) {
     const levels = JSON.parse(table.dataset.levels);
     const current = Number(source.dataset.level);
     const titles = {
@@ -51,7 +51,7 @@
     const actions = [
       ['previous', t('gameplay.levels.previous'), '[data-demolish]'],
       ['current', t('gameplay.levels.current'), '[data-output]'],
-      ['next', t('gameplay.levels.next'), '[data-build]']
+      ['next', t('gameplay.levels.next'), technology ? '[data-research]' : '[data-build]']
     ];
     const rows = levels.map(({ level, cost, seconds, effects: values }) => {
       const [state, label, selector] = actions[level - current + 1] || [];
@@ -61,12 +61,12 @@
         <td>${level ? costList(cost) : '—'}</td><td>${seconds ? escapeHtml(formatDuration(seconds)) : '—'}</td>
         ${effects.map(key => `<td>${escapeHtml(value(key, values?.[key]))}</td>`).join('')}<td>${action}</td></tr>`;
     });
-    const headings = [t('gameplay.levels.level'), t('gameplay.levels.cost'), t('gameplay.levels.time'), ...effects.map(key => titles[key]), t('gameplay.levels.actions')];
+    const headings = [t('gameplay.levels.level'), t('gameplay.levels.cost'), t(technology ? 'gameplay.duration' : 'gameplay.levels.time'), ...effects.map(key => titles[key]), t('gameplay.levels.actions')];
     dialog.classList.add('building-window');
-    dialog.insertAdjacentHTML('beforeend', `<h3 id="levels-heading">${escapeHtml(t('gameplay.levels.title'))}</h3>
+    dialog.insertAdjacentHTML('beforeend', `<h3 id="levels-heading">${escapeHtml(t(technology ? 'gameplay.levels.technology' : 'gameplay.levels.title'))}</h3>
       <div class="level-scroll" tabindex="0" role="region" aria-labelledby="levels-heading"><table>
       <thead><tr>${headings.map(title => `<th scope="col">${escapeHtml(title)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.join('')}</tbody></table></div><p class="field-hint">${escapeHtml(t('gameplay.levels.potential'))}</p>`);
+      <tbody>${rows.join('')}</tbody></table></div>${technology ? '' : `<p class="field-hint">${escapeHtml(t('gameplay.levels.potential'))}</p>`}`);
     const observer = new MutationObserver(sync);
     function sync() {
       for (const [state, , selector] of actions) {
@@ -89,7 +89,56 @@
     if (row) area.scrollTop = row.offsetTop - (area.clientHeight - row.offsetHeight) / 2;
   }
 
-  function openThing(button, focusLevels = false) {
+  // Keep the live tree with its card. Build the reverse links only on demand.
+  const buildingTrees = new WeakMap();
+  function buildingUnlocks(nodes, key) {
+    const dependents = new Map();
+    for (const [id, node] of nodes) {
+      for (const need of node.requirements) {
+        const parent = ruleKey(need.id);
+        if (!dependents.has(parent)) dependents.set(parent, []);
+        dependents.get(parent).push({ id, node, need });
+      }
+    }
+    const visited = new Set([key]);
+    const pending = [key];
+    const direct = [], later = [];
+    for (const parent of pending) {
+      for (const edge of dependents.get(parent) ?? []) {
+        if (visited.has(edge.id)) continue;
+        visited.add(edge.id);
+        pending.push(edge.id);
+        (parent === key ? direct : later).push(edge);
+      }
+    }
+    direct.sort((a, b) => numeric(a.need.level) - numeric(b.need.level));
+    return { direct, later };
+  }
+
+  function showBuildingTree(dialog, nodes, key, focus) {
+    const { direct, later } = buildingUnlocks(nodes, key);
+    const section = (rows, label, immediate) => {
+      if (!rows.length) return '';
+      return `<details class="unlock-list"${immediate ? ' open' : ''}><summary>${escapeHtml(t(label))} · ${rows.length}</summary><ul>${rows.map(({ id, node, need }) => {
+        const ready = node.requirements.every(r => r.met);
+        const level = immediate ? t('gameplay.level', { level: numeric(need.level) }) : requirementName(need);
+        return `<li><span>${escapeHtml(level)}</span><div><a href="/research?for=${encodeURIComponent(id)}">${escapeHtml(nodeName(node))}</a>
+          <small>${escapeHtml(node.requirements.map(requirementText).join(' · '))}</small></div>
+          <span class="${ready ? 'is-met' : ''}">${icon(ready ? 'check' : 'lock')}<span class="sr-only">${escapeHtml(t(ready ? 'gameplay.research.unlocked' : 'gameplay.locked'))}</span></span></li>`;
+      }).join('')}</ul></details>`;
+    };
+    dialog.insertAdjacentHTML('beforeend', `<h3 tabindex="-1" class="unlock-heading">${icon('tech-tree')}${escapeHtml(t('gameplay.research.tree'))}</h3>
+      ${requirementList(nodes.get(key).requirements) || `<p class="field-hint">${escapeHtml(t('gameplay.research.no_needs'))}</p>`}
+      ${section(direct, 'gameplay.research.required_by', true)}${section(later, 'gameplay.research.indirect', false)}
+      <a class="tree-target" href="/research?for=${encodeURIComponent(key)}">${escapeHtml(t('gameplay.research.tree') + ' · ' + nodeName(nodes.get(key)))}</a>`);
+    if (focus) {
+      const heading = $('.unlock-heading', dialog);
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  function openThing(button, focusTree = false) {
     const symbol = button.dataset.thing;
     const source = button.closest('.order-card, li, tr');
     const { level, planetType, moon } = source?.dataset ?? {};
@@ -103,21 +152,22 @@
     document.body.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     openDialog(dialog);
-    const levels = symbol.startsWith('b-') && source?.querySelector?.('[data-levels]');
-    if (levels) {
-      buildingLevels(dialog, source, levels);
-      if (focusLevels) $('.level-scroll', dialog).focus();
-    }
+    const levels = /^[bt]-/.test(symbol) && source?.querySelector?.('[data-levels]');
+    if (levels) catalogueLevels(dialog, source, levels, symbol.startsWith('t-'));
+    const nodes = buildingTrees.get(source?.querySelector?.('[data-building-tree]'));
+    if (nodes) showBuildingTree(dialog, nodes, symbol.slice(2), focusTree);
   }
 
   document.addEventListener('click', (event) => {
     const button = event.target.closest?.('button[data-thing]');
     if (button) return openThing(button);
     // Keep one keyboard stop and return focus to the same card after closing.
-    const image = event.target.closest?.('.order-card > .art, .order-card > .order-icon, .order-card > [data-levels], .unit-tiles > li > :first-child');
+    const tree = event.target.closest?.('button[data-building-tree]');
+    if (tree) return openThing(tree.closest('.order-head').querySelector('[data-thing]'), true);
+    const image = event.target.closest?.('.order-card > .art, .order-card > .order-icon, .unit-tiles > li > :first-child');
     const title = image?.parentElement.querySelector('button.thing-link[data-thing]');
     if (title) {
       title.focus({ preventScroll: true });
-      openThing(title, image.hasAttribute('data-levels'));
+      openThing(title);
     }
   });
