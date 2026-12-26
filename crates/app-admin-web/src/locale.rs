@@ -277,7 +277,19 @@ mod tests {
                     ("text(\"", '"'),
                 ] {
                     for (at, _) in code.match_indices(open) {
-                        let key = code[at + open.len()..].split(close).next().unwrap();
+                        // Only literal translation calls. A suffix of split() or
+                        // closest() and a concatenated key prefix aren't keys.
+                        if open != "{{"
+                            && code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                        {
+                            continue;
+                        }
+                        let Some((key, rest)) = code[at + open.len()..].split_once(close) else {
+                            continue;
+                        };
+                        if open != "{{" && rest.trim_start().starts_with('+') {
+                            continue;
+                        }
                         let whole = key.contains('.')
                             && key
                                 .bytes()
