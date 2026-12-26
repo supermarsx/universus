@@ -287,6 +287,23 @@ test('all shop products have a fixed square tile independent of sort order or lo
   assert.doesNotMatch(shopArt('"><script>', 'unknown'), /script/);
 });
 
+test('shop examples use server speed factors, ceiling, and hourly production without unrelated bonuses', () => {
+  const { premiumExamples, itemGroups } = functions(['commerce/shared.js', 'commerce/shop.js'], ['premiumExamples', 'itemGroups']);
+  const time = (effects) => premiumExamples({ effects });
+  assert.match(time({ building_time: 20 }), /1h<\/th><td>50m<\/td><td>10m/);
+  assert.match(time({ research_time: 25 }), /1h<\/th><td>48m<\/td><td>12m/);
+  assert.match(time({ research_time: 50 }), /1h<\/th><td>40m<\/td><td>20m/);
+  assert.match(time({ building_time: 15 }), /1h<\/th><td>52m 11s<\/td><td>7m 49s/);
+  const production = time({ metal: 10, crystal: 20, deuterium: 30 });
+  for (const [resource, value, gain] of [['Metal',11000,1000],['Crystal',6000,1000],['Deuterium',2600,600]]) {
+    assert.ok(production.includes(resource));
+    assert.ok(production.includes(`<td>${value}</td><td>+${gain}</td>`));
+  }
+  assert.equal(premiumExamples({ category: 'resource_pack', effects: { metal: 2000 } }), '');
+  assert.equal(time({ building_queue: 2 }), '');
+  assert.match(itemGroups({ paidBoosts: 'none', items: [] }), /cosmetic purchases only/);
+});
+
 test('cards, purchase dialogs, gifts and Matrix rewards show the same product art', () => {
   let dialog;
   const shop = functions(['gameplay/shared.js', 'gameplay/details.js', 'commerce/shared.js', 'commerce/shop.js', 'commerce/checkout.js', 'commerce/matrix-shop.js'],
@@ -341,7 +358,7 @@ test('Matrix details explain the selected milestone and reward without claiming 
   const details = matrixLevel => matrixDetails(progress, { matrixLevel }, items);
   assert.match(details('1'), /This badge commemorates the first signal[\s\S]*Claimed/);
   assert.match(details('2'), /Points still needed<\/dt><dd>0[\s\S]*Ready to claim/);
-  assert.match(details('3'), /Construction takes 15% less time[\s\S]*6 hours/);
+  assert.match(details('3'), /Construction speed \+15%[\s\S]*6 hours/);
   assert.match(details('3'), /Points still needed<\/dt><dd>69[\s\S]*max="120" value="51"/);
   assert.doesNotMatch(details('3'), /data-claim|Ready to claim/);
   assert.match(details('4'), /No reward/);

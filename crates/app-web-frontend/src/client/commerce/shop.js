@@ -63,23 +63,64 @@
     commander: 'o-commander', admiral: 'o-admiral', engineer: 'o-engineer', geologist: 'o-geologist', technocrat: 'o-technocrat'
   };
 
+  // Match GameplayOrderContext::building_seconds/research_seconds and
+  // whole_seconds. A working speed bonus is not a percentage off the clock.
+  function premiumExamples(item) {
+    if (item.category === 'resource_pack') return '';
+    const effects = item.effects || {};
+    const speed = numeric(effects.building_time || effects.research_time);
+    const duration = (seconds) => [[3600, 'shell.unit.hour'], [60, 'shell.unit.minute'], [1, 'shell.unit.second']]
+      .map(([unit, key]) => Math.floor(seconds / unit) % 60 ? t(key, { n: Math.floor(seconds / unit) % 60 }) : '')
+      .filter(Boolean).join(' ');
+    const rows = [];
+    if (speed > 0) {
+      for (const before of [900, 3600, 28800]) {
+        const after = Math.max(1, Math.ceil(before / (1 + speed / 100)));
+        rows.push([duration(before), duration(after), duration(before - after) || t('shell.unit.second', { n: 0 })]);
+      }
+    } else {
+      for (const [resource, base] of [['metal', 10000], ['crystal', 5000], ['deuterium', 2000]]) {
+        const percent = numeric(effects[resource]);
+        if (percent > 0) rows.push([resource, formatNumber(base), formatNumber(base * (1 + percent / 100)), '+' + formatNumber(base * percent / 100)]);
+      }
+    }
+    if (!rows.length) return '';
+    const columns = speed ? ['base', 'boosted', 'saved'] : ['resource', 'base', 'boosted', 'gain'];
+    const cell = (value, index) => {
+      if (index) return `<td>${escapeHtml(value)}</td>`;
+      const label = speed ? escapeHtml(value) : `${icon(value)}<span class="sr-only">${escapeHtml(effectName(value))}</span>`;
+      return `<th scope="row">${label}</th>`;
+    };
+    return `<table class="premium-examples"><caption>${escapeHtml(t(speed ? 'commerce.examples.time' : 'commerce.examples.production'))}</caption>
+      <thead><tr>${columns.map((key) => `<th scope="col">${key === 'resource' ? `<span class="sr-only">${escapeHtml(t('commerce.examples.resource'))}</span>` : escapeHtml(t(`commerce.examples.${key}`))}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</tbody></table>`;
+  }
+
   function itemCard(item, shop) {
     const next = shop.resourcePacks.find((pack) => pack.item === item.code)?.availableAt;
     const isWaiting = isMoment(next) && unixOf(next) * 1000 > serverNow();
     const symbol = ITEM_SYMBOLS[item.group] || { booster: 'energy', officer: 'account', resource_pack: 'metal' }[item.category] || 'shop';
     const isPack = item.category === 'resource_pack';
-    const about = isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`;
+    const duration = item.durationHours ? item.durationHours % 24 ? t('commerce.lasts_hours', { count: numeric(item.durationHours) }) : t('commerce.lasts_days', { count: item.durationHours / 24 }) : t('commerce.once_a_day');
+    const about = named(`commerce.product.${isPack ? 'resource_pack' : item.group}`, item.description || '');
+    const active = shop.effects?.some((effect) => effect.item === item.code && unixOf(effect.startsAt) * 1000 <= serverNow() && unixOf(effect.endsAt) * 1000 > serverNow());
+    const benefits = isPack ? costList(item.effects) : `<div class="effects premium-benefits">
+      <ul>${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
+      ${premiumExamples(item)}</div>`;
     return orderCard({
       symbol, portrait: shopArt(item.code, item.category), title: premiumName(item), key: item.code, thing: item.category === 'officer' ? symbol : '',
-      about: item.durationHours ? item.durationHours % 24 ? t('commerce.lasts_hours', { count: numeric(item.durationHours) }) : t('commerce.lasts_days', { count: item.durationHours / 24 }) : t('commerce.once_a_day'),
-      body: `${about}${saleNote({ regular: item.regularPrice ? darkMatterText(item.regularPrice) : '', endsAt: item.saleEndsAt, stockLeft: item.stockLeft })}<p class="item-price">${darkMatter(item.price)}</p>${isWaiting ? `<p class="order-reason">${icon('clock')}<span>${escapeHtml(t('commerce.again_in'))} ${countdown(unixOf(next))}</span></p>` : ''}`,
+      about, badge: `<span class="premium-duration">${icon('clock')}${escapeHtml(duration)}</span>${active ? statusChip(t('commerce.active'), 'good') : ''}`,
+      body: `${benefits}${saleNote({ regular: item.regularPrice ? darkMatterText(item.regularPrice) : '', endsAt: item.saleEndsAt, stockLeft: item.stockLeft })}<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatter(item.price)}</p>${isWaiting ? `<p class="order-reason">${icon('clock')}<span>${escapeHtml(t('commerce.again_in'))} ${countdown(unixOf(next))}</span></p>` : ''}`,
       action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? refusal(t('tooltips.shop_wait', { time: shortMoment(unixOf(next)) })) : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`
     });
   }
   function itemGroups(shop) {
+    const policy = `commerce.boosts.${shop.paidBoosts}`;
+    const note = texts[policy] ? `<p class="panel callout">${escapeHtml(t(policy))}</p>` : '';
+    if (shop.paidBoosts === 'none') return note + `<p><a class="button secondary" href="/matrix-shop">${escapeHtml(t('page.matrix-shop'))}</a></p>`;
     const groups = [...new Set(shop.items.map((item) => item.category))];
-    if (!groups.length) return `<section class="panel">${emptyState(t('commerce.no_items'))}</section>`;
-    return groups.map((group) => `<section class="order-section"><h2>${escapeHtml(named(`commerce.category.${group}`, group))}</h2><ul class="order-grid">${shop.items.filter((item) => item.category === group).map((item) => itemCard(item, shop)).join('')}</ul></section>`).join('');
+    if (!groups.length) return note + `<section class="panel">${emptyState(t('commerce.no_items'))}</section>`;
+    return note + groups.map((group) => `<section class="order-section"><h2>${escapeHtml(named(`commerce.category.${group}`, group))}</h2><ul class="order-grid">${shop.items.filter((item) => item.category === group).map((item) => itemCard(item, shop)).join('')}</ul></section>`).join('');
   }
 
   /** For whom, at which price, with which code. Nothing is spent before the button. */

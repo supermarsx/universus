@@ -82,6 +82,7 @@
   "refusals.unit_count_full": "Qui non puoi avere altre unità di questo tipo.",
   "refusals.building_queue_full": "La coda di costruzione è piena. Limite: {limit}.",
   "refusals.building_in_use": "{building}: in uso, ora non si può ampliare.",
+  "refusals.paid_boosts_disabled": "Questo universo non consente questo vantaggio a pagamento.",
   "refusals.purchase_2fa_required": "Attiva la verifica in due passaggi e accedi con essa per acquistare o attivare prodotti a pagamento.",
   "refusals.demolition_disabled": "La demolizione è disattivata in questo universo.",
   "refusals.demolition_busy": "Attendi la fine delle costruzioni, della produzione di unità e delle ricerche che usano questo sito.",

@@ -273,6 +273,40 @@
 .order-card.shop-card > :not(.shop-art, .order-head, .order-about) { grid-column: 1 / -1; }
 .shop-card .order-action > button { width: 100%; }
 .shop-card .item-price { color: var(--dark-matter); }
+
+/* Timed goods use the same facts in the catalogue and its detail dialog. */
+.order-card.shop-card:has(.premium-duration) {
+  grid-template-rows: auto auto 1fr; gap: var(--space-3); align-content: start;
+}
+.shop-card:has(.premium-duration) > .shop-art { grid-row: 1; align-self: center; }
+.shop-card:has(.premium-duration) > .order-head { align-self: center; justify-content: start; min-width: 0; }
+.shop-card:has(.premium-duration) > .order-head h3 { width: 100%; }
+.shop-card:has(.premium-duration) > .order-about { grid-column: 1 / -1; line-height: 1.5; text-wrap: pretty; }
+.premium-duration, .premium-benefits li, .premium-price .amount {
+  display: inline-flex; align-items: center; gap: .35rem; max-width: 100%;
+  border: 1px solid var(--edge); border-radius: .55rem; padding: .25rem .5rem;
+  background: var(--deck); color: var(--ice); font-size: var(--text-s); font-weight: 600;
+  line-height: 1.35; overflow-wrap: anywhere;
+}
+.premium-duration .icon, .premium-examples .icon { width: 1rem; height: 1rem; flex: none; }
+.premium-benefits { width: 100%; min-width: 0; gap: var(--space-3); align-content: start; }
+.premium-benefits ul { display: flex; flex-wrap: wrap; gap: .35rem; }
+.premium-benefits li { color: var(--good); }
+.premium-price { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.premium-price > span:first-child { font-size: var(--text-s); color: var(--muted); font-weight: 500; }
+.premium-price .amount { color: var(--dark-matter); font-size: var(--text-m); }
+.premium-examples { table-layout: fixed; font-variant-numeric: tabular-nums; background: var(--deck); }
+.premium-examples caption { font-weight: 600; color: var(--text); text-align: start; }
+.premium-examples :is(th, td) {
+  padding: .38rem .25rem; font-size: var(--text-s); line-height: 1.35;
+  white-space: normal; text-align: end; overflow-wrap: anywhere;
+}
+.premium-examples th:first-child { text-align: start; padding-inline-start: .45rem; }
+.premium-examples:has(.icon) th:first-child { width: 2rem; }
+.premium-examples td:last-child { color: var(--good); font-weight: 600; }
+.thing-facts:has(.premium-benefits) { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.thing-facts .premium-price { width: 100%; }
+.thing-window:has(.premium-duration) .dialog-heading h2 { min-width: 0; overflow-wrap: anywhere; }
 .shop-preview, .shop-line, .effect-list > li {
   display: flex; align-items: center; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere;
 }
