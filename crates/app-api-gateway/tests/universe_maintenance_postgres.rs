@@ -347,3 +347,34 @@ async fn preregistration_reserves_an_account_without_a_play_session() {
     let (status, _) = call(&app, "GET", "/api/planets", &ada, None).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn registration_review_is_required_even_after_launch() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let sql = db.client().await;
+    sql.execute(
+        "UPDATE universes SET approval_required=true,signup_announcement='Opening soon' WHERE id=1",
+        &[],
+    )
+    .await
+    .unwrap();
+    let actor = visitor();
+    let send = |body| call(&app, "POST", "/api/auth/register", &actor, Some(body));
+    let (status, answer) =
+        platform_testkit::solving_challenges(registration("Queued", Some(1)), send).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"]["approvalPending"], true);
+    assert!(answer["data"].get("token").is_none());
+    let login = json!({"email":"queued@example.com","password":PASSWORD});
+    let (_, answer) = call(&app, "POST", "/api/auth/login", &actor, Some(login.clone())).await;
+    assert_eq!(answer["code"], "registration_pending", "{answer}");
+    sql.execute(
+        "UPDATE users SET registration_review='approved' WHERE username='Queued'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let (status, answer) = call(&app, "POST", "/api/auth/login", &actor, Some(login)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}

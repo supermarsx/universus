@@ -145,6 +145,16 @@ impl Database {
             .parse::<i32>()
             .map_err(|_| AccountCreateError::Database("invalid created account id".to_string()))?;
 
+        if input.password_hash != "!bot!" {
+            transaction
+                .execute(
+                    "UPDATE users SET registration_review = 'pending' WHERE id = $1
+                 AND EXISTS (SELECT 1 FROM universes WHERE id = $2 AND approval_required)",
+                    &[&account_id, &universe_id],
+                )
+                .await
+                .map_err(|e| AccountCreateError::Database(e.to_string()))?;
+        }
         post_dark_matter(
             transaction,
             universe_id,

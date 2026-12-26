@@ -1281,17 +1281,43 @@ pub(super) async fn create_session_payload(
     origin: SessionOrigin,
 ) -> Response {
     if let Some(id) = account.universe_id.filter(|_| account.role == "player") {
-        match accounts.pending_launch(id).await {
-            Ok(Some(launch)) if origin.registering => {
+        let (launch, review) = match accounts.pending_launch(id, &account.id).await {
+            Ok(state) => state,
+            Err(error) => return session_repository_error(error),
+        };
+        match review.as_deref() {
+            Some("pending") if origin.registering => {
+                return success(serde_json::json!({
+                    "approvalPending":true,"preregistered":launch.is_some(),"universeId":id,"launchAt":launch,
+                    "verificationQueued":origin.verification_queued
+                }))
+            }
+            Some("pending") => {
+                return refusal(
+                    StatusCode::FORBIDDEN,
+                    "registration_pending",
+                    "Your registration is awaiting staff approval.",
+                )
+            }
+            Some("rejected") => {
+                return refusal(
+                    StatusCode::FORBIDDEN,
+                    "registration_rejected",
+                    "Your registration was declined.",
+                )
+            }
+            _ => {}
+        }
+        match launch {
+            Some(launch) if origin.registering => {
                 return success(serde_json::json!({
                     "preregistered":true, "universeId":id, "launchAt":launch, "verificationQueued":origin.verification_queued
                 }))
             }
-            Ok(Some(_)) => {
+            Some(_) => {
                 return super::universe::not_playable(platform_db::UniversePlayAccess::NotOpenYet)
             }
-            Ok(None) => {}
-            Err(error) => return session_repository_error(error),
+            None => {}
         }
     }
     let config = platform_auth::AuthConfig::from_env();

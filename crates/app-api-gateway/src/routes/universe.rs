@@ -189,6 +189,8 @@ struct UniverseSummary {
     state: &'static str,
     player_count: i64,
     /// Whether a new account can join now.
+    signup_announcement: String,
+    approval_required: bool,
     registration_open: bool,
     launch_at: Option<i64>,
     launch_pending: bool,
@@ -222,6 +224,8 @@ impl From<UniverseRow> for UniverseSummary {
     fn from(row: UniverseRow) -> Self {
         Self {
             registration_open: row.accepts_registrations(),
+            signup_announcement: row.signup_announcement.clone(),
+            approval_required: row.approval_required,
             launch_at: row.launch_at,
             launch_pending: row.launch_pending,
             preregistration_open: row.preregistration_open,

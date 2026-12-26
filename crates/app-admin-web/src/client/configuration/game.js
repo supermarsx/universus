@@ -311,9 +311,8 @@
   });
 
   function showRegistrations(panel, world) {
-    const path = `/api/admin/universes/${world.id}/registrations`;
     const headers = shardOf(world);
-    const read = () => staffApi(path, { headers });
+    const read = () => staffApi(`/api/admin/universes/${world.id}/registrations`, { headers });
     const states = {
       pending: t('configuration.given.state.waiting'),
       approved: t('configuration.given.state.approved'),
@@ -354,7 +353,7 @@
       }));
       const change = (options, body) => changeSomething({
         ...options, seen, command: true, reload, shard: headers, seenOnShard: true,
-        request: chosen => ({ path, method: 'POST', body: body(chosen) })
+        request: chosen => ({ path: `/api/admin/universes/${world.id}/registrations`, method: 'POST', body: body(chosen) })
       });
       const decision = (action, label, next) => id => {
         const request = requests.find(item => String(item.id) === id && item.status === 'pending');

@@ -16,6 +16,21 @@ pub struct UniverseInvitation {
 }
 
 impl Database {
+    pub async fn registration_queue(&self, id: i64) -> DbResult<Value> {
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        client.query_one("SELECT jsonb_build_object(
+            'announcement',signup_announcement,'approvalRequired',approval_required,
+            'registrationOpen',registration_open,'preregistrationOpen',preregistration_open,
+            'launchAt',extract(epoch FROM launch_at)::BIGINT,'requests',
+            COALESCE((SELECT jsonb_agg(item) FROM (
+                SELECT id, username, extract(epoch FROM created_at)::BIGINT AS \"createdAt\", registration_review AS status
+                FROM users WHERE universe_id=$1 AND registration_review IS NOT NULL
+                  AND privacy_erased_at IS NULL AND NOT is_bot
+                ORDER BY (registration_review='pending') DESC, id LIMIT 250
+            ) AS item),'[]'::jsonb)) FROM universes WHERE id=$1", &[&id])
+            .await.map(|row| row.get(0)).map_err(|e| e.to_string())
+    }
+
     pub async fn universe_invitations(
         &self,
         universe_id: i64,
@@ -43,17 +58,22 @@ impl Database {
     }
 
     /// The database clock also decides whether play and signup are open.
-    pub async fn pending_universe_launch(&self, universe_id: i64) -> DbResult<Option<i64>> {
+    pub async fn pending_universe_launch(
+        &self,
+        universe_id: i64,
+        user: &str,
+    ) -> DbResult<(Option<i64>, Option<String>)> {
         let client = self.pool.get().await.map_err(|e| e.to_string())?;
         client
             .query_one(
                 "SELECT CASE WHEN launch_at > statement_timestamp()
-                        THEN EXTRACT(EPOCH FROM launch_at)::BIGINT END
-                 FROM universes WHERE id = $1",
-                &[&universe_id],
+                        THEN EXTRACT(EPOCH FROM launch_at)::BIGINT END, registration_review
+                 FROM universes JOIN users ON users.universe_id=universes.id
+                 WHERE universes.id=$1 AND users.id=$2::TEXT::INTEGER",
+                &[&universe_id, &user],
             )
             .await
-            .map(|row| row.get(0))
+            .map(|row| (row.get(0), row.get(1)))
             .map_err(|e| e.to_string())
     }
 }
@@ -65,6 +85,61 @@ pub(super) async fn apply_access(
 ) -> Result<(&'static str, Value, Value), UniverseWriteError> {
     let id = current.id;
     match change {
+        UniverseChange::SignupPolicy {
+            announcement,
+            approval_required,
+            registration_open,
+            preregistration_open,
+        } => {
+            if announcement.chars().count() > 1000
+                || (*preregistration_open && current.launch_at.is_none())
+            {
+                return Err(UniverseWriteError::Invalid(
+                    "Invalid signup policy or missing launch date".into(),
+                ));
+            }
+            transaction
+                .execute(
+                    "UPDATE universes SET signup_announcement=$2, approval_required=$3,
+                registration_open=$4, preregistration_open=$5, updated_at=now() WHERE id=$1",
+                    &[
+                        &current.id,
+                        announcement,
+                        approval_required,
+                        registration_open,
+                        preregistration_open,
+                    ],
+                )
+                .await?;
+            Ok((
+                "registration",
+                json!({"announcement": current.signup_announcement, "approvalRequired":current.approval_required,
+                "registrationOpen":current.registration_open, "preregistrationOpen":current.preregistration_open}),
+                json!({"announcement":announcement,"approvalRequired":approval_required,"registrationOpen":registration_open,
+                    "preregistrationOpen":preregistration_open}),
+            ))
+        }
+        UniverseChange::RegistrationReview { user_id, approve } => {
+            let status = if *approve { "approved" } else { "rejected" };
+            if transaction
+                .execute(
+                    "UPDATE users SET registration_review=$3 WHERE id=$1 AND universe_id=$2
+                AND registration_review='pending' AND NOT is_bot AND privacy_erased_at IS NULL",
+                    &[user_id, &current.id, &status],
+                )
+                .await?
+                != 1
+            {
+                return Err(UniverseWriteError::Conflict(
+                    "No pending registration in this universe".into(),
+                ));
+            }
+            Ok((
+                "registration",
+                json!({"userId":user_id,"status":"pending"}),
+                json!({"userId":user_id,"status":status}),
+            ))
+        }
         UniverseChange::Access {
             launch_at,
             preregistration_open,

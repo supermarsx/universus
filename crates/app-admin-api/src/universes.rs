@@ -21,6 +21,8 @@ use crate::state::AppState;
 const MANAGE: AdminPolicy = AdminPolicy::requires(Permission::UniverseManage);
 
 pub const POLICIES: &[RoutePolicy] = &[
+    RoutePolicy::new("GET", "/api/admin/universes/:id/registrations", MANAGE),
+    RoutePolicy::new("POST", "/api/admin/universes/:id/registrations", MANAGE),
     RoutePolicy::new("GET", "/api/admin/places", AdminPolicy::Staff),
     RoutePolicy::new("GET", "/api/admin/universes", MANAGE),
     RoutePolicy::new("POST", "/api/admin/universes", MANAGE),
@@ -29,6 +31,10 @@ pub const POLICIES: &[RoutePolicy] = &[
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/admin/universes/:id/registrations",
+            get(registrations).post(review),
+        )
         .route("/api/admin/places", get(places))
         .route("/api/admin/universes", get(list).post(create))
         .route("/api/admin/universes/:id", patch(update))
@@ -262,4 +268,74 @@ async fn update(
         }
         Err(refused) => staff_error(refused),
     }
+}
+
+async fn registrations(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(id): Path<i64>,
+) -> Response {
+    if !staff.access.allows_in(Permission::UniverseManage, id) {
+        return error(StatusCode::FORBIDDEN, "forbidden");
+    }
+    match state.database.registration_queue(id).await {
+        Ok(queue) => ok(queue),
+        Err(e) => staff_error(StaffError::Database(e)),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ReviewBody {
+    Settings {
+        announcement: String,
+        approval_required: bool,
+        registration_open: bool,
+        preregistration_open: bool,
+    },
+    Approve {
+        user_id: i32,
+    },
+    Reject {
+        user_id: i32,
+    },
+}
+async fn review(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(universe_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> Response {
+    crate::commands::run(&state.database, &staff.actor, body, |body: ReviewBody| {
+        Ok(StaffChange::ChangeUniverse {
+            universe_id,
+            change: match body {
+                ReviewBody::Settings {
+                    announcement,
+                    approval_required,
+                    registration_open,
+                    preregistration_open,
+                } => UniverseChange::SignupPolicy {
+                    announcement: announcement.trim().into(),
+                    approval_required,
+                    registration_open,
+                    preregistration_open,
+                },
+                ReviewBody::Approve { user_id } => UniverseChange::RegistrationReview {
+                    user_id,
+                    approve: true,
+                },
+                ReviewBody::Reject { user_id } => UniverseChange::RegistrationReview {
+                    user_id,
+                    approve: false,
+                },
+            },
+        })
+    })
+    .await
 }

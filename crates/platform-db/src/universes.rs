@@ -28,6 +28,8 @@ pub struct UniverseRow {
     pub name: String,
     pub speed: i32,
     /// The switch. New accounts also need the state `online`.
+    pub approval_required: bool,
+    pub signup_announcement: String,
     pub registration_open: bool,
     pub launch_at: Option<i64>,
     pub launch_pending: bool,
@@ -99,6 +101,16 @@ pub enum UniverseChange {
         fleet_speed_multiplier_milli: Option<i64>,
     },
     Registration(bool),
+    SignupPolicy {
+        announcement: String,
+        approval_required: bool,
+        registration_open: bool,
+        preregistration_open: bool,
+    },
+    RegistrationReview {
+        user_id: i32,
+        approve: bool,
+    },
     Access {
         launch_at: Option<i64>,
         preregistration_open: bool,
@@ -563,7 +575,9 @@ pub(crate) async fn apply_universe_change(
                 .await?;
             ("renamed", json!(current.name), json!(name))
         }
-        UniverseChange::Access { .. }
+        UniverseChange::SignupPolicy { .. }
+        | UniverseChange::RegistrationReview { .. }
+        | UniverseChange::Access { .. }
         | UniverseChange::IssueInvitation { .. }
         | UniverseChange::RevokeInvitation { .. } => {
             access::apply_access(transaction, &current, change).await?
@@ -685,7 +699,7 @@ async fn universe_rows<C: GenericClient + Sync>(
 ) -> DbResult<Vec<UniverseRow>> {
     let rows = client
         .query(
-            "SELECT id, name, speed, registration_open, state, seed,
+            "SELECT id, name, speed, registration_open, approval_required, signup_announcement, state, seed,
                     EXTRACT(EPOCH FROM launch_at)::BIGINT AS launch_at,
                     (launch_at > statement_timestamp()) IS TRUE AS launch_pending,
                     preregistration_open, invitation_only, show_selector_when_single,
@@ -710,6 +724,8 @@ async fn universe_rows<C: GenericClient + Sync>(
                 id: row.get("id"),
                 name: row.get("name"),
                 speed: row.get("speed"),
+                approval_required: row.get("approval_required"),
+                signup_announcement: row.get("signup_announcement"),
                 registration_open: row.get("registration_open"),
                 launch_at: row.get("launch_at"),
                 launch_pending: row.get("launch_pending"),

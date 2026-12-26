@@ -530,12 +530,16 @@ impl AccountRepository {
     }
 
     /// A launch deadline exists only for a persistent universe.
-    pub(crate) async fn pending_launch(&self, id: i64) -> Result<Option<i64>, AuthSessionError> {
+    pub(crate) async fn pending_launch(
+        &self,
+        id: i64,
+        user: &str,
+    ) -> Result<(Option<i64>, Option<String>), AuthSessionError> {
         if matches!(self.backend, AccountBackend::Memory(_)) {
-            return Ok(None);
+            return Ok((None, None));
         }
         self.durable()?
-            .pending_universe_launch(id)
+            .pending_universe_launch(id, user)
             .await
             .map_err(AuthSessionError::Database)
     }

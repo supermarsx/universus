@@ -373,7 +373,10 @@ impl StaffChange {
                 UniverseChange::Rename(_) => "universe.rename",
                 UniverseChange::Seed(_) => "universe.seed",
                 UniverseChange::Speed { .. } => "universe.speed",
-                UniverseChange::Registration(_) => "universe.registration",
+                UniverseChange::SignupPolicy { .. } | UniverseChange::Registration(_) => {
+                    "universe.registration"
+                }
+                UniverseChange::RegistrationReview { .. } => "universe.registration.review",
                 UniverseChange::Access { .. } => "universe.access",
                 UniverseChange::IssueInvitation { .. } => "universe.invitation.issue",
                 UniverseChange::RevokeInvitation { .. } => "universe.invitation.revoke",

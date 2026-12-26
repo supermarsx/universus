@@ -176,6 +176,8 @@ fn describe(row: &UniverseRow) -> Value {
         "registrationOpen": row.registration_open,
         "preregistrationOpen":row.preregistration_open,
         "launchAt":row.launch_at,
+        "signupAnnouncement":row.signup_announcement,
+        "approvalRequired":row.approval_required,
         "invitationOnly":row.invitation_only,
         "showSelectorWhenSingle":row.show_selector_when_single,
         "seed": row.seed,
@@ -218,6 +220,12 @@ pub(super) async fn change_universe(
     let actor = universe_actor(work).await?;
     let after = apply_universe_change(work.transaction, universe_id, change, actor).await?;
     match change {
+        UniverseChange::RegistrationReview { user_id, approve } => {
+            return Ok(Done::new(
+                json!({"userId":user_id,"status":"pending"}),
+                json!({"userId":user_id,"status":if *approve { "approved" } else { "rejected" }}),
+            ))
+        }
         UniverseChange::IssueInvitation {
             token_hash,
             expires_at,
