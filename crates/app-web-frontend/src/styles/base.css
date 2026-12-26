@@ -73,15 +73,18 @@ a:hover { color: var(--sun-bright); }
   transition: none !important;
 }
 
-/* Keep the chrome live. Native snapshots blend the old and new content. */
-:root[data-crossfade] { view-transition-name: none; }
-:root[data-crossfade="page"] #main, :root[data-crossfade="panel"] #content { view-transition-name: play-area; }
-::view-transition { pointer-events: none; }
-::view-transition-group(play-area) { animation: none; }
-::view-transition-old(play-area), ::view-transition-new(play-area) {
-  height: 100%; object-fit: none; object-position: top left;
-  animation-duration: 230ms; animation-timing-function: ease-in-out;
+/* Blend two viewport-sized frames. Capturing a scrolling panel separately
+   changes its clipping and stacking relative to the fixed bars. Keep one
+   frame opaque throughout, even when the incoming page is much shorter. */
+:root[data-crossfade]::view-transition { pointer-events: none; }
+:root[data-crossfade]::view-transition-group(root),
+:root[data-crossfade]::view-transition-old(root) { animation: none; }
+:root[data-crossfade]::view-transition-old(root),
+:root[data-crossfade]::view-transition-new(root) { mix-blend-mode: normal; }
+:root[data-crossfade]::view-transition-new(root) {
+  animation: blend-page 200ms ease-in-out both;
 }
+@keyframes blend-page { from { opacity: 0; } to { opacity: 1; } }
 @supports not (view-transition-name: play-area) {
 :root[data-motion="full"] :is(#content > [data-view], [role="tabpanel"]:not([hidden]), [data-category]:not([hidden]), .shop-card:not([hidden]), dialog[open]) {
   animation: reveal-content 180ms ease-out;

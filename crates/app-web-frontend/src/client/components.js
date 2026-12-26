@@ -120,7 +120,8 @@
     return scroll ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${escapeHtml(caption)}">${table}</div>` : table;
   }
 
-  // Capture the changing area only. Never hold a frame for a slow response.
+  // Give fast views time to replace their placeholders and decode visible
+  // artwork. Never wait indefinitely for an API response or a lazy image.
   let activeFade;
   function crossfade(change, area = 'page') {
     const root = document.documentElement;
@@ -129,9 +130,21 @@
     root.dataset.crossfade = area;
     const transition = document.startViewTransition(async () => {
       const loaded = change();
-      if (loaded?.then) await Promise.race([loaded, new Promise(resolve => setTimeout(resolve, 90))]);
+      const ready = async () => {
+        await loaded;
+        const images = document.querySelectorAll('#main img:not([loading="lazy"])');
+        await Promise.allSettled(Array.from(images, image => image.decode()));
+      };
+      let timeout;
+      try {
+        await Promise.race([ready(), new Promise(resolve => { timeout = setTimeout(resolve, 250); })]);
+      } finally {
+        clearTimeout(timeout);
+      }
     });
     activeFade = transition;
+    // Superseded navigations reject ready even when the DOM update succeeds.
+    transition.ready.catch(() => {});
     const clear = () => {
       if (transition !== activeFade) return;
       delete root.dataset.crossfade;

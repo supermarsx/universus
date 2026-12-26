@@ -11,6 +11,23 @@ try {
   await enter(page, base, boss, codeIn(await staffCommand('superadmin', boss)));
   await page.ready();
   await page.js('Boolean(window.originalDeck = document.querySelector(".deck"))');
+  // Sample the browser's real snapshots before the first navigation ends.
+  // A transparent outgoing frame can expose the page background mid-fade.
+  await page.device({ 'prefers-reduced-motion': 'no-preference' });
+  await page.js(`(() => {
+    document.documentElement.dataset.motion = 'full';
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = update => {
+      document.startViewTransition = start;
+      const transition = start(update);
+      window.firstFade = transition.ready.then(() => {
+        const style = side => getComputedStyle(document.documentElement, '::view-transition-' + side + '(root)');
+        return [style('old').animationName, style('old').opacity,
+          style('new').animationName, style('new').mixBlendMode];
+      });
+      return transition;
+    };
+  })()`);
   const current = async (path) => {
     const selector = '.rail a[aria-current="page"][href$="' + path + '"]';
     assert(await page.until('!!document.querySelector(' + JSON.stringify(selector) + ') && !document.querySelector(".changing-page")'), path);
@@ -22,6 +39,7 @@ try {
   };
   await page.click('.rail a[href$="/settings"]');
   await current('/settings');
+  assert.deepEqual(await page.js('window.firstFade'), ['none', '1', 'blend-page', 'normal']);
   await page.click('#tab-resources');
   await page.click('.rail a[href$="/players"]');
   await current('/players');
