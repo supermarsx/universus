@@ -274,13 +274,21 @@
   /* Coordinates in the square photo, including the cropped card view. */
   --light-at: 55.2% 45.8%; --trace-origin: var(--light-at); --trace-inset: var(--square-inset, 0);
   --trace:
-    radial-gradient(ellipse 20% 1.1% at var(--light-at), white, transparent),
-    radial-gradient(circle at var(--light-at), white 1.3%, var(--fx-laser-red) 3%, transparent 12%),
-    radial-gradient(ellipse 18% 1% at 10% 67.5%, white, transparent),
-    radial-gradient(ellipse 13% 9% at 10% 67.5%, white 7%, var(--fx-laser-red) 27%, transparent),
-    linear-gradient(to bottom right, transparent 37%, var(--fx-laser-red) 46%, white 49% 51%,
-      var(--fx-laser-red) 54%, transparent 63%) 18.248% 58.493% / 45.2% 21.7% no-repeat;
+    radial-gradient(ellipse 24% 1.6% at var(--light-at), white, transparent),
+    radial-gradient(circle at var(--light-at), white 2%, var(--fx-laser-red) 4%, transparent 15%),
+    radial-gradient(ellipse 24% 1.6% at 10% 67.5%, white, transparent),
+    radial-gradient(ellipse 17% 12% at 10% 67.5%, white 13%, var(--fx-laser-red) 36%, transparent),
+    radial-gradient(ellipse 23% 10% at 10% 67.5%, transparent calc(var(--shot-reach) * 90%),
+      rgb(255 84 66 / .65) calc(var(--shot-reach) * 90% + 3%), transparent calc(var(--shot-reach) * 90% + 8%)),
+    linear-gradient(154.35deg, transparent 41.8%, var(--fx-laser-red) 46.5%, white 48% 49.75%,
+      var(--fx-laser-red) 51.2%, transparent 55.9%);
   --effect: fortress-fire; --cycle: 9.5s; --trace-direction: normal; --phase: -2.5s;
+}
+/* Feather the beam along its axis, between the emitter and impact. */
+:root[data-motion="full"] .art[data-art="deathstar"]::before {
+  mask-image: linear-gradient(244.35deg, transparent 41%, black 47% 78%, transparent 85%),
+    radial-gradient(circle at var(--light-at), black 5%, transparent 16%),
+    radial-gradient(ellipse 20% 14% at 10% 67.5%, black 45%, transparent);
 }
 /* Eight rays close in from the lip of the dish. The mask follows the
    recessed optic while the beam travels separately towards the planet. */
@@ -315,12 +323,12 @@
   28%, 64% { opacity: .22; transform: scale(.82); }
 }
 @keyframes fortress-fire {
-  0%, 44%, 100% { opacity: 0; clip-path: circle(0% at var(--light-at)); }
-  56% { opacity: .9; clip-path: circle(6% at var(--light-at)); }
-  59% { opacity: 1; clip-path: circle(3% at var(--light-at)); }
-  61%, 69% { opacity: 1; clip-path: circle(66% at var(--light-at)); }
-  74% { opacity: .22; clip-path: circle(66% at var(--light-at)); }
-  80% { opacity: 0; clip-path: circle(66% at var(--light-at)); }
+  0%, 44%, 100% { opacity: 0; --shot-reach: 0; clip-path: circle(0% at var(--light-at)); }
+  56% { opacity: .95; clip-path: circle(8% at var(--light-at)); }
+  59% { opacity: 1; clip-path: circle(4% at var(--light-at)); }
+  60.5% { opacity: 1; --shot-reach: 0; clip-path: circle(66% at var(--light-at)); }
+  76% { opacity: 1; --shot-reach: 1; clip-path: circle(66% at var(--light-at)); }
+  83% { opacity: 0; --shot-reach: 1; clip-path: circle(66% at var(--light-at)); }
 }
 .art[data-art="light_laser"] { --light-at: 58% 26%; }
 .art[data-art="heavy_laser"] {
