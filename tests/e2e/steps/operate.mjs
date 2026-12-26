@@ -267,7 +267,19 @@ export default [
       for (const name of ['Mira', 'Odin']) await world.forget(name);
       const returned = await world.player('Mira');
       await world.player('Odin');
-      await landed(world, 'Mira', fleet.id, 240_000);
+      // At 10% speed, a randomly placed destination can put the return
+      // well beyond four minutes. Wait on the target server's clock and
+      // check the fleet after its scheduled return, without polling during travel.
+      const [journey] = await world.rows(target, `SELECT
+          extract(epoch FROM returns_at - now()) AS remaining,
+          returns_at
+          FROM fleets WHERE id = ${fleet.id} AND user_id = ${world.people.Mira.id}`);
+      if (!journey || journey.remaining == null || !Number.isFinite(Number(journey.remaining))
+          || Date.parse(journey.returns_at) !== Date.parse(fleet.returns_at)) {
+        throw Error('the return schedule is missing or changed during the move');
+      }
+      await sleep(Math.max(0, Math.ceil(Number(journey.remaining) * 1000)));
+      await landed(world, 'Mira', fleet.id, 30_000);
       const [cargo] = await world.ofPerson('Mira', `SELECT launched_cargo_metal, cargo_metal FROM fleets WHERE id = ${fleet.id}`);
       world.check('the flight went on and brought its load', Number(cargo.launched_cargo_metal) === 5000 && Number(cargo.cargo_metal) === 0, cargo);
       await returned.open('/alliance');
