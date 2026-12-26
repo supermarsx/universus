@@ -34,6 +34,15 @@
     ];
   }
 
+  // Personal standing includes players omitted from the public board. It
+  // never identifies a public row or the page to which "Show my place" jumps.
+  function universePosition(name, board) {
+    if (name === 'alliances') return '';
+    const { rank, total } = board.personalPosition || {};
+    if (!Number.isSafeInteger(rank) || !Number.isSafeInteger(total) || rank < 1 || rank > total) return '';
+    return t('social.rank.out_of', { rank, total });
+  }
+
   async function loadLeaderboard(root) {
     const wanted = query();
     const boards = [['players', t('social.rank.players')], ['alliances', t('social.rank.alliances')], ['global', t('social.rank.positions')]];
@@ -50,6 +59,7 @@
       </div>`;
     const table = $('#ranking-table', root);
     const history = $('#ranking-history', root);
+    const jump = $('[data-own]', root);
 
     function choose(changes) {
       Object.assign(state, changes);
@@ -77,15 +87,22 @@
         if (!isCurrent()) return;
         const positions = name === 'global';
         const ownRank = board.ownRank ? formatNumber(board.ownRank) : t('social.rank.none');
-        if (table.isConnected) pageHead.fill({ facts: [
+        const position = universePosition(name, board);
+        jump.hidden = Boolean(position && !board.ownRank);
+        if (table.isConnected) pageHead.fill({ facts: position ? [
+          ['trophy', t('social.rank.universe'), position],
+          ['ranking', t('social.rank.public'), ownRank]
+        ] : [
           ['ranking', t(name === 'alliances' ? 'social.rank.alliances' : 'social.rank.players'), formatNumber(board.total)],
           ['trophy', t(positions ? 'social.rank.your_rank' : 'social.rank.rank'), ownRank]
         ] });
         const summary = positions ? panelHead(t('social.rank.this_universe'), null,
-          `<span class="rank-badge" data-global-rank>${escapeHtml(t('social.rank.your_rank'))} ${escapeHtml(ownRank)}</span>`) : '';
+          `<span class="rank-badge" data-global-rank>${escapeHtml(t(position ? 'social.rank.public' : 'social.rank.your_rank'))} ${escapeHtml(ownRank)}</span>`) : '';
+        const different = position && (board.personalPosition.rank !== board.ownRank || board.personalPosition.total !== board.total);
+        const note = different ? `<p class="rank-context">${escapeHtml(t('social.rank.includes_private'))}</p>` : '';
         const current = numeric(board.page);
         const pages = Math.max(1, numeric(board.pages));
-        table.innerHTML = `${summary}${dataTable({
+        table.innerHTML = `${summary}${note}${dataTable({
           caption: t('social.rank.caption', { category: scoreName(category), count: Number(board.total) }), rows: board.entries, empty: t('social.rank.empty'),
           isOwn: (entry) => board.ownRank && entry.rank === board.ownRank,
           columns: rankColumns(name)
@@ -129,7 +146,7 @@
       return choose({ board: tab.dataset.board, page: '1' });
     });
     $$('[name="category"]', root).forEach((input) => input.addEventListener('change', () => choose({ category: input.value, page: '1' })));
-    $('[data-own]', root).addEventListener('click', () => choose({ page: 'own' }));
+    jump.addEventListener('click', () => choose({ page: 'own' }));
     await Promise.all([draw(), drawHistory()]);
     root.setAttribute('aria-busy', 'false');
   }

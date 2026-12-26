@@ -535,7 +535,7 @@ test('Positions shows rank, player and points in this universe and preserves exi
   const next = { ...button(), dataset: { page: '2' } };
   const table = { dataset: {}, isConnected: true };
   const history = { dataset: {} };
-  let tab, scrolled, lastFacts, unavailable = false, refusal, unranked = false;
+  let tab, scrolled, lastFacts, unavailable = false, refusal, unranked = false, personalPosition;
   const { playerName, dataTable } = functions(['components.js'], ['playerName', 'dataTable'], {
     $: () => null, $$: () => [], tipSign: () => '', tipCard: () => '', tipWord: String, tipText: String
   });
@@ -552,7 +552,7 @@ test('Positions shows rank, player and points in this universe and preserves exi
       if (path.includes('/history')) return { days: [] };
       if (unranked && path.includes('page=own')) throw { status: 404 };
       const first = path.includes('page=1');
-      return { ownRank: unranked ? null : 51, total: 70, pages: 2, page: first ? 1 : 2,
+      return { personalPosition, ownRank: unranked ? null : 51, total: 70, pages: 2, page: first ? 1 : 2,
         entries: [{ rank: first ? 1 : 51, name: 'Alfa<', points: 210, ...(path.includes('/players') ? { id: 8 } : {}) }] };
     },
     pageHead: { fill({ facts }) { lastFacts = facts; } },
@@ -585,10 +585,33 @@ test('Positions shows rank, player and points in this universe and preserves exi
   unavailable = true;
   await assert.rejects(own.click(), { status: 503 });
   unavailable = false;
+  personalPosition = { rank: 1, total: 72 };
   await tab('players');
   assert.equal(history.hidden, false);
   assert.ok(calls.includes('/api/leaderboard/history?board=players'));
   assert.match(table.innerHTML, /href="\/players\?id=8"/);
   assert.equal(rankColumns('alliances').length, 4);
   assert.equal(url.search, '?category=economy');
+  assert.deepEqual(lastFacts, [['trophy', 'Your universe position', '1 out of 72'], ['ranking', 'Public rank', 'Not ranked']]);
+  assert.equal(own.hidden, true);
+  assert.match(table.innerHTML, /rank-context/);
+  assert.doesNotMatch(table.innerHTML, /is-own/);
+  unranked = false;
+  personalPosition = { rank: 53, total: 72 };
+  await next.click();
+  assert.equal(own.hidden, false);
+  assert.deepEqual(lastFacts[0], ['trophy', 'Your universe position', '53 out of 72']);
+  assert.deepEqual(lastFacts[1], ['ranking', 'Public rank', '51']);
+  assert.match(table.innerHTML, /is-own/);
+  await tab('global');
+  assert.deepEqual(lastFacts[0], ['trophy', 'Your universe position', '53 out of 72']);
+  assert.match(table.innerHTML, /data-global-rank>Public rank 51/);
+});
+
+test('personal positions require valid figures and never apply to alliance standings', () => {
+  const { universePosition } = functions(['social/leaderboard.js'], ['universePosition']);
+  for (const personalPosition of [null, { rank: 0, total: 1 }, { rank: 2, total: 1 }, { rank: 1, total: 1.2 }]) {
+    assert.equal(universePosition('players', { personalPosition }), '');
+  }
+  assert.equal(universePosition('alliances', { personalPosition: { rank: 1, total: 2 } }), '');
 });

@@ -35,7 +35,16 @@
 .plain-list + button { margin-block-start: var(--space-3); }
 .quoted { display: block; margin-block-start: var(--space-1); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-strong); white-space: pre-line; overflow-wrap: anywhere; }
 
-/* Rankings. */
+/* Rankings. Keep long standings below the heading if a compact header
+   would squeeze them between the title and the artwork. */
+@container page-title (width < 54rem) {
+  .page-head[data-head="leaderboard"] .page-words { --head-columns: minmax(0, 1fr); --head-facts: auto; }
+}
+.page-head[data-head="leaderboard"] .page-facts { flex-wrap: wrap; row-gap: var(--space-2); }
+.page-head[data-head="leaderboard"] .page-facts > div { min-width: 0; overflow-wrap: anywhere; }
+.page-head[data-head="leaderboard"] .page-facts dd { font-variant-numeric: tabular-nums; }
+.page-head[data-head="leaderboard"] .page-facts > div:first-child:has(.i-trophy) dd { color: var(--sun); font-size: var(--text-l); }
+.rank-context { color: var(--muted); font-size: var(--text-s); margin-block-end: var(--space-3); }
 .ranked { display: inline-flex; align-items: center; gap: var(--space-3); font-weight: 550; }
 .ranked .rank-badge, .winner-list .rank-badge { min-width: 2.75rem; justify-content: center; }
 .ranking-tools, .mail-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-block-end: var(--space-4); }
