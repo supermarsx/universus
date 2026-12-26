@@ -478,7 +478,7 @@ impl SettingRule {
             data_type: row.get("data_type"),
             legal_document: matches!(
                 row.get::<_, &str>("parameter_key"),
-                "legal.terms_text" | "legal.privacy_text"
+                "legal.terms_text" | "legal.privacy_text" | "legal.footer_links"
             ),
             is_integer: row.get("is_integer"),
             min_milli: bound("min_value")?,
@@ -947,8 +947,25 @@ async fn change_one(
     if key == "chat.floating_position" && !crate::CHAT_POSITIONS.contains(&new_value.as_str()) {
         return Err(refused("must be left or right".into()));
     }
-    if matches!(key.as_str(), "legal.terms_url" | "legal.privacy_url")
-        && !new_value.is_empty()
+    if key == "legal.footer_links" {
+        let links = new_value.lines().filter(|line| !line.trim().is_empty());
+        if links.clone().count() > 16
+            || !links.into_iter().all(|line| {
+                line.split_once('|').is_some_and(|(label, url)| {
+                    (1..=80).contains(&label.trim().chars().count())
+                        && crate::https_host(url.trim()).is_some()
+                })
+            })
+        {
+            return Err(refused(
+                "use up to 16 lines of Label | https://example.org".into(),
+            ));
+        }
+    }
+    if matches!(
+        key.as_str(),
+        "legal.terms_url" | "legal.privacy_url" | "legal.complaints_url"
+    ) && !new_value.is_empty()
         && crate::https_host(&new_value).is_none()
     {
         return Err(refused("must be an HTTPS URL".into()));

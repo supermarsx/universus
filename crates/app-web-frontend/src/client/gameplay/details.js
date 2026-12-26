@@ -157,7 +157,7 @@
     const { stats, baseStats } = option;
     const fields = [...combatFields, ['hull','spec.hp']];
     if (stats.speed) fields.push(['speed','fleet.speed'], ['cargo','spec.cargo'], ['fuel','fleet.fuel']);
-    const label = key => escapeHtml(t('gameplay.spec.' + key));
+    const label = key => escapeHtml(t(`gameplay.spec.${key}`));
     const rows = fields.map(([field, key]) => `<tr><th scope="row">${escapeHtml(t('gameplay.' + key))}</th><td>${statNumber(baseStats[field])}</td><td${stats[field] !== baseStats[field] ? ' class="modified"' : ''}>${statNumber(stats[field])}</td></tr>`).join('');
     const rapid = stats.rapidFire.map(({ shipType, value }) => `<li>${escapeHtml(unitName(shipType))} <b>×${formatNumber(value)}</b></li>`).join('');
     dialog.classList.add('building-window', 'unit-window');

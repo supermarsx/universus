@@ -73,11 +73,42 @@ a:hover { color: var(--sun-bright); }
   transition: none !important;
 }
 
-/* Only incoming content fades. Never delay navigation or move click targets. */
+/* Keep the chrome live. Native snapshots blend the old and new content. */
+:root[data-crossfade] { view-transition-name: none; }
+:root[data-crossfade="page"] #main, :root[data-crossfade="panel"] #content { view-transition-name: play-area; }
+::view-transition { pointer-events: none; }
+::view-transition-group(play-area) { animation: none; }
+::view-transition-old(play-area), ::view-transition-new(play-area) {
+  height: 100%; object-fit: none; object-position: top left;
+  animation-duration: 230ms; animation-timing-function: ease-in-out;
+}
+@supports not (view-transition-name: play-area) {
 :root[data-motion="full"] :is(#content > [data-view], [role="tabpanel"]:not([hidden]), [data-category]:not([hidden]), .shop-card:not([hidden]), dialog[open]) {
   animation: reveal-content 180ms ease-out;
+}
+}
+:root[data-motion="full"] dialog[open] {
+  animation: reveal-content 160ms ease-out;
 }
 :root[data-motion="full"] :is(button, .button, .tabs a, .rail a, input, select, textarea) {
   transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
 }
 @keyframes reveal-content { from { opacity: .48; } to { opacity: 1; } }
+
+.languages [lang="en-US"] { --locale-mark: var(--flag-us); }
+.languages [lang="pt-PT"] { --locale-mark: var(--flag-pt); }
+.languages [lang="de-DE"] { --locale-mark: var(--flag-de); }
+.languages [lang="es-ES"] { --locale-mark: var(--flag-es); }
+.languages [lang="fr-FR"] { --locale-mark: var(--flag-fr); }
+.languages [lang="it-IT"] { --locale-mark: var(--flag-it); }
+.languages :is(button,summary)[lang]::before { content: ""; width: 1.15rem; height: .76rem; flex: none; background: var(--locale-mark); border-radius: 2px; box-shadow: 0 0 0 1px var(--line-strong); }
+.languages .language-list { min-width: min(16rem,95vw); background: var(--surface) var(--lit); }
+.languages .language-list > p { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: var(--text-s); padding: .5rem .65rem; }
+.languages .language-list button { gap: .65rem; justify-content: flex-start; border-radius: var(--radius); }
+.languages .language-list small { margin-inline-start: auto; font-size: .75rem; color: var(--muted); }
+.site-footer .footer-links > a .icon { width: 1rem; height: 1rem; }
+.footer-menu [data-footer-links] { display: contents; }
+@media (max-width: 39rem) {
+  .site-footer .footer-links > a span, .site-footer .languages summary span:first-child { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .site-footer .footer-links > a { min-width: 1.9rem; }
+}

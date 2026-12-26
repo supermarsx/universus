@@ -162,3 +162,13 @@
   --fx-fire-10: #ffae46;
   --fx-fire-11: #ffd989;
 }
+
+/* Locale marks use the colours of the region, independent of the UI theme. */
+:root {
+  --flag-us: linear-gradient(#3c3b6e 0 0) 0 0 / 42% 54% no-repeat, repeating-linear-gradient(#b22234 0 7.7%,white 7.7% 15.4%);
+  --flag-pt: radial-gradient(circle at 40% 50%,white 7%,#ffcd00 9% 18%,transparent 19%),linear-gradient(90deg,#006600 40%,#e00000 40%);
+  --flag-de: linear-gradient(#101010 33%,#dd0000 33% 67%,#ffce00 67%);
+  --flag-fr: linear-gradient(90deg,#002395 33%,white 33% 67%,#ed2939 67%);
+  --flag-it: linear-gradient(90deg,#009246 33%,white 33% 67%,#ce2b37 67%);
+  --flag-es: radial-gradient(ellipse 7% 17% at 29% 50%,#aa151b 70%,transparent 80%),linear-gradient(#aa151b 25%,#f1bf00 25% 75%,#aa151b 75%);
+}

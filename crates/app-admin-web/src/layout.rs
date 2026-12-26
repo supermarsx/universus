@@ -67,7 +67,7 @@ fn language_menu(base: &str, locale: &Locale) -> String {
                 ""
             };
             format!(
-                r#"<li><button type="button" data-language="{tag}" lang="{tag}"{current}>{name}{check}</button></li>"#,
+                r#"<li><button type="button" data-language="{tag}" lang="{tag}"{current}>{name}<small>{tag}</small>{check}</button></li>"#,
                 tag = choice.tag,
                 name = choice.name,
                 check = icon(base, "check"),
@@ -76,12 +76,10 @@ fn language_menu(base: &str, locale: &Locale) -> String {
         .collect();
     format!(
         r#"<div class="languages" role="group" aria-label="{label}"><details>
-  <summary>{sign}<span>{short}</span><span class="sr-only">{label}: <span lang="{tag}">{name}</span></span>{open}</summary>
+  <summary lang="{tag}"><span>{tag}</span><span class="sr-only">{label}: {name}</span>{open}</summary>
   <div class="language-list"><p>{label}</p><ul>{choices}</ul></div>
 </details></div>"#,
         label = escape(locale.text("shell.language.label")),
-        sign = icon(base, "language"),
-        short = locale.short_name(),
         tag = locale.tag,
         name = locale.name,
         open = icon(base, "chevron"),

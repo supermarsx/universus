@@ -204,11 +204,6 @@ fn pseudo(text: &str) -> String {
 }
 
 impl Locale {
-    /// `PT` for `pt-PT`.
-    pub(crate) fn short_name(&self) -> String {
-        self.tag[..2].to_uppercase()
-    }
-
     /// The text of a key. An unknown key is a mistake that the tests catch; a
     /// player would see nothing rather than the key.
     pub(crate) fn text(&self, key: &str) -> &str {

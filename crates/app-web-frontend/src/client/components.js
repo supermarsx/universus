@@ -120,6 +120,27 @@
     return scroll ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${escapeHtml(caption)}">${table}</div>` : table;
   }
 
+  // Capture the changing area only. Never hold a frame for a slow response.
+  let activeFade;
+  function crossfade(change, area = 'page') {
+    const root = document.documentElement;
+    if (!document.startViewTransition || root?.dataset.motion !== 'full' || document.hidden) return change();
+    activeFade?.skipTransition();
+    root.dataset.crossfade = area;
+    const transition = document.startViewTransition(async () => {
+      const loaded = change();
+      if (loaded?.then) await Promise.race([loaded, new Promise(resolve => setTimeout(resolve, 90))]);
+    });
+    activeFade = transition;
+    const clear = () => {
+      if (transition !== activeFade) return;
+      delete root.dataset.crossfade;
+      activeFade = null;
+    };
+    transition.finished.then(clear, clear);
+    return transition.updateCallbackDone;
+  }
+
   /** Tabs whose buttons have `role="tab"` and `aria-controls`. Arrow keys move between them. */
   function wireTabs(list, onChange = () => {}) {
     const tabs = $$('[role="tab"]', list);
@@ -128,18 +149,21 @@
         if (focus) tab.focus();
         return;
       }
-      tabs.forEach((item) => {
-        const chosen = item === tab;
-        item.setAttribute('aria-selected', String(chosen));
-        item.tabIndex = chosen ? 0 : -1;
-        const panel = document.getElementById(item.getAttribute('aria-controls'));
-        if (panel) panel.hidden = !chosen;
-      });
-      // All tabs may share one panel, as the channels of the chat do.
-      const shown = document.getElementById(tab.getAttribute('aria-controls'));
-      if (shown) shown.hidden = false;
-      if (focus) tab.focus();
-      onChange(tab);
+      crossfade(() => {
+        if (list.isConnected === false) return;
+        tabs.forEach((item) => {
+          const chosen = item === tab;
+          item.setAttribute('aria-selected', String(chosen));
+          item.tabIndex = chosen ? 0 : -1;
+          const panel = document.getElementById(item.getAttribute('aria-controls'));
+          if (panel) panel.hidden = !chosen;
+        });
+        // All tabs may share one panel, as the channels of the chat do.
+        const shown = document.getElementById(tab.getAttribute('aria-controls'));
+        if (shown) shown.hidden = false;
+        if (focus) tab.focus();
+        return onChange(tab);
+      }, 'panel');
     };
     tabs.forEach((tab, index) => {
       tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;

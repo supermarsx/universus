@@ -467,6 +467,32 @@
   function wireRegister(form) {
     const { username, email, password, universe } = form.elements;
     const field = $('[data-universe]', form);
+    const invite = form.elements.invitation;
+    const link = window.location && new URL(window.location.href);
+    const invited = link?.searchParams.get('universe');
+    let token = new URLSearchParams(link?.hash.slice(1)).get('invite');
+    if (token) window.history.replaceState(window.history.state, '', link.pathname + link.search);
+    let offers = [];
+    const selected = () => offers.find(item => String(item.id) === universe.value);
+    function showOffer() {
+      const item = selected();
+      if (!item) return;
+      field.hidden = universe.options.length === 1 && item.showSelectorWhenSingle === false;
+      if (!invite) return;
+      invite.disabled = !item.invitationOnly;
+      invite.required = !!item.invitationOnly;
+      invite.closest('.field').hidden = invite.disabled;
+      if (token && String(item.id) === invited && item.invitationOnly) {
+        invite.value = token;
+        token = null;
+      }
+      const pending = $('[data-launch]', form);
+      pending.hidden = !item.launchPending;
+      pending.textContent = item.launchPending ? launchText(item.launchAt) : '';
+      $('button[type="submit"]', form).textContent = t(item.launchPending ? 'public.register.reserve' : 'public.register.submit');
+    }
+    const launchText = at => t('public.register.launch', { date: new Date(Number(at) * 1000).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'long' }) });
+    universe.addEventListener?.('change', () => { if (invite) invite.value = ''; showOffer(); });
     // After signing in at a provider there is no password to choose.
     const withProvider = 'withProvider' in form.dataset;
     const terms = wireTerms(form);
@@ -483,7 +509,7 @@
     if (withProvider) fillFromProvider();
 
     /**
-     * Offers the universes that take new players; one is no choice. Returns
+     * Offers universes accepting players or reservations. Returns
      * false if there is none. Without an answer the API chooses.
      */
     async function offerUniverses() {
@@ -496,10 +522,11 @@
         showResult(form, [t(held ? 'public.register.maintenance' : 'public.register.closed'), notice].filter(Boolean).join(' '), signInLink());
         return false;
       }
-      const chosen = universe.value;
+      offers = open;
+      const chosen = invited || universe.value;
       universe.innerHTML = open.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(t('public.register.universe_option', { name: item.name, speed: numeric(item.speed), count: numeric(item.playerCount) }))}</option>`).join('');
       if (open.some((item) => String(item.id) === chosen)) universe.value = chosen;
-      field.hidden = open.length < 2;
+      showOffer();
       return true;
     }
     const offered = offerUniverses();
@@ -511,7 +538,8 @@
         return showResult(form, t(code === 'universe_maintenance' ? 'public.register.maintenance' : 'public.register.closed'), signInLink());
       }
       // Also with one left: the player chose another.
-      field.hidden = false;
+      if (invite) invite.value = '';
+      showOffer();
       const reasons = { universe_maintenance: 'public.register.universe_maintenance', universe_full: 'public.register.universe_full' };
       throw new Error(t(reasons[code] || 'public.register.universe_closed'));
     }
@@ -526,9 +554,12 @@
         const body = { username: username.value, email: email.value, language, ...terms.answer() };
         if (!withProvider) body.password = password.value;
         if (universe.value) body.universeId = Number(universe.value);
+        if (selected()?.invitationOnly) body.invitationToken = invite.value.trim();
         try {
-          await postForm(form, withProvider ? '/api/auth/oauth/register' : '/api/auth/register', body);
+          const created = await postForm(form, withProvider ? '/api/auth/oauth/register' : '/api/auth/register', body);
+          if (created?.preregistered) return showResult(form, t('public.register.reserved') + ' ' + launchText(created.launchAt), signInLink());
         } catch (error) {
+          if (error.code === 'invitation_invalid') throw new Error(t('public.register.invite_invalid'));
           if (error.code === 'terms_changed') return terms.changed();
           if (error.code === 'sign_in_expired') return restart();
           if (error.code === 'account_exists') throw new Error(t('public.register.taken'));

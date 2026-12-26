@@ -185,7 +185,9 @@ td .details > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 
 /* Leave the current page readable while the next response is on its way. */
 .admin .changing-page { cursor: progress; }
-:root[data-motion="full"] .admin #content { animation: staff-page-in 160ms ease-out; }
+@supports not (view-transition-name: play-area) {
+  :root[data-motion="full"] .admin #content { animation: staff-page-in 160ms ease-out; }
+}
 @keyframes staff-page-in { from { opacity: .7; transform: translateY(2px); } }
 
 /* Keep the deadline and the phone navigation in one bar. Its actual height

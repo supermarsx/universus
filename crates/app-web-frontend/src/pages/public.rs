@@ -254,7 +254,9 @@ pub(crate) async fn register_page(
             new_password_fields()
         },
         // Shown by the script when there is a choice.
-        r#"<div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>"#.to_string(),
+        r#"<div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>
+<p class="callout" data-launch hidden></p>
+<div class="field" hidden><label for="invitation">{{public.register.invite}}</label><input id="invitation" name="invitation" autocomplete="off" spellcheck="false" autocapitalize="off" disabled></div>"#.to_string(),
         terms_fields(),
         format!(
             r#"<button type="submit" class="wide" disabled data-held>{{{{public.register.submit}}}}</button>{FEEDBACK}</form>{providers}
@@ -506,10 +508,32 @@ pub(crate) async fn legal_page(
         ([(header::CACHE_CONTROL, "no-store")], Html(body)).into_response()
     };
     if path == "/impressum" {
-        let links = locale.render(r#"<p class="legal-links">
-            <a href="https://consumer-redress.ec.europa.eu/" target="_blank" rel="noopener noreferrer">{{public.legal.adr}}</a>
-            <a href="https://www.livroreclamacoes.pt/" target="_blank" rel="noopener noreferrer">{{shell.complaints}}</a>
-          </p>"#);
+        let mut links = locale.render(r#"<p class="legal-links">
+            <a href="https://consumer-redress.ec.europa.eu/" target="_blank" rel="noopener noreferrer">{{public.legal.adr}}</a>"#);
+        let complaints = details
+            .get("complaintsLabel")
+            .filter(|s| !s.is_empty())
+            .map_or(locale.text("shell.complaints"), String::as_str);
+        let url = details
+            .get("complaintsUrl")
+            .map_or("https://www.livroreclamacoes.pt/", String::as_str);
+        let other = details
+            .get("footerLinks")
+            .into_iter()
+            .flat_map(|text| text.lines())
+            .filter_map(|line| line.split_once('|'));
+        for (name, url) in std::iter::once((complaints, url)).chain(other) {
+            if let Some(target) =
+                policy_target(url.trim(), &headers).filter(|s| s.starts_with("https://"))
+            {
+                links.push_str(&format!(
+                    r#"<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>"#,
+                    escape(&target),
+                    escape(name.trim())
+                ));
+            }
+        }
+        links.push_str("</p>");
         return render(legal_details(locale, &details) + &links);
     }
     let (text, key, label, topics) = if path == "/terms" {

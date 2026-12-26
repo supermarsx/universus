@@ -294,21 +294,24 @@
       answers.ahead(needsOf(entry));
       if (!looks.has(entry.skin)) await looks.want(entry.skin);
       if (mine !== round || signedOut) return;
-      looks.use(entry.skin);
-      drawShell(url, entry);
-      const content = $('#content');
-      content.innerHTML = entry.body;
-      if (document.documentElement?.dataset.motion === 'full') {
-        $('.page-picture')?.animate?.([{ opacity: .4 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
-      }
-      content.dataset.route = url.pathname;
-      pageAds.show(url.pathname, entry.ads);
-      const drawn = startView();
-      shell.refresh();
-      const heading = $('h1');
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
-      if (!position) return window.scrollTo(0, 0);
+      let drawn;
+      await crossfade(() => {
+        if (mine !== round || signedOut) return;
+        looks.use(entry.skin);
+        drawShell(url, entry);
+        const content = $('#content');
+        content.innerHTML = entry.body;
+        content.dataset.route = url.pathname;
+        pageAds.show(url.pathname, entry.ads);
+        drawn = startView();
+        shell.refresh();
+        const heading = $('h1');
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        if (!position) window.scrollTo(0, 0);
+        return drawn;
+      });
+      if (!position || mine !== round || signedOut) return;
       const place = holdPlace();
       place.goTo(position);
       // The page may still be too short, and the player may use it meanwhile.

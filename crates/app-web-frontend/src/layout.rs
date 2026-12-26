@@ -224,7 +224,7 @@ pub(crate) fn language_menu(locale: &'static Locale, path: &str, developer: bool
                 ""
             };
             format!(
-                r#"<li><button type="submit" name="lang" value="{tag}" lang="{tag}"{current}>{name}{check}</button></li>"#,
+                r#"<li><button type="submit" name="lang" value="{tag}" lang="{tag}"{current}>{name}<small>{tag}</small>{check}</button></li>"#,
                 tag = choice.tag,
                 name = choice.name,
                 check = icon("check"),
@@ -234,15 +234,14 @@ pub(crate) fn language_menu(locale: &'static Locale, path: &str, developer: bool
     let template = r#"<form method="post" action="/language" class="languages" aria-label="{{shell.language.label}}">
     <input type="hidden" name="next" value="@path">
     <details>
-      <summary>@icon<span>@short</span><span class="sr-only">{{shell.language.label}}: <span lang="@tag">@name</span></span>@open</summary>
-      <div class="language-list"><p>{{shell.language.label}}</p><ul>@choices</ul></div>
+      <summary lang="@tag"><span>@tag</span><span class="sr-only">{{shell.language.label}}: @name</span>@open</summary>
+      <div class="language-list"><p>@language-icon{{shell.language.label}}</p><ul>@choices</ul></div>
     </details>
   </form>"#;
     locale
         .render(template)
-        .replace("@icon", &icon("language"))
         .replace("@open", &icon("chevron"))
-        .replace("@short", &locale.short_name())
+        .replace("@language-icon", &icon("language"))
         .replace("@tag", locale.tag)
         .replace("@name", locale.name)
         .replace("@choices", &choices)
@@ -253,7 +252,7 @@ pub(crate) fn language_menu(locale: &'static Locale, path: &str, developer: bool
 pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more: &str) -> String {
     let template = r#"<footer class="site-footer">
   <nav class="footer-links" aria-label="{{shell.legal}}">
-    <a href="/help">{{page.help}}</a><a href="/status">{{public.status.link}}</a>
+    <a href="/help">@help-icon<span>{{page.help}}</span></a><a href="/status">@status-icon<span>{{public.status.link}}</span></a>
     @languages
     <details class="footer-legal"><summary>@info<span>{{shell.legal}}</span></summary>
       <div class="footer-menu">
@@ -261,7 +260,7 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
         <a href="/terms">{{shell.terms}}</a>
         <a href="/privacy-policy">{{shell.privacy}}</a>
         <button type="button" class="link-button" data-cookie-settings aria-haspopup="dialog">{{shell.cookies}}</button>
-        <a href="https://www.livroreclamacoes.pt/" target="_blank" rel="noopener noreferrer">{{shell.complaints}}</a>
+        <div data-footer-links data-complaints="{{shell.complaints}}"></div>
         @barrier@more
       </div>
     </details>
@@ -279,6 +278,8 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
         .replace("@barrier", &barrier_link(locale, path, BARRIERS.as_deref()))
         // Last, so that nothing in it is mistaken for a marker.
         .replace("@info", &icon("info"))
+        .replace("@help-icon", &icon("help"))
+        .replace("@status-icon", &icon("status"))
         .replace("@more", more)
         .replace("@languages", &language_menu(locale, path, developer))
 }

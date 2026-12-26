@@ -10,7 +10,7 @@
     const FRESH = 60000;
     /** Pages about the account and about money: nothing typed there is kept. */
     const PRIVATE_PAGES = /^\/(account|shop|matrix-shop)(\/|$)/;
-    const PRIVATE_FIELDS = /password|passwort|code|token|secret|cc-/i;
+    const PRIVATE_FIELDS = /password|passwort|code|token|secret|invitation|cc-/i;
     const typed = new Set();
     /** The button of the choice that is on its way. */
     let wanted = null;

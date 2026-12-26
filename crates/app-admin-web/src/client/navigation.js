@@ -78,13 +78,18 @@
         if (link.pathname === active) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
       });
-      $('#main > h1')?.remove();
-      const heading = $('#main > h1', doc);
-      if (heading) $('#content').before(heading);
-      $('#content').replaceWith(incoming);
-      incoming.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
-      const loadingView = mountStaffView();
+      let loadingView;
+      await crossfade(() => {
+        if (pendingVisit !== visit || signedOut) return;
+        $('#main > h1')?.remove();
+        const heading = $('#main > h1', doc);
+        if (heading) $('#content').before(heading);
+        $('#content').replaceWith(incoming);
+        incoming.focus({ preventScroll: true });
+        window.scrollTo(0, 0);
+        loadingView = mountStaffView();
+        return loadingView;
+      });
       await loadingView;
       if (pendingVisit !== visit || signedOut) return;
       if (url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();

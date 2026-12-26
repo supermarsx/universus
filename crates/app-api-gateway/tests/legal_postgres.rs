@@ -34,7 +34,7 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
     let path = "/api/auth/legal";
     let defaults = get(&app, path).await;
     let terms = get(&app, "/api/auth/options").await;
-    assert_eq!(defaults.as_object().unwrap().len(), 19);
+    assert_eq!(defaults.as_object().unwrap().len(), 22);
     for url in ["termsUrl", "privacyUrl"] {
         assert_eq!(defaults[url], terms["terms"][url]);
     }
@@ -43,6 +43,11 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
     let note = Some("Publish operator contact details");
     for (key, value) in [
         ("legal.operator", "Example & Company"),
+        (
+            "legal.footer_links",
+            "Support | https://example.test/support",
+        ),
+        ("legal.complaints_url", ""),
         ("legal.adr", "Contact the office for mediation."),
         ("legal.terms_url", "https://legal.example.test/terms?v=2"),
         ("legal.privacy_url", "https://legal.example.test/privacy"),
@@ -52,7 +57,12 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
             .await
             .unwrap();
     }
-    for key in ["legal.terms_url", "legal.privacy_url"] {
+    for key in [
+        "legal.terms_url",
+        "legal.privacy_url",
+        "legal.complaints_url",
+        "legal.footer_links",
+    ] {
         for bad in [
             "http://example.test/",
             "//example.test/",
@@ -72,7 +82,12 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
          UPDATE config_parameters SET is_secret=TRUE,current_value='hidden' WHERE parameter_key='legal.phone';"
     ).await.unwrap();
     let shown = get(&app, path).await;
-    assert_eq!(shown.as_object().unwrap().len(), 19);
+    assert_eq!(shown.as_object().unwrap().len(), 22);
+    assert_eq!(shown["complaintsUrl"], "");
+    assert_eq!(
+        shown["footerLinks"],
+        "Support | https://example.test/support"
+    );
     assert_eq!(shown["operator"], "Example & Company");
     assert_eq!(shown["adr"], "Contact the office for mediation.");
     assert_eq!(shown["termsUrl"], "https://legal.example.test/terms?v=2");

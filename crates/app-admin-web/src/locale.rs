@@ -188,11 +188,6 @@ pub(crate) fn of_request(headers: &HeaderMap) -> &'static Locale {
 }
 
 impl Locale {
-    /// `PT` for `pt-PT`.
-    pub(crate) fn short_name(&self) -> String {
-        self.tag[..2].to_uppercase()
-    }
-
     /// The text of a key. A missing one is a mistake that the tests find.
     pub(crate) fn text(&self, key: &str) -> &str {
         match self.texts.get(key) {

@@ -109,6 +109,15 @@ async function signUp(refusal, universes, cleared) {
 
 const universe = (id) => ({ id, name: `U${id}`, speed: 1, playerCount: 0, registrationOpen: true });
 
+test('one open universe is visible unless its administrator hides the selector', async () => {
+  const single = { ...universe(2), showSelectorWhenSingle: false };
+  assert.equal((await signUp('account_exists', [universe(1)])).field.hidden, false);
+  const hidden = await signUp('account_exists', [single]);
+  assert.equal(hidden.field.hidden, true);
+  assert.equal(hidden.sent.universeId, 2);
+  assert.equal((await signUp('account_exists', [single, universe(1)])).field.hidden, false);
+});
+
 test('clearing either required confirmation during registration prevents the request', async () => {
   for (const box of ['accept_terms', 'confirm_age']) {
     const seen = await signUp('unexpected', [universe(1)], box);
