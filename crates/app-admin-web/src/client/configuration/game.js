@@ -1008,9 +1008,25 @@
   function completeBotNames(names, count) {
     // Draw without replacement. Even 50 custom entries cannot exhaust the pool.
     const taken = new Set(names.map(s => s.toLowerCase()));
-    const pool = ['Rin', 'Lyra', 'Koda', 'Niko', 'Mika', 'Ari', 'Una', 'Ezra', 'Arlo', 'Sora', 'Milo', 'Kaia', 'Theo', 'Remy', 'Juno', 'Kira']
-      .flatMap(first => ['Nova', 'Sky', 'Fox', 'Wren', 'Vale', 'Frost', 'Rook', 'Blue', 'Kite', 'Ash', 'Grey', 'Dash'].map(last => first + last))
-      .filter(s => !taken.has(s.toLowerCase()));
+    const pool = [
+      'marlowe', 'niko', 'Emi', 'Huxley', 'julian', 'Kairos', 'lumi', 'Mila', 'lenny', 'Tomas',
+      'Rafi', 'leonie', 'Mari', 'Theo', 'Nora', 'Gus', 'Adri', 'Luna', 'Darcy', 'Liv',
+      'Olli', 'Afonso', 'Matteo', 'Enzo', 'Ines', 'Tessa', 'Linus', 'mara', 'Petra', 'Luca',
+      'Aria', 'otto', 'Roo', 'fynn', 'Cleo', 'Salma', 'Kaz', 'Mina', 'Hugo', 'Noemi',
+      'Rika', 'Robin', 'Simao', 'alma', 'Sol', 'Ravi', 'isa', 'Bea', 'Ren', 'Jojo',
+      'Alix', 'Kimi', 'Timo', 'Chiara', 'Leon', 'Zeca', 'Paolo', 'Willow', 'Maya', 'Esme',
+      'HugoL', 'Janne', 'ash_C', 'DaniK', 'JessT', 'RileyJ', 'LouB', 'LeoM', 'MaxP', 'joao_v',
+      'ana_s', 'kira_m', 'luis_f', 'FinnR', 'NicoG', 'benji', 'Maxie', 'Sammy', 'RoRo', 'Benny',
+      'Tobi', 'Mocha', 'koala', 'gazpacho', 'sundaze', 'lowkey', 'stargazer', 'Raincheck', 'Daydream', 'paperplane',
+      'Hazel', 'minttea', 'Firefly', 'walnut', 'luckycat', 'overcast', 'peachy', 'hiAgain', 'pixeljam', 'moonlit',
+      'SeaGlass', 'NightOwl', 'sundial', 'stillawake', 'Driftwood', 'autumnleaf', 'littlebear', 'offbeat', 'lowtide', 'noodler',
+      'SlowMo', 'Matcha', 'softserve', 'Sunbeam', 'reverb', 'sleepyhead', 'denim', 'Orbiter', 'JazzHands', 'Marzipan',
+      'rainyday', 'Northbound', 'Zigzag', 'Pepper', 'JuneBug', 'deepBlue', 'Sketchbook', 'Waffle', 'afterhours', 'teacup',
+      'Daybreak', 'sleepyfox', 'corgi', 'SpaceCadet', 'Bluejay', 'RiverRun', 'hazelnut', 'GreenTea', 'BitByBit', 'almostthere',
+      'Birch', 'mellow', 'SundayClub', 'warmcoffee', 'lostsock', 'rooftops', 'OddOneOut', 'CherryPie', 'PandaBear', 'MoonCake',
+      'Jazzcat', 'mango', 'icedcoffee', 'QuickDraw', 'lateagain', 'justpassing', 'wildflower', 'figjam', 'Starling', 'Marbles',
+      'Afterglow', 'cloudyday', 'PocketLint', 'seafoam', 'touchgrass', 'catnap', 'Toastie', 'quietstorm', 'DayTrip', 'Skywatch',
+    ].filter(s => !taken.has(s.toLowerCase()));
     const result = [...names];
     while (result.length < Math.min(count, 50)) {
       result.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
@@ -1053,7 +1069,7 @@
         $('[data-bot-preview]', form).replaceChildren(...starts.map((from, i) => {
           const item = document.createElement('li');
           const window = hours === 24 ? '00:00 - 24:00' : hour(from) + ' - ' + hour(from + hours);
-          item.textContent = (list[i] || t('configuration.bots.auto_name')) + '-\u2026 [BOT]  ' + window + ' UTC';
+          item.textContent = (list[i] || t('configuration.bots.auto_name')) + '\u2026 [BOT]  ' + window + ' UTC';
           return item;
         }));
       }

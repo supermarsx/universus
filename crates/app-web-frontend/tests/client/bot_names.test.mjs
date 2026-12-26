@@ -25,3 +25,12 @@ test('autofill preserves user names and completes a full unique batch', () => {
   assert.ok(botNamesValid(names, 50));
   assert.deepEqual(completeBotNames(names, 50), names);
 });
+
+test('admin autofill and automatic registration draw from the same varied handles', () => {
+  const backend = readFileSync(new URL('../../../platform-db/src/admin/bots.rs', import.meta.url), 'utf8');
+  const handles = [...backend.match(/const NAMES:[\s\S]*?\];/)[0].matchAll(/"([^"]+)"/g)].map(hit => hit[1]);
+  const suggestions = [...helpers.match(/const pool = \[[\s\S]*?\]\.filter/)[0].matchAll(/'([^']+)'/g)].map(hit => hit[1]);
+  assert.deepEqual(suggestions, handles);
+  assert.ok(handles.length > 100 && botNamesValid(handles, handles.length));
+  assert.ok(handles.some(name => name.includes('_')) && handles.some(name => name === name.toLowerCase()));
+});

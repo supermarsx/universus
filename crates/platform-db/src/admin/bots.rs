@@ -2,6 +2,7 @@
 
 use adapter_provider_bot::Personality;
 use deadpool_postgres::Object;
+use rand::seq::SliceRandom;
 use rand::Rng;
 use serde_json::{json, Value};
 
@@ -19,31 +20,179 @@ use crate::{
 pub const MAX_BOTS_PER_REQUEST: i32 = 50;
 pub const MAX_BOT_ACTIONS_PER_HOUR: i16 = 30;
 
-const NAMES: [&str; 24] = [
-    "Altair",
-    "Antares",
-    "Bellatrix",
-    "Canopus",
-    "Capella",
-    "Castor",
-    "Deneb",
-    "Electra",
-    "Elnath",
-    "Hadar",
-    "Izar",
-    "Kochab",
-    "Lyra",
-    "Merak",
-    "Mira",
-    "Naos",
-    "Phecda",
-    "Polaris",
-    "Regulus",
-    "Rigel",
-    "Sadr",
-    "Sirius",
-    "Spica",
-    "Vega",
+// A mix of nicknames, initials and ordinary online aliases. Keep the
+// admin autofill pool in sync (bot_names.test.mjs checks both).
+const NAMES: &[&str] = &[
+    "marlowe",
+    "niko",
+    "Emi",
+    "Huxley",
+    "julian",
+    "Kairos",
+    "lumi",
+    "Mila",
+    "lenny",
+    "Tomas",
+    "Rafi",
+    "leonie",
+    "Mari",
+    "Theo",
+    "Nora",
+    "Gus",
+    "Adri",
+    "Luna",
+    "Darcy",
+    "Liv",
+    "Olli",
+    "Afonso",
+    "Matteo",
+    "Enzo",
+    "Ines",
+    "Tessa",
+    "Linus",
+    "mara",
+    "Petra",
+    "Luca",
+    "Aria",
+    "otto",
+    "Roo",
+    "fynn",
+    "Cleo",
+    "Salma",
+    "Kaz",
+    "Mina",
+    "Hugo",
+    "Noemi",
+    "Rika",
+    "Robin",
+    "Simao",
+    "alma",
+    "Sol",
+    "Ravi",
+    "isa",
+    "Bea",
+    "Ren",
+    "Jojo",
+    "Alix",
+    "Kimi",
+    "Timo",
+    "Chiara",
+    "Leon",
+    "Zeca",
+    "Paolo",
+    "Willow",
+    "Maya",
+    "Esme",
+    "HugoL",
+    "Janne",
+    "ash_C",
+    "DaniK",
+    "JessT",
+    "RileyJ",
+    "LouB",
+    "LeoM",
+    "MaxP",
+    "joao_v",
+    "ana_s",
+    "kira_m",
+    "luis_f",
+    "FinnR",
+    "NicoG",
+    "benji",
+    "Maxie",
+    "Sammy",
+    "RoRo",
+    "Benny",
+    "Tobi",
+    "Mocha",
+    "koala",
+    "gazpacho",
+    "sundaze",
+    "lowkey",
+    "stargazer",
+    "Raincheck",
+    "Daydream",
+    "paperplane",
+    "Hazel",
+    "minttea",
+    "Firefly",
+    "walnut",
+    "luckycat",
+    "overcast",
+    "peachy",
+    "hiAgain",
+    "pixeljam",
+    "moonlit",
+    "SeaGlass",
+    "NightOwl",
+    "sundial",
+    "stillawake",
+    "Driftwood",
+    "autumnleaf",
+    "littlebear",
+    "offbeat",
+    "lowtide",
+    "noodler",
+    "SlowMo",
+    "Matcha",
+    "softserve",
+    "Sunbeam",
+    "reverb",
+    "sleepyhead",
+    "denim",
+    "Orbiter",
+    "JazzHands",
+    "Marzipan",
+    "rainyday",
+    "Northbound",
+    "Zigzag",
+    "Pepper",
+    "JuneBug",
+    "deepBlue",
+    "Sketchbook",
+    "Waffle",
+    "afterhours",
+    "teacup",
+    "Daybreak",
+    "sleepyfox",
+    "corgi",
+    "SpaceCadet",
+    "Bluejay",
+    "RiverRun",
+    "hazelnut",
+    "GreenTea",
+    "BitByBit",
+    "almostthere",
+    "Birch",
+    "mellow",
+    "SundayClub",
+    "warmcoffee",
+    "lostsock",
+    "rooftops",
+    "OddOneOut",
+    "CherryPie",
+    "PandaBear",
+    "MoonCake",
+    "Jazzcat",
+    "mango",
+    "icedcoffee",
+    "QuickDraw",
+    "lateagain",
+    "justpassing",
+    "wildflower",
+    "figjam",
+    "Starling",
+    "Marbles",
+    "Afterglow",
+    "cloudyday",
+    "PocketLint",
+    "seafoam",
+    "touchgrass",
+    "catnap",
+    "Toastie",
+    "quietstorm",
+    "DayTrip",
+    "Skywatch",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +295,39 @@ fn compact(mut n: i64) -> String {
     }
 }
 
+// End the stem at a non-digit. Reading from the right then gives the
+// universe (letters, empty for universe 1) and the local sequence (digits).
+// Reorder each hundred with a permutation so a batch is not visibly numbered.
+fn bot_username(stem: &str, universe_id: i64, number: i64) -> String {
+    let n = number as u64 - 1;
+    let tag = n / 100 * 100 + (n % 100 * 37 + 53) % 100;
+    let mut universe = universe_id - 1;
+    let mut letters = String::new();
+    while universe > 0 {
+        universe -= 1;
+        letters.push(char::from(b'a' + (universe % 26) as u8));
+        universe /= 26;
+    }
+    // A literal trailing underscore is doubled so even the stems
+    // "niko7" and "niko7_" have different visible prefixes.
+    let join = if stem.ends_with(|c: char| c.is_ascii_digit() || c == '_') {
+        "_"
+    } else {
+        ""
+    };
+    let name = format!("{stem}{join}{tag}{letters}{BOT_MARK}");
+    if name.len() <= 50 {
+        name
+    } else {
+        // Only near bigint limits. No natural handle contains a hyphen.
+        format!(
+            "{stem}-{}_{seq}{BOT_MARK}",
+            compact(universe_id),
+            seq = compact(number)
+        )
+    }
+}
+
 fn handle(name: &str) -> bool {
     (3..=16).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphabetic()
@@ -184,6 +366,18 @@ pub(super) async fn create(
         active_hours: Some(settings.active_hours),
         actions_per_hour: Some(settings.actions_per_hour),
     })?;
+    // Fill blank slots without replacement. Custom names always come first.
+    let mut available: Vec<_> = NAMES
+        .iter()
+        .copied()
+        .filter(|stem| !seen.contains(&stem.to_ascii_lowercase()))
+        .collect();
+    available.shuffle(&mut rand::thread_rng());
+    let mut stems = settings
+        .usernames
+        .iter()
+        .map(String::as_str)
+        .chain(available);
     let mut created = Vec::new();
     let first = rand::thread_rng().gen_range(0..Personality::ALL.len());
     for index in first..first + count.unsigned_abs() as usize {
@@ -215,18 +409,7 @@ pub(super) async fn create(
             .map_err(|_| StaffError::Database("invalid created account id".to_string()))?;
         let offset = index - first;
         let start = (settings.active_from_hour + settings.stagger_hours * offset as i16) % 24;
-        let stem = settings.usernames.get(offset).cloned().unwrap_or_else(|| {
-            const TAILS: [&str; 12] = [
-                "Fox", "Rook", "Wolf", "Kite", "Vale", "Red", "Byte", "Ace", "Sky", "Drift",
-                "Echo", "Ray",
-            ];
-            let mut rng = rand::thread_rng();
-            format!(
-                "{}{}",
-                NAMES[rng.gen_range(0..NAMES.len())],
-                TAILS[rng.gen_range(0..TAILS.len())]
-            )
-        });
+        let stem = stems.next().ok_or(StaffError::Invalid("usernames"))?;
         // Keep both the shard-independent universe and local sequence in
         // every handle, even when two simultaneous batches use the same list.
         let number: i64 = work
@@ -234,11 +417,7 @@ pub(super) async fn create(
             .query_one("SELECT nextval('bot_number_seq')", &[])
             .await?
             .get(0);
-        let name = format!(
-            "{stem}-{}_{}{BOT_MARK}",
-            compact(universe_id),
-            compact(number)
-        );
+        let name = bot_username(stem, universe_id, number);
         work.transaction.execute(
             "UPDATE users SET username = $2, is_bot = TRUE, email_verified = TRUE WHERE id = $1",
             &[&user_id, &name],
@@ -423,4 +602,32 @@ pub(super) async fn remove(work: &Work<'_>, scope: BotScope) -> Result<Done, Sta
         json!({"scope": scope.describe()}),
         json!({"scope": scope.describe(), "removing": removing}),
     ))
+}
+
+#[cfg(test)]
+mod username_tests {
+    use super::*;
+
+    #[test]
+    fn short_bot_handles_never_collide_across_universes_or_batches() {
+        let mut names = std::collections::HashSet::new();
+        assert!(NAMES.iter().all(|stem| handle(stem)));
+        for universe in [1, 2, 26, 27, 28, 500, i64::MAX] {
+            for number in (1..=250).chain([i64::MAX]) {
+                let name = bot_username("QuietOrbit", universe, number);
+                assert!(name.ends_with(BOT_MARK) && name.len() <= 50);
+                assert!(names.insert(name.to_ascii_lowercase()));
+                assert!(bot_username("SixteenCharacter", universe, number).len() <= 50);
+            }
+        }
+        assert_eq!(bot_username("niko", 1, 1), "niko53 [BOT]");
+        assert_eq!(bot_username("niko7", 2, 1), "niko7_53a [BOT]");
+        assert_eq!(bot_username("niko7_", 2, 1), "niko7__53a [BOT]");
+        let mut custom = std::collections::HashSet::new();
+        for stem in ["niko", "niko7", "niko7_", "niko7__", "niko71"] {
+            for id in 1..=1000 {
+                assert!(custom.insert(bot_username(stem, 1, id)));
+            }
+        }
+    }
 }

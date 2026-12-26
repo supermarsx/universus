@@ -691,7 +691,26 @@ async fn staff_make_change_and_remove_bots() {
     assert!(made["bots"][0]["username"]
         .as_str()
         .unwrap()
-        .starts_with("NightFox-1_"));
+        .starts_with("NightFox"));
+    assert!(made["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|bot| !bot["username"].as_str().unwrap().contains('-')));
+    let auto: std::collections::HashSet<_> = made["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(2)
+        .map(|row| {
+            row["username"]
+                .as_str()
+                .unwrap()
+                .trim_end_matches(" [BOT]")
+                .trim_end_matches(|c: char| c.is_ascii_digit())
+        })
+        .collect();
+    assert_eq!(auto.len(), 10);
     assert_eq!(made["bots"][1]["activeFromHour"], 13);
     assert_eq!(made["bots"][4]["activeFromHour"], 4);
     assert_eq!(yard.number("SELECT COUNT(DISTINCT username) FROM users WHERE is_bot AND RIGHT(username,6)=' [BOT]'").await, 12);
