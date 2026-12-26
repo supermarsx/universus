@@ -194,14 +194,62 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .panel-heading:last-child { margin-block-end: 0; }
 .eyebrow { display: block; color: var(--muted); font-size: .8125rem; }
 .callout { padding: var(--space-3) var(--space-4); margin-block-end: var(--space-4); background: color-mix(in srgb, var(--ice) 8%, var(--deck)); border: 1px solid var(--edge); border-inline-start: 2px solid var(--ice); border-radius: var(--radius); }
-.incidents { display: grid; gap: var(--gap); }
-.incidents > .panel { margin: 0; }
-.incidents h3 { overflow-wrap: anywhere; min-width: 0; }
-.incident > * + * { margin-block-start: .5rem; }
-.incident-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.incident-times { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; }
-.incident-times > div { display: flex; gap: .5rem; }
+/* One incident timeline for the public page and the in-game reader. */
+.public-page:has([data-view="status"]) {
+  width: min(48rem, 100% - 2rem);
+  margin-inline: auto;
+  margin-block-start: clamp(1.25rem, 6vh, 4rem);
+}
+.public-page:has([data-view="status"]) h1 { margin-block-end: .45rem; }
+.public-page:has([data-view="status"]) .lead { color: var(--muted); line-height: 1.5; margin-block-end: 1.25rem; }
+.game-reader:has(.status-board) { width: min(48rem, 100% - 1rem); }
+.game-reader .reader-text:has(.status-board) { max-height: min(72dvh, 100dvh - 8rem); padding: .25rem .4rem; }
+.status-board { min-width: 0; overflow-wrap: anywhere; container-type: inline-size; }
+.status-head, .incident-heading, .status-section > :is(h2,h3) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1rem;
+}
+.status-head {
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem;
+  background: var(--deck);
+}
+.status-signal { display: flex; align-items: center; flex: 1 1 17rem; min-width: 0; gap: .85rem; --signal: var(--ice); }
+.status-signal[data-state="up"] { --signal: var(--good); }
+.status-signal[data-state="degraded"] { --signal: var(--warn); }
+.status-signal[data-state="unavailable"] { --signal: var(--danger); }
+.status-signal > .icon {
+  width: 2.6rem; height: 2.6rem; flex: none; padding: .55rem;
+  border-radius: 50%; border: 1px solid currentColor; color: var(--signal);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.status-signal strong { display: block; font-size: 1.12rem; line-height: 1.35; }
+.status-signal span { display: block; font-size: .83rem; color: var(--muted); margin-block-start: .2rem; }
+.status-head button { margin-inline-start: auto; max-width: 100%; white-space: normal; min-height: 2.5rem; }
+@container (max-width: 28rem) {
+  .status-head button { width: 100%; }
+}
+.status-head button[data-pending] .icon { display: none; }
+.status-section { padding-block-start: 1.4rem; }
+.status-section > :is(h2,h3) { font-size: 1rem; margin-block-end: .75rem; gap: .55rem; }
+.status-empty { padding-inline-start: .8rem; border-inline-start: 2px solid var(--line-strong); color: var(--muted); }
+.incidents { list-style: none; padding: 0; margin: 0; }
+.incident { position: relative; padding-inline-start: 1.35rem; padding-block-end: 1.15rem; }
+.incident:last-child { padding-block-end: 0; }
+.incident::before {
+  content: ""; position: absolute; inset-block-start: .52rem; inset-inline-start: .1rem;
+  width: .6rem; height: .6rem; border: 2px solid var(--muted); border-radius: 50%;
+}
+.incident:not(:last-child)::after {
+  content: ""; position: absolute; inset-inline-start: .38rem; inset-block: 1.35rem -.25rem; border-inline-start: 1px solid var(--line);
+}
+.incident-heading :is(h3,h4) { font-size: 1rem; line-height: 1.5; flex: 1 1 13rem; min-width: 0; }
+.incident > * + * { margin-block-start: .45rem; }
+.incident-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.incident .field-hint { font-size: .8rem; }
+.incident-times { display: flex; flex-wrap: wrap; gap: .35rem 1.5rem; font-size: .85rem; }
+.incident-times > div { display: flex; flex-wrap: wrap; min-width: 0; gap: .15rem .5rem; }
 .incident-times dt { color: var(--muted); }
+.incident-times dd { margin: 0; }
+.incident-times time { font-variant-numeric: tabular-nums; }
 /* Told only if the script is late or does not come: it takes this away. */
 .still-loading { visibility: hidden; position: absolute; animation: appear .01ms 4s forwards; }
 @keyframes appear { to { visibility: visible; position: static; } }
