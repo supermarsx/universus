@@ -77,7 +77,7 @@ test('the simulator puts units only where they can be', () => {
 
 test('the simulator shows its form and what came out', () => {
   const { simulatedFleet, simulationResult, emptyFleet } = page(
-    ['src/client/components.js', 'src/client/gameplay/shared.js', 'src/client/gameplay/simulator.js'],
+    ['src/client/components.js', 'src/client/gameplay/shared.js', 'src/client/gameplay/simulator_images.js', 'src/client/gameplay/simulator.js'],
     'simulatedFleet, simulationResult, emptyFleet'
   );
   const target = simulatedFleet({ ...emptyFleet(), units: { heavy_laser: 7 }, engineer: true }, 'defenders', 0, 2);
