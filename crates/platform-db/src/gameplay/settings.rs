@@ -14,7 +14,7 @@ use super::buildings::open_building_levels;
 use super::effects::{load_work_speeds, GameplayWorkSpeeds};
 use super::research::{map_research_row, network_laboratories, research_select_sql, Laboratory};
 use super::settle::{
-    finish_read, lock_planet, map_planet_row, planet_select_sql, read_materialization_error,
+    finish_read, map_planet_row, materialize_planet, planet_select_sql, read_materialization_error,
     ON_VACATION,
 };
 use super::site::Site;
@@ -181,6 +181,18 @@ impl Database {
         user_id: &str,
         planet_id: &str,
     ) -> DbResult<Option<GameplayOrderContext>> {
+        Ok(self
+            .gameplay_building_context(user_id, planet_id)
+            .await?
+            .map(|ctx| ctx.orders))
+    }
+
+    /// Capture production rules and prices in the same transaction.
+    pub async fn gameplay_building_context(
+        &self,
+        user_id: &str,
+        planet_id: &str,
+    ) -> DbResult<Option<super::PlanetBuildingContext>> {
         let (Some(user_id), Some(planet_id)) =
             (parse_optional_id(user_id), parse_optional_id(planet_id))
         else {
@@ -191,7 +203,7 @@ impl Database {
             .transaction()
             .await
             .map_err(|error| error.to_string())?;
-        let context = match read_order_context(&transaction, user_id, planet_id).await {
+        let context = match read_building_context(&transaction, user_id, planet_id).await {
             Ok(context) => context,
             Err(GameplayWriteError::NotFound) => return Ok(None),
             Err(error) => return Err(read_materialization_error(error)),
@@ -235,7 +247,17 @@ pub(super) async fn read_order_context(
     user_id: i32,
     planet_id: i32,
 ) -> Result<GameplayOrderContext, GameplayWriteError> {
-    let locked = lock_planet(transaction, user_id, planet_id, None).await?;
+    Ok(read_building_context(transaction, user_id, planet_id)
+        .await?
+        .orders)
+}
+
+async fn read_building_context(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    planet_id: i32,
+) -> Result<super::PlanetBuildingContext, GameplayWriteError> {
+    let (locked, now) = materialize_planet(transaction, user_id, planet_id, None).await?;
     let planet = transaction
         .query_one(
             &format!("{} WHERE user_id = $1 AND id = $2", planet_select_sql()),
@@ -260,7 +282,7 @@ pub(super) async fn read_order_context(
         .await
         .map_err(map_write_db_error)?
         .get("speed");
-    Ok(GameplayOrderContext {
+    let orders = GameplayOrderContext {
         universe_speed,
         speeds: load_work_speeds(transaction, user_id).await?,
         open_buildings: open_building_levels(transaction, Site::Planet(planet_id)).await?,
@@ -270,6 +292,11 @@ pub(super) async fn read_order_context(
         economy: locked.economy,
         planet,
         research,
+    };
+    Ok(super::PlanetBuildingContext {
+        orders,
+        snapshot: now.settled,
+        depot_per_hour: locked.depot_per_hour,
     })
 }
 

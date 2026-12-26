@@ -265,6 +265,7 @@ pub(crate) struct LockedPlanet {
     /// The settings this planet was brought up to date with.
     pub(crate) economy: EconomySettings,
     /// From the same settings. Not read for a moon.
+    pub(super) depot_per_hour: i64,
     pub(crate) loot_fraction: Option<f64>,
 }
 
@@ -404,6 +405,18 @@ impl ResourceAccrualSnapshot {
             ProductionRate::Crystal => self.settings.crystal = value,
             ProductionRate::Deuterium => self.settings.deuterium = value,
         }
+    }
+
+    /// Nameplate figures use full sliders. Isolate a single generator and
+    // provide enough fuel to measure a reactor even on an empty planet.
+    pub(super) fn at_capacity(mut self, building: Building, level: i32) -> Self {
+        self.percentages = Percentages::FULL;
+        self.solar_satellites = 0;
+        self.solar_plant = 0;
+        self.fusion_reactor = 0;
+        self.deuterium = 1;
+        self.elapsed_seconds = 0.0;
+        self.with_level(building, level)
     }
 
     /// The same planet with one building at another level.
@@ -1068,6 +1081,7 @@ async fn planet_accrual(
             current_level,
             on_vacation,
             economy,
+            depot_per_hour: balance.fleet.depot_deuterium_per_hour,
             loot_fraction,
         },
         materialized,

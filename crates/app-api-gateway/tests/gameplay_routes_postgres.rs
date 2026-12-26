@@ -868,6 +868,22 @@ async fn saved_prices_and_times_apply_to_quotes_and_orders() {
     api.set("buildings.cost_multiplier", "0.5").await;
     api.set("buildings.time_multiplier", "3").await;
     let quote = building().await;
+    let catalogue = api
+        .data("GET", "/api/planets/:planet/buildings", None)
+        .await;
+    let factory = catalogue
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["buildingType"] == "roboticsFactory")
+        .unwrap();
+    assert_eq!(factory["levels"].as_array().unwrap().len(), 6);
+    let first = &factory["levels"][1];
+    for resource in ["metal", "crystal", "deuterium"] {
+        assert_eq!(first["cost"][resource], quote[resource]);
+    }
+    assert_eq!(first["seconds"], quote["timeSeconds"]);
+    assert_eq!(first["effects"]["speedMultiplier"], 2.0);
     let order = api
         .data("POST", "/api/planets/:planet/build", Some(build.clone()))
         .await;
@@ -932,6 +948,20 @@ async fn a_full_planet_refuses_buildings_and_shows_its_fields() {
         .data("GET", "/api/planets/:planet/buildings", None)
         .await;
     for item in catalog.as_array().unwrap() {
+        let levels = item["levels"].as_array().unwrap();
+        assert_eq!(levels[0]["cost"]["metal"], 0);
+        assert_eq!(levels[0]["seconds"], 0);
+        assert!(levels[1]["seconds"].as_i64().unwrap() > 0);
+        if item["buildingType"] == "metalMine" {
+            assert_eq!(levels[0]["effects"]["metalPerHour"], 0.0);
+            assert!(levels[1]["effects"]["metalPerHour"].as_f64().unwrap() > 0.0);
+            assert_eq!(levels[1]["cost"]["metal"], 60);
+            assert_eq!(levels[1]["effects"]["energyDemand"], 11.0);
+        }
+        if item["buildingType"] == "fusionReactor" {
+            assert!(levels[1]["effects"]["energySupply"].as_f64().unwrap() > 0.0);
+            assert!(levels[1]["effects"]["fusionFuelPerHour"].as_f64().unwrap() > 0.0);
+        }
         if item["buildingType"] == "shipyard" {
             assert_eq!(item["unavailableReason"], refusal.as_str());
         }

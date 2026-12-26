@@ -159,6 +159,7 @@ pub(crate) async fn lock_site(
             .map_err(map_write_db_error)?
             .get("vacation_mode"),
         economy: load_economy_settings(transaction, row.get("universe_id")).await?,
+        depot_per_hour: 0,
         loot_fraction: None,
     })
 }

@@ -167,6 +167,16 @@ async fn buildings_and_units_are_ordered_at_the_price_of_the_rules() {
             .clone()
     };
     let bare = world.get(&world.owner, &world.path("buildings")).await.1;
+    let levels = &of(&bare, "lunarBase")["levels"];
+    assert_eq!(levels.as_array().unwrap().len(), 6);
+    assert_eq!(levels[0]["effects"]["fields"], 1.0);
+    assert_eq!(levels[1]["effects"]["fields"], 4.0);
+    assert_eq!(levels[1]["cost"]["metal"], 20_000);
+    assert_eq!(levels[1]["cost"]["crystal"], 40_000);
+    assert_eq!(
+        of(&bare, "sensorPhalanx")["levels"][3]["effects"]["range"],
+        8.0
+    );
     assert_eq!(of(&bare, "shipyard")["refusalCode"], "needs_lunar_base");
     assert!(of(&bare, "lunarBase").get("refusalCode").is_none());
     let build = |building: &str| {

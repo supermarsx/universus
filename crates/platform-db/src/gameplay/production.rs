@@ -51,7 +51,6 @@ impl Percentages {
         self.0.map(|n| f64::from(n) / 100.0)
     }
 
-    #[cfg(test)]
     pub(super) const FULL: Self = Self([100; 6]);
 }
 

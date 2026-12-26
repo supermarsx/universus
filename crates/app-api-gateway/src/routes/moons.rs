@@ -106,6 +106,7 @@ struct UnitRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MoonBuildingPayload {
+    levels: Vec<platform_db::BuildingLevel>,
     demolition_enabled: bool,
     demolition_busy: bool,
     demolition_seconds: i64,
@@ -608,6 +609,7 @@ async fn buildings(
                     Err(refusal) => (None, Some(refusal)),
                 };
                 MoonBuildingPayload {
+                    levels: context.levels(building),
                     demolition_enabled,
                     demolition_busy,
                     demolition_seconds: if demolition_enabled && current_level > 0 {

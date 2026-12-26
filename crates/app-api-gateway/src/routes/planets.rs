@@ -179,6 +179,7 @@ struct BuildingQuotePayload {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BuildingCatalogItem {
+    levels: Vec<platform_db::BuildingLevel>,
     demolition_enabled: bool,
     demolition_busy: bool,
     demolition_seconds: i64,
@@ -619,10 +620,15 @@ async fn get_building_catalog_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let context = match building_state(&database, &user.user_id, &planet_id).await {
-        Ok(state) => state,
-        Err(response) => return response,
+    let catalog_context = match database
+        .gameplay_building_context(&user.user_id, &planet_id)
+        .await
+    {
+        Ok(Some(c)) => c,
+        Ok(None) => return not_found("Planet not found"),
+        Err(_) => return repository_unavailable(),
     };
+    let context = &catalog_context.orders;
     let Ok((demolition_enabled, demolition_busy)) = database
         .gameplay_demolition_state(&user.user_id, &planet_id, None)
         .await
@@ -635,12 +641,13 @@ async fn get_building_catalog_handler(
             let next_level = context
                 .next_building_level(building)
                 .unwrap_or(current_level);
-            match building_quote(&user.user_id, &context, building) {
+            match building_quote(&user.user_id, context, building) {
                 Ok(quote) => BuildingCatalogItem {
+                    levels: catalog_context.levels(building),
                     demolition_enabled,
                     demolition_busy,
                     demolition_seconds: if demolition_enabled && current_level > 0 {
-                        platform_db::quotes::demolition_seconds(&context, building)
+                        platform_db::quotes::demolition_seconds(context, building)
                             .unwrap_or_default()
                     } else {
                         0
@@ -650,14 +657,15 @@ async fn get_building_catalog_handler(
                     current_level,
                     next_level,
                     available: true,
-                    quote: Some(building_quote_payload(&context, building, &quote)),
+                    quote: Some(building_quote_payload(context, building, &quote)),
                     unavailable_reason: None,
                 },
                 Err(error) => BuildingCatalogItem {
+                    levels: catalog_context.levels(building),
                     demolition_enabled,
                     demolition_busy,
                     demolition_seconds: if demolition_enabled && current_level > 0 {
-                        platform_db::quotes::demolition_seconds(&context, building)
+                        platform_db::quotes::demolition_seconds(context, building)
                             .unwrap_or_default()
                     } else {
                         0
