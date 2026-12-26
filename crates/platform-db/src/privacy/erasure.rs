@@ -413,7 +413,7 @@ async fn erase_account(
     let emptied = transaction
         .execute(
             "UPDATE users
-             SET username = $3::TEXT,
+             SET username = $3::TEXT, bio = '',
                  email = $3::TEXT || '@privacy.invalid',
                  password_hash = '!privacy-erased!',
                  phone_number = NULL,

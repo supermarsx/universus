@@ -2347,14 +2347,14 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("users", "The account.")
         .people(&["id"])
         .personal(&[
-            "username", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
+            "username", "bio", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
             "country_code", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
         ])
         .query(
             "profile",
             "SELECT jsonb_build_object(
-                'id', id, 'universeId', universe_id, 'username', username, 'email', email,
+                'id', id, 'universeId', universe_id, 'username', username, 'bio', bio, 'email', email,
                 'phoneNumber', phone_number, 'language', language, 'createdAt', created_at,
                 'lastLogin', COALESCE(last_login_at, last_login), 'lastAddress',
                 COALESCE(last_login_ip, last_ip), 'countryCode', country_code,

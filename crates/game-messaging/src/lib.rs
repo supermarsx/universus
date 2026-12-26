@@ -113,6 +113,17 @@ pub fn check_subject(value: &str) -> Result<String, String> {
     Ok(value)
 }
 
+/// Public player and alliance profiles are plain text. Leading and trailing
+/// whitespace in these fields can be part of a drawing. Empty clears the text.
+pub fn check_profile_text(value: &str, max_chars: usize) -> Result<String, String> {
+    let value = value.replace("\r\n", "\n");
+    check(&value, "text", max_chars, |character| {
+        matches!(character, '\n' | '\t')
+    })?;
+    check_player_text(&value)?;
+    Ok(value)
+}
+
 /// 1 to [`BODY_MAX_CHARS`] characters. Line breaks and tabs are allowed.
 pub fn check_body(value: &str) -> Result<String, String> {
     let value = value.replace("\r\n", "\n");

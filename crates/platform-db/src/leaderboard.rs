@@ -101,6 +101,7 @@ pub struct PlayerStanding {
 /// in here: no address, no sign-in time and no location.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerProfileRow {
+    pub bio: String,
     pub id: i32,
     pub username: String,
     pub alliance: Option<(i32, String, String)>,
@@ -325,6 +326,35 @@ impl Database {
         standing(&transaction, user_id).await
     }
 
+    /// Only the signed-in player's own public card. The inner error is safe
+    /// to show, whereas database failures are internal.
+    pub async fn update_player_bio(
+        &self,
+        user_id: i32,
+        input: &str,
+    ) -> DbResult<Result<String, String>> {
+        let bio = match game_messaging::check_profile_text(input, 5_000) {
+            Ok(bio) => bio,
+            Err(error) => return Ok(Err(error)),
+        };
+        let client = self.pool.get().await.map_err(text)?;
+        let changed = client
+            .execute(
+                "UPDATE users SET bio = $2 WHERE id = $1 AND account_status = 'active'
+               AND NOT is_banned AND NOT privacy_erasure_pending
+               AND NOT privacy_restriction_active AND privacy_erased_at IS NULL
+               AND deleted_at IS NULL",
+                &[&user_id, &bio],
+            )
+            .await
+            .map_err(text)?;
+        Ok(if changed == 1 {
+            Ok(bio)
+        } else {
+            Err("No such player".to_string())
+        })
+    }
+
     /// `None` for an account of another universe and for one that is erased,
     /// being erased, deleted or restricted. The player always sees the own one.
     pub async fn player_profile(
@@ -337,7 +367,7 @@ impl Database {
         let transaction = read_only(&mut client).await?;
         let Some(row) = transaction
             .query_opt(
-                "SELECT account.id, account.username, account.vacation_mode,
+                "SELECT account.id, account.username, account.bio, account.vacation_mode,
                         alliance.id AS alliance_id, alliance.tag, alliance.name,
                         COALESCE(earned.points, 0) AS points, COALESCE(earned.number, 0) AS number
                  FROM users AS account
@@ -375,6 +405,7 @@ impl Database {
             .await
             .map_err(text)?;
         Ok(Some(PlayerProfileRow {
+            bio: row.get("bio"),
             id: row.get("id"),
             username: row.get("username"),
             alliance: row

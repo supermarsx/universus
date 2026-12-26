@@ -72,6 +72,54 @@ async fn found(
 }
 
 #[tokio::test]
+async fn profile_art_keeps_layout_on_creation_and_leader_edits() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let founder = sign_in(&db, "Founder", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let planet = full_planet(&db, &founder).await;
+    let create = |description: &str| {
+        call(
+            &app,
+            "POST",
+            "/api/alliances",
+            &founder,
+            Some(json!({"tag":"ART","name":"Stars","planetId":planet,"description":description})),
+        )
+    };
+    let (status, rejection) = create("site[dot]xyz").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(rejection["code"], "unsafe_player_text");
+    let art = "   /|\\  \n <--->  \n";
+    let (status, created) = create(art).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let profile = format!("/api/alliances/{}", created["data"]["id"]);
+    assert_eq!(
+        ok(&app, "GET", &profile, &other, None).await["description"],
+        art
+    );
+    let edit = |description: &str| {
+        call(
+            &app,
+            "PUT",
+            "/api/alliance",
+            &founder,
+            Some(json!({"description":description})),
+        )
+    };
+    assert_eq!(
+        edit("send me your password").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let changed = "\n   +---+  \n   | * |  ";
+    assert_eq!(edit(changed).await.0, StatusCode::OK);
+    assert_eq!(
+        ok(&app, "GET", &profile, &other, None).await["description"],
+        changed
+    );
+}
+
+#[tokio::test]
 async fn members_without_the_right_get_403_and_leaving_ends_membership() {
     let db = TestDatabase::create().await;
     let app = router(&db);

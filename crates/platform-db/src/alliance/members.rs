@@ -67,8 +67,9 @@ impl Database {
     ) -> AllianceResult<i32> {
         let name = check_name(&input.name).map_err(invalid)?;
         let tag = check_tag(&input.tag).map_err(invalid)?;
-        let description = check_text(&input.description, DESCRIPTION_MAX_CHARS)
-            .map_err(AllianceError::Invalid)?;
+        let description =
+            game_messaging::check_profile_text(&input.description, DESCRIPTION_MAX_CHARS)
+                .map_err(AllianceError::Invalid)?;
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
         lock_player(&transaction, user_id).await?;
@@ -126,7 +127,7 @@ impl Database {
         let description = change
             .description
             .as_deref()
-            .map(|text| check_text(text, DESCRIPTION_MAX_CHARS))
+            .map(|text| game_messaging::check_profile_text(text, DESCRIPTION_MAX_CHARS))
             .transpose()
             .map_err(AllianceError::Invalid)?;
         if let Some(preset) = &change.logo_preset {

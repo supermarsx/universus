@@ -1,9 +1,9 @@
 //! The own account and what players see of each other (RNK-009).
 
-use axum::extract::rejection::QueryRejection;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::{Extension, Json, Router};
 use game_leaderboard::Board;
 use platform_db::{Database, PlayerProfileRow, PlayerStanding};
@@ -21,12 +21,14 @@ use crate::response::{bad_request, not_found, success};
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/users/leaderboard", ActorPolicy::Player),
     rule!("GET", "/api/users/me", ActorPolicy::Player),
+    rule!("PUT", "/api/users/me/bio", ActorPolicy::Player),
     rule!("GET", "/api/users/:user_id/profile", ActorPolicy::Player),
 ];
 
 pub fn router() -> Router {
     Router::new()
         .route("/api/users/me", get(me_handler))
+        .route("/api/users/me/bio", put(bio_handler))
         .route("/api/users/leaderboard", get(leaderboard_handler))
         .route("/api/users/:user_id/profile", get(profile_handler))
 }
@@ -123,6 +125,31 @@ async fn leaderboard_handler(
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BioInput {
+    bio: String,
+}
+
+async fn bio_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    payload: Result<Json<BioInput>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid request body");
+    };
+    let (database, viewer, _) = match player(&user.user_id, db).await {
+        Ok(found) => found,
+        Err(refused) => return refused.into_response(),
+    };
+    match database.update_player_bio(viewer, &input.bio).await {
+        Ok(Ok(bio)) => success(json!({ "bio": bio })),
+        Ok(Err(reason)) => bad_request(&reason),
+        Err(error) => unavailable("profile", &error).into_response(),
+    }
+}
+
 async fn profile_handler(
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
@@ -147,6 +174,7 @@ fn profile_json(profile: &PlayerProfileRow) -> Value {
     let mut answer = json!({
         "id": profile.id,
         "username": profile.username,
+        "bio": profile.bio,
         "alliance": profile
             .alliance
             .as_ref()

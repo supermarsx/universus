@@ -83,6 +83,46 @@ async fn the_own_account_is_the_stored_one() {
     );
 }
 
+#[tokio::test]
+async fn profile_art_is_plain_text_and_only_the_owner_can_change_it() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let uri = format!("/api/users/{}/profile", ada.id);
+    let put = |body| call(&app, "PUT", "/api/users/me/bio", &ada, Some(body));
+    let art = "   /|\\   \r\n\t<=>  \r\n";
+    let (status, response) = put(json!({"bio":art})).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["data"]["bio"], art.replace("\r\n", "\n"));
+    let (rejected, _) = call(
+        &app,
+        "PUT",
+        "/api/users/me/bio",
+        &ben,
+        Some(json!({"userId":ada.id,"bio":"other"})),
+    )
+    .await;
+    assert!(rejected.is_client_error());
+    for (input, code) in [
+        ("site[dot]xyz".to_string(), "unsafe_player_text"),
+        ("send me your password".to_string(), "unsafe_player_text"),
+        ("hidden\u{202e}".to_string(), "text_unshowable"),
+        (" ".repeat(5001), "text_too_long"),
+    ] {
+        let (status, result) = put(json!({"bio": input})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{result}");
+        assert_eq!(result["code"], code, "{result}");
+    }
+    assert_eq!(
+        read(&app, &uri, &ben).await["data"]["bio"],
+        response["data"]["bio"]
+    );
+    assert_eq!(put(json!({"bio":"*".repeat(5000)})).await.0, StatusCode::OK);
+    assert_eq!(put(json!({"bio":""})).await.0, StatusCode::OK);
+    assert_eq!(read(&app, &uri, &ada).await["data"]["bio"], "");
+}
+
 /// RNK-009.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_profile_tells_others_nothing_private() {
@@ -102,6 +142,7 @@ async fn a_profile_tells_others_nothing_private() {
             "achievementsEarned",
             "alliance",
             "badges",
+            "bio",
             "id",
             "onVacation",
             "ranks",
@@ -111,6 +152,7 @@ async fn a_profile_tells_others_nothing_private() {
         "a new field here needs a decision that it is not private"
     );
     assert_eq!(profile["username"], "Ada");
+    assert_eq!(profile["bio"], "");
     assert!(!profile.to_string().to_lowercase().contains("example.com"));
 
     for uri in [
