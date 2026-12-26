@@ -65,6 +65,13 @@ pub fn note_universe(universe_id: i64) {
     });
 }
 
+/// Capture the request before spawning work. Each branch has its own span
+/// so a universe recorded on one branch cannot label the rest of the batch.
+pub fn branch<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
+    let id = request_id().unwrap_or_else(new_id);
+    with_new_id(span(&id), id, work)
+}
+
 /// An id of another service is kept if it looks like one of ours, so that nobody
 /// can write into the logs with it.
 pub fn accept_request_id(received: Option<&str>) -> String {

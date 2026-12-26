@@ -227,6 +227,49 @@ mod tests {
         });
     }
 
+    #[tokio::test]
+    async fn concurrent_turns_share_an_id_but_never_a_universe() {
+        use crate::http::{branch, note_universe, request_id};
+        let memory = Memory::default();
+        let target = memory.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .fmt_fields(JsonFields)
+            .event_format(JsonLine)
+            .with_writer(move || target.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let id = branch(async {
+            let turn = |id: i64| {
+                branch(async move {
+                    note_universe(id);
+                    tokio::task::yield_now().await;
+                    tracing::warn!(turn = id, "turn");
+                })
+            };
+            let one = tokio::spawn(turn(1));
+            let two = tokio::spawn(turn(2));
+            one.await.unwrap();
+            two.await.unwrap();
+            tracing::warn!("batch");
+            request_id().unwrap()
+        })
+        .await;
+        let text = String::from_utf8(memory.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines.iter().all(|line| line["request_id"] == id));
+        for turn in [1, 2] {
+            assert!(lines
+                .iter()
+                .any(|line| line["turn"] == turn && line["universe_id"] == turn));
+        }
+        assert!(lines[2].get("universe_id").is_none());
+        assert!(request_id().is_none());
+    }
+
     #[test]
     fn a_line_is_json_with_the_request_and_without_secrets() {
         let memory = Memory::default();

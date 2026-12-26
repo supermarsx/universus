@@ -637,7 +637,10 @@ async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Respons
             }
         }
         Reach::Universe(universe_id) => match site.router.shard_of_universe(universe_id).await {
-            Ok(Some(shard)) => site.ask(shard.shard_id(), request).await,
+            Ok(Some(shard)) => {
+                platform_observability::http::note_universe(universe_id);
+                site.ask(shard.shard_id(), request).await
+            }
             Ok(None) => error(StatusCode::NOT_FOUND, "not_found"),
             Err(cause) => directory_error(cause),
         },

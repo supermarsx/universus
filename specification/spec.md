@@ -236,6 +236,6 @@ Found by the comparison of 2026-12-23. The text is the rule; either the program 
 | Requirement | What the program does |
 | --- | --- |
 | A11-015, A11-016, A11-018, OPS-011 | CI has a job that checks accessibility and compares pictures, but it has not run yet, and the kept pictures were made on Windows |
-| OPS-005 | Only the API gateway writes the universe into the log lines of a request. The admin API and the workers do not |
+| OPS-005 | Gateway requests, scoped admin settings, universe routes, scoped privacy actions and individual bot turns can carry a universe. Other worker paths remain to be checked. Cross-universe batches have no single universe. |
 | OPS-014, REL-003, REL-004, TST-007 | The load run (`tests/load`) and the final journey (`tests/e2e`) are written, but no run has been accepted yet |
 | IMG-024, IMG-026 | Partial. Giant platforms reflect development stages. Individual building and defence placement remains open. See the requirement tests for the remaining image effects and regression coverage |

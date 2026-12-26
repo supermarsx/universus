@@ -371,14 +371,14 @@ where
     let failures = shards
         .once_per_shard(|shard| {
             let (work, answers) = (work.clone(), answers.clone());
-            async move {
+            platform_observability::http::branch(async move {
                 let answer = work(shard.database().clone()).await?;
                 answers
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(answer);
                 Ok(())
-            }
+            })
         })
         .await;
     for (shard_id, error) in &failures {

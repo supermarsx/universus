@@ -562,8 +562,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | A11-007 | `tests/a11y/keyboard.mjs` |
 | A11-008 | `crates/app-web-frontend/tests/client/warnings.test.mjs` (part: the announcement of an attack) |
 | A11-009 | `tests/a11y/walk.mjs`, `tests/a11y/keyboard.mjs` |
-| A11-010 | Open: no test looks at it |
-| A11-011 | Open: no test looks at it |
+| A11-010 | `crates/app-web-frontend/tests/client/visual_equivalents.test.mjs` compares the system list and orbital data, battle counts and losses, and leaderboard values against the visualizations. |
+| A11-011 | Partial. `tests/a11y/motion.test.mjs` checks non-colour cues, forced colours, motion preferences and peak frequency on individual portrait animation tracks. Combined luminance and canvas effects still need review. |
 | A11-012 | `crates/app-web-frontend/tests/client/warnings.test.mjs`, `adm/rbac::adm_008_and_009_sessions_end_and_destructive_actions_need_a_recent_proof` |
 | A11-013 | `site/look::only_pages_of_the_game_show_own_css`, `site/look::own_css_is_only_in_the_sheet_for_the_game` |
 | A11-014 | `tests/a11y/walk.mjs` |
@@ -849,7 +849,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | OPS-002 | `db/monitoring::ops_002_an_old_schema_and_a_stopped_database_are_not_ready` |
 | OPS-003 | `db/monitoring::ops_003_figures_count_what_is_late_and_stop_when_it_is_done`, `crates/app-api-gateway/tests/routes.rs::ops_003_the_public_port_shows_no_metrics` |
 | OPS-004 | `observability-service/tests/alerts.test.yml` (part: not the alerts for backups) |
-| OPS-005 | `crates/platform-observability/src/logs.rs::a_line_is_json_with_the_request_and_without_secrets` (part: only the API gateway names the universe of a request) |
+| OPS-005 | `crates/platform-observability/src/logs.rs::a_line_is_json_with_the_request_and_without_secrets` and `crates/platform-observability/src/logs.rs::concurrent_turns_share_an_id_but_never_a_universe` (partial coverage of single-universe operations) |
 | OPS-006 | By hand: CI only checks that Compose accepts the files |
 | OPS-007 | By hand: `scripts/deploy/staging.ps1` upgrades a filled database |
 | OPS-008 | By hand: `scripts/deploy/staging.ps1` returns to the former images |

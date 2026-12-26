@@ -85,6 +85,9 @@ fn check_scope(headers: &HeaderMap, scope: Option<i64>) -> Result<(), StaffError
             return Err(StaffError::Invalid("universe_id"));
         }
     }
+    if let Some(id) = scope {
+        platform_observability::http::note_universe(id);
+    }
     Ok(())
 }
 

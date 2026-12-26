@@ -244,6 +244,9 @@ async fn require_live_tenant_admin(
     if !covered && (about_one || named.is_some()) {
         return error(StatusCode::FORBIDDEN, "privacy_admin_forbidden");
     }
+    if about_one || named.is_some() {
+        platform_observability::http::note_universe(universe_id);
+    }
     let token = request
         .headers()
         .get(header::AUTHORIZATION)

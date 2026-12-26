@@ -65,13 +65,18 @@ pub async fn play_due_bots(
     let mut players = JoinSet::new();
     for _ in 0..TURNS_AT_ONCE {
         let (database, places, counts) = (database.clone(), places.clone(), counts.clone());
-        players.spawn(async move {
+        players.spawn(platform_observability::http::branch(async move {
             while Instant::now() < deadline {
                 let _place = places.acquire().await.map_err(|error| error.to_string())?;
                 let Some(turn) = database.claim_bot_turn().await? else {
                     break;
                 };
-                let index = match play(&database, turn).await {
+                let outcome = platform_observability::http::branch(async {
+                    platform_observability::http::note_universe(turn.universe_id);
+                    play(&database, turn).await
+                })
+                .await;
+                let index = match outcome {
                     Ok(Outcome::Rested) => 0,
                     Ok(Outcome::Acted) => 1,
                     Ok(Outcome::Refused) => 2,
@@ -80,7 +85,7 @@ pub async fn play_due_bots(
                 counts[index].fetch_add(1, Ordering::Relaxed);
             }
             Ok::<_, String>(())
-        });
+        }));
     }
     while let Some(player) = players.join_next().await {
         player.map_err(|error| error.to_string())??;
