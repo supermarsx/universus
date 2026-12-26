@@ -10,7 +10,7 @@ export default [
       const vera = await world.staff('Vera');
       const universe = world.facts.universe;
       const shard = await world.shardOf(universe);
-      await vera.show('universes', 'list');
+      await vera.openUniverse(universe);
       await vera.change('speed', universe, { speed: '100', fleetSpeedMultiplierMilli: '10' });
       const [row] = await world.rows(shard, `SELECT speed, fleet_speed_multiplier_milli AS fleets FROM universes WHERE id = ${universe}`);
       world.check('the speeds are in the database', Number(row.speed) === 100 && Number(row.fleets) === 10_000, row);

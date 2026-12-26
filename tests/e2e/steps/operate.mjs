@@ -182,14 +182,22 @@ export default [
     }
   },
   {
-    // Waits for FX9/FX10: with two databases "Create universe" answers 409
-    // (shard_required). The step asks for what ADM and SHD want and goes no other way.
     id: 'universe', name: 'Staff create another universe', requirements: ['UNI-001', 'SHD-004'], needs: ['staff'],
     async run(world) {
       const vera = await world.staff('Vera');
       const known = (await world.rows('shard-1', 'SELECT universe_id AS id FROM directory_universes')).map(({ id }) => id);
       await vera.show('universes', 'list');
-      await vera.change('create', undefined, { name: 'Far Reach', speed: '100', registrationOpen: true });
+      await vera.act('create');
+      await vera.dialog();
+      const next = () => vera.click('dialog[open] [data-edit] button[type=submit]');
+      await vera.set('#edit-name', 'Far Reach');
+      await vera.expect("!!document.querySelector('#edit-shardId')?.value", 'no server selected for the new universe');
+      await next();
+      await vera.expect("!!document.querySelector('[data-wizard-step=\"2\"]')", 'the game settings step does not open');
+      await vera.set('#edit-speed', '100');
+      await next();
+      await vera.expect("!!document.querySelector('[data-wizard-step=\"3\"]')", 'the access step does not open');
+      await vera.change(null, undefined, { registrationOpen: true });
       const rows = await world.need('one more universe is in the directory', () => world.rows('shard-1', 'SELECT universe_id AS id, shard_id AS shard FROM directory_universes'), (all) => all.length === known.length + 1);
       const { id, shard } = rows.find((row) => !known.includes(row.id));
       const found = await world.both(`SELECT name FROM universes WHERE id = ${id}`);
@@ -221,7 +229,7 @@ export default [
       const source = await world.shardOf(universe);
       const target = source === 'shard-1' ? 'shard-2' : 'shard-1';
       const home = await world.planet('Mira');
-      await vera.show('universes', 'list');
+      await vera.openUniverse(universe);
       await vera.change('speed', universe, { speed: '100', fleetSpeedMultiplierMilli: '10' });
       const [pace] = await world.rows(source, `SELECT speed, fleet_speed_multiplier_milli AS fleets FROM universes WHERE id = ${universe}`);
       world.check('its speeds are in the database of its server', Number(pace.speed) === 100 && Number(pace.fleets) === 10_000, pace);

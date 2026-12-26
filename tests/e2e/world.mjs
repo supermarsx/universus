@@ -310,6 +310,13 @@ function staff(world, name, page) {
       if (tab) await page.expect(`document.querySelector('#tab-${tab}')?.getAttribute('aria-selected')==='true'`, `the tab ${tab} does not open`);
       await page.ready();
     },
+    /** Open the directory entry before using controls on a universe's own page. */
+    async openUniverse(id) {
+      await page.show('universes', 'list');
+      await page.click(`main table a[data-universe="${Number(id)}"]`);
+      await page.expect(`new URLSearchParams(location.search).get('id')===${quoted(String(id))} && !!document.querySelector('[data-universe-list]')`, `universe ${id} does not open`);
+      await page.ready();
+    },
     /** Presses the button of an action, in the open dialog, the open tab or the page. */
     async act(action, id) {
       const button = `[data-act="${action}"]${id === undefined ? '' : `[data-id="${id}"]`}`;
@@ -373,14 +380,15 @@ function staff(world, name, page) {
     /** Changes a setting of the game, or gives the default back when no value is named. */
     async setting(key, value) {
       if (!page.categories) {
-        page.categories = {};
-        for (const { category } of (await page.ask('GET', 'settings')).data.categories) {
-          for (const setting of (await page.ask('GET', `settings?category=${category}`)).data.settings) page.categories[setting.key] = category;
-        }
+        // The global response already includes the settings from every topic.
+        const { settings } = (await page.ask('GET', 'settings')).data;
+        page.categories = Object.fromEntries(settings.map(({ key, category }) => [key, category]));
       }
       const category = page.categories[key];
       if (!category) throw Error(`no setting ${key} at the admin site`);
-      if (new URL(await page.js('location.href')).search !== `?tab=${category}`) await page.show('settings', category);
+      const address = new URL(await page.js('location.href'));
+      if (!address.pathname.endsWith('/settings') || address.search !== `?tab=${category}`) await page.show('settings', category);
+      await page.expect("document.querySelector('#settings-scope')?.value===''", `expected global defaults for ${key}`);
       await page.change(value === undefined ? 'reset' : 'edit', key, value === undefined ? undefined : { value });
       await sleep(300);
       await page.ready();
