@@ -145,6 +145,14 @@ async fn signed_routes_use_authoritative_persisted_gameplay_state() {
         ),
         (
             "POST",
+            format!("/api/planets/{}/production-preview", first_planet.id),
+            Some(json!({
+                "metalMine":100,"crystalMine":100,"deuteriumSynthesizer":100,
+                "solarPlant":100,"fusionReactor":100,"solarSatellite":100,"autoBalance":true
+            })),
+        ),
+        (
+            "POST",
             format!("/api/planets/{}/build-quote", first_planet.id),
             Some(json!({"buildingType": "metalMine"})),
         ),
@@ -1352,6 +1360,85 @@ async fn demolition_requires_an_explicit_level_and_obeys_the_admin_switch() {
     assert_eq!(catalog[0]["demolitionSeconds"], seconds);
     let stale = json!({"buildingType":"metalMine","expectedLevel":3,"commandId":"demo-route-2"});
     api.conflict(route, Some(stale)).await;
+}
+
+#[tokio::test]
+async fn production_preview_validates_balances_and_never_saves() {
+    let api = Api::create().await;
+    api.client
+        .batch_execute(
+            "UPDATE planets SET metal_mine=10,crystal_mine=5,deuterium_synthesizer=5,solar_plant=5",
+        )
+        .await
+        .unwrap();
+    let route = "/api/planets/:planet/production-preview";
+    let save = "/api/planets/:planet/production-settings";
+    let mut input = json!({
+        "metalMine": 90, "crystalMine": 80, "deuteriumSynthesizer": 70,
+        "solarPlant": 60, "fusionReactor": 50, "solarSatellite": 40
+    });
+    let mut unsigned = request(
+        "POST",
+        &route.replace(":planet", &api.planet),
+        "",
+        Some(input.clone()),
+    );
+    unsigned.headers_mut().remove(header::AUTHORIZATION);
+    let response = api.app.clone().oneshot(unsigned).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let snapshot = "SELECT xmin::text, (SELECT count(*) FROM gameplay_commands) FROM planets";
+    let before = api.client.query_one(snapshot, &[]).await.unwrap();
+    assert_eq!(
+        api.send("POST", route, Some(input.clone())).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let expected = input.clone();
+    input["autoBalance"] = json!(false);
+    let mut ambiguous = input.clone();
+    ambiguous["commandId"] = json!("ambiguous");
+    assert_eq!(
+        api.send("POST", save, Some(ambiguous)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    for (name, value) in [
+        ("commandId", json!("must-never-save")),
+        ("autoBalance", json!("false")),
+        ("metalMine", json!(55)),
+        ("solarPlant", json!(110)),
+        ("solarSatellite", json!(null)),
+    ] {
+        let mut bad = input.clone();
+        bad[name] = value;
+        assert_eq!(
+            api.send("POST", route, Some(bad)).await.0,
+            StatusCode::BAD_REQUEST,
+            "{name}"
+        );
+    }
+    let raw = api.data("POST", route, Some(input.clone())).await;
+    assert_eq!(raw["settings"], expected);
+    assert!(number(&raw["energy"], "net") < 0);
+    input["autoBalance"] = json!(true);
+    let preview = api.data("POST", route, Some(input)).await;
+    assert!(number(&preview["energy"], "net") >= 0);
+    for source in ["solarPlant", "solarSatellite", "fusionReactor"] {
+        assert_eq!(preview["settings"][source], expected[source]);
+    }
+    let after = api.client.query_one(snapshot, &[]).await.unwrap();
+    assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+    assert_eq!(before.get::<_, i64>(1), after.get::<_, i64>(1));
+    let mut chosen = preview["settings"].clone();
+    chosen["commandId"] = json!("apply-preview");
+    assert_eq!(
+        api.data("POST", save, Some(chosen)).await,
+        preview["settings"]
+    );
+    let actual = api
+        .data("GET", "/api/planets/:planet/resources", None)
+        .await;
+    assert_eq!(actual["energy"], preview["energy"]);
+    assert_eq!(actual["productionPerHour"], preview["productionPerHour"]);
 }
 
 #[tokio::test]
