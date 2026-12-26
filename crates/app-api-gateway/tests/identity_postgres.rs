@@ -61,6 +61,7 @@ impl Site {
         let turn = TURN.get_or_init(Mutex::default).lock().await;
         for (name, value) in [
             ("UNIVERSUS_ENV", "test"),
+            ("PUBLIC_SITE_URL", "https://play.example.test"),
             ("JWT_SECRET", "integration-only-jwt-secret"),
             ("AUTH_ALLOW_LEGACY_HS256", "true"),
         ] {
@@ -573,6 +574,160 @@ async fn addresses_are_verified_changed_and_restored_by_link() {
     assert_eq!(link("undo", undo).await.code(), "link_invalid");
     assert!(!site.is_live(&changed).await);
     assert_eq!(login("alice@example.test").await.status, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passkey_supplements_totp_and_never_replaces_primary_authentication() {
+    use webauthn_authenticator_rs::{
+        prelude::{Url, WebauthnAuthenticator},
+        softpasskey::SoftPasskey,
+    };
+
+    let site = Site::open().await;
+    let session = site.register("Alice").await.access();
+    let options = "/api/auth/passkeys/register/options";
+    let finish = "/api/auth/passkeys/register/finish";
+    let list = "/api/auth/passkeys";
+    let email = "alice@example.test";
+    let origin = Url::parse("https://play.example.test").unwrap();
+    let mut device = SoftPasskey::new(true);
+    assert!(!site
+        .post(options, None, json!({}))
+        .await
+        .status
+        .is_success());
+    assert!(!site
+        .post(options, Some(&session), json!({}))
+        .await
+        .status
+        .is_success());
+    let enrollment = site
+        .post(
+            "/api/auth/second-factor/enrolment",
+            Some(&session),
+            json!({"password":PASSWORD}),
+        )
+        .await;
+    let secret = enrollment.body["data"]["secret"].as_str().unwrap();
+    let confirmed = site
+        .post(
+            "/api/auth/second-factor/confirmation",
+            Some(&session),
+            json!({"code":totp(secret,0)}),
+        )
+        .await;
+    let recovery = confirmed.body["data"]["recoveryCodes"][0].as_str().unwrap();
+    let signed_in = site.login(email, PASSWORD, Some(recovery)).await.access();
+    let token = Some(signed_in.as_str());
+    let response = site.post(options, token, json!({})).await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+    let registration = &response.body["data"];
+    assert_eq!(registration["publicKey"]["rp"]["id"], "play.example.test");
+    assert_eq!(
+        registration["publicKey"]["authenticatorSelection"]["userVerification"],
+        "required"
+    );
+    assert!(registration.get("state").is_none());
+    let credential = device
+        .do_registration(
+            origin.clone(),
+            serde_json::from_value(registration.clone()).unwrap(),
+        )
+        .unwrap();
+    let id = credential.id.clone();
+    let request =
+        json!({"challengeId":registration["challengeId"],"name":"Laptop","credential":credential});
+    let saved = site.post(finish, token, request.clone()).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(
+        site.post(finish, token, request).await.code(),
+        "second_factor_invalid"
+    );
+    assert_eq!(
+        site.get(list, &signed_in).await.body["data"],
+        json!({"available":true,"keys":[{"id":id,"name":"Laptop"}]})
+    );
+
+    let refused = site.login(email, "IncorrectPassword1", None).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert!(refused.body["data"]["passkey"].is_null());
+    let mut assertion = |answer: Answer, origin: Url| {
+        assert_eq!(answer.code(), "second_factor_required");
+        let challenge = &answer.body["data"]["passkey"];
+        assert_eq!(
+            challenge["publicKey"]["userVerification"], "required",
+            "{}",
+            answer.body
+        );
+        assert!(challenge.get("state").is_none());
+        let signed = device
+            .do_authentication(origin, serde_json::from_value(challenge.clone()).unwrap())
+            .unwrap();
+        format!(
+            "webauthn:{}",
+            json!({"challengeId":challenge["challengeId"],"credential":signed})
+        )
+    };
+    let other = Url::parse("https://play.example.test:8443").unwrap();
+    let wrong = assertion(site.login(email, PASSWORD, None).await, other);
+    assert_eq!(
+        site.login(email, PASSWORD, Some(&wrong)).await.code(),
+        "second_factor_invalid"
+    );
+    let code = assertion(site.login(email, PASSWORD, None).await, origin.clone());
+    let verified = site.login(email, PASSWORD, Some(&code)).await.access();
+    assert_eq!(
+        site.get("/api/auth/session", &verified).await.body["data"]["secondFactorVerified"],
+        true
+    );
+    assert_eq!(
+        site.login(email, PASSWORD, Some(&code)).await.code(),
+        "second_factor_invalid"
+    );
+
+    site.sql
+        .batch_execute("UPDATE auth_sessions SET authenticated_at = now() - interval '11 minutes'")
+        .await
+        .unwrap();
+    let stale = site
+        .post(
+            "/api/auth/passkeys/remove",
+            Some(&verified),
+            json!({"id":id}),
+        )
+        .await;
+    assert_eq!(stale.code(), "step_up_required");
+    let step = "/api/auth/step-up";
+    let challenge = site
+        .post(step, Some(&verified), json!({"password":PASSWORD}))
+        .await;
+    let proof = assertion(challenge, origin.clone());
+    let renewed = site
+        .post(
+            step,
+            Some(&verified),
+            json!({"password":PASSWORD,"code":proof}),
+        )
+        .await;
+    assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.body);
+    let outstanding = assertion(site.login(email, PASSWORD, None).await, origin);
+    let removed = site
+        .post(
+            "/api/auth/passkeys/remove",
+            Some(&verified),
+            json!({"id":id}),
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(
+        site.login(email, PASSWORD, Some(&outstanding)).await.code(),
+        "second_factor_invalid"
+    );
+    let fallback = site.login(email, PASSWORD, None).await;
+    assert_eq!(fallback.code(), "second_factor_required");
+    assert!(fallback.body["data"]["passkey"].is_null());
+    let backup = confirmed.body["data"]["recoveryCodes"][1].as_str().unwrap();
+    site.login(email, PASSWORD, Some(backup)).await.access();
 }
 
 #[tokio::test(flavor = "multi_thread")]

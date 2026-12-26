@@ -981,12 +981,11 @@ pub(super) async fn confirm_second_factor(
         return Ok(false);
     }
     let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
-        return Err(refusal(
-            StatusCode::FORBIDDEN,
-            "second_factor_required",
-            "Enter the code from your authenticator app or a recovery code.",
-        )
-        .into());
+        return Err(
+            super::passkeys::second_factor_required(database, account_id)
+                .await
+                .into(),
+        );
     };
     let keys = identity_keys()?;
     let digest = security.digest_account_id(account_id);
@@ -997,6 +996,11 @@ pub(super) async fn confirm_second_factor(
         CONFIRMATION_LIMIT,
     )
     .await?;
+    if let Some(assertion) = code.strip_prefix("webauthn:") {
+        super::passkeys::verify(database, account_id, assertion).await?;
+        clear_attempts(accounts, AuthAttemptScope::SecondFactor, &digest).await?;
+        return Ok(true);
+    }
     let outcome = database
         .verify_second_factor(
             account_id,
