@@ -38,7 +38,10 @@
       const root = page.root;
       // Do not keep an idle operator signed in as other people make changes.
       if (Date.now() - lastInput > 30000 || sessionTimes.end() <= serverNow()) return;
-      if ($('dialog[open]') || $('#content :focus') || root.matches('[aria-busy=true]')) return;
+      if ($('dialog[open]') || root.matches('[aria-busy=true]')) return;
+      // The chat appends messages without replacing the focused composer.
+      if (root.dataset.view === 'staff-chat') return page.refreshChat?.();
+      if ($('#content :focus')) return;
       if (root.dataset.view === 'overview') page.load(root);
       else if (!$('#content form, #content input, #content textarea, #content [contenteditable]')) restartView(root);
       else notify({ id: 'updates', text: t('admin.live.changed'), action: {
@@ -55,6 +58,7 @@
         backoff = 1000;
         socket.send('tab:' + staffTab);
         document.documentElement.dataset.live = 'connected';
+        if (page?.refreshChat) update();
       };
       socket.onmessage = ({ data }) => {
         if (data === 'changed') {
@@ -74,7 +78,9 @@
       };
     };
     const active = () => {
+      const idle = Date.now() - lastInput > 30000;
       lastInput = Date.now();
+      if (idle && page?.refreshChat) update();
       if (staffSocket?.readyState === 3 || !staffSocket) connect();
     };
     document.addEventListener('pointerdown', active);
