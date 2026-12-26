@@ -20,7 +20,7 @@ const KIB = 1024;
 const paths = (cost, part) => cost.sent.map(({ url }) => url.replace(GAME, '')).filter((url) => url.includes(part));
 const shownPage = () => page.js(`({path:location.pathname,title:document.title,h1:document.querySelector('h1').textContent,focus:document.activeElement?.tagName,route:document.querySelector('#content').dataset.route,meta:document.querySelector('meta[name="route-path"]').content,current:[...document.querySelectorAll('.rail [aria-current="page"]')].map(n=>n.getAttribute('href')),next:document.querySelector('.languages input[name="next"]').value,view:!!document.querySelector('[data-view]')?.children.length})`);
 /** What every page asks for, as in `page_changes.rs`. */
-const SHELL = ['/api/planets', '/api/account/resources', '/api/notifications/unread-count', '/api/planets/{planet}/resources'];
+const SHELL = ['/api/planets', '/api/notifications/unread-count'];
 /**
  * Never in a document, or known only from another answer: the first channel, moon or player.
  * Nor what a page does not wait for: `status` is asked once for each document, not for each page.

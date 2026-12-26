@@ -47,6 +47,15 @@ pub(super) async fn finish_read(transaction: deadpool_postgres::Transaction<'_>)
     .map_err(|error| error.to_string())
 }
 
+/// One owner-only snapshot. Resources are the values already calculated
+/// while settling the planets, in the same transaction as the stocks.
+#[derive(Default)]
+pub struct GameplayPlanetRead {
+    pub planets: Vec<GameplayPlanetRow>,
+    pub resources: BTreeMap<String, GameplayResourceProjectionRow>,
+    pub dark_matter: i64,
+}
+
 impl Database {
     pub async fn gameplay_universe_speed(&self, universe_id: i64) -> DbResult<Option<i32>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
@@ -105,19 +114,35 @@ impl Database {
         &self,
         user_id: &str,
     ) -> DbResult<Vec<GameplayPlanetRow>> {
+        Ok(self.read_owned_planets(user_id, false).await?.planets)
+    }
+
+    pub async fn gameplay_planets_with_resources(
+        &self,
+        user_id: &str,
+    ) -> DbResult<GameplayPlanetRead> {
+        self.read_owned_planets(user_id, true).await
+    }
+
+    async fn read_owned_planets(
+        &self,
+        user_id: &str,
+        with_resources: bool,
+    ) -> DbResult<GameplayPlanetRead> {
+        let mut read = GameplayPlanetRead::default();
         let Some(user_id) = parse_optional_id(user_id) else {
-            return Ok(Vec::new());
+            return Ok(read);
         };
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
         let transaction = client
             .transaction()
             .await
             .map_err(|error| error.to_string())?;
-        if !materialize_owned_planets(&transaction, user_id)
+        if !settle_owned_planets(&transaction, user_id, with_resources.then_some(&mut read))
             .await
             .map_err(read_materialization_error)?
         {
-            return Ok(Vec::new());
+            return Ok(read);
         }
         let rows = transaction
             .query(
@@ -129,9 +154,9 @@ impl Database {
             )
             .await
             .map_err(|error| error.to_string())?;
-        let planets = rows.iter().map(map_planet_row).collect();
+        read.planets = rows.iter().map(map_planet_row).collect();
         finish_read(transaction).await?;
-        Ok(planets)
+        Ok(read)
     }
 
     pub async fn gameplay_planet_for_user(
@@ -1214,15 +1239,24 @@ pub(crate) async fn materialize_owned_planets(
     transaction: &Transaction<'_>,
     user_id: i32,
 ) -> Result<bool, GameplayWriteError> {
+    settle_owned_planets(transaction, user_id, None).await
+}
+
+async fn settle_owned_planets(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    mut read: Option<&mut GameplayPlanetRead>,
+) -> Result<bool, GameplayWriteError> {
     let owner = transaction
         .query_opt(
-            "SELECT id FROM users WHERE id = $1 FOR KEY SHARE",
+            "SELECT COALESCE(dark_matter,0)::BIGINT FROM users WHERE id = $1 FOR KEY SHARE",
             &[&user_id],
         )
         .await
         .map_err(map_write_db_error)?;
-    if owner.is_none() {
-        return Ok(false);
+    let Some(owner) = owner else { return Ok(false) };
+    if let Some(read) = read.as_deref_mut() {
+        read.dark_matter = owner.get(0);
     }
     let planet_ids = transaction
         .query(
@@ -1233,8 +1267,16 @@ pub(crate) async fn materialize_owned_planets(
         .map_err(map_write_db_error)?;
     for row in planet_ids {
         let planet_id = row.get::<_, i32>("id");
-        match lock_planet(transaction, user_id, planet_id, None).await {
-            Ok(_) | Err(GameplayWriteError::NotFound) => {}
+        match materialize_planet(transaction, user_id, planet_id, None).await {
+            Ok((planet, materialized)) => {
+                if let Some(read) = read.as_deref_mut() {
+                    let mut projection = resource_projection_row(materialized, planet.on_vacation)
+                        .map_err(GameplayWriteError::Database)?;
+                    projection.loot_fraction = planet.loot_fraction;
+                    read.resources.insert(planet_id.to_string(), projection);
+                }
+            }
+            Err(GameplayWriteError::NotFound) => {}
             Err(error) => return Err(error),
         }
     }

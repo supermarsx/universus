@@ -114,6 +114,36 @@ async fn signed_routes_use_authoritative_persisted_gameplay_state() {
     let planets = json_body(planets).await;
     assert_eq!(planets["data"].as_array().unwrap().len(), 1);
     assert_eq!(planets["data"][0]["id"], first_planet.id);
+    let home = &planets["data"][0];
+    let account = database
+        .gameplay_account_resources(&first.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(home["accountDarkMatter"], account.dark_matter);
+    let resources = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/api/planets/{}/resources", first_planet.id),
+            &first_token,
+            None,
+        ))
+        .await
+        .unwrap();
+    let direct = json_body(resources).await;
+    assert_eq!(home["resources"]["planetId"], first_planet.id);
+    for field in [
+        "productionPerHour",
+        "energy",
+        "productionBreakdown",
+        "storageCap",
+        "productionFactor",
+        "onVacation",
+        "raidPercent",
+    ] {
+        assert_eq!(home["resources"][field], direct["data"][field], "{field}");
+    }
 
     let forbidden = app
         .clone()

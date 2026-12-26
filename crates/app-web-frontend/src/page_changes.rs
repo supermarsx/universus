@@ -32,12 +32,7 @@ const PATIENCE: Duration = Duration::from_millis(1000);
 const LONGEST_ANSWER: usize = 256 * 1024;
 
 /// What the bar at the top asks for on every page.
-const SHELL: [&str; 4] = [
-    "/api/planets",
-    "/api/account/resources",
-    "/api/notifications/unread-count",
-    "/api/planets/{planet}/resources",
-];
+const SHELL: [&str; 2] = ["/api/planets", "/api/notifications/unread-count"];
 
 /// What a page asks for first, for the server and for the browser that reads it
 /// ahead. A question that is missing here costs time and nothing else.
@@ -47,7 +42,6 @@ fn needs(path: &str) -> &'static [&'static str] {
         "/overview" => &[
             "/api/acs/settings",
             "/api/planets",
-            "/api/planets/{planet}/resources",
             "/api/planets/{planet}/build-queue",
             "/api/research/queue",
             "/api/shipyard/{planet}/queue",
@@ -538,6 +532,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn shell_reuses_the_owner_projection_in_the_planet_list() {
+        for page in ["/overview", "/buildings", "/research"] {
+            let paths = [&SHELL, needs(page)].concat();
+            assert!(paths.contains(&"/api/planets"));
+            assert!(!paths.iter().any(|path| path.ends_with("/resources")));
+        }
+    }
+
     async fn site_with(planets: serde_json::Value) -> Router {
         let gateway = Router::new()
             .route(
@@ -556,7 +559,7 @@ mod tests {
                 ),
             )
             .route(
-                "/api/account/resources",
+                "/api/notifications/unread-count",
                 get(|| async { Json(json!({ "success": false, "code": "universe_closed" })) }),
             );
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

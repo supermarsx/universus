@@ -8,7 +8,7 @@ use game_economy::Building;
 use game_planet_visuals::GLOBE_RENDERER_VERSION;
 use platform_db::{
     rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayPlanetRow,
-    GameplayQueueRow, HomeDebris, OrderPlace, ResourceForecast,
+    GameplayQueueRow, GameplayResourceProjectionRow, HomeDebris, OrderPlace, ResourceForecast,
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,10 +29,14 @@ fn planet_visual_version() -> String {
     format!("game-planet-visuals@0.1.0+globe.{GLOBE_RENDERER_VERSION}")
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PlanetPayload {
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resources: Option<PlanetResources>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_dark_matter: Option<i64>,
     name: String,
     galaxy: i32,
     system: i32,
@@ -352,14 +356,25 @@ async fn list_planets_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    match database.gameplay_planets_for_user(&user.user_id).await {
-        Ok(planets) => {
+    match database
+        .gameplay_planets_with_resources(&user.user_id)
+        .await
+    {
+        Ok(mut read) => {
             // After the production is settled, and in no transaction with it.
             let Ok(debris) = database.debris_at_planets_of(&user.user_id).await else {
                 return repository_unavailable();
             };
             let pictures = Pictures::new(&accounts, &Some(database));
-            success(planet_payloads(&pictures, planets, &debris).await)
+            let mut planets = planet_payloads(&pictures, read.planets, &debris).await;
+            for planet in &mut planets {
+                planet.resources = read
+                    .resources
+                    .remove(&planet.id)
+                    .map(|p| planet_resources(planet.id.clone(), p));
+                planet.account_dark_matter = Some(read.dark_matter);
+            }
+            success(planets)
         }
         Err(_) => repository_unavailable(),
     }
@@ -550,7 +565,14 @@ async fn get_planet_resources_handler(
         Ok(None) => return not_found("Planet not found"),
         Err(_) => return repository_unavailable(),
     };
-    success(PlanetResources {
+    success(planet_resources(planet_id, projection))
+}
+
+fn planet_resources(
+    planet_id: String,
+    projection: GameplayResourceProjectionRow,
+) -> PlanetResources {
+    PlanetResources {
         planet_id,
         production_per_hour: ResourceTriplet {
             metal: projection.metal_per_hour,
@@ -583,7 +605,7 @@ async fn get_planet_resources_handler(
         on_vacation: projection.on_vacation,
         raid_percent: projection.loot_fraction.map(|share| share * 100.0),
         forecast: projection.forecast,
-    })
+    }
 }
 
 async fn rename_planet_handler(
@@ -953,6 +975,8 @@ fn planet_payload(
 ) -> PlanetPayload {
     let (fields_used, fields_max) = (planet.used_fields(), planet.total_fields());
     PlanetPayload {
+        resources: None,
+        account_dark_matter: None,
         id: planet.id,
         name: planet.name,
         galaxy: planet.galaxy,

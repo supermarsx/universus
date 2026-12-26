@@ -179,16 +179,20 @@
         if (answer.ok) drawUnread(numeric(answer.value?.count ?? answer.value?.unreadCount ?? answer.value));
       });
       try {
-        const [planets, account] = await Promise.all([api('/api/planets', now), captureApi('/api/account/resources', now)]);
+        const planets = await api('/api/planets', now);
         colony.update(planets);
         learnColonies(planets);
         drawColonies();
         const planet = colony.current;
         if (planet) {
           // The list has the figures of every colony; a gateway before that is asked for one.
-          const projection = planet.resources ?? await api(`/api/planets/${encodeURIComponent(planet.id)}/resources`, now);
+          const [projection, darkMatter] = await Promise.all([
+            planet.resources ?? api(`/api/planets/${encodeURIComponent(planet.id)}/resources`, now),
+            planet.accountDarkMatter ?? captureApi('/api/account/resources', now)
+              .then(account => account.ok ? numeric(account.value.darkMatter) : null)
+          ]);
           if (!planet.resources) { learnColony(planet, projection); drawColonies(); }
-          snapshot = { planet, projection, outlook: outlooks.get(String(planet.id)), darkMatter: account.ok ? numeric(account.value.darkMatter) : null };
+          snapshot = { planet, projection, outlook: outlooks.get(String(planet.id)), darkMatter };
           drawResources();
           drawForecasts();
         }
