@@ -223,7 +223,7 @@ export default [
     async run(world) {
       const vera = await world.staff('Vera');
       const mira = await world.player('Mira');
-      const odin = await world.player('Odin');
+      await world.player('Odin');
       const universe = world.facts.second;
       const source = await world.shardOf(universe);
       const target = source === 'shard-1' ? 'shard-2' : 'shard-1';
@@ -262,14 +262,16 @@ export default [
       const [left] = await world.rows(source, facts);
       world.check('everything is there', JSON.stringify(after) === JSON.stringify(before), { before, after });
       world.check('and nothing is left behind', Object.values(left).every((count) => Number(count) === 0), left);
-      for (const name of ['Mira', 'Odin']) world.pages.get(`player ${name}`).signedIn = false;
-      await mira.signIn();
-      await odin.signIn();
+      // An existing session now bypasses the login form. Use fresh browser
+      // contexts to prove both accounts can authenticate on the new shard.
+      for (const name of ['Mira', 'Odin']) await world.forget(name);
+      const returned = await world.player('Mira');
+      await world.player('Odin');
       await landed(world, 'Mira', fleet.id, 240_000);
       const [cargo] = await world.ofPerson('Mira', `SELECT launched_cargo_metal, cargo_metal FROM fleets WHERE id = ${fleet.id}`);
       world.check('the flight went on and brought its load', Number(cargo.launched_cargo_metal) === 5000 && Number(cargo.cargo_metal) === 0, cargo);
-      await mira.open('/alliance');
-      world.check('the alliance is there', await mira.says('Far Lanterns'));
+      await returned.open('/alliance');
+      world.check('the alliance is there', await returned.says('Far Lanterns'));
       await sound(world);
     }
   },
