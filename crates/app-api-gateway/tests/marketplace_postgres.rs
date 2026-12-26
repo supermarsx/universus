@@ -344,3 +344,86 @@ async fn an_unverified_player_neither_sells_nor_buys() {
     // Taking back what was offered before stays possible.
     ok(&app, "DELETE", &uri, &seller, None).await;
 }
+
+#[tokio::test]
+async fn reviewed_auto_match_posts_or_accepts_once_and_never_switches_after_quote() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let (anna, origin) = trader(&db, "Anna", 2).await;
+    let (ben, other) = trader(&db, "Ben", 3).await;
+    let endpoint = format!("{LISTINGS}/auto-match");
+    let quote = format!("{endpoint}/quote");
+    let mut sell = offer("publish", origin);
+    let mut buy = offer("seek", other);
+    buy["offered"] = sell["wanted"].clone();
+    buy["wanted"] = sell["offered"].clone();
+    let review = |input: &mut Value, answer: &Value| {
+        for key in ["maxFuel", "maxFee", "expectedListingId"] {
+            input[key] = answer[key].clone();
+        }
+    };
+    let before = ok(&app, "POST", &quote, &ben, Some(buy.clone())).await;
+    assert_eq!(before["matched"], false);
+    review(&mut buy, &before);
+    assert_eq!(
+        refused(&app, "POST", &endpoint, &anna, Some(sell.clone())).await,
+        StatusCode::BAD_REQUEST
+    );
+    let preview = ok(&app, "POST", &quote, &anna, Some(sell.clone())).await;
+    assert_eq!(preview["expectedListingId"], 0);
+    assert!(preview["listing"].get("id").is_none());
+    assert_eq!(preview["listing"]["fuelReserved"], preview["maxFuel"]);
+    assert_eq!(preview["listing"]["fee"], preview["maxFee"]);
+    review(&mut sell, &preview);
+    let posted = ok(&app, "POST", &endpoint, &anna, Some(sell.clone())).await;
+    assert_eq!(posted["listing"]["status"], "open");
+    assert_eq!(posted, ok(&app, "POST", &endpoint, &anna, Some(sell)).await);
+    // A listing appeared between quote and confirmation. Do not silently buy it.
+    assert_eq!(
+        refused(&app, "POST", &endpoint, &ben, Some(buy.clone())).await,
+        StatusCode::CONFLICT
+    );
+    let preview = ok(&app, "POST", &quote, &ben, Some(buy.clone())).await;
+    assert_eq!(preview["matched"], true);
+    assert_eq!(preview["expectedListingId"], posted["listing"]["id"]);
+    assert_eq!(preview["maxFee"], 0);
+    assert_eq!(
+        preview["listing"]["paymentDelivery"]["fuel"],
+        preview["maxFuel"]
+    );
+    assert!(preview["listing"]["paymentDelivery"]
+        .get("fleetId")
+        .is_none());
+    review(&mut buy, &preview);
+    let mut under = buy.clone();
+    under["maxFuel"] = json!(0);
+    assert_eq!(
+        refused(&app, "POST", &endpoint, &ben, Some(under)).await,
+        StatusCode::CONFLICT
+    );
+    let check = ok(&app, "GET", LISTINGS, &ben, None).await;
+    assert_eq!(check["total"], 1);
+    let (one, two) = tokio::join!(
+        ok(&app, "POST", &endpoint, &ben, Some(buy.clone())),
+        ok(&app, "POST", &endpoint, &ben, Some(buy.clone()))
+    );
+    assert_eq!(one, two);
+    assert_eq!(one["listing"]["status"], "under_way");
+    assert_eq!(one["listing"]["id"], posted["listing"]["id"]);
+    assert_eq!(one["listing"]["buyer"]["userId"], ben.id);
+    buy["offered"]["amount"] = json!(2001);
+    assert_eq!(
+        refused(&app, "POST", &endpoint, &ben, Some(buy)).await,
+        StatusCode::CONFLICT
+    );
+    let counts = db
+        .client()
+        .await
+        .query_one(
+            "SELECT (SELECT count(*) FROM market_listings),(SELECT count(*) FROM fleets)",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!((counts.get::<_, i64>(0), counts.get::<_, i64>(1)), (1, 2));
+}

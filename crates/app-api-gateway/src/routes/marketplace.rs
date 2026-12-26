@@ -12,7 +12,7 @@ use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use platform_db::{
     CargoShips, Database, MarketAcceptInput, MarketDeliveryRow, MarketError, MarketFilter,
-    MarketListingInput, MarketListingRow,
+    MarketListingInput, MarketListingRow, MarketMatchReview,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -27,6 +27,16 @@ const DEFAULT_PAGE_SIZE: i64 = 20;
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/marketplace/listings", ActorPolicy::Player),
     rule!("POST", "/api/marketplace/listings", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/marketplace/listings/auto-match",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/marketplace/listings/auto-match/quote",
+        ActorPolicy::Player
+    ),
     rule!(
         "POST",
         "/api/marketplace/listings/quote",
@@ -56,6 +66,14 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/marketplace/listings", get(listings_handler))
         .route("/api/marketplace/listings", post(create_handler))
+        .route(
+            "/api/marketplace/listings/auto-match",
+            post(auto_match_handler),
+        )
+        .route(
+            "/api/marketplace/listings/auto-match/quote",
+            post(auto_quote_handler),
+        )
         .route(
             "/api/marketplace/listings/quote",
             post(quote_listing_handler),
@@ -331,6 +349,62 @@ async fn listings_handler(
         "listings": listings_json(&rows, user_id),
         "total": total
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewedMatch {
+    #[serde(flatten)]
+    listing: ListingRequest,
+    expected_listing_id: i64,
+    max_fee: i64,
+    max_fuel: i64,
+}
+
+async fn auto_match_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<ReviewedMatch>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    let input = body(payload)?;
+    let review = MarketMatchReview {
+        expected_listing_id: input.expected_listing_id,
+        max_fee: input.max_fee,
+        max_fuel: input.max_fuel,
+    };
+    auto_match_response(user_id, database, input.listing, Some(review)).await
+}
+
+async fn auto_quote_handler(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<ListingRequest>,
+) -> Handled {
+    let (user_id, database) = caller(&user, db)?;
+    auto_match_response(user_id, database, body(payload)?, None).await
+}
+
+async fn auto_match_response(
+    user_id: i32,
+    database: Database,
+    request: ListingRequest,
+    review: Option<MarketMatchReview>,
+) -> Handled {
+    let row = database
+        .auto_match_market(user_id, &request.into(), review)
+        .await
+        .map_err(refuse)?;
+    let (fee, fuel) = row.match_costs(user_id);
+    let matched = row.buyer_id == Some(user_id);
+    let listing = if review.is_some() {
+        listing_json(&row, user_id)
+    } else {
+        quote_json(&row, user_id)
+    };
+    Ok(success(
+        json!({"matched":matched,"listing":listing,"expectedListingId":if matched{row.id}else{0},"maxFee":fee,"maxFuel":fuel}),
+    ))
 }
 
 async fn create_handler(

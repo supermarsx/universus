@@ -1226,3 +1226,65 @@ async fn erase(world: &World, player: &Player) {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn auto_match_respects_blocks_exact_amounts_and_escrow_under_stale_review() {
+    use platform_db::{BlockScope, BlockTarget, MarketMatchReview};
+    let world = market().await;
+    let before = everything(&world).await;
+    let listed = list(&world, "sell").await;
+    let buyer = world.defender.user_id;
+    let mut buy = MarketListingInput {
+        command_id: "reciprocal".into(),
+        planet_id: world.defender.planet_id,
+        offered_resource: "crystal".into(),
+        offered_amount: 20_001,
+        wanted_resource: "metal".into(),
+        wanted_amount: 30_000,
+        ships: SHIPS,
+    };
+    let market = &world.database;
+    let different = market.auto_match_market(buyer, &buy, None).await.unwrap();
+    assert_eq!(different.seller_id, buyer);
+    buy.offered_amount = 20_000;
+    let matched = market.auto_match_market(buyer, &buy, None).await.unwrap();
+    assert_eq!(matched.id, listed.id);
+    assert_eq!(matched.buyer_id, Some(buyer));
+    let (max_fee, max_fuel) = matched.match_costs(buyer);
+    assert!(max_fuel > 0);
+    let mut review = MarketMatchReview {
+        expected_listing_id: listed.id,
+        max_fee,
+        max_fuel: max_fuel - 1,
+    };
+    assert!(matches!(
+        market.auto_match_market(buyer, &buy, Some(review)).await,
+        Err(MarketError::Conflict(_))
+    ));
+    assert_eq!(everything(&world).await, before);
+    assert_eq!(seen(&world, listed.id).await.status, "open");
+    market
+        .block_player(
+            world.attacker.user_id,
+            BlockTarget::Id(buyer),
+            BlockScope::All,
+            None,
+        )
+        .await
+        .unwrap();
+    review.max_fuel = max_fuel;
+    assert!(matches!(
+        market.auto_match_market(buyer, &buy, Some(review)).await,
+        Err(MarketError::Conflict(_))
+    ));
+    assert_eq!(
+        market
+            .auto_match_market(buyer, &buy, None)
+            .await
+            .unwrap()
+            .seller_id,
+        buyer
+    );
+    assert_eq!(everything(&world).await, before);
+    assert_eq!(seen(&world, listed.id).await.status, "open");
+}

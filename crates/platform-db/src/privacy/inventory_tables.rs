@@ -789,7 +789,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .query(
             "marketTrades",
             "SELECT to_jsonb(listing) - ARRAY['command_id', 'buyer_command_id', 'seller_id',
-                                              'buyer_id', 'seller_score', 'buyer_score']
+                                              'buyer_id', 'seller_score', 'buyer_score',
+                                              'auto_seller_fingerprint', 'auto_buyer_fingerprint']
                     - CASE WHEN listing.seller_id = $1
                            THEN ARRAY['buyer_planet_id', 'payment_fleet_id']
                            ELSE ARRAY['planet_id', 'goods_fleet_id', 'fuel_reserved'] END
@@ -803,7 +804,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             Erase::Kept(OTHER_SIDE),
         ])
         .months_if(Category::GameHistory, "ended_at", "status NOT IN ('open', 'under_way')")
-        .codes(&["command_id", "offered_resource", "wanted_resource", "status", "end_reason", "buyer_command_id", "seller_score", "buyer_score"]),
+        .codes(&["command_id", "offered_resource", "wanted_resource", "status", "end_reason", "buyer_command_id", "seller_score", "buyer_score", "auto_seller_fingerprint", "auto_buyer_fingerprint"]),
     table("trade_transactions", NOT_IN_USE)
         .people(&["seller_id", "buyer_id"])
         .rows("oldTrades", "$1 IN (seller_id, buyer_id)", &["seller_id", "buyer_id"])

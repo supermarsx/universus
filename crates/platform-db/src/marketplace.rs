@@ -16,6 +16,7 @@
 use game_fleet::movement::flight_distance;
 use game_fleet::{Coordinates, FleetMissionType, Resources};
 use game_marketplace::{fee, Resource, Terms};
+use sha2::{Digest, Sha256};
 use std::fmt;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::GenericClient;
@@ -279,6 +280,28 @@ async fn setting_milli(transaction: &Transaction<'_>, key: &str) -> MarketResult
         .ok_or_else(|| MarketError::Database(format!("setting {key} is missing or malformed")))
 }
 
+/// What the player explicitly approved. Zero means publishing a new listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarketMatchReview {
+    pub expected_listing_id: i64,
+    pub max_fee: i64,
+    pub max_fuel: i64,
+}
+
+impl MarketListingRow {
+    /// Fee in the offered resource and fuel in deuterium for this side only.
+    pub fn match_costs(&self, user_id: i32) -> (i64, i64) {
+        if self.seller_id == user_id {
+            (self.fee_amount, self.fuel_reserved)
+        } else {
+            (
+                0,
+                self.payment.as_ref().map_or(0, |fleet| fleet.fuel_consumed),
+            )
+        }
+    }
+}
+
 /// Whether to keep what a transaction did, or only to learn what it would do.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -333,8 +356,157 @@ impl Database {
         self.agree(user_id, &input, Outcome::Quote).await
     }
 
+    /// Choose an exact reciprocal offer or publish. Quotes and commits run the
+    /// existing settlement code unchanged in a savepoint. Only commit the
+    /// outer transaction when both the selected trade and costs are approved.
+    pub async fn auto_match_market(
+        &self,
+        user_id: i32,
+        input: &MarketListingInput,
+        review: Option<MarketMatchReview>,
+    ) -> MarketResult<MarketListingRow> {
+        let mut input = input.clone();
+        if review.is_none() {
+            input.command_id = quote_command();
+        }
+        check_command(&input.command_id)?;
+        input.ships.check()?;
+        let offered = input
+            .offered_resource
+            .parse::<Resource>()
+            .map_err(MarketError::Invalid)?;
+        let wanted = input
+            .wanted_resource
+            .parse::<Resource>()
+            .map_err(MarketError::Invalid)?;
+        let mut client = self.pool.get().await?;
+        let mut tx = client.transaction().await?;
+        let universe = universe_of(&tx, user_id).await?;
+        let mut signature = None;
+        if let Some(approval) = review {
+            if approval.expected_listing_id < 0 || approval.max_fee < 0 || approval.max_fuel < 0 {
+                return Err(MarketError::Invalid("Invalid trade quote".into()));
+            }
+            // Serialize concurrent replays even if they specify different terms.
+            tx.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+                &[&format!("market-request:{user_id}:{}", input.command_id)],
+            )
+            .await?;
+            let fingerprint = Sha256::digest(format!(
+                "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                input.planet_id,
+                offered.as_str(),
+                input.offered_amount,
+                wanted.as_str(),
+                input.wanted_amount,
+                input.ships.small_cargo,
+                input.ships.large_cargo,
+                approval.expected_listing_id,
+                approval.max_fee,
+                approval.max_fuel
+            ))
+            .to_vec();
+            let earlier = tx
+                .query_opt(
+                    "SELECT id, CASE WHEN seller_id = $1 THEN auto_seller_fingerprint
+                                 ELSE auto_buyer_fingerprint END AS signature
+                 FROM market_listings WHERE universe_id = $3
+                   AND ((seller_id = $1 AND command_id = $2)
+                        OR (buyer_id = $1 AND buyer_command_id = $2
+                            AND auto_buyer_fingerprint IS NOT NULL))
+                 ORDER BY auto_buyer_fingerprint IS NOT NULL DESC LIMIT 1",
+                    &[&user_id, &input.command_id, &universe],
+                )
+                .await?;
+            if let Some(old) = earlier {
+                if old.get::<_, Option<&[u8]>>("signature") != Some(fingerprint.as_slice()) {
+                    return Err(MarketError::Conflict(
+                        "This commandId was used for another listing",
+                    ));
+                }
+                return read_listing(&tx, old.get("id")).await;
+            }
+            signature = Some(fingerprint);
+        }
+        let mut pair = [
+            (offered.as_str(), input.offered_amount),
+            (wanted.as_str(), input.wanted_amount),
+        ];
+        pair.sort_unstable();
+        tx.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+            &[&format!("market-pair:{universe}:{pair:?}")],
+        )
+        .await?;
+        let candidate = tx
+            .query_opt(
+                "SELECT listing.id FROM market_listings AS listing
+             WHERE listing.universe_id=$1 AND listing.status='open' AND listing.seller_id<>$2
+               AND listing.offered_resource=$3 AND listing.offered_amount=$4
+               AND listing.wanted_resource=$5 AND listing.wanted_amount=$6
+               AND listing.id IN (SELECT market_open_listings($2,$3,$5,$4,$4))
+               AND NOT player_has_blocked($2,listing.seller_id,'invitations')
+               AND NOT player_has_blocked(listing.seller_id,$2,'invitations')
+             ORDER BY listing.created_at,listing.id LIMIT 1 FOR UPDATE OF listing",
+                &[
+                    &universe,
+                    &user_id,
+                    &wanted.as_str(),
+                    &input.wanted_amount,
+                    &offered.as_str(),
+                    &input.offered_amount,
+                ],
+            )
+            .await?
+            .map(|row| row.get::<_, i64>("id"));
+        let stale = MarketError::Conflict("The trade quote has changed. Request a new quote");
+        if review.is_some_and(|approved| approved.expected_listing_id != candidate.unwrap_or(0)) {
+            return Err(stale);
+        }
+        let work = tx.transaction().await?;
+        let listing = if let Some(listing_id) = candidate {
+            let buy = MarketAcceptInput {
+                command_id: input.command_id.clone(),
+                listing_id,
+                planet_id: input.planet_id,
+                ships: input.ships,
+            };
+            Self::agree_in(work, user_id, &buy, Outcome::Commit).await?
+        } else {
+            Self::list_goods_in(work, user_id, &input, Outcome::Commit).await?
+        };
+        if let Some(approval) = review {
+            let (fee, fuel) = listing.match_costs(user_id);
+            if fee > approval.max_fee || fuel > approval.max_fuel {
+                return Err(stale);
+            }
+            let sql = if candidate.is_some() {
+                "UPDATE market_listings SET auto_buyer_fingerprint=$2 WHERE id=$1"
+            } else {
+                "UPDATE market_listings SET auto_seller_fingerprint=$2 WHERE id=$1"
+            };
+            tx.execute(sql, &[&listing.id, &signature]).await?;
+            tx.commit().await?;
+        } else {
+            tx.rollback().await?;
+        }
+        Ok(listing)
+    }
+
     async fn list_goods(
         &self,
+        user_id: i32,
+        input: &MarketListingInput,
+        outcome: Outcome,
+    ) -> MarketResult<MarketListingRow> {
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        Self::list_goods_in(transaction, user_id, input, outcome).await
+    }
+
+    async fn list_goods_in(
+        transaction: Transaction<'_>,
         user_id: i32,
         input: &MarketListingInput,
         outcome: Outcome,
@@ -348,8 +520,6 @@ impl Database {
             wanted: resource(&input.wanted_resource)?,
             wanted_amount: input.wanted_amount,
         };
-        let mut client = self.pool.get().await?;
-        let transaction = client.transaction().await?;
         let universe_id = universe_of(&transaction, user_id).await?;
         let site = delivery_site(user_id, universe_id, input.planet_id);
         // The lock on the account makes the limits below hold for simultaneous
@@ -446,10 +616,19 @@ impl Database {
         input: &MarketAcceptInput,
         outcome: Outcome,
     ) -> MarketResult<MarketListingRow> {
-        check_command(&input.command_id)?;
-        input.ships.check()?;
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
+        Self::agree_in(transaction, user_id, input, outcome).await
+    }
+
+    async fn agree_in(
+        transaction: Transaction<'_>,
+        user_id: i32,
+        input: &MarketAcceptInput,
+        outcome: Outcome,
+    ) -> MarketResult<MarketListingRow> {
+        check_command(&input.command_id)?;
+        input.ships.check()?;
         let universe_id = universe_of(&transaction, user_id).await?;
         // Every other buyer waits here and then finds the listing taken.
         let listing = lock_listing(&transaction, input.listing_id, universe_id).await?;
