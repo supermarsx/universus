@@ -6,7 +6,7 @@
     combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat', acs: 'game:config:combat',
     universe: 'game:config:universe',
     alliances: 'game:config:features', events: 'game:config:features', gameplay: 'game:config:features', leaderboards: 'game:config:features', moderation: 'game:config:features',
-    notifications: 'config:write', legal: 'config:write'
+    notifications: 'config:write', legal: 'config:write', inactivity: 'security:manage'
   };
   const PROTECTIVE_SETTING = /^(gameplay[.])?(auth|security|login|captcha|bot_protection|anticheat)[._]/;
   const mayChangeCategory = (category) => can('game:config') && can(SETTING_RIGHTS[category] || 'game:config:write');
@@ -65,13 +65,13 @@
       throw new Error(t('configuration.settings.unavailable'));
     }
     for (const group of answer.categories || []) {
-      if (group.category !== 'acs') continue;
-      group.displayName = t('configuration.settings.acs');
-      group.description = t('configuration.settings.acs_hint');
+      if (!['acs', 'account_age', 'inactivity'].includes(group.category)) continue;
+      group.displayName = t(`configuration.settings.${group.category}`);
+      group.description = t(`configuration.settings.${group.category}_hint`);
     }
     for (const setting of answer.settings) {
-      if (setting.category === 'acs' && setting.key.startsWith('fleet.')) {
-        const label = `configuration.settings.${setting.key.slice(6)}`;
+      if (['acs', 'account_age', 'inactivity'].includes(setting.category)) {
+        const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);
           setting.description = t(`${label}_hint`);
