@@ -144,6 +144,7 @@
         <button type="button" class="secondary compact-button" data-reset-forecasts>${text('account.look.reset_forecasts')}</button></section>
       <section id="dismissed-notices" class="panel stacked-form"><h2>${text('account.look.notices')}</h2>
         ${switchRow({ label: t('account.look.forecast_notice'), checked: look.showForecastNotice !== false, data: { flag: 'showForecastNotice' } })}
+        ${switchRow({ label: t('account.look.silo_notice'), checked: look.showSiloNotice !== false, data: { flag: 'showSiloNotice' } })}
         <button type="button" class="secondary compact-button" data-reset-notices>${text('account.look.reset_notices')}</button>
         <p class="field-hint">${text('account.look.reset_notices_hint')}</p></section>
       ${messageSettings(look, choice)}
@@ -167,7 +168,7 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['dmPrivacy', 'showStaffBadge', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
+      if (!['dmPrivacy', 'showStaffBadge', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };

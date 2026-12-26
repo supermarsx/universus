@@ -1,4 +1,5 @@
 {
+  "account.look.silo_notice": "Afficher le rappel du silo à missiles dans les défenses",
   "account.look.notices": "Avis",
   "account.look.forecast_notice": "Afficher l’explication des prévisions de construction",
   "account.look.reset_notices": "Réinitialiser tous les avis masqués",

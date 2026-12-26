@@ -1,4 +1,5 @@
 {
+  "account.look.silo_notice": "Show the missile silo reminder on Defences",
   "account.look.notices": "Notices",
   "account.look.forecast_notice": "Show the construction forecast explanation",
   "account.look.reset_notices": "Reset all dismissed notices",

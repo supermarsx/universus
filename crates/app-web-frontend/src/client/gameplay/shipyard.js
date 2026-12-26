@@ -9,7 +9,10 @@
   const loadDefences = (root) => loadUnits(root, {
     show: DEFENCES, held: (planet) => planet.defences,
     title: () => t('gameplay.shipyard.defences'), empty: () => t('gameplay.shipyard.defence_queue_empty'),
-    note: () => `<p class="play-note">${icon('missiles')}<span>${escapeHtml(t('gameplay.shipyard.silo_note'))} <a href="/missiles">${escapeHtml(t('page.missiles'))}</a></span></p>`
+    note: () => `<aside class="forecast-notice" data-silo-notice role="note">${icon('missiles')}
+      <p>${escapeHtml(t('gameplay.shipyard.silo_note'))} <a href="/missiles">${escapeHtml(t('page.missiles'))}</a></p>
+      <div><button type="button" class="secondary compact-button" data-dismiss="once">${escapeHtml(t('forecast.build.once'))}</button>
+      ${meta('staff-view') ? '' : `<button type="button" class="link-button" data-dismiss="always">${escapeHtml(t('forecast.build.always'))}</button>`}</div></aside>`
   });
 
   async function loadUnits(root, view) {
@@ -18,8 +21,9 @@
     try {
       const { planet } = await chosenPlanet(root);
       const at = `/api/shipyard/${id(planet.id)}`;
-      const [options, queue, tree] = await Promise.all([
-        api(`${at}/build-options?locked=true`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`)
+      const [options, queue, tree, preferences] = await Promise.all([
+        api(`${at}/build-options?locked=true`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`),
+        view.note && !root.dataset.siloDismissed && captureApi('/api/themes/current')
       ]);
       const stock = stockOf(planet);
       const held = new Map(presentUnits(view.held(planet)));
@@ -36,9 +40,17 @@
       const locked = view.show.filter((key) => byKey.get(key)?.available === false && nodes.has(key));
       root.innerHTML = `
         ${queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) })}
-        ${view.note?.() ?? ''}
+        ${preferences && preferences.value?.showSiloNotice !== false ? view.note() : ''}
         <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0)).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
         ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`;
+      const notice = $('[data-silo-notice]', root);
+      if (notice) wireDismissibleNotice(notice, 'showSiloNotice', () => {
+        root.dataset.siloDismissed = 'yes';
+        notice.remove();
+        const title = $('.order-section h2', root);
+        title.tabIndex = -1;
+        return title;
+      });
       for (const card of $$('[data-card]', root)) {
         const option = byKey.get(card.dataset.card);
         if (!option?.stats) continue;

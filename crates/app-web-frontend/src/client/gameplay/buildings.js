@@ -172,21 +172,28 @@
 
   function wireForecastNotice(root) {
     const notice = $('[data-forecast-notice]', root);
+    wireDismissibleNotice(notice, 'showForecastNotice', () => {
+      root.dataset.forecastDismissed = 'yes';
+      const indicator = $('.forecast-mode', notice);
+      notice.replaceWith(indicator);
+      return indicator;
+    });
+  }
+
+  function wireDismissibleNotice(notice, setting, remove) {
     if (!notice) return;
     const once = $('[data-dismiss="once"]', notice);
     const always = $('[data-dismiss="always"]', notice);
     const dismiss = () => {
-      root.dataset.forecastDismissed = 'yes';
-      const indicator = $('.forecast-mode', notice);
       const focused = notice.contains(document.activeElement);
-      notice.replaceWith(indicator);
-      if (focused) indicator.focus({ preventScroll: true });
+      const target = remove();
+      if (focused) target?.focus({ preventScroll: true });
     };
     once.addEventListener('click', dismiss);
     always?.addEventListener('click', () => withButtonLock(always, async () => {
       once.disabled = true;
       try {
-        await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody({ showForecastNotice: false }) });
+        await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody({ [setting]: false }) });
         if (notice.isConnected) dismiss();
       } catch (error) {
         once.disabled = false;

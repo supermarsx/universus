@@ -1,4 +1,5 @@
 {
+  "account.look.silo_notice": "Mostrar el aviso del silo de misiles en Defensas",
   "account.look.notices": "Avisos",
   "account.look.forecast_notice": "Mostrar la explicación de la previsión de construcción",
   "account.look.reset_notices": "Restablecer todos los avisos ocultos",

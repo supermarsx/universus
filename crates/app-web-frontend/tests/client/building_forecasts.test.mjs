@@ -117,3 +117,28 @@ test('dismiss once survives redrawing this visit, while always only stores the n
     }
   }
 });
+
+test('silo reminder keeps its link and separate preference, without writes in staff view', async () => {
+  const script = read('src/client/gameplay/shipyard.js');
+  const render = async (staff, enabled, once = false) => {
+    const root = { dataset: once ? { siloDismissed: 'yes' } : {} };
+    const noop = () => {};
+    const env = {
+      chosenPlanet: async () => ({ planet: { id: 1, defences: {} } }), id: String, t: String,
+      escapeHtml: String, icon: String, meta: () => staff, loading: noop, FLYING: [], DEFENCES: [],
+      api: async path => path.includes('tech-tree') ? { nodes: [] } : [], stockOf: noop,
+      captureApi: async () => ({ ok: true, value: { showSiloNotice: enabled } }),
+      presentUnits: () => [], isRunning: noop, pageHead: { fill: noop }, levelFact: noop,
+      formatNumber: String, sum: noop, queuePanel: noop, unitQueueItem: noop, emptyState: noop,
+      $: noop, $$: () => [], wireUnitForms: noop, wireCancel: noop, drawForecasts: noop,
+      startCountdowns: noop, soon: noop, reloadView: noop, finish: noop, showWanted: noop,
+      failure: (_, err) => { throw err; }
+    };
+    await new Function(...Object.keys(env), script + '\nreturn loadDefences;')(...Object.values(env))(root);
+    return root.innerHTML;
+  };
+  assert.match(await render(false, true), /href="\/missiles"[\s\S]*data-dismiss="once"[\s\S]*data-dismiss="always"/);
+  assert.doesNotMatch(await render(true, true), /data-dismiss="always"/);
+  assert.doesNotMatch(await render(false, false), /data-silo-notice/);
+  assert.doesNotMatch(await render(false, true, true), /data-silo-notice/);
+});

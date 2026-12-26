@@ -85,6 +85,7 @@ pub struct PlayerLook {
     pub eligible_staff_badge: Option<String>,
     pub queue_forecasts: bool,
     pub compare_forecasts: bool,
+    pub show_silo_notice: bool,
     pub show_forecast_notice: bool,
     /// As the player typed it. It must pass the filter before anybody uses it.
     pub custom_css: String,
@@ -119,6 +120,7 @@ pub struct LookChange {
     pub queue_forecasts: Option<bool>,
     pub compare_forecasts: Option<bool>,
     pub reset_building_forecasts: bool,
+    pub show_silo_notice: Option<bool>,
     pub show_forecast_notice: Option<bool>,
     pub reset_dismissed_notices: bool,
 }
@@ -143,6 +145,7 @@ fn read(row: Option<Row>) -> PlayerLook {
             eligible_staff_badge: None,
             queue_forecasts: true,
             compare_forecasts: true,
+            show_silo_notice: true,
             show_forecast_notice: true,
             custom_css: String::new(),
             custom_css_enabled: false,
@@ -191,6 +194,7 @@ fn read(row: Option<Row>) -> PlayerLook {
         eligible_staff_badge: row.get("eligible_badge"),
         queue_forecasts: row.get("queue_forecasts"),
         compare_forecasts: row.get("compare_forecasts"),
+        show_silo_notice: row.get("show_silo_notice"),
         show_forecast_notice: row.get("show_forecast_notice"),
         custom_css: row.get("custom_css"),
         custom_css_enabled: row.get("custom_css_enabled"),
@@ -257,6 +261,7 @@ impl Database {
                             (scope.game_settings ->> 'buildings.compare_forecasts') = 'true',
                             (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.compare_forecasts'),
                             TRUE) AS compare_forecasts,
+                        COALESCE(look.show_silo_notice, TRUE) AS show_silo_notice,
                         COALESCE(look.show_forecast_notice,
                             (scope.game_settings ->> 'buildings.forecast_notice') = 'true',
                             (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.forecast_notice'),
@@ -385,7 +390,7 @@ impl Database {
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
-                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode)
+                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
@@ -393,7 +398,8 @@ impl Database {
                          CASE WHEN NOT $13::BOOLEAN THEN $11::BOOLEAN END,
                          CASE WHEN NOT $13::BOOLEAN THEN $12::BOOLEAN END,
                          COALESCE($14::TEXT, 'everyone'), COALESCE($15::BOOLEAN, FALSE),
-                         CASE WHEN NOT $17::BOOLEAN THEN $16::BOOLEAN END, $18::TEXT)
+                         CASE WHEN NOT $17::BOOLEAN THEN $16::BOOLEAN END, $18::TEXT,
+                         $17 OR COALESCE($19::BOOLEAN, TRUE))
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
                     theme_mode = COALESCE($18, theme_preferences.theme_mode),
@@ -410,6 +416,7 @@ impl Database {
                     chat_auto_scroll = COALESCE($10::BOOLEAN, theme_preferences.chat_auto_scroll),
                     dm_privacy = COALESCE($14, theme_preferences.dm_privacy),
                     show_staff_badge = COALESCE($15, theme_preferences.show_staff_badge),
+                    show_silo_notice = $17 OR COALESCE($19, theme_preferences.show_silo_notice),
                     show_forecast_notice = CASE WHEN $17 THEN NULLIF(theme_preferences.show_forecast_notice, FALSE)
                                                 ELSE COALESCE($16, theme_preferences.show_forecast_notice) END,
                     queue_forecasts = CASE WHEN NOT $13 THEN COALESCE($11, theme_preferences.queue_forecasts) END,
@@ -433,6 +440,7 @@ impl Database {
                     &change.show_forecast_notice,
                     &change.reset_dismissed_notices,
                     &change.theme_mode,
+                    &change.show_silo_notice,
                 ],
             )
             .await?;
