@@ -110,7 +110,7 @@ fn night_is_darker_than_day_everywhere() {
 }
 
 #[test]
-fn settlements_grow_with_development_on_solid_ground_only() {
+fn settlements_grow_with_development_on_solid_ground() {
     let at = |key, development| {
         let scene = SurfaceScene {
             night: true,
@@ -144,7 +144,32 @@ fn settlements_grow_with_development_on_solid_ground_only() {
             "{key}: city is no brighter than an outpost"
         );
     }
-    assert!(at("gas-giant", 0).as_raw() == at("gas-giant", MAX_DEVELOPMENT).as_raw());
+}
+
+#[test]
+fn cloud_platforms_grow_over_both_kinds_of_giant() {
+    for key in ["banded-gas-giant", "methane-ice-giant"] {
+        let view = |development| {
+            surface(
+                key,
+                6,
+                SurfaceScene {
+                    night: true,
+                    development,
+                },
+                8,
+            )
+        };
+        let mut last = view(0);
+        for stage in 1..=MAX_DEVELOPMENT {
+            let current = view(stage);
+            assert!(
+                changed(&last, &current) > 0.0,
+                "{key}: stage {stage} invisible"
+            );
+            last = current;
+        }
+    }
 }
 
 /// Lamps on the ground at night: warm points brighter than what surrounds them.

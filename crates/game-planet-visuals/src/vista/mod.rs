@@ -18,6 +18,7 @@ mod drift;
 mod land;
 mod orbit;
 mod paint;
+mod platforms;
 mod scenes;
 mod sky;
 mod town;
@@ -46,8 +47,7 @@ use town::{Block, Blocks};
 pub struct SurfaceScene {
     pub night: bool,
     /// How far the player has built up the planet, 0 to [`MAX_DEVELOPMENT`].
-    /// It shows as a settlement that grows from an outpost to a city. Giants
-    /// have no ground and ignore it.
+    /// An outpost grows into a city, on floating platforms on giants.
     pub development: u8,
 }
 
@@ -159,6 +159,7 @@ struct Vista {
     scene: Scene,
     sky: Sky,
     blocks: Blocks,
+    platforms: Vec<Block>,
     rows: usize,
     seed: u32,
     lamps: f32,
@@ -304,9 +305,14 @@ impl Vista {
         let rows = (ln_fast(FARTHEST / camera.nearest) / STEP) as usize + 2;
         Self {
             camera,
-            scene,
             sky,
             blocks,
+            platforms: if scene.shape.deck {
+                platforms::build(camera.eye, seed, wanted.development)
+            } else {
+                Vec::new()
+            },
+            scene,
             rows,
             seed,
             lamps: if wanted.night { 0.14 } else { 0.05 },
@@ -470,6 +476,9 @@ impl Vista {
                     cell.cloud = cell.cloud * (1.0 - cover) + sea;
                     cell.cover = 1.0 - (1.0 - cell.cover) * (1.0 - cover);
                 }
+            }
+            if !self.platforms.is_empty() {
+                self.draw_platforms(heights, column, line);
             }
             return;
         }
@@ -770,7 +779,10 @@ impl Vista {
             .paint_block(place, block, face, self.lod(z), self.lamps);
         let facing = normal.dot(sky.sun).max(0.0);
         let from = place + normal * (z * camera.pixel * 0.2 + 1e-4);
-        let sunny = if facing > 0.0 && !self.blocks.shades(from, sky.sun) {
+        let sunny = if facing > 0.0
+            && !self.blocks.shades(from, sky.sun)
+            && !self.platforms.iter().any(|b| b.meets(from, sky.sun))
+        {
             self.sun_shadow(heights, from, 0.6) * sky.sun_through_cloud(place)
         } else {
             0.0
@@ -994,6 +1006,11 @@ impl Vista {
         let mut distance = pixel * 2.0 + 0.0004;
         let lift = pixel * lift;
         let mut clear = 1.0_f32;
+        let sharpness = if self.sky.air.is_visible() {
+            26.0
+        } else {
+            120.0
+        };
         for _ in 0..40 {
             let (x, z) = (place.x + sun.x * distance, place.z + sun.z * distance);
             let y = base + lift + sun.y * distance;
@@ -1001,7 +1018,7 @@ impl Vista {
                 break;
             }
             let margin = (y - heights.over(x, z)) / distance;
-            clear = clear.min(0.35 + margin * 26.0);
+            clear = clear.min(0.35 + margin * sharpness);
             if clear <= 0.0 {
                 return 0.0;
             }
@@ -1291,6 +1308,66 @@ pub fn surface_sun_is_right(profile: &PlanetVisualProfile) -> bool {
 mod tests {
     use super::*;
     use crate::ProfileSeedInput;
+
+    #[test]
+    fn tidal_settlements_see_a_low_sun_and_moons_have_no_skylight() {
+        let view = |key| {
+            Vista::new(
+                &planet(key, 11),
+                RenderSize {
+                    width: 128,
+                    height: 48,
+                },
+                SurfaceScene {
+                    night: false,
+                    development: 3,
+                },
+                1,
+            )
+        };
+        for key in ["twilight-belt", "tidally-locked-eyeball"] {
+            let built = view(key);
+            assert!(built.scene.shape.town.is_some());
+            assert!((0.05..0.06).contains(&built.sky.sun.y));
+        }
+        for &key in &crate::pictures::MOON_ARCHETYPES {
+            let moon = view(key);
+            assert!(!moon.sky.air.is_visible(), "{key}");
+            assert!(moon.sky.ambient.dot(moon.sky.ambient) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn abandoned_towers_are_ruins_until_their_quarter_is_rebuilt() {
+        let city = planet("ecumenopolis", 6);
+        let view = |development| {
+            Vista::new(
+                &city,
+                RenderSize {
+                    width: 128,
+                    height: 48,
+                },
+                SurfaceScene {
+                    night: false,
+                    development,
+                },
+                1,
+            )
+        };
+        let wild = view(0);
+        let restored = view(MAX_DEVELOPMENT);
+        let mut taller = 0;
+        for i in 0..40 {
+            let x = (i as f32 - 20.0) * 0.035;
+            for j in 0..40 {
+                let z = 1.2 + j as f32 * 0.035;
+                if restored.blocks.top(x, z) > wild.blocks.top(x, z) + 0.01 {
+                    taller += 1;
+                }
+            }
+        }
+        assert!(taller > 10, "only {taller} restored roof samples");
+    }
 
     #[test]
     fn construction_moves_neither_the_land_nor_the_sun() {

@@ -200,6 +200,24 @@ impl Scene {
         lamps: f32,
     ) -> Paint {
         let tone = block.tone;
+        // A negative tone marks windowless flight hardware. Burnished
+        // skin catches skylight, with a guide strip on the docking ring.
+        if self.shape.deck && tone < 0.0 {
+            let seam = noise(place * 91.0, self.shape.seed ^ 0xA1) * 0.055;
+            let alloy = Vec3::new(0.58, 0.71, 0.81) * (0.32 - tone * 0.55 + seam);
+            let strip = tone < -0.91 && face != Face::Roof;
+            return Paint {
+                albedo: alloy,
+                gloss: 0.78,
+                rough: 40.0,
+                soft: 0.0,
+                glow: if strip {
+                    Vec3::new(0.32, 0.72, 1.0) * lamps * 0.18
+                } else {
+                    Vec3::ZERO
+                },
+            };
+        }
         let s = self.shape.seed;
         // Boxes of one tower share their plan, colours and habits.
         let (mid_x, mid_z) = (
@@ -236,6 +254,30 @@ impl Scene {
             Vec3::new(0.60, 0.62, 0.62),
         ][((plan.x * 6.0) as usize).min(5)]
             * (0.90 + 0.20 * tone);
+        // Long-unoccupied facades have empty window bays, exposed rust
+        // and broad runs of lichen. Neither glass nor a lamp survives.
+        if lived_in == 0.0 {
+            let scale = noise(place * 27.0, s ^ 0xD4);
+            let stains = noise(
+                Vec3::new(place.x * 91.0, place.y * 8.0, place.z * 91.0),
+                s ^ 0xD5,
+            );
+            let stone = cladding.lerp(Vec3::new(0.37, 0.22, 0.12), clamp01(0.48 + stains));
+            let moss = smoothstep(0.02, 0.47, scale + stains * 0.24);
+            let course = (place.y - block.foot) / 0.006;
+            let void = if face == Face::Roof {
+                0.0
+            } else {
+                (0.32 + 0.30 * (course - floor_i(course) as f32) + scale * 0.27).clamp(0.0, 0.92)
+            };
+            return Paint {
+                albedo: stone.lerp(Vec3::new(0.14, 0.20, 0.09), moss) * (0.70 - void * 0.66),
+                glow: Vec3::ZERO,
+                gloss: 0.0,
+                rough: 1.0,
+                soft: 0.0,
+            };
+        }
         if face == Face::Roof {
             // Plant rooms and gravel, with a pale parapet around them.
             let edge = (place.x - block.left)

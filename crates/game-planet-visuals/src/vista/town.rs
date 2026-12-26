@@ -73,6 +73,9 @@ impl Blocks {
                         from.1 + row as i32,
                         plot,
                     );
+                    if town.is_endless() {
+                        erode(plot, &town, shape.seed);
+                    }
                 }
             });
         }
@@ -196,7 +199,7 @@ impl Block {
     }
 
     /// Where a line in plan enters and leaves the cylinder.
-    fn chord(&self, from: (f32, f32), d: (f32, f32)) -> (f32, f32) {
+    pub(super) fn chord(&self, from: (f32, f32), d: (f32, f32)) -> (f32, f32) {
         let (x, z, r) = self.axis();
         let (ox, oz) = (from.0 - x, from.1 - z);
         let a = (d.0 * d.0 + d.1 * d.1).max(1e-9);
@@ -214,7 +217,7 @@ impl Block {
         Vec3::new(x - cx, 0.0, (z - cz).min(-1e-5)).normalize()
     }
 
-    fn meets(&self, from: Vec3, d: Vec3) -> bool {
+    pub(super) fn meets(&self, from: Vec3, d: Vec3) -> bool {
         let (mut near, mut far) = (1e-4_f32, f32::INFINITY);
         for (at, step, low, high) in [
             (from.x, d.x, self.left, self.right),
@@ -237,6 +240,49 @@ impl Block {
             far = far.min(b);
         }
         near < far
+    }
+}
+
+// Uninhabited districts still have their podiums, but upper floors
+// have fallen away. A few freestanding ribs survive above the broken roof.
+fn erode(plot: &mut [Block], town: &Town, seed: u32) {
+    let b = plot[0];
+    if b.top <= b.foot {
+        return;
+    }
+    let x = (b.left + b.right) * 0.5;
+    let z = (b.front + b.back) * 0.5;
+    if town.lived_in(x, z) > 0.0 {
+        return;
+    }
+    let age = hash_unit3(hash_cell(floor_i(x / PLOT), 97, floor_i(z / PLOT), seed));
+    for part in plot.iter_mut() {
+        if part.top <= part.foot {
+            continue;
+        }
+        let fraction = if part.right - part.left < 0.004 {
+            0.0
+        } else {
+            0.18 + 0.82 * age.x
+        };
+        part.top = part.foot + (part.top - part.foot) * fraction;
+    }
+    let tower = plot[1];
+    if age.y < 0.52 && tower.top - tower.foot > 0.04 && !tower.round {
+        for (i, rib) in plot[5..].iter_mut().enumerate() {
+            let left = if i == 0 {
+                tower.left
+            } else {
+                tower.right - 0.005
+            };
+            *rib = Block {
+                left,
+                right: left + 0.005,
+                back: tower.front + 0.006,
+                top: tower.top + 0.012 + 0.04 * if i == 0 { age.y } else { age.z },
+                ..tower
+            };
+        }
     }
 }
 
