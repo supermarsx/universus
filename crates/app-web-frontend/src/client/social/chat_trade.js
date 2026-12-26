@@ -23,7 +23,7 @@
   }
 
   function autoTradeOrder(fields) {
-    const good = name => ({ resource: fields[name].value, amount: Number(fields[name + 'Amount'].value) });
+    const good = name => ({ resource: fields[name].value, amount: Number((name === 'offered' ? fields.offeredAmount : fields.wantedAmount).value) });
     const offered = good('offered');
     const wanted = good('wanted');
     const ships = shipsFrom(fields);
@@ -34,7 +34,7 @@
 
   function proposeChatTrade({ planets, planet }, keys, insert) {
     const endpoint = '/api/marketplace/listings/auto-match';
-    const good = (name, label, value) => `<div class="field-grid">${choiceHtml({ fieldId: 'trade-' + name, name, label, value, options: goodsOptions() })}${fieldHtml({ fieldId: 'trade-amount-' + name, name: name + 'Amount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div>`;
+    const good = (name, label, value) => `<div class="field-grid">${choiceHtml({ fieldId: 'trade-' + name, name, label, value, options: goodsOptions() })}${fieldHtml({ fieldId: 'trade-amount-' + name, name: name === 'offered' ? 'offeredAmount' : 'wantedAmount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div>`;
     formDialog({
       title: t('commerce.trade.auto'), text: t('commerce.trade.explain'), submit: t('commerce.trade.review'),
       fields: `${planetChoice('trade-from', planets, planet)}
