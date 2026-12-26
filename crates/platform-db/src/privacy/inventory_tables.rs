@@ -23,7 +23,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Delete(MINE)])
         .months(Category::Security, "expires_at")
         .codes(&["session_id", "family_id", "revoke_reason"]),
-    table("auth_action_tokens", "Links for confirming an address or a new password.")
+    table("auth_action_tokens", "Single-use links for password login, confirming an address or a new password.")
         .people(&["user_id"])
         .personal(&["target_email", "token_digest"])
         .rows("confirmationLinks", MINE, &["token_digest", "event_id"])
@@ -2355,6 +2355,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                 COALESCE(last_login_ip, last_ip), 'countryCode', country_code,
                 'referralSource', referral_source, 'accountStatus', account_status,
                 'emailVerified', email_verified, 'emailVerifiedAt', email_verified_at,
+                'emailLoginEnabled', email_login_enabled,
                 'phoneVerified', phone_verified, 'phoneVerifiedAt', phone_verified_at,
                 'verificationDueAt', verification_due_at,
                 'verificationWarnedAt', verification_warned_at,

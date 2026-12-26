@@ -1,0 +1,163 @@
+//! One password-login challenge, redeemable either as a code or a link.
+//! Neither form grants a session or updates TOTP, passkeys, or step-up proof.
+
+use platform_auth::{refresh_token_digest, ActionTokenKey, ActionTokenSeed};
+use subtle::ConstantTimeEq;
+
+use super::action_tokens::{issue_token, AuthActionPurpose};
+use crate::{CommunicationEvidenceKey, Database, DbResult};
+
+/// The worker and verifier derive the same code. A distinct HMAC purpose keeps
+/// the stored link digest useless for computing or testing candidate codes.
+pub fn email_login_code(key: &ActionTokenKey, event: &str) -> String {
+    let output = refresh_token_digest(&key.token("email_login_code", event));
+    let value = u64::from_be_bytes(output[..8].try_into().unwrap()) % 100_000_000;
+    format!("{value:08}")
+}
+
+fn user_id(account: &str) -> DbResult<i32> {
+    account.parse().map_err(|_| "invalid account id".into())
+}
+
+fn db_error(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+impl Database {
+    /// Read the opt-in independently of delivery eligibility. Temporary mail
+    /// failures must never silently turn a protected login into password-only.
+    pub async fn email_login_enabled(&self, account_id: &str) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(db_error)?;
+        let row = client
+            .query_one(
+                "SELECT EXISTS (SELECT FROM users WHERE id = $1 AND email_login_enabled)",
+                &[&user_id(account_id)?],
+            )
+            .await
+            .map_err(db_error)?;
+        Ok(row.get(0))
+    }
+
+    pub async fn email_login_allowed(&self, account_id: &str) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(db_error)?;
+        let row = client
+            .query_one("SELECT email_login_allowed($1)", &[&user_id(account_id)?])
+            .await
+            .map_err(db_error)?;
+        Ok(row.get(0))
+    }
+
+    pub async fn set_email_login_enabled(&self, account_id: &str, enabled: bool) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(db_error)?;
+        let changed = client
+            .execute(
+                "UPDATE users SET email_login_enabled = $2
+             WHERE id = $1 AND privacy_erased_at IS NULL AND (NOT $2 OR email_login_allowed(id))",
+                &[&user_id(account_id)?, &enabled],
+            )
+            .await
+            .map_err(db_error)?;
+        Ok(changed == 1)
+    }
+
+    pub async fn issue_email_login(
+        &self,
+        account_id: &str,
+        seed: &ActionTokenSeed,
+        key: &CommunicationEvidenceKey,
+    ) -> DbResult<bool> {
+        let user = user_id(account_id)?;
+        let mut client = self.pool.get().await.map_err(db_error)?;
+        let tx = client.transaction().await.map_err(db_error)?;
+        let Some(account) = tx.query_opt(
+            "SELECT universe_id, email FROM users WHERE id = $1 AND email_login_enabled FOR UPDATE",
+            &[&user],
+        ).await.map_err(db_error)? else { return Ok(false); };
+        // A fresh snapshot after taking the lock sees any racing issuance.
+        let ready: bool = tx
+            .query_one(
+                "SELECT email_login_allowed($1) AND NOT EXISTS (
+                 SELECT FROM auth_action_tokens WHERE user_id = $1 AND purpose = 'email_login'
+                   AND created_at > now() - interval '60 seconds'
+             )",
+                &[&user],
+            )
+            .await
+            .map_err(db_error)?
+            .get(0);
+        if !ready {
+            return Ok(false);
+        }
+        issue_token(
+            &tx,
+            AuthActionPurpose::EmailLogin,
+            seed,
+            account.get("universe_id"),
+            user,
+            account.get::<_, &str>("email"),
+            key,
+        )
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(true)
+    }
+
+    pub async fn consume_email_login(
+        &self,
+        account_id: &str,
+        proof: &str,
+        key: &ActionTokenKey,
+    ) -> DbResult<bool> {
+        let user = user_id(account_id)?;
+        let mut client = self.pool.get().await.map_err(db_error)?;
+        let tx = client.transaction().await.map_err(db_error)?;
+        let Some(account) = tx
+            .query_opt(
+                "SELECT email FROM users WHERE id = $1 AND email_login_enabled FOR UPDATE",
+                &[&user],
+            )
+            .await
+            .map_err(db_error)?
+        else {
+            return Ok(false);
+        };
+        let Some(token) = tx
+            .query_opt(
+                "SELECT event_id, token_digest FROM auth_action_tokens
+             WHERE user_id = $1 AND purpose = 'email_login' AND target_email = $2
+               AND email_login_allowed($1) AND consumed_at IS NULL AND revoked_at IS NULL
+               AND expires_at > clock_timestamp() AND login_failures < 5
+             FOR UPDATE",
+                &[&user, &account.get::<_, &str>(0)],
+            )
+            .await
+            .map_err(db_error)?
+        else {
+            return Ok(false);
+        };
+        let event: &str = token.get("event_id");
+        let digest: &[u8] = token.get("token_digest");
+        let matches = match proof.len() {
+            8 => email_login_code(key, event)
+                .as_bytes()
+                .ct_eq(proof.as_bytes()),
+            43 => digest.ct_eq(&refresh_token_digest(proof)),
+            _ => 0u8.into(),
+        };
+        let success = bool::from(matches);
+        let changed = tx
+            .execute(
+                "UPDATE auth_action_tokens SET
+                consumed_at = CASE WHEN $2 THEN clock_timestamp() END,
+                login_failures = login_failures + CASE WHEN $2 THEN 0 ELSE 1 END,
+                revoked_at = CASE WHEN NOT $2 AND login_failures >= 4 THEN clock_timestamp() END
+             WHERE event_id = $1 AND expires_at > clock_timestamp()",
+                &[&event, &success],
+            )
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(success && changed == 1)
+    }
+}

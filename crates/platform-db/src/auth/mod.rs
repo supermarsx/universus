@@ -2,6 +2,7 @@
 
 mod accounts;
 mod action_tokens;
+mod email_login;
 mod names;
 mod passkeys;
 mod second_factors;
@@ -12,6 +13,7 @@ mod verification;
 
 pub use accounts::*;
 pub use action_tokens::*;
+pub use email_login::email_login_code;
 pub use names::*;
 pub use passkeys::*;
 pub use second_factors::*;

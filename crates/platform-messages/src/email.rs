@@ -80,6 +80,7 @@ fn page(
             expires_at_unix,
         } => {
             let path = match purpose.as_str() {
+                "email_login" => "login",
                 "password_reset" => "reset-password",
                 "email_verification" => "verify-email",
                 "email_change" => "confirm-email",
@@ -87,16 +88,23 @@ fn page(
                 _ => return Err(Unwritable("link_purpose_unknown")),
             };
             // After `#`, so that no server and no log ever sees it.
-            let url = format!(
-                "{site}/{path}#token={}",
-                key.token(purpose, event_id).as_str()
-            );
+            let token = key.token(purpose, event_id);
+            let time = local_time(texts, *expires_at_unix);
+            let (url, body) = if purpose == "email_login" {
+                let code = Zeroizing::new(platform_db::email_login_code(key, event_id));
+                (
+                    format!("{site}/{path}#email-login={}", token.as_str()),
+                    texts.format("mail.email_login.text", &[("time", &time), ("code", &code)]),
+                )
+            } else {
+                (
+                    format!("{site}/{path}#token={}", token.as_str()),
+                    texts.format(&format!("mail.{purpose}.text"), &[("time", &time)]),
+                )
+            };
             Page {
                 subject: texts.text(&format!("mail.{purpose}.subject")).to_string(),
-                paragraphs: vec![texts.format(
-                    &format!("mail.{purpose}.text"),
-                    &[("time", &local_time(texts, *expires_at_unix))],
-                )],
+                paragraphs: vec![body],
                 button: Some((
                     texts.text(&format!("mail.{purpose}.button")).to_string(),
                     Zeroizing::new(url),
@@ -490,6 +498,7 @@ mod tests {
             "email_verification",
             "email_change",
             "email_change_undo",
+            "email_login",
         ]
         .into_iter()
         .map(|purpose| DeliveryContent::Link {
@@ -616,6 +625,32 @@ mod tests {
                     assert!(texts.badge(code, part).is_some(), "{tag}: {code}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn login_mail_carries_both_single_use_choices_without_the_subject_disclosing_them() {
+        let seed = key().generate("email_login");
+        let code = platform_db::email_login_code(&key(), &seed.event_id);
+        let token = key().token("email_login", &seed.event_id);
+        for tag in LANGUAGES {
+            let content = DeliveryContent::Link {
+                purpose: "email_login".into(),
+                event_id: seed.event_id.clone(),
+                expires_at_unix: 1_798_000_000,
+            };
+            let mail = write_email(
+                &delivery(tag, "Ann", content),
+                ("shard-1", 10),
+                SITE,
+                &key(),
+            )
+            .unwrap();
+            let url = format!("{SITE}/login#email-login={}", token.as_str());
+            assert!(mail.text.contains(&url) && mail.html.contains(&url));
+            assert!(mail.text.contains(&code) && mail.html.contains(&code));
+            assert!(!mail.subject.contains(&code) && !mail.subject.contains(token.as_str()));
+            assert!(mail.unsubscribe_url.is_none());
         }
     }
 

@@ -27,6 +27,7 @@ const MAIL_ACTOR: &str = "service:app-api-gateway";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthActionPurpose {
+    EmailLogin,
     PasswordReset,
     EmailVerification,
     EmailChange,
@@ -36,6 +37,7 @@ pub enum AuthActionPurpose {
 impl AuthActionPurpose {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::EmailLogin => "email_login",
             Self::PasswordReset => "password_reset",
             Self::EmailVerification => "email_verification",
             Self::EmailChange => "email_change",
@@ -52,6 +54,7 @@ impl AuthActionPurpose {
 
     fn lifetime_seconds(self) -> i64 {
         match self {
+            Self::EmailLogin => 600,
             Self::PasswordReset => PASSWORD_RESET_SECONDS,
             Self::EmailVerification => EMAIL_VERIFICATION_SECONDS,
             Self::EmailChange => EMAIL_CHANGE_SECONDS,
@@ -413,7 +416,7 @@ impl Database {
 
 /// Replaces earlier tokens of the same purpose, so only the newest link works.
 /// Undo links stay: each belongs to an address that lost the account.
-async fn issue_token(
+pub(super) async fn issue_token(
     transaction: &Transaction<'_>,
     purpose: AuthActionPurpose,
     seed: &ActionTokenSeed,

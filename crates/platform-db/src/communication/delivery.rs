@@ -166,7 +166,11 @@ impl Database {
         let account_email = || facts.get::<_, Option<String>>("email").unwrap_or_default();
         let sms = job.channel == CommunicationChannel::Sms;
         let (content, destination) = match job.template_key.as_str() {
-            "password_reset" | "account_verification" | "email_change" | "email_change_undo"
+            "password_reset"
+            | "account_verification"
+            | "email_change"
+            | "email_change_undo"
+            | "email_login"
                 if !sms =>
             {
                 let link = client
@@ -176,6 +180,9 @@ impl Database {
                          FROM auth_action_tokens
                          WHERE event_id = $1 AND user_id = $2 AND consumed_at IS NULL
                            AND revoked_at IS NULL
+                           AND (purpose <> 'email_login' OR EXISTS (
+                               SELECT FROM users u WHERE u.id = $2 AND u.email_login_enabled
+                                  AND u.email = target_email AND email_login_allowed(u.id)))
                            AND expires_at > now() + ($3::BIGINT * interval '1 second')",
                         &[&event_id, &job.user_id, &LINK_MARGIN_SECONDS],
                     )
