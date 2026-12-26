@@ -142,19 +142,61 @@
   const noticeSymbol = (type) => NOTICE_SYMBOLS[type] || (type.startsWith('alliance') ? 'alliance' : 'info');
   const noticeType = (type) => named(`social.notice_type.${type}`, type);
 
-  function noticeRow(notice) {
+  function noticeContent(notice) {
     const address = noticeAddress(notice);
     const text = noticeText(notice);
     const title = `<strong dir="auto">${escapeHtml(noticeTitle(notice))}</strong>`;
     const join = notice.metadata?.event === 'joint_attack_invitation';
-    return `<li data-notice-id="${escapeHtml(notice.id)}" class="notice-row${notice.isRead ? '' : ' is-unread'}"><span class="order-icon${notice.type === 'under_attack' ? ' is-bad' : ''}">${icon(noticeSymbol(notice.type))}</span><div class="report-text">${address ? `<a href="${escapeHtml(address)}" data-visit="${escapeHtml(notice.id)}">${title}</a>` : title}${text ? `<span dir="auto">${escapeHtml(text)}</span>` : ''}<small>${escapeHtml(shortOf(notice.createdAt))}${notice.isRead ? '' : ` · ${escapeHtml(t('social.messages.unread'))}`}</small>${join ? `<a class="button compact" href="${escapeHtml(address)}" data-visit="${escapeHtml(notice.id)}">${escapeHtml(t('gameplay.joint.join'))}</a>` : ''}</div>${notice.isRead ? '' : `<button type="button" class="secondary compact-button" data-read="${escapeHtml(notice.id)}" aria-label="${escapeHtml(t('social.notices.read_named', { title: noticeTitle(notice) }))}">${escapeHtml(t('social.notices.read'))}</button>`}</li>`;
+    return `<div class="report-text">${address ? `<a href="${escapeHtml(address)}" data-visit="${escapeHtml(notice.id)}">${title}</a>` : title}${text ? `<span dir="auto">${escapeHtml(text)}</span>` : ''}${join ? `<a class="button compact" href="${escapeHtml(address)}" data-visit="${escapeHtml(notice.id)}">${escapeHtml(t('gameplay.joint.join'))}</a>` : ''}</div>`;
   }
 
-  function noticeEntry({ items }) {
-    if (items.length === 1) return noticeRow(items[0]);
-    const unread = items.filter((notice) => !notice.isRead);
-    const { type } = items[0];
-    return `<li class="notice-row notice-group${unread.length ? ' is-unread' : ''}"><span class="order-icon">${icon(noticeSymbol(type))}</span><details><summary><strong>${escapeHtml(t('social.notices.group', { count: items.length, type: noticeType(type) }))}</strong><small>${escapeHtml(shortOf(items[0].createdAt))}${unread.length ? ` · ${escapeHtml(t('social.notices.group_unread', { count: unread.length }))}` : ''}</small></summary><ul>${items.map(noticeRow).join('')}</ul></details>${unread.length ? `<button type="button" class="secondary compact-button" data-read="${escapeHtml(unread.map((notice) => notice.id).join())}">${escapeHtml(t('social.notices.read'))}</button>` : ''}</li>`;
+  function noticeReadButton(unread, title) {
+    return unread.length ? `<button type="button" class="secondary compact-button" data-read="${escapeHtml(unread.map((notice) => notice.id).join())}" aria-label="${escapeHtml(t('social.notices.read_named', { title }))}">${escapeHtml(t('social.notices.read'))}</button>`
+      : `<span class="notice-seen">${escapeHtml(t('social.notices.seen'))}</span>`;
+  }
+
+  function noticeRow(notice) {
+    return `<li data-notice-id="${escapeHtml(notice.id)}" class="notice-row${notice.isRead ? '' : ' is-unread'}">
+      <small>${escapeHtml(shortOf(notice.createdAt))}</small>${noticeContent(notice)}
+      ${noticeReadButton(notice.isRead ? [] : [notice], noticeTitle(notice))}</li>`;
+  }
+
+  // Group in arrival order first. Sorting only the displayed summaries keeps
+  // pagination cursors, live overlap checks and burst membership unchanged.
+  function orderedNotices(notices, sort) {
+    const entries = groupNotices(notices).map(({ items }) => {
+      const first = items[0];
+      const unread = items.filter((notice) => !notice.isRead);
+      const subject = items.length > 1 ? t('social.notices.group', { count: items.length, type: noticeType(first.type) }) : noticeTitle(first);
+      const priority = items.reduce((highest, item) => Math.max(highest, numeric(item.priority)), 0);
+      return { items, unread, subject, priority, date: unixOf(first.createdAt), status: Number(!unread.length) };
+    });
+    const sign = sort.desc ? -1 : 1;
+    const collator = new Intl.Collator(language, { numeric: true, sensitivity: 'base' });
+    return entries.sort((a, b) => sign * (sort.key === 'subject' ? collator.compare(a.subject, b.subject) : a[sort.key] - b[sort.key]) || b.date - a.date);
+  }
+
+  function noticeEntry({ items, unread, priority, subject }) {
+    const first = items[0];
+    const group = items.length > 1;
+    const content = group ? `<details><summary><strong>${escapeHtml(subject)}</strong>${unread.length ? `<small>${escapeHtml(t('social.notices.group_unread', { count: unread.length }))}</small>` : ''}</summary><ul>${items.map(noticeRow).join('')}</ul></details>` : noticeContent(first);
+    return `<tr${group ? '' : ` data-notice-id="${escapeHtml(first.id)}"`} class="${group ? 'notice-group ' : ''}${unread.length ? 'is-unread' : ''}">
+      <th scope="row"><div class="notice-subject"><span class="order-icon${first.type === 'under_attack' ? ' is-bad' : ''}">${icon(noticeSymbol(first.type))}</span>${content}</div></th>
+      <td>${escapeHtml(shortOf(first.createdAt))}</td>
+      <td><span class="notice-priority${priority >= 4 ? ' is-bad' : ''}"><span class="sr-only">${escapeHtml(t('social.notices.priority'))} </span>${escapeHtml(formatNumber(priority))} / 5</span></td>
+      <td>${unread.length ? `<span class="sr-only">${escapeHtml(t('social.messages.unread'))}</span>` : ''}${noticeReadButton(unread, subject)}</td></tr>`;
+  }
+
+  function noticeTable(notices, sort) {
+    const columns = ['subject', 'date', 'priority', 'status'];
+    const heading = (key) => {
+      const direction = key === sort.key ? (sort.desc ? 'descending' : 'ascending') : '';
+      const arrow = !direction ? '↕' : sort.desc ? '↓' : '↑';
+      return `<th scope="col"${direction ? ` aria-sort="${direction}"` : ''}><button type="button" class="link-button" data-notice-sort="${key}">${escapeHtml(t(`social.notices.${key}`))} <span aria-hidden="true">${arrow}</span></button></th>`;
+    };
+    return `<table class="notice-table"><caption>${escapeHtml(t('social.notices.sort_hint'))}</caption>
+      <thead><tr>${columns.map(heading).join('')}</tr></thead>
+      <tbody class="notice-list">${orderedNotices(notices, sort).map(noticeEntry).join('')}</tbody></table>`;
   }
 
   // Use the server cursor unchanged: the displayed time has only second precision.
@@ -200,6 +242,7 @@
     const status = $('.notice-pager [role="status"]', root);
     const problem = $('[data-page-error]', root);
     let history = { items: [], nextCursor: null };
+    let sort = { key: 'date', desc: true };
     let revision = 0;
     let busy = false;
     let pending = null;
@@ -230,17 +273,17 @@
         ['messages', t('social.messages.unread'), formatNumber(notices.filter((notice) => !notice.isRead).length)]
       ] });
       const open = new Set($$('details[open] [data-notice-id]', list).map((node) => node.dataset.noticeId));
-      const anchor = $$('.notice-list > li', list).find((row) => row.getBoundingClientRect().bottom > 0);
+      const anchor = $$('.notice-list > tr', list).find((row) => row.getBoundingClientRect().bottom > 0);
       const key = anchor?.dataset.noticeId || $('[data-notice-id]', anchor || list)?.dataset.noticeId;
       const top = anchor?.getBoundingClientRect().top;
       list._focus = describeFocus(list);
-      list.innerHTML = notices.length ? `<ul class="notice-list">${groupNotices(notices).map(noticeEntry).join('')}</ul>` : emptyState(t(onlyUnread.checked ? 'social.notices.none_unread' : 'social.notices.none'));
+      list.innerHTML = notices.length ? noticeTable(notices, sort) : emptyState(t(onlyUnread.checked ? 'social.notices.none_unread' : 'social.notices.none'));
       if (open.size) $$('details', list).forEach((node) => {
         node.open = $$('[data-notice-id]', node).some((row) => open.has(row.dataset.noticeId));
       });
       finish(list);
       if (key && top < 0) {
-        const match = $(`[data-notice-id="${CSS.escape(key)}"]`, list)?.closest('.notice-list > li');
+        const match = $(`[data-notice-id="${CSS.escape(key)}"]`, list)?.closest('.notice-list > tr');
         if (match) window.scrollBy(0, match.getBoundingClientRect().top - top);
       }
       status.textContent = notices.length ? [t('social.notices.loaded', { count }), history.nextCursor ? '' : t('social.notices.end')].join(' ').trim() : '';
@@ -297,6 +340,13 @@
     }
 
     list.addEventListener('click', (event) => {
+      const key = event.target.closest('[data-notice-sort]')?.dataset.noticeSort;
+      if (key) {
+        sort = { key, desc: key === sort.key ? !sort.desc : key === 'date' || key === 'priority' };
+        render();
+        $(`[data-notice-sort="${CSS.escape(key)}"]`, list)?.focus({ preventScroll: true });
+        return;
+      }
       const button = event.target.closest('[data-read]');
       if (button) return withButtonLock(button, async () => {
         try {
@@ -351,7 +401,7 @@
       const choices = await api('/api/notifications/preferences');
       const groups = [...new Set(choices.map((choice) => choice.group))];
       const box = (choice, way) => `<input type="checkbox" data-type="${escapeHtml(choice.type)}" data-way="${way}" aria-label="${escapeHtml(t('social.notices.way_of', { way: t(`social.notices.way_${way}`), type: noticeType(choice.type) }))}"${choice[way] ? ' checked' : ''}${way === 'inApp' && choice.mandatory ? refusal(t('tooltips.notice_fixed')) : ''}>`;
-      target.innerHTML = `${panelHead(t('social.notices.choices'))}<p>${escapeHtml(t('social.notices.choices_text'))}</p>${groups.map((group) => dataTable({
+      target.innerHTML = `${panelHead(t('social.notices.choices'))}<p><a href="/account/notifications">${escapeHtml(t('account.notify.preset.title'))}</a></p><p>${escapeHtml(t('social.notices.choices_text'))}</p>${groups.map((group) => dataTable({
         caption: named(`social.notice_group.${group}`, group), rows: choices.filter((choice) => choice.group === group), empty: '', columns: [
           { label: t('social.notices.kind'), html: (choice) => `${escapeHtml(noticeType(choice.type))}${choice.mandatory ? ` <small>${escapeHtml(t('social.notices.always'))}</small>` : ''}` },
           ...NOTICE_WAYS.map((way) => ({ label: t(`social.notices.way_${way}`), html: (choice) => box(choice, way) })),

@@ -89,6 +89,28 @@ test('ten of one kind within a minute become one entry, fewer do not', () => {
   assert.deepEqual(sizes(mixed), [1, 10]);
 });
 
+test('notifications sort loaded groups without changing history, links, or unread actions', () => {
+  const { orderedNotices, noticeTable } = functions(['social/shared.js', 'social/notifications.js'], ['orderedNotices', 'noticeTable'], { shortMoment: String });
+  const entries = [
+    { type: 'news', id: 21, createdAt: 'unix:601', title: 'Update 10', isRead: true, priority: 2 },
+    { type: 'news', id: 20, createdAt: 'unix:600', title: 'Update 2', isRead: false, priority: 3, message: '<img>' },
+    ...Array.from({ length: 10 }, (_, id) => ({ id, type: 'fleet_arrived', createdAt: 'unix:' + (500 - id), priority: id === 9 ? 5 : 1, isRead: id > 1 }))
+  ];
+  const ids = (key, desc) => orderedNotices(entries, { key, desc }).map(row => row.items[0].id);
+  assert.deepEqual(ids('priority', true), [0,20,21]);
+  assert.deepEqual(ids('date', false), [0,20,21]);
+  assert.deepEqual(ids('status', false), [20,0,21]);
+  assert.deepEqual(ids('subject', false).filter(Boolean), [20,21]);
+  assert.equal(entries[0].id, 21);
+  const html = noticeTable(entries, { key: 'priority', desc: true });
+  assert.match(html, /aria-sort="descending"><button[^>]+data-notice-sort="priority"/);
+  assert.match(html, /data-read="0,1"/);
+  assert.match(html, /data-visit="9"/);
+  assert.match(html, /data-read="20"/);
+  assert.doesNotMatch(html, /data-read="21"|<img>/);
+  assert.match(html, /&lt;img>/);
+});
+
 test('a notice leads to its report, invitation or order', () => {
   const { noticeAddress } = functions(['social/shared.js', 'social/notifications.js'], ['noticeAddress']);
   const address = (type, metadata) => noticeAddress({ type, metadata });
