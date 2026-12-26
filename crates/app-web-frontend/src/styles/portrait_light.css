@@ -2,7 +2,7 @@
 .art[data-art="metal_mine"] { --light-at: 52% 80%; --lamp: var(--sun-bright); }
 .art[data-art="crystal_mine"] { --light-at: 50% 49%; }
 .art[data-art="deuterium_synthesizer"] { --light-at: 49% 28%; }
-.art[data-art="solar_plant"] { --light-at: 52% 16%; --lamp: var(--sun-bright); }
+.art[data-art="solar_plant"] { --light-at: 64.4% 6.2%; --beam: 2% 3%; --lamp: var(--danger); }
 .art[data-art="fusion_reactor"] { --light-at: 44% 53%; }
 .art[data-art="metal_storage"] { --light-at: 34% 40%; }
 .art[data-art="crystal_storage"] { --light-at: 32% 35%; }

@@ -141,6 +141,82 @@
       <p class="field-hint">${escapeHtml(t('gameplay.production.energy', { demand, supply }))}</p>`;
   }
 
+  // Keep the select as the form value. The disclosure expands inside the
+  // scrollable dialog so even a short phone viewport can reach every step.
+  function outputPickers(form) {
+    const sync = [];
+    for (const key of OUTPUT_KEYS) {
+      const select = form.elements[key];
+      if (!select.options || window.matchMedia('(forced-colors: active)').matches) continue;
+      const row = select.parentElement;
+      const label = row.querySelector('label');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = select.id + '-toggle';
+      toggle.className = 'secondary output-toggle';
+      toggle.autofocus = select.autofocus;
+      select.autofocus = false;
+      select.hidden = true;
+      label.htmlFor = toggle.id;
+      const choices = document.createElement('div');
+      choices.id = select.id + '-choices';
+      choices.className = 'output-choices';
+      choices.hidden = true;
+      choices.setAttribute('role', 'group');
+      choices.setAttribute('aria-label', label.textContent);
+      toggle.setAttribute('aria-controls', choices.id);
+      toggle.setAttribute('aria-expanded', 'false');
+      const close = () => {
+        choices.hidden = true;
+        toggle.setAttribute('aria-expanded', 'false');
+      };
+      const paint = () => {
+        const value = select.selectedOptions[0].textContent;
+        toggle.innerHTML = escapeHtml(value) + icon('chevron');
+        toggle.setAttribute('aria-label', label.textContent + ' · ' + value);
+        for (const button of choices.children) button.setAttribute('aria-pressed', String(button.value === select.value));
+      };
+      for (const option of select.options) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'secondary';
+        button.value = option.value;
+        button.textContent = option.textContent;
+        button.addEventListener('click', () => {
+          select.value = option.value;
+          close();
+          toggle.focus();
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        choices.append(button);
+      }
+      row.append(toggle, choices);
+      toggle.addEventListener('click', () => {
+        if (!choices.hidden) return close();
+        choices.hidden = false;
+        toggle.setAttribute('aria-expanded', 'true');
+        choices.querySelector('[aria-pressed=true]').focus();
+      });
+      row.addEventListener('focusout', event => { if (!row.contains(event.relatedTarget)) close(); });
+      row.addEventListener('keydown', event => {
+        if (choices.hidden) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          close();
+          toggle.focus();
+        } else if (event.key.startsWith('Arrow')) {
+          event.preventDefault();
+          const next = ['ArrowUp', 'ArrowLeft'].includes(event.key) ? 'previousElementSibling' : 'nextElementSibling';
+          event.target[next]?.focus();
+        }
+      });
+      select.addEventListener('change', paint);
+      sync.push(paint);
+      paint();
+    }
+    return () => sync.forEach(paint => paint());
+  }
+
   async function openProduction(planet, opener, field) {
     const path = `/api/planets/${id(planet.id)}/production-settings`;
     const settings = await captureApi(path, { fresh: true });
@@ -158,7 +234,12 @@
     const result = $('[data-result]', form);
     const estimate = $('[data-estimate]', form);
     const read = () => Object.fromEntries(OUTPUT_KEYS.map(key => [key, Number(form.elements[key].value)]));
-    const set = values => OUTPUT_KEYS.forEach(key => { form.elements[key].value = String(values[key] ?? 100); });
+    if (field && OUTPUT_KEYS.includes(field)) form.elements[field].autofocus = true;
+    const sync = outputPickers(form);
+    const set = values => {
+      OUTPUT_KEYS.forEach(key => { form.elements[key].value = String(values[key] ?? 100); });
+      sync();
+    };
     const initial = read();
     const equal = (a, b) => OUTPUT_KEYS.every(key => a[key] === b[key]);
     let revision = 0, timer, baseline;
@@ -200,7 +281,6 @@
     balance.addEventListener('click', () => preview(true));
     $('[data-full]', form).addEventListener('click', () => { set({}); preview(); });
     $('[data-reset]', form).addEventListener('click', () => { set(initial); preview(); });
-    if (field && OUTPUT_KEYS.includes(field)) form.elements[field].autofocus = true;
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       if (save.disabled) return;
