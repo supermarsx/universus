@@ -594,3 +594,24 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .card-tree strong, .card-tree a { display: block; margin-block-start: .5rem; }
 .card-tree .requirements { margin-block: .35rem; }
 .card-output { font-size: var(--text-s); font-variant-numeric: tabular-nums; color: var(--ice); }
+
+.order-card .level-link { display: inline-flex; gap: .4rem; align-items: center; justify-self: start; color: var(--ice); font-size: var(--text-s); }
+dialog.building-window { width: min(60rem, 100% - 1.25rem); }
+.building-window > .art { width: min(18rem,100%); }
+.level-scroll { position: relative; overflow: auto; max-height: min(24rem, 47dvh); scrollbar-color: var(--line-strong) var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.level-scroll table { width: 100%; font-size: var(--text-s); font-variant-numeric: tabular-nums; }
+.level-scroll :is(td,th) { padding: .6rem; text-align: end; }
+.level-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--raised); }
+.level-scroll tbody th { text-align: start; white-space: nowrap; border-inline-start: .2rem solid transparent; }
+.level-scroll tbody small { display: block; color: var(--step); }
+.level-scroll [data-step] { background: color-mix(in srgb, var(--step) 10%, var(--surface)); }
+.level-scroll [data-step] th { border-color: var(--step); }
+.level-scroll [data-step="current"] { --step: var(--sun); }
+.level-scroll [data-step="next"] { --step: var(--ice); }
+.level-scroll [data-step="previous"] { --step: var(--muted); }
+.level-scroll .cost { justify-content: flex-end; gap: .45rem; }
+.level-scroll button { min-width: 2.5rem; white-space: nowrap; }
+@media (max-width: 40rem) {
+  .level-scroll tbody th { position: sticky; left: 0; background: var(--raised); }
+  .level-scroll .cost { display: grid; }
+}

@@ -34,7 +34,7 @@ function page(drawn = '') {
   made.image = (thing, name) => {
     let focused = false;
     const button = { dataset: { thing }, textContent: name, closest: () => null, focus() { focused = true; } };
-    const image = { parentElement: { querySelector: () => button } };
+    const image = { hasAttribute: () => false, parentElement: { querySelector: () => button } };
     press({ target: { closest: selector => selector.includes('.order-card > .art') ? image : null } });
     assert.ok(focused);
     return opened.at(-1);

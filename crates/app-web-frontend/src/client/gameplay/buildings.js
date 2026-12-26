@@ -96,7 +96,8 @@
     const name = buildingName(key);
     const action = buildingActions(item, name, busy, demolishing, output);
     const node = nodes?.get(key);
-    const tree = node ? cardTree(nodes, key) : '';
+    const levels = item.levels?.length ? `<button type="button" class="link-button level-link" aria-haspopup="dialog" data-levels="${escapeHtml(JSON.stringify(item.levels))}">${icon('info')}${escapeHtml(t('gameplay.levels.title'))}</button>` : '';
+    const tree = levels + (node ? cardTree(nodes, key) : '');
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
       const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
