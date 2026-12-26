@@ -1,6 +1,7 @@
 {
   "admin.view_bot": "Als Bot ansehen",
   "admin.find": "Seite finden",
+  "admin.find_shortcut": "Strg K",
   "admin.find_hint": "Seiten oder Bereiche suchen",
   "admin.find_empty": "Keine Seite gefunden",
   "admin.shortcuts": "Übersichtslinks",

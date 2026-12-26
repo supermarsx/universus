@@ -1,6 +1,7 @@
 {
   "admin.view_bot": "Voir comme le bot",
   "admin.find": "Chercher une page",
+  "admin.find_shortcut": "Ctrl K",
   "admin.find_hint": "Chercher une page ou une rubrique",
   "admin.find_empty": "Aucune page trouvée",
   "admin.shortcuts": "Raccourcis du tableau de bord",

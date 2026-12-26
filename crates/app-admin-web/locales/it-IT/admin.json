@@ -1,6 +1,7 @@
 {
   "admin.view_bot": "Visualizza come bot",
   "admin.find": "Trova pagina",
+  "admin.find_shortcut": "Ctrl K",
   "admin.find_hint": "Cerca pagine o sezioni",
   "admin.find_empty": "Nessuna pagina trovata",
   "admin.shortcuts": "Scorciatoie del pannello",

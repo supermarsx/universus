@@ -43,7 +43,7 @@
   };
   const achievementAbout = (item) => {
     const track = career(item);
-    if (track && texts['social.career.' + track[1]]) return t('social.career.' + track[1], { target: formatNumber(numeric(item.threshold)) });
+    if (track && texts[`social.career.${track[1]}`]) return t(`social.career.${track[1]}`, { target: formatNumber(numeric(item.threshold)) });
     if (!item.code) return t('social.achievements.secret_about');
     return texts[`social.achievement.${item.code}.description`] ? t(`social.achievement.${item.code}.description`) : item.description;
   };

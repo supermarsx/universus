@@ -12,6 +12,21 @@
 :root {
   color-scheme: dark;
 
+  /* The same planetary lighting and impact effects in both themes. */
+  --moon-shadow: #010308;
+  --impact-crater: #130b0ac9;
+  --impact-rim: #24171390;
+  --impact-burn: #211315b8;
+  --impact-char: #1a1011ad;
+  --impact-glow: #e3682926;
+  --impact-core: #ffdf97;
+  --impact-flame: #ff7114ad;
+  --impact-soot: #1b1514db;
+  --impact-smoke: #39383ba8;
+  --impact-ash: #77767569;
+  --impact-shield: #64caff30;
+  --impact-shield-rim: #a8edff91;
+
   --void: #08080f;
   --deck: #0c0c15;
   --surface: #11111c;

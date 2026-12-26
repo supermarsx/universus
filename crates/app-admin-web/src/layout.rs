@@ -276,7 +276,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
 <header class="deck">
   <a class="brand" href="@base">@icon-brand<span>Universus</span><small>{{admin.area}}</small></a>
   <div class="deck-tools">
-    <button type="button" id="find-page" class="secondary compact-button" aria-label="{{admin.find}}" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">@icon-search<span>{{admin.find}}</span><kbd>Ctrl K</kbd></button>
+    <button type="button" id="find-page" class="secondary compact-button" aria-label="{{admin.find}}" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">@icon-search<span>{{admin.find}}</span><kbd>{{admin.find_shortcut}}</kbd></button>
     <button type="button" class="secondary compact-button" id="lock-button">@icon-lock<span>{{admin.lock}}</span></button>
     <div class="menu">
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
