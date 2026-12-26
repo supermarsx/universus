@@ -47,3 +47,20 @@ At the closing check 98 fleets were still flying and none was overdue. Some jobs
 The original report kept 12 examples of each exception. All 12 pairs share transaction IDs. Each shows one lost Deathstar and a moon debit with no corresponding fleet stock increase. The other two examples in each category are unavailable. In transaction 773440 the moon lost 50,000 metal, 50,000 crystal and 122,500 deuterium. The single ship was lost after battle. The game records that later loss separately from combat losses. The ship cannot carry away the loot.
 
 The revised ledger in `tests/load/src/ledger.sql` checks the destruction report, mission, targeted moon, survivors and exact same-transaction debit. A report alone cannot excuse unrelated losses. Ten cases in `tests/load/tests/moon_ledger.rs` passed against PostgreSQL, including a mismatched debit and an extra loss. The runner now retains up to 64 examples per category. Specialist ship updates on planets and moons have separate probes. A fresh million-request trial with successful reconciliation and planted fault detection is still required.
+
+### Follow-up with the revised ledger
+
+On the same host and game executables the revised runner used the same options with `--actions 220000`. The report recorded 220,225 requests in 1,232.79 seconds, with 166,851 completed, 53,374 refused and no unanswered requests. The ledger reconciled 64,995 confirmed orders. The runner detected all nine deliberately inserted faults after reconciliation. No socket was lost. Median latency was 502 ms, p95 was 1,665 ms and p99 was 2,609 ms.
+
+The game accepted 98 destruction missions. No battle reached the subsequent moon destruction roll. The ten isolated trigger cases provide direct evidence for that path. The smaller trial alone cannot establish conservation at one million requests.
+
+| Component | SHA-256 |
+| --- | --- |
+| Revised runner | `88217f317eea12041da7b94565a5db69c3872e8d76639858c025b09afca9dcc4` |
+| Follow-up report | `145ea6aa0bc466d123a50f317358572042b954b037febc981b3436956030998a` |
+
+## Browser journey
+
+One clean two-shard setup passed 33 of 34 steps. The restart segment checked 22 services and passed 69 assertions. The point-in-time recovery segment passed 13 checks. The outstanding step moved a universe containing an alliance and a transport. The destination database and renewed logins were checked, but the test stopped waiting at 05:33:28 UTC for a ship scheduled to return at 05:35:14 UTC. After the subsequent recovery exercise the transport was complete, with 5,000 metal launched, zero remaining and the alliance present. This observation does not turn the failed step into a pass.
+
+The updated journey compares the destination schedule with the original launch and waits using the destination database clock. Run `node --test tests/e2e/return-time.test.mjs` to check the timing logic. Two clean full journeys in succession remain required for REL-003 and TST-007.
