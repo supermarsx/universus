@@ -12,6 +12,7 @@ const texts = Object.assign({}, ...['gameplay', 'shell'].map((area) => JSON.pars
 /** The scripts of the page over a small document; `drawn` says which things have a large picture. */
 function page(drawn = '') {
   const opened = [];
+  const tips = [];
   let press;
   const document = {
     addEventListener: (_, run) => { press = run; }, body: { append() {} },
@@ -19,6 +20,7 @@ function page(drawn = '') {
   };
   const known = {
     document, window: {}, texts, language: 'en-US', coordinates: p => p.at,
+    tipCard: card => { tips.push(card); return ' data-tip-card'; },
     isFlying: fleet => ['outbound', 'holding', 'returning'].includes(fleet.status),
     fleetStatus: String,
     t: (key, values = {}) => {
@@ -31,8 +33,9 @@ function page(drawn = '') {
     openDialog: (dialog) => opened.push(dialog.innerHTML),
     $: () => null, $$: (_, source) => source.facts ?? []
   };
-  const parts = ['art', 'shared', 'details'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations };`)(...Object.values(known));
+  const parts = ['art', 'shared', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits };`)(...Object.values(known));
+  made.tips = tips;
   made.image = (thing, name) => {
     let focused = false;
     const button = { dataset: { thing }, textContent: name, closest: () => null, focus() { focused = true; } };
@@ -127,4 +130,31 @@ test('the large picture is shown once there is one, on the ground and in the sta
 
 test('a name cannot bring markup into the window', () => {
   assert.ok(page().open('u-cruiser', '<img src=x>').includes('&lt;img src=x>'));
+});
+
+test('technology badges show base bonuses, next capacity milestones and actual requirements', () => {
+  const { researchBenefits, tips } = page();
+  const bare = (key, level = 3) => researchBenefits(key, level, new Map());
+  const keys = Object.keys(texts).filter(key => key.startsWith('gameplay.tech.'));
+  assert.equal(keys.length, 16);
+  for (const key of keys) {
+    assert.match(bare(key.split('.').at(-1)), /tip-word research-benefit" data-tip-card/);
+    assert.ok(tips.at(-1).text);
+  }
+  assert.match(bare('weapons_technology'), /Attack \+10%/);
+  assert.deepEqual(tips.at(-1).rows, [['Level 3', '+30%'], ['Level 4', '+40%', 'good']]);
+  assert.match(bare('impulse_drive'), /Speed \+20%/);
+  assert.match(bare('hyperspace_drive'), /Speed \+30%/);
+  bare('energy_technology');
+  assert.deepEqual(tips.at(-1).rows.map(row => row[1]), ['220', '230']);
+  bare('astrophysics', 4);
+  assert.deepEqual(tips.at(-2).rows, [['Level 4', '3'], ['Level 5', '4', 'good']]);
+  assert.deepEqual(tips.at(-1).rows, [['Level 4', '2'], ['Level 9', '3', 'good']]);
+  const nodes = new Map([
+    ['heavy_laser', { id: 'heavyLaser', kind: 'unit', requirements: [{ id: 'laserTechnology', level: 6 }] }],
+    ['light_laser', { id: 'lightLaser', kind: 'unit', requirements: [{ id: 'laserTechnology', level: 3, met: true }] }]
+  ]);
+  assert.match(researchBenefits('laser_technology', 3, nodes), /Level 6/);
+  assert.deepEqual(tips.at(-1).rows.map(row => row[1]), ['Level 3', 'Level 6']);
+  assert.match(researchBenefits('laser_technology', 7, nodes), /Required by/);
 });

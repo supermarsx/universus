@@ -10,6 +10,61 @@
   let researchTab = 'list';
   let treeChoice = '';
 
+  // Amounts explain one research level. Direct unlocks always come from the
+  // selected universe's tree, including technologies with no numeric bonus.
+  function researchBenefits(key, level, nodes) {
+    const badges = [];
+    const percent = new Intl.NumberFormat(language, { style: 'percent' });
+    const name = techName(key);
+    const at = (value) => t('gameplay.level', { level: value });
+    const add = (symbol, label, rows, note = '', unlock = false) => {
+      const card = tipCard({ icon: symbol, title: name, text: aboutTech(key), rows, note });
+      badges.push(`<button type="button" class="tip-word research-benefit${unlock ? ' is-unlock' : ''}"${card}>${icon(symbol)}<span>${escapeHtml(label)}</span></button>`);
+    };
+    const compare = (value) => [[at(level), value(level)], [at(level + 1), value(level + 1), 'good']];
+    const gain = {
+      combustion_drive: [10, 'gameplay.levels.speedMultiplier'],
+      impulse_drive: [20, 'gameplay.levels.speedMultiplier'],
+      hyperspace_drive: [30, 'gameplay.levels.speedMultiplier'],
+      weapons_technology: [10, 'gameplay.spec.attack'],
+      shielding_technology: [10, 'gameplay.spec.shield'],
+      armour_technology: [10, 'gameplay.spec.integrity']
+    }[key];
+    if (gain) {
+      const [step, label] = gain;
+      const bonus = n => '+' + percent.format(n * step / 100);
+      add('t-' + key, t(label) + ' ' + bonus(1), compare(bonus), t('gameplay.benefit.base'));
+    } else if (key === 'energy_technology') {
+      // Fusion output at a fixed reactor level isolates the energy tech bonus.
+      const power = n => formatNumber(Math.floor(30 * 5 * Math.pow(1.05 + .01 * n, 5)));
+      add('energy', t('gameplay.benefit.fusion'), compare(power), t('gameplay.benefit.reactor'));
+    } else if (key === 'computer_technology') {
+      add('fleet', t('gameplay.benefit.fleets') + ' +1', compare(n => formatNumber(1 + n)), t('gameplay.benefit.slots'));
+    } else if (key === 'intergalactic_research_network') {
+      add('research', t('gameplay.benefit.labs') + ' +1', compare(n => formatNumber(n + 1)), t('gameplay.benefit.network'));
+    } else if (key === 'astrophysics') {
+      const capacity = (symbol, label, count, next) => {
+        const amount = formatNumber(count(level));
+        add(symbol, label + ' ' + amount + ' → ' + formatNumber(count(next)), [[at(level), amount], [at(next), formatNumber(count(next)), 'good']], label);
+      };
+      capacity('u-colony_ship', t('gameplay.benefit.planets'), n => 1 + Math.ceil(n / 2), level + 1 + level % 2);
+      capacity('fleet', t('gameplay.benefit.expeditions'), n => Math.floor(Math.sqrt(n)), (Math.floor(Math.sqrt(level)) + 1) ** 2);
+    } else if (key === 'espionage_technology') {
+      add('u-espionage_probe', t('gameplay.benefit.intel'),
+        [['page.fleet', 2], ['page.defences', 4], ['page.buildings', 7], ['page.research', 10]].map(([label, lead]) => [t(label), '+' + lead]),
+        t('gameplay.benefit.probe'));
+    }
+    const { direct } = buildingUnlocks(nodes, key);
+    if (direct.length) {
+      const next = direct.find(({ need }) => numeric(need.level) > level);
+      const label = next ? `${at(numeric(next.need.level))} · ${nodeName(next.node)}` : t('gameplay.research.required_by') + ' · ' + formatNumber(direct.length);
+      const rows = direct.map(({ node, need }) => [nodeName(node), at(numeric(need.level)), need.met ? 'good' : '']);
+      add('tech-tree', label, rows, t('gameplay.benefit.unlock'), true);
+    }
+    if (!badges.length) add('research', name, []);
+    return `<div class="effects research-benefits">${badges.join('')}</div>`;
+  }
+
   async function loadResearch(root) {
     const reload = () => loadResearch(root);
     loading(root, t('gameplay.loading'));
@@ -38,10 +93,11 @@
         const quote = quotes.get(key);
         const node = nodes.get(key);
         const level = numeric(tech.level);
-        const { levels: info, badge } = catalogueInfo(quote?.levels, node, techName(key), level);
+        const { levels: table, badge } = catalogueInfo(quote?.levels, node, techName(key), level);
+        const info = researchBenefits(key, level, nodes) + table;
         if (!isOpen(tech)) return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true,
-          badge, body: requirementList(node.requirements, { onlyMissing: true }) + info
+          badge, body: info + requirementList(node.requirements, { onlyMissing: true })
         });
         if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true, badge, body: info + `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
         const payer = planets.find((item) => String(item.id) === String(quote.planetId)) || planet;
