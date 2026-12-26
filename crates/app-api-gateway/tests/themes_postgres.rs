@@ -30,6 +30,56 @@ async fn put(app: &Router, player: &Actor, path: &str, body: Value) -> (u16, Val
 }
 
 #[tokio::test]
+async fn dismissing_and_restoring_notices_only_changes_that_players_hidden_hints() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Builder", "player").await;
+    let other = sign_in(&db, "Miner", "player").await;
+    assert_eq!(
+        get(&app, &player, CURRENT).await["showForecastNotice"],
+        true
+    );
+    let (status, chosen) = put(
+        &app, &player, CHOICE, json!({"showForecastNotice":false, "queueForecasts":false,
+          "compareForecasts":false, "motion":"reduced", "dmPrivacy":"nobody", "chatAutoScroll":false}),
+    ).await;
+    assert_eq!(status, 200);
+    assert_eq!(chosen["showForecastNotice"], false);
+    assert_eq!(get(&app, &other, CURRENT).await["showForecastNotice"], true);
+    assert_eq!(
+        get(&app, &player, CURRENT).await["showForecastNotice"],
+        false
+    );
+    let (status, reset) = put(&app, &player, CHOICE, json!({"resetDismissedNotices":true})).await;
+    assert_eq!(status, 200);
+    assert_eq!(reset["showForecastNotice"], true);
+    assert_eq!(reset["queueForecasts"], false);
+    assert_eq!(reset["compareForecasts"], false);
+    assert_eq!(reset["motion"], "reduced");
+    assert_eq!(reset["motionAsked"], true);
+    assert_eq!(reset["dmPrivacy"], "nobody");
+    assert_eq!(reset["chatAutoScroll"], false);
+    db.database()
+        .set_setting("buildings.forecast_notice", "false", player.id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(&app, &player, CURRENT).await["showForecastNotice"],
+        false
+    );
+    let (status, _) = put(&app, &player, CHOICE, json!({"showForecastNotice":true})).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        get(&app, &player, CURRENT).await["showForecastNotice"],
+        true
+    );
+    assert_eq!(
+        get(&app, &other, CURRENT).await["showForecastNotice"],
+        false
+    );
+}
+
+#[tokio::test]
 async fn building_forecasts_inherit_independently_until_chosen() {
     let db = TestDatabase::create().await;
     let app = router(&db);

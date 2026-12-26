@@ -1,4 +1,6 @@
 {
+  "forecast.build.once": "Fechar desta vez",
+  "forecast.build.always": "Não voltar a mostrar",
   "forecast.build.with": "Com fila",
   "forecast.build.without": "Sem fila",
   "forecast.build.assumption": "Pressupõe que cada ordem é paga ao iniciar. Os preços e os botões de construção referem-se sempre à ordem real.",

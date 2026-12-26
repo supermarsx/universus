@@ -1,4 +1,6 @@
 {
+  "forecast.build.once": "Fermer cette fois",
+  "forecast.build.always": "Ne plus afficher",
   "forecast.build.with": "Avec la file",
   "forecast.build.without": "Sans la file",
   "forecast.build.assumption": "Chaque commande est supposée payée au démarrage. Les prix et les boutons de construction correspondent toujours à la commande réelle.",

@@ -77,6 +77,10 @@
           setting.description = t(`${label}_hint`);
         }
       }
+      if (setting.key === 'buildings.forecast_notice') {
+        setting.name = t('configuration.settings.forecast_notice');
+        setting.description = t('configuration.settings.forecast_notice_hint');
+      }
       if (setting.key === 'buildings.queue_forecasts') {
         setting.name = t('configuration.settings.queue_forecasts');
         setting.description = t('configuration.settings.queue_forecasts_hint');

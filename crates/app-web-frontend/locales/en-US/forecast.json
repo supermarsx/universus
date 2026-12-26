@@ -1,4 +1,6 @@
 {
+  "forecast.build.once": "Dismiss once",
+  "forecast.build.always": "Don’t show again",
   "forecast.build.with": "With queue",
   "forecast.build.without": "Without queue",
   "forecast.build.assumption": "Assumes each order is paid when it starts. Prices and build buttons always refer to the actual order.",

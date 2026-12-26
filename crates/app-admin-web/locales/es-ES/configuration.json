@@ -1,4 +1,6 @@
 {
+  "configuration.settings.forecast_notice": "Aviso de previsión de construcción",
+  "configuration.settings.forecast_notice_hint": "Mostrar por defecto la explicación sobre los edificios. Los jugadores pueden ocultarla o restaurarla en Apariencia.",
   "configuration.bots.generate_names": "Generar nombres",
   "configuration.bots.reroll_names": "Otras sugerencias",
   "configuration.bots.generate_hint": "Se conservan los nombres que escribas. Solo se sustituyen las sugerencias que no hayas editado.",

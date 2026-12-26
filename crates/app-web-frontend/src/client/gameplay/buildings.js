@@ -44,7 +44,7 @@
         })}
         ${output ? buildingProduction(output) : ''}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
-        ${forecastMode(plan)}
+        ${forecastMode(plan, root)}
         ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, plan, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
       wireCatalogueTrees(root, nodes);
       $$('[data-output]', root).forEach(button => button.addEventListener('click', () =>
@@ -54,6 +54,7 @@
         const values = { name: buildingName(answer.buildingType), level: numeric(answer.levelTarget), time: formatDuration(answer.finishesInSeconds) };
         return answer.status === 'waiting' ? t('gameplay.buildings.waits', values) : t('gameplay.buildings.started', values);
       }, reload);
+      wireForecastNotice(root);
       wireDemolition(root, at, planet, reload);
       wireCancel(root, (order) => `${at}/build-queue/${id(order)}/cancel`, reload);
       drawForecasts(root);
@@ -64,6 +65,35 @@
     } catch (error) { failure(root, error, reload); }
   }
 
+  // The server projects each order with the previous payments, level changes,
+  // production and storage caps applied. Never extrapolate a skipped payment.
+  function queueStockEstimate(estimate) {
+    if (!estimate) return '';
+    const { status, before, after, completion, shortfall } = estimate;
+    if (status === 'skipped') return `<small class="queue-projection is-short">${icon('warning')}${escapeHtml(t('gameplay.queue.skipped'))}</small>`;
+    const active = status === 'active';
+    const short = status === 'short';
+    const stock = active ? completion : before;
+    if (!stock || (!active && !short && !after)) return '';
+    const rows = [];
+    const line = (label, values, names, warn = false) => {
+      const shown = names.map(name => {
+        const amount = warn ? formatNumber(values[name]) : formatCompact(values[name]);
+        return `<span class="resource-${name}">${icon(name)}${escapeHtml(amount)}</span>`;
+      });
+      const full = names.map(name => `${RESOURCE_LABELS[name]()} ${formatNumber(values[name])}`).join(' · ');
+      const detail = `${label} · ${full} · ${t('gameplay.queue.assumption')}`;
+      return `<button type="button" class="queue-stock${warn ? ' is-short' : ''}" aria-label="${escapeHtml(detail)}"${tipText(detail)}><span>${warn ? icon('warning') : '≈ '}${escapeHtml(label)}</span>${shown.join('')}</button>`;
+    };
+    rows.push(line(active ? t('gameplay.queue.finish') : t('gameplay.queue.start'), stock, STOCKS));
+    if (short) {
+      rows.push(line(t('gameplay.queue.missing'), shortfall, [...STOCKS, 'energy'].filter(name => shortfall?.[name] > 0), true));
+    } else if (!active) {
+      rows.push(line(t('gameplay.queue.after'), after, STOCKS));
+    }
+    return `<span class="queue-projection">${rows.join('')}</span>`;
+  }
+
   function buildingQueueItem(order) {
     const title = buildingOrderTitle(order);
     return {
@@ -71,6 +101,7 @@
       detail: order.isDemolition ? t('gameplay.buildings.keep_level')
         : isRunning(order) ? t('gameplay.buildings.building') : t('gameplay.buildings.pays_later'),
       remaining: isRunning(order) ? order.finishesInSeconds : null, total: order.finishesInSeconds,
+      estimate: queueStockEstimate(order.resourceEstimate),
       action: cancelButton(order.queueId ?? order.orderId, title, order.isDemolition)
     };
   }
@@ -111,13 +142,46 @@
     const until = serverNow() + Math.max(...queue.map(row => numeric(row.finishesInSeconds)), 0) * 1000;
     const preferences = await captureApi('/api/themes/current');
     const look = preferences.ok ? preferences.value : {};
-    return { until, queued: look.queueForecasts !== false, compare: look.compareForecasts !== false };
+    return { until, queued: look.queueForecasts !== false, compare: look.compareForecasts !== false, showNotice: look.showForecastNotice !== false };
   }
 
-  function forecastMode(plan) {
+  function forecastMode(plan, root) {
     if (!plan) return '';
     const label = plan.queued ? t('forecast.build.with') : t('forecast.build.without');
-    return `<p class="field-hint"><strong>${escapeHtml(label)}</strong> · ${escapeHtml(t('forecast.build.assumption'))} <a href="/account/appearance#building-forecasts">${escapeHtml(t('shell.settings'))}</a></p>`;
+    const readOnly = meta('staff-view');
+    const mode = `${icon('clock')}${escapeHtml(label)}`;
+    const indicator = readOnly ? `<span class="forecast-mode" tabindex="-1">${mode}</span>`
+      : `<a class="forecast-mode" href="/account/appearance#building-forecasts"${tipText(t('shell.settings'))}>${mode}${icon('adjust-output')}</a>`;
+    if (!plan.showNotice || root.dataset.forecastDismissed) return indicator;
+    return `<aside class="forecast-notice" data-forecast-notice role="note">${indicator}
+      <p>${escapeHtml(t('forecast.build.assumption'))}</p>
+      <div><button type="button" class="secondary compact-button" data-dismiss="once">${escapeHtml(t('forecast.build.once'))}</button>
+      ${readOnly ? '' : `<button type="button" class="link-button" data-dismiss="always">${escapeHtml(t('forecast.build.always'))}</button>`}</div></aside>`;
+  }
+
+  function wireForecastNotice(root) {
+    const notice = $('[data-forecast-notice]', root);
+    if (!notice) return;
+    const once = $('[data-dismiss="once"]', notice);
+    const always = $('[data-dismiss="always"]', notice);
+    const dismiss = () => {
+      root.dataset.forecastDismissed = 'yes';
+      const indicator = $('.forecast-mode', notice);
+      const focused = notice.contains(document.activeElement);
+      notice.replaceWith(indicator);
+      if (focused) indicator.focus({ preventScroll: true });
+    };
+    once.addEventListener('click', dismiss);
+    always?.addEventListener('click', () => withButtonLock(always, async () => {
+      once.disabled = true;
+      try {
+        await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody({ showForecastNotice: false }) });
+        if (notice.isConnected) dismiss();
+      } catch (error) {
+        once.disabled = false;
+        notify({ tone: 'danger', id: 'account', text: error.message });
+      }
+    }));
   }
 
   function buildingFigures(key, energy) {

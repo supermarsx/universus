@@ -1,4 +1,8 @@
 {
+  "account.look.notices": "Hinweise",
+  "account.look.forecast_notice": "Erklärung zur Bauprognose anzeigen",
+  "account.look.reset_notices": "Alle ausgeblendeten Hinweise zurücksetzen",
+  "account.look.reset_notices_hint": "Für ausgeblendete Hinweise gelten wieder die Standardwerte deines Universums. Andere Einstellungen bleiben erhalten.",
   "account.look.building_forecasts": "Bauprognosen",
   "account.look.reset_forecasts": "Universumsvorgaben übernehmen",
   "account.look.queue_forecasts": "Bauwarteschlange einbeziehen",

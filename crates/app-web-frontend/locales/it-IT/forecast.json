@@ -1,4 +1,6 @@
 {
+  "forecast.build.once": "Chiudi per ora",
+  "forecast.build.always": "Non mostrare più",
   "forecast.build.with": "Con coda",
   "forecast.build.without": "Senza coda",
   "forecast.build.assumption": "Si presume che ogni ordine venga pagato all’avvio. Prezzi e pulsanti di costruzione si riferiscono sempre all’ordine effettivo.",

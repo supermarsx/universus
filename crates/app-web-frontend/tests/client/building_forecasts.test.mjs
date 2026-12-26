@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 const read = file => readFileSync(new URL('../../' + file, import.meta.url), 'utf8');
 const source = ['buildings', 'tips'].map(name => read('src/client/gameplay/' + name + '.js')).join('\n');
-const messages = Object.assign({}, ...['gameplay', 'forecast', 'tooltips'].map(name => JSON.parse(read('locales/en-US/' + name + '.json'))));
+const messages = Object.assign({}, ...['gameplay', 'forecast', 'tooltips', 'shell'].map(name => JSON.parse(read('locales/en-US/' + name + '.json'))));
 const queue = [{ status: 'queued', finishesInSeconds: 30 }, { status: 'waiting', finishesInSeconds: 55 }];
 const item = {
   currentLevel: 2, nextLevel: 5, quote: { metal: 300, timeSeconds: 60 },
@@ -19,7 +19,7 @@ const energy = {
   }
 };
 
-function harness(preferences = {}) {
+function harness(preferences = {}, bindings = {}) {
   let now = 100000;
   const tips = {};
   const given = {
@@ -31,9 +31,9 @@ function harness(preferences = {}) {
     RESOURCE_LABELS: { metal: () => 'Metal', energy: () => 'Energy' },
     formatNumber: String, formatDuration: seconds => seconds + 's', signed: String,
     shortMoment: epoch => '@' + epoch, amountsText: value => String(value.metal),
-    escapeHtml: String, icon: String
+    escapeHtml: String, icon: String, tipText: () => '', meta: () => false, ...bindings
   };
-  const methods = new Function(...Object.keys(given), source + '\nreturn { buildingPlan, buildingEstimates };')(...Object.values(given));
+  const methods = new Function(...Object.keys(given), source + '\nreturn { buildingPlan, buildingEstimates, forecastMode, wireForecastNotice };')(...Object.values(given));
   return { ...methods, tips, advance: () => { now += 9000; } };
 }
 
@@ -64,5 +64,56 @@ test('empty, paused or demolition queues have no speculative completion time', a
   const { buildingPlan } = harness();
   for (const orders of [[], [{ status: 'paused' }], [{ status: 'queued', isDemolition: true }]]) {
     assert.equal(await buildingPlan(orders), null);
+  }
+});
+
+test('notice visibility is independent of calculation mode and staff cannot save for a player', async () => {
+  const root = { dataset: {} };
+  const hidden = harness({ showForecastNotice: false, queueForecasts: false });
+  const chip = hidden.forecastMode(await hidden.buildingPlan(queue), root);
+  assert.match(chip, /Without queue/);
+  assert.match(chip, /appearance#building-forecasts/);
+  assert.doesNotMatch(chip, /data-dismiss/);
+  const staff = harness({}, { meta: () => true });
+  const markup = staff.forecastMode(await staff.buildingPlan(queue), root);
+  assert.match(markup, /data-dismiss="once"/);
+  assert.doesNotMatch(markup, /data-dismiss="always"|href=/);
+  assert.equal(staff.forecastMode(null, root), '');
+});
+
+test('dismiss once survives redrawing this visit, while always only stores the notice flag', async () => {
+  for (const action of ['once', 'always', 'failure']) {
+    const root = { dataset: {} };
+    const button = () => ({ addEventListener(type, cb) { this[type] = cb; } });
+    const once = button();
+    const always = button();
+    const saved = [];
+    const errors = [];
+    const indicator = { focus() { this.focused = true; } };
+    const notice = { isConnected: true, contains: () => true, replaceWith(node) { assert.equal(node, indicator); } };
+    const nodes = { '[data-forecast-notice]': notice, '[data-dismiss="once"]': once, '[data-dismiss="always"]': always, '.forecast-mode': indicator };
+    const page = harness({}, {
+      $: selector => nodes[selector], document: {}, withButtonLock: (_, cb) => cb(),
+      jsonBody: JSON.stringify, notify: error => errors.push(error),
+      api: async (path, request) => {
+        if (action === 'failure') throw Error('offline');
+        saved.push([path, request.method, JSON.parse(request.body)]);
+      }
+    });
+    const plan = await page.buildingPlan(queue);
+    assert.match(page.forecastMode(plan, root), /data-dismiss="always"/);
+    page.wireForecastNotice(root);
+    await (action === 'once' ? once : always).click();
+    assert.deepEqual(saved, action === 'always' ? [['/api/themes/user/preferences', 'PUT', { showForecastNotice: false }]] : []);
+    if (action === 'failure') {
+      assert.equal(errors[0].tone, 'danger');
+      assert.equal(once.disabled, false);
+      assert.match(page.forecastMode(plan, root), /data-dismiss/);
+    } else {
+      assert.equal(indicator.focused, true);
+      assert.doesNotMatch(page.forecastMode(plan, root), /data-dismiss/);
+      assert.match(page.forecastMode(plan, root), /With queue/);
+      if (action === 'once') assert.match(page.forecastMode(plan, { dataset: {} }), /data-dismiss/);
+    }
   }
 });

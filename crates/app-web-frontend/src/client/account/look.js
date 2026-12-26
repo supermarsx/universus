@@ -120,6 +120,10 @@
         ${switchRow({ label: t('account.look.queue_forecasts'), detail: t('account.look.queue_forecasts_text'), checked: look.queueForecasts !== false, data: { flag: 'queueForecasts' } })}
         ${switchRow({ label: t('account.look.compare_forecasts'), checked: look.compareForecasts !== false, data: { flag: 'compareForecasts' } })}
         <button type="button" class="secondary compact-button" data-reset-forecasts>${text('account.look.reset_forecasts')}</button></section>
+      <section id="dismissed-notices" class="panel stacked-form"><h2>${text('account.look.notices')}</h2>
+        ${switchRow({ label: t('account.look.forecast_notice'), checked: look.showForecastNotice !== false, data: { flag: 'showForecastNotice' } })}
+        <button type="button" class="secondary compact-button" data-reset-notices>${text('account.look.reset_notices')}</button>
+        <p class="field-hint">${text('account.look.reset_notices_hint')}</p></section>
       ${messageSettings(look, choice)}
       ${chatSettings(look, choice)}
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
@@ -141,7 +145,7 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['dmPrivacy', 'showStaffBadge', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts'].some((key) => key in change)) refreshLook();
+      if (!['dmPrivacy', 'showStaffBadge', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
@@ -151,21 +155,25 @@
     lessTransparency.addEventListener('change', showDevice);
     wireMotionHint(root, (answer) => { look = answer; $('#look-motion', root).value = look.motion; });
     $$('[data-flag]', root).forEach((input) => onSwitch(input, (on) => saveLook({ [input.dataset.flag]: on })));
-    const reset = $('[data-reset-forecasts]', root);
-    reset.addEventListener('click', () => withButtonLock(reset, async () => {
-      const flags = $$('#building-forecasts [data-flag]', root);
-      if (flags.some(input => input.dataset.pending === 'true')) return;
-      for (const input of flags) input.disabled = true;
-      try {
-        await saveLook({ resetBuildingForecasts: true });
-        for (const input of flags) input.checked = look[input.dataset.flag] !== false;
-        notify({ tone: 'good', id: 'account', text: t('account.saved') });
-      } catch (error) {
-        notify({ tone: 'danger', id: 'account', text: error.message });
-      } finally {
-        for (const input of flags) input.disabled = false;
-      }
-    }));
+    const resetFlags = (selector, group, change) => {
+      const reset = $(selector, root);
+      reset.addEventListener('click', () => withButtonLock(reset, async () => {
+        const flags = $$('[data-flag]', $(group, root));
+        if (flags.some(input => input.dataset.pending === 'true')) return;
+        for (const input of flags) input.disabled = true;
+        try {
+          await saveLook(change);
+          for (const input of flags) input.checked = look[input.dataset.flag] !== false;
+          notify({ tone: 'good', id: 'account', text: t('account.saved') });
+        } catch (error) {
+          notify({ tone: 'danger', id: 'account', text: error.message });
+        } finally {
+          for (const input of flags) input.disabled = false;
+        }
+      }));
+    };
+    resetFlags('[data-reset-forecasts]', '#building-forecasts', { resetBuildingForecasts: true });
+    resetFlags('[data-reset-notices]', '#dismissed-notices', { resetDismissedNotices: true });
     $$('[data-choice]', root).forEach((select) => select.addEventListener('change', async () => {
       const name = select.dataset.choice;
       if (select.value === selected(name)) return;

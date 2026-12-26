@@ -21,6 +21,7 @@ fn keys() -> Vec<&'static str> {
             crate::account_age::ATTACK,
             "buildings.queue_forecasts",
             "buildings.compare_forecasts",
+            "buildings.forecast_notice",
         ])
         .collect()
 }

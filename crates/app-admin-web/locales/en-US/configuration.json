@@ -1,4 +1,6 @@
 {
+  "configuration.settings.forecast_notice": "Construction forecast notice",
+  "configuration.settings.forecast_notice_hint": "Show the explanation above building cards by default. Players can dismiss it or restore it in Appearance.",
   "configuration.bots.generate_names": "Generate names",
   "configuration.bots.reroll_names": "Reroll suggestions",
   "configuration.bots.generate_hint": "Generating keeps your typed names. Reroll replaces only the suggestions you have not edited.",

@@ -1,4 +1,8 @@
 {
+  "account.look.notices": "Notices",
+  "account.look.forecast_notice": "Show the construction forecast explanation",
+  "account.look.reset_notices": "Reset all dismissed notices",
+  "account.look.reset_notices_hint": "Hidden notices will use your universe’s defaults. Your other settings stay the same.",
   "account.look.building_forecasts": "Building forecasts",
   "account.look.reset_forecasts": "Use universe defaults",
   "account.look.queue_forecasts": "Include the construction queue",

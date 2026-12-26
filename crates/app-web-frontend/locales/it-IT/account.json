@@ -1,4 +1,8 @@
 {
+  "account.look.notices": "Avvisi",
+  "account.look.forecast_notice": "Mostra la spiegazione delle previsioni di costruzione",
+  "account.look.reset_notices": "Ripristina tutti gli avvisi nascosti",
+  "account.look.reset_notices_hint": "Gli avvisi nascosti seguiranno le impostazioni predefinite del tuo universo. Le altre impostazioni resteranno invariate.",
   "account.look.building_forecasts": "Previsioni di costruzione",
   "account.look.reset_forecasts": "Usa le impostazioni dell’universo",
   "account.look.queue_forecasts": "Includi la coda di costruzione",

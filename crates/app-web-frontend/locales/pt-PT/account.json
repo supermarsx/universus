@@ -1,4 +1,8 @@
 {
+  "account.look.notices": "Avisos",
+  "account.look.forecast_notice": "Mostrar a explicação da previsão de construção",
+  "account.look.reset_notices": "Repor todos os avisos ocultos",
+  "account.look.reset_notices_hint": "Os avisos ocultos seguirão as predefinições do universo. As restantes definições não mudam.",
   "account.look.building_forecasts": "Previsões de construção",
   "account.look.reset_forecasts": "Usar as predefinições do universo",
   "account.look.queue_forecasts": "Incluir a fila de construção",

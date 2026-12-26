@@ -1,4 +1,6 @@
 {
+  "forecast.build.once": "Cerrar esta vez",
+  "forecast.build.always": "No volver a mostrar",
   "forecast.build.with": "Con cola",
   "forecast.build.without": "Sin cola",
   "forecast.build.assumption": "Se supone que cada pedido se paga al empezar. Los precios y botones de construcción siempre corresponden al pedido real.",

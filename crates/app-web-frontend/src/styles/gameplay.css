@@ -40,6 +40,17 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .hero-moon .icon { width: 1rem; height: 1rem; }
 .hero-overlay a { display: inline-block; min-height: 1.5rem; }
 .panel-heading > a { flex: none; }
+/* The mode remains available even when the explanation has been dismissed. */
+.forecast-mode { display: inline-flex; align-items: center; gap: .4rem; width: fit-content; max-width: 100%; min-height: 2rem; padding: .2rem .65rem; border-radius: var(--radius); background: var(--tint); color: var(--ice); font-size: var(--text-s); font-weight: 600; }
+.forecast-mode .icon { width: 1rem; height: 1rem; flex: none; }
+.forecast-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .8rem; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: var(--text-s); }
+.forecast-notice p { margin: 0; flex: 1 1 21rem; color: var(--muted); }
+.forecast-notice > div { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .75rem; }
+.forecast-notice button { min-height: 2.25rem; font-size: inherit; }
+@media (pointer: coarse) {
+  .forecast-mode, .forecast-notice button { min-height: 2.75rem; }
+}
+
 .motion-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--muted); font-size: var(--text-s); }
 .hero-facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
 .hero-facts > div { display: grid; grid-template-columns: auto auto; column-gap: var(--space-2); align-items: center; }
@@ -698,3 +709,19 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .unit-data summary, .unit-data strong { padding: .5rem; background: var(--raised); }
 .unit-data summary { cursor: pointer; margin-top: .5rem; }
 .unit-window > .art { overflow: hidden; border-radius: var(--radius); }
+
+/* A full row below the title and controls, even in narrow moon queues. */
+.queue-projection { grid-column: 1 / -1; grid-row: 2; display: grid; min-width: 0; gap: .15rem; }
+.queue-item .queue-stock {
+  display: flex; flex-wrap: wrap; justify-content: flex-start; gap: .18rem .65rem;
+  padding: .3rem .45rem; min-height: 1.8rem; text-align: start;
+  background: color-mix(in srgb, var(--muted) 7%, transparent);
+  color: var(--text); border: 1px solid transparent; box-shadow: none;
+  font-size: var(--text-s); font-variant-numeric: tabular-nums;
+}
+.queue-stock > span, .queue-projection.is-short { display: inline-flex; gap: .26rem; align-items: center; overflow-wrap: anywhere; }
+.queue-stock > :first-child { color: var(--muted); font-weight: 500; margin-inline-end: auto; }
+.queue-projection .icon { width: 1.05rem; height: 1.05rem; flex: none; }
+.queue-item .queue-stock:is(:hover, :focus-visible) { border-color: currentColor; }
+.queue-item .queue-stock.is-short, .queue-stock.is-short > :first-child, .queue-projection.is-short { color: var(--danger); }
+@media (max-width: 40rem) { .queue-projection { grid-row: 3; } }

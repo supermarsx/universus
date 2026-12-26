@@ -1,4 +1,8 @@
 {
+  "account.look.notices": "Avis",
+  "account.look.forecast_notice": "Afficher l’explication des prévisions de construction",
+  "account.look.reset_notices": "Réinitialiser tous les avis masqués",
+  "account.look.reset_notices_hint": "Les avis masqués suivront les réglages par défaut de votre univers. Vos autres préférences resteront inchangées.",
   "account.look.building_forecasts": "Prévisions de construction",
   "account.look.reset_forecasts": "Utiliser les réglages de l’univers",
   "account.look.queue_forecasts": "Inclure la file de construction",
