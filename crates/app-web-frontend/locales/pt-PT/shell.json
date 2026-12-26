@@ -152,6 +152,8 @@
   "shell.error.too_many": "Demasiadas tentativas. Espera um momento e tenta de novo.",
   "shell.error.too_many_wait": "Demasiadas tentativas. Tenta de novo daqui a {wait}.",
   "shell.error.unknown": "Algo correu mal (erro {status}). Tenta de novo.",
+  "shell.error.registration_pending": "O teu registo aguarda aprovação da equipa.",
+  "shell.error.registration_rejected": "O teu pedido de registo foi recusado.",
   "shell.error.sign_in_expired": "Este início de sessão expirou ou foi começado noutro navegador. Começa de novo.",
   "shell.error.provider_declined": "Não concluíste o início de sessão no fornecedor.",
   "shell.error.provider_unavailable": "Não é possível contactar o fornecedor neste momento. Tenta mais tarde ou usa a tua palavra-passe.",

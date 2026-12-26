@@ -152,6 +152,8 @@
   "shell.error.too_many": "Troppi tentativi. Aspetta un momento e riprova.",
   "shell.error.too_many_wait": "Troppi tentativi. Riprova tra {wait}.",
   "shell.error.unknown": "Qualcosa è andato storto (errore {status}). Riprova.",
+  "shell.error.registration_pending": "La tua registrazione è in attesa di approvazione da parte dello staff.",
+  "shell.error.registration_rejected": "La tua richiesta di registrazione è stata rifiutata.",
   "shell.error.sign_in_expired": "Questo accesso è scaduto o è stato avviato in un altro browser. Ricomincia.",
   "shell.error.provider_declined": "Non hai completato l’accesso presso il fornitore.",
   "shell.error.provider_unavailable": "Al momento il fornitore non è raggiungibile. Riprova più tardi o usa la password.",

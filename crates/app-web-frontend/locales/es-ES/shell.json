@@ -152,6 +152,8 @@
   "shell.error.too_many": "Demasiados intentos. Espera un momento e inténtalo de nuevo.",
   "shell.error.too_many_wait": "Demasiados intentos. Inténtalo de nuevo en {wait}.",
   "shell.error.unknown": "Algo ha salido mal (error {status}). Inténtalo de nuevo.",
+  "shell.error.registration_pending": "Tu registro está pendiente de aprobación por parte del equipo.",
+  "shell.error.registration_rejected": "Se ha rechazado tu solicitud de registro.",
   "shell.error.sign_in_expired": "Este inicio de sesión ha caducado o se empezó en otro navegador. Empieza de nuevo.",
   "shell.error.provider_declined": "No has terminado de iniciar sesión en el proveedor.",
   "shell.error.provider_unavailable": "Ahora mismo no se puede acceder al proveedor. Inténtalo más tarde o usa tu contraseña.",

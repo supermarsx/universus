@@ -478,6 +478,14 @@
       const item = selected();
       if (!item) return;
       field.hidden = universe.options.length === 1 && item.showSelectorWhenSingle === false;
+      const notice = $('[data-signup-announcement]', form);
+      notice.textContent = item.signupAnnouncement || '';
+      notice.hidden = !notice.textContent;
+      const approval = $('[data-approval]', form);
+      approval.hidden = !item.approvalRequired;
+      approval.textContent = item.approvalRequired ? t('public.register.review') : '';
+      $('button[type="submit"]', form).textContent = item.approvalRequired ? t('public.register.request')
+        : t(item.launchPending ? 'public.register.reserve' : 'public.register.submit');
       if (!invite) return;
       invite.disabled = !item.invitationOnly;
       invite.required = !!item.invitationOnly;
@@ -489,7 +497,6 @@
       const pending = $('[data-launch]', form);
       pending.hidden = !item.launchPending;
       pending.textContent = item.launchPending ? launchText(item.launchAt) : '';
-      $('button[type="submit"]', form).textContent = t(item.launchPending ? 'public.register.reserve' : 'public.register.submit');
     }
     const launchText = at => t('public.register.launch', { date: new Date(Number(at) * 1000).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'long' }) });
     universe.addEventListener?.('change', () => { if (invite) invite.value = ''; showOffer(); });
@@ -519,7 +526,9 @@
       if (!open.length) {
         const held = answer.value.find((item) => item.state === 'maintenance');
         const notice = localText(held?.maintenanceNotice);
-        showResult(form, [t(held ? 'public.register.maintenance' : 'public.register.closed'), notice].filter(Boolean).join(' '), signInLink());
+        const notices = answer.value.filter(item => item.signupAnnouncement)
+          .map(item => answer.value.length === 1 ? item.signupAnnouncement : `${item.name} — ${item.signupAnnouncement}`);
+        showResult(form, [t(held ? 'public.register.maintenance' : 'public.register.closed'), notice, ...notices].filter(Boolean).join(' '), signInLink());
         return false;
       }
       offers = open;
@@ -557,6 +566,7 @@
         if (selected()?.invitationOnly) body.invitationToken = invite.value.trim();
         try {
           const created = await postForm(form, withProvider ? '/api/auth/oauth/register' : '/api/auth/register', body);
+          if (created?.approvalPending) return showResult(form, t('public.register.requested'), signInLink());
           if (created?.preregistered) return showResult(form, t('public.register.reserved') + ' ' + launchText(created.launchAt), signInLink());
         } catch (error) {
           if (error.code === 'invitation_invalid') throw new Error(t('public.register.invite_invalid'));

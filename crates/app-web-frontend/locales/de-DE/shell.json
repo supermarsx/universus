@@ -150,6 +150,8 @@
   "shell.error.too_many": "Zu viele Versuche. Warte einen Moment und versuche es erneut.",
   "shell.error.too_many_wait": "Zu viele Versuche. Versuche es in {wait} erneut.",
   "shell.error.unknown": "Etwas ist schiefgegangen (Fehler {status}). Versuche es erneut.",
+  "shell.error.registration_pending": "Deine Registrierung wartet auf die Freigabe durch das Team.",
+  "shell.error.registration_rejected": "Deine Registrierungsanfrage wurde abgelehnt.",
   "shell.error.sign_in_expired": "Diese Anmeldung ist abgelaufen oder wurde in einem anderen Browser begonnen. Fang noch einmal an.",
   "shell.error.provider_declined": "Du hast die Anmeldung beim Anbieter nicht abgeschlossen.",
   "shell.error.provider_unavailable": "Der Anbieter ist gerade nicht erreichbar. Versuche es später erneut oder nutze dein Passwort.",

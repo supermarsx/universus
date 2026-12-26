@@ -150,6 +150,8 @@
   "shell.error.too_many": "Too many tries. Wait a moment and try again.",
   "shell.error.too_many_wait": "Too many tries. Try again in {wait}.",
   "shell.error.unknown": "Something went wrong (error {status}). Try again.",
+  "shell.error.registration_pending": "Your registration is awaiting staff approval.",
+  "shell.error.registration_rejected": "Your registration request was declined.",
   "shell.error.sign_in_expired": "This login has expired or was started in another browser. Start again.",
   "shell.error.provider_declined": "You did not finish logging in at the provider.",
   "shell.error.provider_unavailable": "The provider cannot be reached right now. Try again later or use your password.",

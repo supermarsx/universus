@@ -286,6 +286,95 @@
     ]);
   });
 
+  // Registration decisions belong to a single universe and its current shard.
+  registerView('registrations', (root) => {
+    const wanted = new URLSearchParams(location.search).get('universe');
+    return loadPanel(root, readUniverses, (worlds) => {
+      const available = worlds.filter(row => !row.mergedInto);
+      const selected = available.find(row => String(row.id) === wanted);
+      if (!selected) {
+        root.innerHTML = (wanted === null ? '' : `<p class="callout" role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`) +
+          section(t('configuration.universes.title'), dataTable({
+            caption: t('configuration.access.registrations'), rows: available, empty: t('configuration.none'),
+            columns: [
+              { label: t('configuration.name'), html: row => `<a href="${escapeHtml(apiPrefix)}/registrations?universe=${Number(row.id)}"><bdi>${escapeHtml(row.name)}</bdi> · #${Number(row.id)}</a>` },
+              { label: t('configuration.universes.state'), html: universeState },
+              { label: t('configuration.universes.registration'), value: row => universeRegistration(row.registrationOpen) }
+            ]
+          }));
+        return;
+      }
+      root.innerHTML = `<div class="toolbar"><a href="${escapeHtml(apiPrefix)}/registrations">← ${escapeHtml(t('configuration.access.registrations'))}</a>
+        <a href="${universeAddress(selected.id)}">${escapeHtml(t('configuration.universes.access'))}</a></div><div data-registration-panel></div>`;
+      showRegistrations($('[data-registration-panel]', root), selected);
+    });
+  });
+
+  function showRegistrations(panel, world) {
+    const path = `/api/admin/universes/${world.id}/registrations`;
+    const headers = shardOf(world);
+    const read = () => staffApi(path, { headers });
+    const states = {
+      pending: t('configuration.given.state.waiting'),
+      approved: t('configuration.given.state.approved'),
+      rejected: t('configuration.given.state.refused')
+    };
+    const settings = row => ({
+      registrationOpen: row.registrationOpen, preregistrationOpen: row.preregistrationOpen,
+      approvalRequired: row.approvalRequired, announcement: row.announcement || ''
+    });
+    return loadPanel(panel, read, (row, seen, reload) => {
+      const fields = [
+        { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
+        { name: 'preregistrationOpen', label: t('configuration.universes.early'), type: 'check',
+          fixed: !row.launchAt, hint: row.launchAt ? '' : t('configuration.universes.need_launch') },
+        { name: 'approvalRequired', label: t('configuration.access.review'), type: 'check' },
+        { name: 'announcement', label: t('configuration.access.notice'), type: 'area', max: 1000, optional: true }
+      ];
+      const values = settings(row);
+      const requests = row.requests;
+      const decide = (request, action, label, tone) => actButton(action, request.id, t(label), request.username, tone);
+      panel.innerHTML = section(`${world.name} · #${world.id}`, facts([
+        [t('configuration.universes.launch'), row.launchAt ? escapeHtml(formatDateTime(row.launchAt * 1000)) : '–'],
+        ...fields.slice(0, 3).map(field => [field.label, escapeHtml(showValue(field, values[field.name]))])
+      ]) + (values.announcement ? `<p class="callout long-text" dir="auto">${escapeHtml(values.announcement)}</p>` : ''), {
+        text: t('configuration.access.hint'),
+        action: actButton('registration-settings', world.id, t('configuration.change'), world.name)
+      }) + section(t('configuration.access.requests'), dataTable({
+        caption: t('configuration.access.requests'), rows: requests, empty: t('configuration.none'),
+        columns: [
+          { label: t('configuration.name'), value: request => request.username },
+          { label: t('people.when'), value: request => formatDateTime(request.createdAt * 1000) },
+          { label: t('configuration.payments.state'), html: request => statusChip(states[request.status], { pending: 'warn', approved: 'good', rejected: 'danger' }[request.status]) },
+          { label: t('configuration.actions'), html: request => request.status === 'pending' ? actions(
+            decide(request, 'approve', 'configuration.given.approve', 'secondary'),
+            decide(request, 'reject', 'configuration.given.refuse', 'danger')
+          ) : '–' }
+        ]
+      }));
+      const change = (options, body) => changeSomething({
+        ...options, seen, command: true, reload, shard: headers, seenOnShard: true,
+        request: chosen => ({ path, method: 'POST', body: body(chosen) })
+      });
+      const decision = (action, label, next) => id => {
+        const request = requests.find(item => String(item.id) === id && item.status === 'pending');
+        if (!request) return;
+        return change({
+          title: `${t(label)} · ${world.name}`, danger: action === 'reject', confirm: t(label),
+          rows: [[request.username, states.pending, states[next]]]
+        }, () => ({ action, userId: request.id }));
+      };
+      wireActions(panel, {
+        'registration-settings': () => change({
+          title: `${t('configuration.access.registrations')} · ${world.name}`, text: t('configuration.access.hint'),
+          fields, values, current: async () => settings(await read())
+        }, chosen => ({ action: 'settings', ...settings(chosen) })),
+        approve: decision('approve', 'configuration.given.approve', 'approved'),
+        reject: decision('reject', 'configuration.given.refuse', 'rejected')
+      });
+    }, headers);
+  }
+
   const accessFields = () => [
     { name: 'launchAt', label: t('configuration.universes.launch'), type: 'time', optional: true },
     { name: 'preregistrationOpen', label: t('configuration.universes.early'), type: 'check',

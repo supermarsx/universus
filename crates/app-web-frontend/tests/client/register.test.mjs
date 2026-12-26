@@ -74,9 +74,12 @@ async function signUp(refusal, universes, cleared) {
     elements: { accept_terms: { checked: true }, confirm_age: { checked: true }, username: { value: 'Raider' }, email: { value: 'r@example.test' }, password: { value: 'Str0ng-Password' }, password_confirm: { value: 'Str0ng-Password' }, universe: select },
     addEventListener: (_, listener) => { submit = listener; }
   };
-  const seen = { lists: 0, sent: null, feedback: null, result: null };
+  const seen = { lists: 0, sent: null, feedback: null, result: null, notice: {}, approval: {}, button: {} };
   const helpers = {
-    $: (selector) => (selector === '[data-universe]' ? field : { dataset: {} }),
+    $: (selector) => ({
+      '[data-universe]': field, '[data-signup-announcement]': seen.notice,
+      '[data-approval]': seen.approval, 'button[type="submit"]': seen.button
+    }[selector] || { dataset: {} }),
     $$: () => [],
     t: (key) => key,
     escapeHtml: String,
@@ -90,7 +93,11 @@ async function signUp(refusal, universes, cleared) {
     withButtonLock: (_, task) => { seen.done = task(); return seen.done; },
     captureApi: async () => { seen.lists += 1; return { ok: true, value: universes }; },
     api: async (path, { body } = {}) => {
-      if (path === '/api/auth/options') return { providers: [], terms: { version: 'v3', minimumAge: 16, termsUrl: '/terms', privacyUrl: '/privacy-policy' } }; seen.sent = body; throw Object.assign(new Error('from the API'), { status: 409, code: refusal }); },
+      if (path === '/api/auth/options') return { providers: [], terms: { version: 'v3', minimumAge: 16, termsUrl: '/terms', privacyUrl: '/privacy-policy' } };
+      seen.sent = body;
+      if (typeof refusal === 'object') return refusal;
+      throw Object.assign(new Error('from the API'), { status: 409, code: refusal });
+    },
     document: { createElement: () => ({ setAttribute() {}, focus() {} }) },
     window: globalThis,
     // Node.js has BroadcastChannel, and an open one keeps it running.
@@ -108,6 +115,21 @@ async function signUp(refusal, universes, cleared) {
 }
 
 const universe = (id) => ({ id, name: `U${id}`, speed: 1, playerCount: 0, registrationOpen: true });
+
+test('a pending registration shows the notice as text and never promises a reservation', async () => {
+  const world = { ...universe(2), signupAnnouncement: '<b>Review</b>', approvalRequired: true, showSelectorWhenSingle: false };
+  const seen = await signUp({ approvalPending: true, preregistered: true }, [world]);
+  assert.equal(seen.field.hidden, true);
+  assert.equal(seen.notice.textContent, world.signupAnnouncement);
+  assert.equal(seen.approval.textContent, 'public.register.review');
+  assert.equal(seen.button.textContent, 'public.register.request');
+  assert.match(seen.result, /public\.register\.requested/);
+  assert.doesNotMatch(seen.result, /reserved/);
+  const switched = await signUp('registration_closed', [world, universe(3)]);
+  assert.equal(switched.approval.hidden, true);
+  assert.equal(switched.notice.hidden, true);
+  assert.equal(switched.button.textContent, 'public.register.submit');
+});
 
 test('one open universe is visible unless its administrator hides the selector', async () => {
   const single = { ...universe(2), showSelectorWhenSingle: false };

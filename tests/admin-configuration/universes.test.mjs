@@ -10,15 +10,20 @@ const rows = [
   { id: 9, name: 'Merged', state: 'closed', mergedInto: 3 }
 ];
 
-function render(search, language = 'en-US') {
-  const texts = JSON.parse(read(`locales/${language}/configuration.json`));
+function render(search, language = 'en-US', viewName = 'universes') {
+  const texts = { ...JSON.parse(read(`locales/${language}/configuration.json`)), ...JSON.parse(read(`locales/${language}/people.json`)) };
   const root = {};
+  const panel = {};
   const helpers = {
     apiPrefix: '/staff', location: { search }, language,
     t: key => { assert.ok(texts[key], key); return texts[key]; },
-    registerView: (name, view) => { if (name === 'universes') root.view = view; },
+    registerView: (name, view) => { if (name === viewName) root.view = view; },
     tabbedView: (root, title, tabs) => tabs[0].load(root),
-    loadPanel: (target, read, show) => show(rows),
+    loadPanel: (target, read, show) => show(target === panel ? {
+      announcement: 'Welcome <i>', approvalRequired: true, launchAt: null, preregistrationOpen: false, registrationOpen: true,
+      requests: [{ id: 45, status: 'pending', username: 'June', createdAt: 123 }, { id: 47, status: 'approved', username: 'Sam', createdAt: 456 }]
+    } : rows),
+    $: () => panel, actions: (...buttons) => buttons.join(''), formatDateTime: String,
     escapeHtml: value => String(value).replaceAll('<', '&lt;'),
     tipWord: String, statusChip: String, tipText: String, fromUnits: String, formatNumber: String,
     facts: entries => entries.join(''), section: (name, body, options = {}) => name + body + (options.action || ''),
@@ -29,10 +34,26 @@ function render(search, language = 'en-US') {
   };
   new Function(...Object.keys(helpers), source)(...Object.values(helpers));
   root.view(root);
+  root.panel = panel;
   return root;
 }
 
 for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
+  test(`${language} registration review targets pending accounts on the chosen world's server`, () => {
+    const { panel } = render('?universe=8', language, 'registrations');
+    assert.match(panel.innerHTML, /action:approve:45/);
+    assert.doesNotMatch(panel.innerHTML, /action:approve:47|<i>/);
+    for (const action of ['approve', 'reject']) {
+      const decision = panel.actions[action]('45');
+      assert.equal(decision.shard, 'west');
+      assert.deepEqual(decision.request(), { path: '/api/admin/universes/8/registrations', method: 'POST', body: { action, userId: 45 } });
+      assert.equal(panel.actions[action]('47'), undefined);
+    }
+    const edit = panel.actions['registration-settings']();
+    assert.equal(edit.fields.find(field => field.name === 'preregistrationOpen').fixed, true);
+    assert.equal(edit.request({ ...edit.values, announcement: null }).body.announcement, '');
+    assert.equal(render('?universe=9', language, 'registrations').panel.actions, undefined);
+  });
   test(`${language} universe list and direct editor stay separate`, () => {
     const list = render('?tab=list', language);
     assert.match(list.innerHTML, /href="\/staff\/universes\?id=8"/);

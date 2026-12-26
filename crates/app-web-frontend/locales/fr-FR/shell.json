@@ -152,6 +152,8 @@
   "shell.error.too_many": "Trop de tentatives. Patientez un instant et réessayez.",
   "shell.error.too_many_wait": "Trop de tentatives. Réessayez dans {wait}.",
   "shell.error.unknown": "Une erreur s’est produite (erreur {status}). Réessayez.",
+  "shell.error.registration_pending": "Votre inscription est en attente d’approbation par l’équipe.",
+  "shell.error.registration_rejected": "Votre demande d’inscription a été refusée.",
   "shell.error.sign_in_expired": "Cette connexion a expiré ou a été lancée dans un autre navigateur. Recommencez.",
   "shell.error.provider_declined": "Vous n’avez pas terminé la connexion chez le fournisseur.",
   "shell.error.provider_unavailable": "Le fournisseur est injoignable pour le moment. Réessayez plus tard ou utilisez votre mot de passe.",
