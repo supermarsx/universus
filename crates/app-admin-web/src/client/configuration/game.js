@@ -502,6 +502,79 @@
     return back + identity + access + settings;
   }
 
+  // Keep the shared editor's comparison, confirmation, reason and command ID.
+  // The earlier steps only validate local fields and never submit a command.
+  function guideUniverseCreation(dialog, steps) {
+    const form = $('[data-edit]', dialog);
+    const review = $('[data-review]', dialog);
+    const next = $('[type="submit"]', form);
+    const last = steps.length - 1;
+    let index = 0;
+    const stepHeader = (number, title) => `<div aria-live="polite">
+      <h3 tabindex="-1">${escapeHtml(title)}</h3>
+      <progress max="${steps.length + 1}" value="${number}" aria-label="${escapeHtml(title)}"></progress>
+      <span class="field-hint">${number} / ${steps.length + 1}</span></div>`;
+    form.insertAdjacentHTML('afterbegin', '<div data-wizard-step></div>');
+    review.insertAdjacentHTML('afterbegin', stepHeader(last + 2, t('configuration.review')));
+    next.insertAdjacentHTML('beforebegin', `<button type="button" class="secondary" data-previous>${escapeHtml(t('configuration.back'))}</button>`);
+    const previous = $('[data-previous]', form);
+    const header = $('[data-wizard-step]', form);
+    function showStep(number, focus = true) {
+      index = number;
+      const step = steps[index];
+      header.dataset.wizardStep = String(number + 1);
+      header.innerHTML = stepHeader(number + 1, step.title) + `<p class="field-hint">${escapeHtml(step.text)}</p>`;
+      for (const group of steps) {
+        for (const field of group.fields) {
+          $(`#edit-${field.name}`, form).closest('.field').hidden = group !== step;
+        }
+      }
+      previous.hidden = index === 0;
+      next.textContent = t(index === last ? 'configuration.review' : 'configuration.next');
+      dialog.scrollTop = 0;
+      if (focus) $('h3', header).focus();
+    }
+    previous.addEventListener('click', () => showStep(index - 1));
+    $('[data-back]', review).addEventListener('click', () => showStep(last));
+    form.addEventListener('submit', event => {
+      if (index === last) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (readFields(steps[index].fields, 'edit')) showStep(index + 1);
+    }, true);
+    showStep(0, false);
+  }
+
+  function universeCreation(shards, reload) {
+    const several = shards.length > 1;
+    const steps = [
+      { title: t('configuration.universes.identity'), text: t('configuration.universes.name_length'), fields: [
+        universeNameField(),
+        ...(several ? [{ name: 'shardId', label: t('configuration.universes.database'), type: 'choice',
+          hint: t('configuration.universes.database_hint'), options: shards.filter(shard => shard.takesUniverses)
+            .map(shard => [shard.shardId, t('configuration.universes.database_option', { name: shard.shardId, count: shard.players })]) }] : [])
+      ] },
+      { title: t('configuration.settings.title'), text: t('configuration.universes.defaults'), fields: [
+        { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 1000,
+          hint: t('configuration.universes.speed_hint') + ' ' + t('configuration.settings.range', { min: 1, max: 1000 }) },
+        { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', min: 0, max: Number.MAX_SAFE_INTEGER,
+          optional: true, hint: t('configuration.universes.seed_hint') }
+      ] },
+      { title: t('configuration.universes.access'), text: t('configuration.universes.before_open'), fields: [
+        { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' }
+      ] }
+    ];
+    return {
+      title: t('configuration.universes.create'), confirm: t('configuration.universes.create'),
+      isNew: true, command: true, reload, fields: steps.flatMap(step => step.fields),
+      values: { speed: 1, registrationOpen: false, ...(several ? { shardId: suggestedShard(shards) } : {}) },
+      wire: dialog => guideUniverseCreation(dialog, steps),
+      preview: () => `<p class="callout">${escapeHtml(t('configuration.universes.create_text'))}</p>`,
+      request: ({ seed, shardId, ...values }) => ({ path: '/api/admin/universes',
+        body: seed === null ? values : { ...values, seed }, ...(several ? { on: shardOf({ shardId }) } : {}) })
+    };
+  }
+
   function showUniverses(target, selected = null) {
     return loadPanel(target, readUniverses, (universes, seen, reload) => {
       const find = (id) => universes.find((universe) => String(universe.id) === id);
@@ -533,19 +606,17 @@
           let shards;
           try { ({ shards } = await readPlaces()); }
           catch (error) { return notify({ tone: 'danger', text: error.message }); }
-          const several = shards.length > 1;
-          return changeSomething({
-          title: t('configuration.universes.create'), text: t('configuration.universes.create_text'), isNew: true, command: true, reload,
-          fields: [
-            ...(several ? [{ name: 'shardId', label: t('configuration.universes.database'), type: 'choice', hint: t('configuration.universes.database_hint'), options: shards.filter((shard) => shard.takesUniverses).map((shard) => [shard.shardId, t('configuration.universes.database_option', { name: shard.shardId, count: shard.players })]) }] : []),
-            universeNameField(),
-            { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 100, hint: t('configuration.universes.speed_hint') },
-            { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
-            { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') }
-          ],
-          values: { speed: 1, registrationOpen: false, ...(several ? { shardId: suggestedShard(shards) } : {}) },
-          request: ({ seed, shardId, ...values }) => ({ path: '/api/admin/universes', body: seed === null ? values : { ...values, seed }, ...(several ? { on: shardOf({ shardId }) } : {}) })
-          });
+          if (!shards.some(shard => shard.takesUniverses)) return notify({ tone: 'warn', text: t('configuration.universes.no_server') });
+          const created = await changeSomething(universeCreation(shards, reload));
+          if (!created?.createdUniverseId || !target.isConnected) return;
+          const id = created.createdUniverseId;
+          target.insertAdjacentHTML('afterbegin', `<section class="panel" data-created tabindex="-1">
+            <h2>${escapeHtml(created.name)} · #${Number(id)}</h2>
+            <p>${escapeHtml(t('configuration.universes.create_text'))}</p>
+            <div class="button-row"><a class="button" href="${universeAddress(id)}">${escapeHtml(t('configuration.universes.access'))}</a>
+            <a class="button secondary" href="${escapeHtml(apiPrefix)}/registrations?universe=${Number(id)}">${escapeHtml(t('configuration.access.registrations'))}</a></div>
+          </section>`);
+          $('[data-created]', target).focus();
         },
         rename: (id) => change(id, {
           title: t('configuration.universes.rename'), fields: [universeNameField()],
@@ -557,7 +628,7 @@
         'state-closed': toState('closed'),
         speed: (id) => {
           const fields = [
-            { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 100, hint: t('configuration.universes.speed_hint') },
+            { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 1000, hint: t('configuration.universes.speed_hint') },
             { name: 'fleetSpeedMultiplierMilli', label: t('configuration.universes.fleet_speed'), type: 'units', digits: 3, trim: true, min: 1, hint: t('configuration.universes.fleet_speed_hint') }
           ];
           const pick = ({ speed, fleetSpeedMultiplierMilli }) => ({ speed, fleetSpeedMultiplierMilli });
@@ -604,7 +675,7 @@
         }),
         seed: (id) => change(id, {
           title: t('configuration.universes.change_seed'), text: t('configuration.universes.seed_text'),
-          fields: [{ name: 'seed', label: t('configuration.universes.seed'), type: 'whole' }],
+          fields: [{ name: 'seed', label: t('configuration.universes.seed'), type: 'whole', min: 0, max: Number.MAX_SAFE_INTEGER }],
           values: { seed: find(id).seed }, current: async () => ({ seed: (await now(id)()).seed }),
           body: ({ seed }) => ({ change: 'seed', seed })
         })

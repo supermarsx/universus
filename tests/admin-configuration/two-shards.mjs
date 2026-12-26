@@ -130,7 +130,11 @@ async function create(name, shard) {
   await boss.until("!!document.querySelector('#edit-shardId')");
   const suggested = await boss.js("document.querySelector('#edit-shardId').value");
   if (shard === 'shard-2') await boss.look('create-universe');
-  const refused = await boss.edit({ ...(shard ? { shardId: shard } : {}), name, speed: '1', registrationOpen: true });
+  if (shard) await boss.set('#edit-shardId', shard);
+  await boss.set('#edit-name', name);
+  await boss.click('dialog [data-edit] button[type=submit]');
+  await boss.click('dialog [data-edit] button[type=submit]');
+  const refused = await boss.edit({ registrationOpen: true });
   if (refused) throw Error(refused);
   const [first, second] = [await one(`SELECT id FROM universes WHERE name = '${name}'`), await oneThere(`SELECT id FROM universes WHERE name = '${name}'`)];
   await boss.follow(`[data-universe="${first || second}"]`);

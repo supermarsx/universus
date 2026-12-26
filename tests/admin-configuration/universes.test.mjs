@@ -39,6 +39,22 @@ function render(search, language = 'en-US', viewName = 'universes') {
 }
 
 for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
+  test(`${language} new universes default to closed registration and omit an automatic seed`, () => {
+    const texts = JSON.parse(read(`locales/${language}/configuration.json`));
+    const make = new Function('registerView', 't', 'suggestedShard', 'shardOf', 'escapeHtml',
+      `${source}\nreturn universeCreation;`)(() => {}, key => { assert.ok(texts[key], key); return texts[key]; },
+      () => 'east', row => row.shardId, String);
+    const wizard = make([{ shardId: 'west', takesUniverses: false }, { shardId: 'east', takesUniverses: true }]);
+    assert.deepEqual(wizard.values, { registrationOpen: false, speed: 1, shardId: 'east' });
+    assert.deepEqual(wizard.fields.find(field => field.name === 'shardId').options.map(([id]) => id), ['east']);
+    assert.deepEqual(wizard.request({ ...wizard.values, name: 'Atlas', seed: null }), {
+      path: '/api/admin/universes', on: 'east', body: { name: 'Atlas', speed: 1, registrationOpen: false }
+    });
+    const single = make([{ shardId: 'east', takesUniverses: true }]);
+    assert.deepEqual(single.request({ ...single.values, name: 'Atlas', seed: 0 }), {
+      path: '/api/admin/universes', body: { name: 'Atlas', speed: 1, seed: 0, registrationOpen: false }
+    });
+  });
   test(`${language} registration review targets pending accounts on the chosen world's server`, () => {
     const { panel } = render('?universe=8', language, 'registrations');
     assert.match(panel.innerHTML, /action:approve:45/);
