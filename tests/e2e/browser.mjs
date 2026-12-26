@@ -117,7 +117,7 @@ async function openPage(address) {
     const text = (await page.text('dialog[open]').catch(() => '')) || (await page.text('main').catch(() => '')) || await page.text().catch(() => '');
     throw Error(`${what}; the page ${await js('location.pathname').catch(() => '?')} shows: ${text.replace(/\s+/g, ' ').slice(0, 900)}`);
   };
-  page.ready = () => page.until("document.readyState==='complete'&&[...document.querySelectorAll('[aria-busy]')].every(n=>n.getAttribute('aria-busy')==='false')", 20_000);
+  page.ready = () => page.until("document.readyState==='complete'&&!document.documentElement.hasAttribute('data-crossfade')&&[...document.querySelectorAll('[aria-busy]')].every(n=>n.getAttribute('aria-busy')==='false')", 20_000);
   page.go = async (url) => { await cdp('Page.navigate', { url }); await sleep(120); await page.ready(); await sleep(120); };
   page.at = (pathname, ms) => page.expect(`location.pathname===${quoted(pathname)}`, `the page ${pathname} does not open`, ms);
   page.says = (text, ms) => page.until(`document.body.innerText.includes(${quoted(text)})`, ms);
@@ -126,7 +126,16 @@ async function openPage(address) {
   /** Presses what is there, with the mouse. */
   page.click = async (selector, ms) => {
     await page.expect(`(()=>{const n=document.querySelector(${quoted(selector)});return !!n&&!n.disabled&&n.ariaDisabled!=='true'&&n.getClientRects().length>0})()`, `nothing to press: ${selector}`, ms);
-    const at = await js(`(()=>{const n=document.querySelector(${quoted(selector)});n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    // During a view transition the destination is already in the DOM but
+    // the browser can still deliver pointer events to the old snapshot.
+    const point = `(()=>{const n=document.querySelector(${quoted(selector)});
+      if(!n||document.documentElement.hasAttribute('data-crossfade'))return null;
+      n.scrollIntoView({block:'center',behavior:'instant'});
+      const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      return n.contains(document.elementFromPoint(x,y))?[x,y]:null})()`;
+    await page.expect(`!!${point}`, `button covered: ${selector}`, ms);
+    const at = await js(point);
+    if (!at) throw Error(`button moved before click: ${selector}`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
   };
   /** Presses the first visible button, tab or link of that name. */
