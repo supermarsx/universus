@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 #[path = "../src/paging.rs"]
 mod paging;
 
-use game_economy::{Building, Technology, Unit, UnitClass};
+use game_economy::{Building, Location, Technology, Unit, UnitClass};
 use platform_db::{
     active_chat_mutes, delete_chat_line, lift_chat_mute, open_reported_chat_line, search_chat_log,
     set_chat_mute, AccountCreateInput, ChatLogSearch, ChatPage, CrossServerMessageCreateInput,
@@ -391,6 +391,15 @@ async fn check_queue_template(client: &Client, template: &str) -> Option<String>
             continue;
         }
         let mut sql = template.to_string();
+        // Demolition is a projected flag for staff and an extra busy-site
+        // condition for order admission. Only the construction queue has it.
+        let demolition = match (table, sql.contains("$2{demolition}")) {
+            ("construction_queue", true) => " OR q.is_demolition",
+            ("construction_queue", false) => "q.is_demolition",
+            (_, true) => "",
+            (_, false) => "FALSE",
+        };
+        sql = sql.replace("{demolition}", demolition);
         // Closing an order writes the delivered units of the shipyard only.
         if sql.contains("SET {delivered} status") {
             let assignment = match table {
@@ -412,6 +421,79 @@ async fn check_queue_template(client: &Client, template: &str) -> Option<String>
                 if let Err(error) = client.prepare(&sql).await {
                     return Some(describe(&error));
                 }
+            }
+        }
+    }
+    None
+}
+
+/// The site determines its queue predicate, building columns, linked
+/// research and lifetime. Check each site's combination as a unit.
+async fn check_site_template(
+    client: &Client,
+    template: &str,
+    literals: &[Literal],
+) -> Option<String> {
+    let fragment = |prefix: &str| {
+        literals
+            .iter()
+            .find(|literal| literal.text.starts_with(prefix))
+            .map(|literal| one_line(&literal.text))
+            .unwrap_or_else(|| panic!("missing demolition query fragment: {prefix}"))
+    };
+    for (table, orders, location) in [
+        ("planets", "PLANET_ORDERS", Location::Planet),
+        ("moons", "MOON_ORDERS", Location::Moon),
+    ] {
+        let mut sql = template
+            .replace("{here}", &constant(SITE_FILE, orders))
+            .replace("{table}", table);
+        if sql.contains("{columns}") {
+            let columns = Building::ALL
+                .iter()
+                .filter_map(|building| {
+                    let column = building.column(location)?;
+                    Some(format!("WHEN '{}' THEN s.{column}", building.key()))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            sql = sql.replace("{columns}", &columns);
+        } else {
+            let (research, alive) = match location {
+                Location::Planet => (
+                    fragment("EXISTS (SELECT 1 FROM research_queue"),
+                    String::new(),
+                ),
+                Location::Moon => (fragment("FALSE"), fragment("AND destroyed_at IS NULL")),
+            };
+            sql = sql
+                .replace("{research}", &research)
+                .replace("{alive}", &alive);
+        }
+        if let Err(error) = client.prepare(&sql).await {
+            return Some(format!("{table}: {}", describe(&error)));
+        }
+    }
+    None
+}
+
+/// Prepare both reads and locks, with every optional building level.
+async fn check_production_template(client: &Client, template: &str) -> Option<String> {
+    let mut levels = vec![String::new()];
+    if template.contains("{level}") {
+        levels.extend(Building::ALL.iter().filter_map(|building| {
+            let column = building.column(Location::Planet)?;
+            Some(format!("COALESCE(p.{column}, 0) AS current_level,"))
+        }));
+    }
+    for level in levels {
+        for lock in [false, true] {
+            let sql = template
+                .replace("{level}", &level)
+                .replace("{clause}", if lock { "FOR SHARE" } else { "" })
+                .replace("{lock_clause}", if lock { "FOR UPDATE OF p" } else { "" });
+            if let Err(error) = client.prepare(&sql).await {
+                return Some(describe(&error));
             }
         }
     }
@@ -578,6 +660,17 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
             checked += 1;
             let failure = if literal.is_template && file == QUEUE_FILE {
                 check_queue_template(&client, &sql).await
+            } else if literal.is_template
+                && ((file == "gameplay/demolition.rs" && sql.contains("{research}"))
+                    || (file == "gameplay/buildings.rs"
+                        && sql.contains("CASE building_type {columns}")))
+            {
+                check_site_template(&client, &sql, literals).await
+            } else if literal.is_template
+                && ((file == "gameplay/production.rs" && sql.contains("{clause}"))
+                    || (file == "gameplay/settle.rs" && sql.contains("{lock_clause}")))
+            {
+                check_production_template(&client, &sql).await
             } else if literal.is_template {
                 check_template(&client, &sql, &groups).await
             } else {
