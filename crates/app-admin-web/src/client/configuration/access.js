@@ -3,6 +3,33 @@
   const readRoles = async () => (await staffApi('/api/admin/roles')).roles;
   const roleName = (name) => pretty(name);
 
+  const roleRights = (role) => {
+    if (!role) return '';
+    if (role.permissions.includes('*')) return statusChip(t('configuration.staff.every_right'), 'warn');
+    const list = role.permissions.map(name => [name, wordFor('configuration.right', name)])
+      .sort((a, b) => a[1].localeCompare(b[1], language));
+    return `<details><summary>${escapeHtml(t('configuration.staff.rights_count', { count: list.length }))}</summary><ul class="rights">${list.map(([name, label]) => `<li>${escapeHtml(label)}<code>${escapeHtml(name)}</code></li>`).join('')}</ul></details>`;
+  };
+
+  function filterRights(dialog) {
+    const list = $('#edit-permissions .check-list', dialog);
+    list.insertAdjacentHTML('beforebegin', `<div class="toolbar"><label>${escapeHtml(t('access.find'))}<input type="search" data-find-right></label><span class="field-hint" role="status" data-right-total></span></div>`);
+    const search = $('[data-find-right]', dialog);
+    const update = () => {
+      const term = search.value.trim().toLocaleLowerCase(language);
+      let shown = 0;
+      for (const row of $$('.field-check', list)) {
+        row.hidden = !row.textContent.toLocaleLowerCase(language).includes(term);
+        if (!row.hidden) shown++;
+      }
+      $('[data-right-total]', dialog).textContent = t('access.count', { shown, chosen: $$('input:checked', list).length });
+    };
+    search.addEventListener('input', update);
+    search.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+    list.addEventListener('change', update);
+    update();
+  }
+
   registerView('staff', (root) => tabbedView(root, t('configuration.staff.title'), [
     { name: 'grants', title: t('configuration.staff.grants'), needs: ['admin:manage'], load: showGrants },
     { name: 'roles', title: t('configuration.staff.roles'), needs: ['admin:manage'], load: showRoles },
@@ -10,17 +37,23 @@
   ]));
 
   function showGrants(target) {
-    return loadPanel(target, async () => ({ grants: (await staffApi('/api/admin/staff')).grants, roles: await readRoles(), shards: (await readPlaces()).shards }), ({ grants, roles, shards }, seen, reload) => {
+    return loadPanel(target, async () => ({ grants: (await staffApi('/api/admin/staff')).grants, roles: await readRoles(), places: await readPlaces() }), ({ grants, roles, places: { shards, universes } }, seen, reload) => {
       const several = shards.length > 1;
       // Two servers can have the same numbers.
       const key = (grant) => `${grant.shardId ?? ''}/${grant.id}`;
       const personKey = (grant) => `${grant.shardId ?? ''}/${grant.userId}`;
       const people = [...new Map(grants.map((grant) => [personKey(grant), grant])).values()];
-      const place = (grant) => grant.universeId ? t('configuration.staff.universe', { id: grant.universeId }) : t('configuration.staff.everywhere');
+      const scope = (id) => {
+        if (!id) return t('configuration.staff.everywhere');
+        const universe = universes.find(one => one.id === id);
+        return universe ? `${universe.name} (#${id})` : t('configuration.staff.universe', { id });
+      };
+      const place = (grant) => [scope(grant.universeId), grant.shardId].filter(Boolean).join(' · ');
+      const grantRole = (grant) => !several && roles.find(role => role.name === grant.role && role.id === grant.roleId);
       target.innerHTML = section(t('configuration.staff.grants'), `<div data-code aria-live="polite"></div>${dataTable({ caption: t('configuration.staff.grants_caption'), rows: grants, empty: t('configuration.staff.no_grants'), columns: [
         { label: t('configuration.staff.person'), html: (grant) => `<span class="row-title">${escapeHtml(grant.username)}</span><span class="row-note">#${escapeHtml(grant.userId)}</span>` },
-        { label: t('configuration.staff.role'), value: (grant) => roleName(grant.role) },
-        { label: t('configuration.staff.where'), value: place },
+        { label: t('configuration.staff.role'), html: (grant) => `<span class="row-title">${escapeHtml(roleName(grant.role))}</span>${roleRights(grantRole(grant))}` },
+        { label: t('configuration.staff.where'), html: (grant) => statusChip(place(grant), grant.universeId ? 'info' : 'warn') },
         { label: t('configuration.staff.until'), html: (grant) => grant.expired ? statusChip(t('configuration.staff.expired'), 'warn') : escapeHtml(grant.expiresAtUnix ? when(grant.expiresAtUnix) : t('configuration.staff.no_end')) },
         { label: t('configuration.staff.given'), html: (grant) => `${escapeHtml(when(grant.grantedAtUnix))}<span class="row-note">${escapeHtml(grant.reason || '')}</span>` },
         { label: t('configuration.staff.factor'), html: (grant) => grant.secondFactorApproved ? statusChip(t('configuration.staff.factor_ok'), 'good') : statusChip(t('configuration.staff.factor_missing'), 'warn') },
@@ -28,7 +61,7 @@
           !grant.secondFactorApproved && people.includes(grant) && actButton('code', personKey(grant), t('configuration.staff.code'), grant.username),
           actButton('revoke', key(grant),t('configuration.staff.revoke'), `${roleName(grant.role)}, ${grant.username}`, 'danger')
         ) }
-      ] })}`, { text: t('configuration.staff.grants_text'), action: newButton(true, 'grant', t('configuration.staff.give')) });
+      ] })}`, { text: t('configuration.staff.grants_text') + ' ' + t('access.scope'), action: newButton(true, 'grant', t('configuration.staff.give')) });
       wireActions(target, {
         grant: () => changeSomething({
           title: t('configuration.staff.give'), text: t('configuration.staff.give_text'), seen, reload, isNew: true, confirm: t('configuration.staff.give'), values: {},
@@ -38,10 +71,20 @@
             { name: 'roleId', label: t('configuration.staff.role'), type: 'choice', options: roles.map((role) => [role.id, roleName(role.name)]) },
             // The widest answers, everywhere and for ever, are given and not assumed.
             { name: 'where', label: t('configuration.staff.where'), type: 'choice', options: [['one', t('configuration.staff.one_universe')], ['everywhere', t('configuration.staff.everywhere')]] },
-            { name: 'universeId', label: t('configuration.staff.universe_number'), type: 'whole', min: 1, onlyIf: ['where', 'one'] },
+            { name: 'universeId', label: t('configuration.staff.universe_number'), type: 'choice', options: universes.filter(one => !one.mergedInto).map(one => [one.id, scope(one.id)]), onlyIf: ['where', 'one'] },
             { name: 'length', label: t('configuration.staff.length'), type: 'choice', options: [['limited', t('configuration.staff.limited')], ['no_end', t('configuration.staff.no_end')]] },
             { name: 'expiresAtUnix', label: t('configuration.staff.until'), type: 'time', onlyIf: ['length', 'limited'] }
           ],
+          wire: (dialog) => {
+            const select = $('#edit-roleId', dialog);
+            select.insertAdjacentHTML('afterend', '<div data-rights-preview aria-live="polite"></div>');
+            const update = () => {
+              const role = roles.find(one => String(one.id) === select.value);
+              $('[data-rights-preview]', dialog).innerHTML = roleRights(role);
+            };
+            select.addEventListener('change', update);
+            update();
+          },
           request: ({ userId, shardId, roleId, universeId, expiresAtUnix }) => ({ path: `/api/admin/staff/${userId}/roles`, body: { roleId, universeId, expiresAtUnix }, ...(several ? { on: shardOf({ shardId }) } : {}) }),
           wrong: (error) => ({ shard_required: 'shardId',superadmin_cannot_be_limited: 'universeId', expires_at: 'expiresAtUnix', universe_id: 'universeId', role_already_held: 'roleId', permission_not_held: 'roleId', not_found: 'userId', account_disabled: 'userId', account_is_a_bot: 'userId', own_account: 'userId' }[error.code])
         }),
@@ -73,13 +116,13 @@
       target.innerHTML = section(t('configuration.staff.roles'), dataTable({ caption: t('configuration.staff.roles_caption'), rows: roles, empty: '', columns: [
         { label: t('configuration.staff.role'), html: (role) => `<span class="row-title">${escapeHtml(roleName(role.name))}</span><span class="row-note">${escapeHtml(role.description || '')}</span>${role.isDefault ? statusChip(t('configuration.staff.default_role'), 'info') : ''}` },
         { label: t('configuration.staff.holders'), number: true, value: (role) => formatNumber(role.holders) },
-        { label: t('configuration.staff.rights'), html: (role) => `<details><summary>${escapeHtml(role.permissions.includes('*') ? t('configuration.staff.every_right') : t('configuration.staff.rights_count', { count: role.permissions.length }))}</summary><ul class="rights">${role.permissions.map((name) => `<li>${escapeHtml(right(name))}<code>${escapeHtml(name)}</code></li>`).join('')}</ul></details>` },
+        { label: t('configuration.staff.rights'), html: roleRights },
         { label: t('configuration.actions'), html: (role) => actions(
           actButton('copy', role.id, t('configuration.staff.copy'), roleName(role.name)),
           !role.isDefault && actButton('edit', role.id, t('configuration.change'), roleName(role.name)),
           !role.isDefault && actButton('delete', role.id, t('configuration.delete'), roleName(role.name), 'danger')
         ) }
-      ] }), { text: t('configuration.staff.roles_text'), action: newButton(true, 'create', t('configuration.staff.new_role')) });
+      ] }), { text: t('configuration.staff.roles_text') + ' ' + t('access.roles'), action: newButton(true, 'create', t('configuration.staff.new_role')) });
       // The server refuses what the person does not hold.
       const fields = (role) => [
         { name: 'name', label: t('configuration.name'), max: 50, hint: t('configuration.staff.role_name_hint') },
@@ -89,13 +132,13 @@
       const sorted = (names) => permissions.filter((name) => names.includes(name));
       const pick = (role) => ({ name: role.name, description: role.description || null, permissions: sorted(role.permissions) });
       const wrong = (error) => ({ role_name: 'name', role_name_taken: 'name', role_description: 'description', permission_not_held: 'permissions', unknown_permission: 'permissions' }[error.code]);
-      const create = (values, title) => changeSomething({ title, seen, reload, isNew: true, fields: fields(null), values, request: (body) => ({ path: '/api/admin/roles', body }), wrong });
+      const create = (values, title) => changeSomething({ title, seen, reload, isNew: true, wire: filterRights, fields: fields(null), values, request: (body) => ({ path: '/api/admin/roles', body }), wrong });
       const find = (id) => roles.find((role) => String(role.id) === id);
       wireActions(target, {
         create: () => create({ permissions: [] }, t('configuration.staff.new_role')),
         copy: (id) => create({ name: '', description: find(id).description || null, permissions: sorted(find(id).permissions).filter(can) }, `${t('configuration.staff.copy')}: ${roleName(find(id).name)}`),
         edit: (id) => changeSomething({
-          title: `${t('configuration.staff.role')}: ${find(id).name}`, seen, reload, fields: fields(find(id)), values: pick(find(id)), request: (body) => ({ path: `/api/admin/roles/${id}`, method: 'PUT', body }),
+          title: `${t('configuration.staff.role')}: ${find(id).name}`, seen, reload, wire: filterRights, fields: fields(find(id)), values: pick(find(id)), request: (body) => ({ path: `/api/admin/roles/${id}`, method: 'PUT', body }),
           current: async () => pick((await readRoles()).find((role) => String(role.id) === id)), wrong
         }),
         delete: (id) => changeSomething({

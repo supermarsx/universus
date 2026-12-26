@@ -958,6 +958,11 @@ await part('staff', async () => {
   await page.look('staff-role-new');
   const box = (right) => page.js(`(()=>{const n=document.querySelector('dialog input[value="${right}"]');n.click();return 1})()`);
   await box('shop:analytics');
+  await page.set('dialog [data-find-right]', 'user:read');
+  check('staff: a filtered permission remains selected', await page.js(`document.querySelector('dialog input[value="shop:analytics"]').checked &&
+    document.querySelector('dialog input[value="shop:analytics"]').closest('.field-check').hidden &&
+    !document.querySelector('dialog input[value="user:read"]').closest('.field-check').hidden &&
+    document.querySelector('dialog [data-right-total]').textContent.includes('1 selected')`));
   await fill({ name: `shop_viewer_${RUN}`, description: 'Sees the shop' });
   check('staff: role created', await save() === '', await page.text());
   const helper = `Helper${RUN}`;
@@ -975,6 +980,9 @@ await part('staff', async () => {
   await page.set('#edit-where', 'one');
   await page.set('#edit-length', 'limited');
   await page.set('#edit-roleId', role);
+  check('staff: the role preview lists the rights and the scope offers named universes',
+    await page.js(`document.querySelector('dialog [data-rights-preview] code')?.textContent === 'shop:analytics' &&
+      [...document.querySelectorAll('dialog #edit-universeId option')].some(option => option.value && option.textContent.includes('(#' + option.value + ')'))`));
   await page.click('dialog [data-edit] button[type=submit]');
   check('staff: one universe needs its number, an end its date', await page.js("['universeId','expiresAtUnix'].every(name=>!document.querySelector('#edit-'+name+'-error').hidden)"));
   await page.look('staff-give-missing');

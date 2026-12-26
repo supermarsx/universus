@@ -1350,6 +1350,7 @@ scene('approvals', async () => {
   check('the overview counts them', await page.says('changes to approve'), await page.text());
   await page.open('/approvals');
   check('both wait', await page.until("document.querySelectorAll('[data-list] tbody tr').length===2"), await page.text());
+  check('the list identifies the scoped permission', await page.has('[data-list] code') && await page.says('Reviewers need both approval rights'), await page.text());
   await page.look('approvals');
   await page.open(`/approvals?request=${first}`);
   check('it says whom it hits', await page.says('Gina') && await page.says('Gamma'), await page.text());
@@ -1377,6 +1378,7 @@ scene('approvals', async () => {
   await page.open(`/approvals?request=${own}`);
   check('the sole administrator may approve but cannot refuse their own assistant’s request',
     await page.has('[data-alone]') && await page.has('[data-act="approve"]') && !await page.has('[data-act="refuse"]'), await page.text());
+  check('the next step reflects sole approval', await page.has('[data-next-step]') && await page.says('Review and confirm your own request.'), await page.text());
   await page.look('own approval alone');
   await page.act('approve');
   await page.escape();
