@@ -55,18 +55,22 @@
       const labelled = family ? ` aria-labelledby="family-${family} ${id}"` : '';
       return `<label class="theme-card"><input type="radio" name="theme" value="${escapeHtml(theme.key)}"${labelled}${theme.key === themeKey ? ' checked' : ''}><span class="theme-picture swatch-${style}" aria-hidden="true"><i></i><i></i><b></b></span><span class="theme-name" id="${id}">${escapeHtml(name)}</span>${theme.owned && !family ? `<small>${escapeHtml(t('account.look.owned'))}</small>` : ''}</label>`;
     };
-    const families = THEME_FAMILIES.map((family) => {
+    const bases = ['command', 'polar', 'ember', 'verdant'];
+    const families = [...bases, ...THEME_FAMILIES].map((family) => {
+      const base = bases.includes(family);
+      // A server from before the paired palettes still supplies just the dark card.
+      if (base && !remaining.has(family + '-light')) return '';
       const choices = ['dark', 'light'].map((variant) => {
-        const key = family + '-' + variant;
+        const key = base && variant === 'dark' ? family : family + '-' + variant;
         const theme = remaining.get(key);
         remaining.delete(key);
-        if (!theme?.owned) return '';
+        if (!theme || (!base && !theme.owned)) return '';
         return card(theme, family, variant);
       }).join('');
-      return choices ? `<section class="theme-family"><h3 id="family-${family}">${escapeHtml(t(`account.look.family.${family}`))}</h3><div class="theme-pair">${choices}</div></section>` : '';
+      return choices ? `<section class="theme-family"><h3 id="family-${family}">${escapeHtml(t(base ? `account.look.theme.${family}` : `account.look.family.${family}`))}</h3><div class="theme-pair">${choices}</div></section>` : '';
     }).join('');
     const grid = (entries) => entries.length ? `<div class="theme-grid">${entries.map((theme) => card(theme)).join('')}</div>` : '';
-    return grid([...remaining.values()]) + (families ? `<div class="theme-families">${families}</div>` : '');
+    return (families ? `<div class="theme-families">${families}</div>` : '') + grid([...remaining.values()]);
   }
 
   function messageSettings(look, choice) {

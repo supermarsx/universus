@@ -10,7 +10,16 @@ use crate::cosmetics::lock_player;
 use crate::{Database, PremiumShopError};
 
 /// Themes that everybody has. The first is what an account starts with.
-pub const FREE_THEMES: [&str; 4] = ["command", "polar", "ember", "verdant"];
+pub const FREE_THEMES: [&str; 8] = [
+    "command",
+    "polar",
+    "ember",
+    "verdant",
+    "command-light",
+    "polar-light",
+    "ember-light",
+    "verdant-light",
+];
 
 /// The first key is the single cosmetic sold in the Matrix shop. Its companion
 /// is an appearance choice only, never a separate purchase or a free theme.

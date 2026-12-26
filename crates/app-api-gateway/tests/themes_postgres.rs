@@ -217,12 +217,24 @@ async fn a_theme_is_free_or_owned() {
 
     let first = get(&app, &player, CHOICE).await;
     assert_eq!(first["themeKey"], "command");
-    assert_eq!(first["themes"].as_array().unwrap().len(), 4);
+    assert_eq!(first["themes"].as_array().unwrap().len(), 8);
     assert_eq!(
         (&first["motion"], &first["motionAsked"]),
         (&json!("auto"), &json!(false))
     );
 
+    for key in [
+        "command-light",
+        "polar-light",
+        "ember-light",
+        "verdant-light",
+        "command",
+    ] {
+        let (status, chosen) = put(&app, &player, CHOICE, json!({"themeKey": key})).await;
+        assert_eq!(status, 200);
+        assert_eq!(chosen["themeKey"], key);
+        assert_eq!(get(&app, &player, CURRENT).await["style"], key);
+    }
     for unknown in ["matrix-complete", "solstice", "", "polar; "] {
         let answer = put(&app, &player, CHOICE, json!({"themeKey": unknown})).await;
         assert_eq!(answer, (404, json!("theme_not_owned")), "{unknown}");
@@ -294,7 +306,7 @@ async fn a_theme_is_free_or_owned() {
         (status, &answer["themeKey"]),
         (200, &json!("architect-theme"))
     );
-    assert_eq!(answer["themes"].as_array().unwrap().len(), 6);
+    assert_eq!(answer["themes"].as_array().unwrap().len(), 10);
     // The same as putting it on in the shop, and the other way round.
     let (status, _) = call(
         &app,
@@ -451,7 +463,7 @@ async fn one_matrix_purchase_unlocks_both_styles_of_only_that_family() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     let prefs = get(&app, &buyer, CHOICE).await;
     let catalog = prefs["themes"].as_array().unwrap();
-    assert_eq!(catalog.len(), 6);
+    assert_eq!(catalog.len(), 10);
     for key in ["ember", "spring-light", "spring-dark", "spring-light"] {
         if key != "ember" {
             assert!(catalog
