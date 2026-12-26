@@ -29,6 +29,7 @@ fn script(gallery: &str) -> String {
         include_str!("page_head.js"),
         include_str!("auth.js"),
         gameplay::VIEWS,
+        include_str!("theme_clock.js"),
         social::STANDINGS_AND_MESSAGES,
         commerce::VIEWS,
         social::NOTIFICATIONS_AND_ALLIANCE,

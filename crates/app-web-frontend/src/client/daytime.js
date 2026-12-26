@@ -156,5 +156,5 @@
     // A computer that slept has missed its timers.
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tell(); });
     document.addEventListener('universus:clock', tell);
-    return { at, events, parentPhase, look, watch, choice, choose, globeClock };
+    return { at, events, parentPhase, light, look, watch, choice, choose, globeClock };
   })();

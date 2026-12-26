@@ -88,8 +88,8 @@ test('a countdown ends together with the event', () => {
 
 test('no page compares a time of the server with the clock of the device', () => {
   // Distances between two moments of the device, a random part, and a new
-  // address for a picture that changed.
-  const allowed = { 'realtime.js': 4, 'auth.js': 2, 'account/look.js': 1, 'account/privacy.js': 1, 'social/alliance.js': 1 };
+  // address for a picture that changed, and local daylight mode.
+  const allowed = { 'realtime.js': 4, 'auth.js': 2, 'account/look.js': 1, 'account/privacy.js': 1, 'social/alliance.js': 1, 'theme_clock.js': 1 };
   const files = readdirSync(folder, { recursive: true }).map((name) => name.replaceAll('\\', '/')).filter((name) => name.endsWith('.js'));
   assert.ok(files.length > 30);
   for (const name of files) {

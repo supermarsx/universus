@@ -77,7 +77,7 @@ const fn palette(style: &'static str, colors: [&'static str; 13]) -> Theme {
     }
 }
 
-const THEMES: [Theme; 28] = [
+const THEMES: [Theme; 30] = [
     // Tonal adaptations of Sanzo Wada's combinations 309, 302, 328 and 332.
     // The light variant uses ink on paper. Keep Command in sync with tokens.css.
     palette(
@@ -168,6 +168,20 @@ const THEMES: [Theme; 28] = [
         on_sun: "#251a02",
         ice: "#8fc6f5",
     },
+    palette(
+        "matrix-complete-light",
+        [
+            "#f7f5ff", "#fffdff", "#fffeff", "#efeaf9", "#e7e1f3", "#cbc1df", "#70618c", "#211638",
+            "#514164", "#58308c", "#39215d", "#ffffff", "#00586d",
+        ],
+    ),
+    palette(
+        "architect-theme-light",
+        [
+            "#f5f8fb", "#fcfdff", "#fffefa", "#e9eff4", "#dee8f1", "#bccbdc", "#56718c", "#112739",
+            "#394d60", "#77490a", "#583600", "#fff8ed", "#09557b",
+        ],
+    ),
     palette(
         "spring-dark",
         [
@@ -481,6 +495,8 @@ struct Answer {
 #[serde(rename_all = "camelCase")]
 struct Look {
     style: String,
+    #[serde(default)]
+    theme_mode: String,
     high_contrast: bool,
     /// Empty from a gateway of the version before, while a new one is rolled out.
     #[serde(default)]
@@ -498,24 +514,68 @@ struct Look {
 }
 
 impl Look {
+    /// Only derive variants from the gateway-authorized palette. No browser
+    /// value can select a family, and no gateway string is copied into CSS.
+    fn theme_rules(&self) -> String {
+        let Some(selected) = Theme::find(&self.style) else {
+            return String::new();
+        };
+        let family = selected
+            .style
+            .strip_suffix("-dark")
+            .or_else(|| selected.style.strip_suffix("-light"))
+            .unwrap_or(selected.style);
+        let dark = Theme::find(family)
+            .or_else(|| Theme::find(&format!("{family}-dark")))
+            .unwrap_or(selected);
+        let light = Theme::find(&format!("{family}-light")).unwrap_or(selected);
+        if self.high_contrast {
+            return format!("html:root{{{}}}\n", dark.tokens());
+        }
+        let root = |theme: &Theme| {
+            let strength = if theme.light() {
+                "--space-strength:.32;"
+            } else if theme.style == "terminal-dark" {
+                "--space-strength:.75;"
+            } else {
+                ""
+            };
+            format!("{}{}{strength}", theme.tokens(), theme.finish())
+        };
+        let mode = match self.theme_mode.as_str() {
+            "dark" | "light" | "auto" | "planet" | "local" => self.theme_mode.as_str(),
+            _ if selected.light() => "light",
+            _ => "dark",
+        };
+        let base = root(if mode == "light" { light } else { dark });
+        let mut rules = format!("html:root{{--theme-mode:{mode};{base}}}\n");
+        match mode {
+            "auto" => {
+                let _ = writeln!(
+                    rules,
+                    "@media (prefers-color-scheme:light){{html:root{{{}}}}}",
+                    root(light)
+                );
+            }
+            "local" | "planet" => {
+                let _ = writeln!(
+                    rules,
+                    "html:root:where([data-theme-clock=light]){{{}}}",
+                    root(light)
+                );
+            }
+            _ => {}
+        }
+        rules
+    }
+
     /// `saves_data`: the browser asks for little to be sent.
     fn css(&self, with_own: bool, saves_data: bool) -> String {
-        let mut css = String::new();
+        let mut css = self.theme_rules();
         // More weight than `:root` in the site's own sheet.
         let mut root = |tokens: &str| {
             let _ = writeln!(css, "html:root{{{tokens}}}");
         };
-        if let Some(theme) = Theme::find(&self.style) {
-            root(&theme.tokens());
-            if !self.high_contrast {
-                root(theme.finish());
-                if theme.light() {
-                    root("--space-strength:.32;");
-                } else if theme.style == "terminal-dark" {
-                    root("--space-strength:.75;");
-                }
-            }
-        }
         if self.high_contrast {
             root(HIGH_CONTRAST);
         }
@@ -863,6 +923,7 @@ mod tests {
     fn the_choices_of_a_player_are_in_the_sheet() {
         let look = |header: &str, motion: &str, backdrop: &str, asked: bool, high: bool| Look {
             style: "polar".into(),
+            theme_mode: String::new(),
             high_contrast: high,
             motion: motion.into(),
             motion_asked: asked,
@@ -929,6 +990,46 @@ mod tests {
         assert!(before.css(false, false).contains("--motion:reduced;"));
         // Nothing but the known words reaches a page.
         assert_eq!(left, css("}x{", "}x{", "}x{", false));
+    }
+
+    #[test]
+    fn theme_modes_stay_within_the_authorized_family() {
+        let render = |style: &str, mode: &str, high: bool| {
+            serde_json::from_value::<Look>(json!({
+                "style": style, "themeMode": mode, "highContrast": high, "customCss": ""
+            }))
+            .unwrap()
+            .css(false, false)
+        };
+        for dark in THEMES.iter().filter(|theme| !theme.light()) {
+            let family = dark.style.strip_suffix("-dark").unwrap_or(dark.style);
+            let light = Theme::find(&format!("{family}-light")).unwrap();
+            for style in [dark.style, light.style] {
+                let fixed = render(style, "light", false);
+                assert!(fixed.contains(&light.tokens()) && !fixed.contains(&dark.tokens()));
+                let fixed = render(style, "dark", false);
+                assert!(fixed.contains(&dark.tokens()) && !fixed.contains(&light.tokens()));
+                for mode in ["auto", "local", "planet"] {
+                    let css = render(style, mode, false);
+                    assert!(css.contains(&format!("--theme-mode:{mode};")));
+                    assert!(css.contains(&dark.tokens()) && css.contains(&light.tokens()));
+                    assert_eq!(css.matches("--void:").count(), 2);
+                    assert_eq!(css.contains("prefers-color-scheme:light"), mode == "auto");
+                    assert_eq!(css.contains("data-theme-clock"), mode != "auto");
+                    let high = render(style, mode, true);
+                    assert!(high.contains(HIGH_CONTRAST) && !high.contains("color-scheme:light"));
+                }
+            }
+            assert_eq!(
+                render(light.style, "", false),
+                render(light.style, "light", false)
+            );
+        }
+        assert_eq!(
+            render("command", "}body{", false),
+            render("command", "dark", false)
+        );
+        assert!(!render("made-up-light", "auto", false).contains("--void:"));
     }
 
     #[test]
