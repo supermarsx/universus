@@ -161,6 +161,52 @@ fn order_sql(board: Board, category: ScoreCategory) -> String {
 }
 
 impl Database {
+    /// The caller's private position among people playing in their universe.
+    /// Unlike the competitive board this includes staff with planets, even
+    /// without a score row. Count only, never add them to a public order,
+    /// profile, cache or history. Use the same tie-break as the board, with
+    /// missing scores behind recorded zeroes and then ordered by account id.
+    pub async fn personal_ranking(
+        &self,
+        user_id: &str,
+        category: ScoreCategory,
+    ) -> DbResult<Option<(i64, i64)>> {
+        let user_id = user_id.parse::<i32>().map_err(text)?;
+        let key = category.key();
+        let client = self.pool.get().await.map_err(text)?;
+        let row = client
+            .query_opt(
+                &format!(
+                    "SELECT 1 + COUNT(*) FILTER (
+                         WHERE COALESCE(score.{key}_score, 0) > COALESCE(mine.{key}_score, 0)
+                            OR (COALESCE(score.{key}_score, 0) = COALESCE(mine.{key}_score, 0)
+                                AND (COALESCE(score.{key}_reached_at, 'infinity'), player.id)
+                                  < (COALESCE(mine.{key}_reached_at, 'infinity'), viewer.id))
+                     ) AS position, COUNT(*) AS total
+                     FROM users AS viewer
+                     LEFT JOIN player_scores AS mine ON mine.user_id = viewer.id
+                     JOIN users AS player ON player.universe_id = viewer.universe_id
+                     LEFT JOIN player_scores AS score ON score.user_id = player.id
+                     WHERE viewer.id = $1
+                       AND COALESCE(player.account_status, 'active') = 'active'
+                       AND player.deleted_at IS NULL AND NOT player.is_banned
+                       AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
+                       AND NOT player.privacy_restriction_active AND NOT player.is_bot
+                       AND NOT EXISTS (SELECT 1 FROM generated_bots WHERE user_id = player.id)
+                       AND NOT EXISTS (SELECT 1 FROM account_suspensions AS ban
+                           WHERE ban.user_id = player.id AND ban.is_active
+                             AND ban.lifted_at IS NULL AND ban.expires_at IS NULL)
+                       AND EXISTS (SELECT 1 FROM planets AS planet
+                           WHERE planet.user_id = player.id AND planet.universe_id = player.universe_id)
+                     HAVING BOOL_OR(player.id = $1)"
+                ),
+                &[&user_id],
+            )
+            .await
+            .map_err(text)?;
+        Ok(row.map(|row| (row.get("position"), row.get("total"))))
+    }
+
     /// A page of a ranking, calculated now.
     pub async fn ranking_page(&self, query: &RankingQuery) -> DbResult<RankingPage> {
         let size = query.page_size.clamp(1, MAX_PAGE_SIZE);

@@ -444,6 +444,88 @@ async fn the_rank_of_an_account_is_that_of_its_universe() {
     assert_eq!(rank("near_1").await, Some(2));
 }
 
+#[tokio::test]
+async fn personal_positions_include_playing_staff_without_changing_the_public_board() {
+    let db = TestDatabase::create().await;
+    let (database, client) = (db.database(), db.client().await);
+    let far: i64 = client.query_one(
+        "INSERT INTO universes (name, speed, registration_open) VALUES ('Far', 1, TRUE) RETURNING id",
+        &[],
+    ).await.unwrap().get(0);
+    seed(&client, 1, "near", 7).await;
+    seed(&client, far, "far", 1).await;
+    let player = id_of(&client, "near_1").await;
+    let admin = id_of(&client, "near_2").await;
+    let vacant = id_of(&client, "near_3").await;
+    let other = id_of(&client, "far_1").await;
+    db.grant_staff_role(admin, "superadmin").await;
+    db.grant_staff_role(vacant, "superadmin").await;
+    client.batch_execute(
+        "INSERT INTO planets (user_id,universe_id,name,galaxy,system,position)
+         SELECT id,universe_id,'Home',1,21,substr(username,length(username))::INTEGER
+         FROM users WHERE username IN ('near_1','near_2','near_4','near_5','near_6','near_7','far_1');
+         INSERT INTO planets (user_id,universe_id,name,galaxy,system,position)
+         SELECT id,universe_id,'Colony',1,21,8 FROM users WHERE username = 'near_2';
+         UPDATE users SET vacation_mode = TRUE WHERE username = 'near_1';
+         UPDATE users SET deleted_at = now() WHERE username = 'near_4';
+         UPDATE users SET privacy_erasure_pending = TRUE WHERE username = 'near_5';
+         INSERT INTO account_suspensions (user_id, reason)
+             SELECT id, 'permanent' FROM users WHERE username = 'near_6';
+         INSERT INTO generated_bots (universe_id, user_id, bot_name, bot_personality,
+                                     skill_level, galaxy, system, position)
+             SELECT 1, id, 'Bot', 'calm', 'easy', 1, 21, 7 FROM users WHERE username = 'near_7';
+         UPDATE player_scores SET research_score = 4, total_score = 6
+             WHERE user_id = (SELECT id FROM users WHERE username = 'near_1');"
+    ).await.unwrap();
+    let position = |user: i32, category| {
+        let database = &database;
+        async move {
+            database
+                .personal_ranking(&user.to_string(), category)
+                .await
+                .unwrap()
+        }
+    };
+    use ScoreCategory::{Research, Total};
+    assert_eq!(
+        position(admin, Total).await,
+        Some((1, 2)),
+        "first to reach the tied score"
+    );
+    assert_eq!(position(player, Total).await, Some((2, 2)));
+    assert_eq!(position(admin, Research).await, Some((2, 2)));
+    assert_eq!(position(other, Total).await, Some((1, 1)));
+    assert_eq!(position(vacant, Total).await, None);
+    for name in ["near_4", "near_5", "near_6", "near_7"] {
+        assert_eq!(position(id_of(&client, name).await, Total).await, None);
+    }
+    let public = database
+        .ranking_page(&query(1, Board::Players, Some(admin)))
+        .await
+        .unwrap();
+    assert_eq!(public.own_rank, None);
+    assert_eq!(ids(&public), [player]);
+    assert_eq!(
+        database
+            .player_standing(admin)
+            .await
+            .unwrap()
+            .unwrap()
+            .ranks,
+        [None; 4]
+    );
+    client
+        .execute("DELETE FROM player_scores WHERE user_id = $1", &[&admin])
+        .await
+        .unwrap();
+    assert_eq!(
+        position(admin, Total).await,
+        Some((2, 2)),
+        "missing score still gets a position"
+    );
+    assert_eq!(position(player, Total).await, Some((1, 2)));
+}
+
 /// A cached order is used only while it is the order: every change of a score
 /// or of who is ranked is noticed, also one that was open when it was read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
