@@ -94,3 +94,78 @@ test('it asks less and less often while nothing comes, also after an error', asy
   await tick();
   assert.equal(seen.asked.length, length, 'it stops when the pictures are gone');
 });
+
+const effects = readFileSync(new URL('../../src/client/image_effects.js', import.meta.url), 'utf8');
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function effectFrame() {
+  const events = {};
+  const images = [];
+  const frame = {
+    dataset: {}, isConnected: true, querySelectorAll: () => images, contains: image => images.includes(image)
+  };
+  const make = src => {
+    const pending = Promise.withResolvers();
+    const image = {
+      currentSrc: src, complete: Boolean(src), naturalWidth: src ? 256 : 0, tagName: 'IMG',
+      classList: { remove() {} }, closest: () => frame, calls: 0,
+      decode() { this.calls += 1; return pending.promise; }
+    };
+    images.push(image);
+    return { image, pending };
+  };
+  let observe;
+  class Observer {
+    constructor(run) { observe = run; }
+    observe() {}
+  }
+  const start = () => new Function('document', 'window', 'MutationObserver', effects)({
+    querySelectorAll: () => [frame], addEventListener: (key, run) => { events[key] = run; }
+  }, { matchMedia: () => ({ addEventListener() {} }) }, Observer);
+  return {
+    make, start, ready: () => 'effectsReady' in frame.dataset,
+    change: target => observe([{ type: 'attributes', target }]),
+    fire: (type, target) => events[type]({ type, target })
+  };
+}
+
+test('cached layers must all decode, and checks leave lazy layers alone until load', async () => {
+  const page = effectFrame();
+  const base = page.make('ship.webp');
+  const idle = page.make('');
+  page.start();
+  assert.equal(idle.image.calls, 0);
+  Object.assign(idle.image, { currentSrc: 'idle.webp', complete: true, naturalWidth: 512 });
+  page.fire('load', idle.image);
+  base.pending.resolve();
+  await settle();
+  assert.equal(page.ready(), false);
+  idle.pending.resolve();
+  await settle();
+  assert.equal(page.ready(), true);
+  page.fire('error', idle.image);
+  assert.equal(page.ready(), false);
+});
+
+test('responsive source changes invalidate pending decodes, including failures and recovery', async () => {
+  const page = effectFrame();
+  const { image, pending } = page.make('day.webp');
+  page.start();
+  image.currentSrc = 'night.webp';
+  const night = Promise.withResolvers();
+  image.decode = () => night.promise;
+  page.change(image);
+  pending.resolve();
+  await settle();
+  assert.equal(page.ready(), false);
+  night.reject(Error('corrupt'));
+  await settle();
+  assert.equal(page.ready(), false);
+  image.decode = async () => {};
+  page.fire('load', image);
+  await settle();
+  assert.equal(page.ready(), true);
+  image.complete = false;
+  page.change(image);
+  assert.equal(page.ready(), false);
+});

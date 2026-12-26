@@ -664,3 +664,18 @@ dialog.cookie-settings { width: min(45rem, 100% - 1rem); max-height: calc(100dvh
 .cookie-list bdi { display: block; font: .85rem ui-monospace, monospace; }
 .cookie-list :is(small, span) { color: var(--muted); font-size: .8rem; }
 .cookie-body summary { cursor: pointer; color: var(--sun); padding-block: .5rem; }
+
+/* Keep both light layers inert until every bitmap is decoded. The alternate
+   frame must retain a layout box so the browser can still load it lazily. */
+:is(.art, .resource-picture, .picture-list li):not([data-effects-ready])::before,
+:is(.art, .resource-picture, .picture-list li):not([data-effects-ready])::after {
+  animation: none !important;
+  content: none !important;
+}
+.art:not([data-effects-ready]) .rest-frame {
+  animation: none !important;
+  visibility: hidden !important;
+}
+:is(.art, .resource-picture, .picture-list li):not([data-effects-ready]) img,
+.page-picture:not([data-effects-ready])::before { animation: none !important; }
+.resource-picture:not([data-effects-ready]) > img { visibility: hidden; }

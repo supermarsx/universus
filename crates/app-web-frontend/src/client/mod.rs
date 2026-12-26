@@ -19,6 +19,7 @@ fn script(gallery: &str) -> String {
         include_str!("motion_setting.js"),
         include_str!("answers.js"),
         include_str!("pictures.js"),
+        include_str!("image_effects.js"),
         include_str!("components.js"),
         include_str!("tooltip.js"),
         gameplay::SHARED,
@@ -59,6 +60,7 @@ pub(crate) static PUBLIC_JS: LazyLock<String> = LazyLock::new(|| {
         include_str!("motion_setting.js"),
         include_str!("answers.js"),
         include_str!("pictures.js"),
+        include_str!("image_effects.js"),
         include_str!("components.js"),
         include_str!("tooltip.js"),
         gameplay::SHARED,
@@ -105,7 +107,30 @@ mod tests {
                 "missing UI behavior {contract}"
             );
         }
-        assert!(!CLIENT_JS.contains("localStorage"));
+        // Only the cookie dialog inventories local key names. It never reads
+        // values, writes data or clears the player's storage.
+        let inventory = include_str!("cookie_settings.js");
+        for bundle in [&*CLIENT_JS, &*PUBLIC_JS] {
+            assert!(bundle.contains(inventory));
+            assert!(!bundle.replace(inventory, "").contains("localStorage"));
+        }
+        for forbidden in ["getItem", "setItem", "removeItem", ".clear(", "storage["] {
+            assert!(!inventory.contains(forbidden), "{forbidden}");
+        }
+        assert_eq!(inventory.matches("localStorage").count(), 2);
+        let accesses: Vec<_> = inventory
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.contains("storage"))
+            .collect();
+        assert_eq!(
+            accesses,
+            [
+                "const storage = window[area];",
+                "const length = storage.length;",
+                "const name = storage.key(i);",
+            ]
+        );
     }
 
     /// Node.js reads the assembled scripts: the parts are no scripts alone.

@@ -74,6 +74,7 @@
         if (!img || forms.get(key) !== 'n') continue;
         if (frame.dataset.portraitLight !== next) {
           const name = variant(key, next);
+          delete frame.dataset.effectsReady;
           frame.dataset.portraitLight = next;
           img.classList.remove('asset-missing');
           img.srcset = sources(name);
