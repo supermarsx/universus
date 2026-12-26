@@ -244,6 +244,16 @@
     };
   }
 
+  // IMG-022. Only the server can supply a readable local battle. All windows
+  // start at the fight itself, including when revisiting an open overview.
+  function battleAftermath(planet, now) {
+    const fought = numeric(planet?.latestBattleAt);
+    const age = now - fought;
+    if (!(fought > 0) || age < 0 || age >= 21600) return null;
+    const shield = age < 10 && presentUnits(planet.defences).some(([name]) => ['small_shield_dome', 'large_shield_dome'].includes(name));
+    return { smoke: age < 1800, shield, remaining: (shield ? 10 : age < 1800 ? 1800 : 21600) - age };
+  }
+
   const homeworld = (() => {
     const KEY = 'universus.homeworld';
     /** Pictures a second of the small lights. Clouds and debris are moved by the style sheet. */
@@ -283,7 +293,7 @@
       const element = document.createElement('div');
       element.className = 'homeworld';
       element.dataset.homeworld = '';
-      element.innerHTML = `<div class="scene-frame"><div class="scene-stage"><div class="scene-pictures"></div><ul class="scene-things is-far"></ul><div class="scene-clouds" hidden></div><canvas class="scene-lights" aria-hidden="true"></canvas><ul class="scene-things is-near"></ul></div><ul class="scene-things is-ground"></ul></div><div class="scene-controls">${controls(state)}</div><p class="sr-only" role="status" data-said></p>`;
+      element.innerHTML = `<div class="scene-frame"><div class="scene-stage"><div class="scene-pictures"></div><ul class="scene-things is-far"></ul><div class="scene-clouds" hidden></div><div class="scene-impact" aria-hidden="true" hidden><span></span></div><canvas class="scene-lights" aria-hidden="true"></canvas><ul class="scene-things is-near"></ul></div><ul class="scene-things is-ground"></ul></div><div class="scene-controls">${controls(state)}</div><p class="sr-only" role="status" data-said></p>`;
       const own = { element, state, stops: [], points: null, frame: 0, timer: 0, inView: true, drawn: '' };
       element.querySelector('.scene-controls').addEventListener('change', (event) => {
         const { name, value } = event.target;
@@ -451,6 +461,16 @@
       const within = (value, edge) => Math.min(1 - edge, Math.max(edge, value));
       const held = (x, y, size) => ({ x: within(x, cutX + size * 0.1875 + 0.005), y: within(y, cutY + size / 2 + 0.01), size });
       const set = (node, values) => Object.entries(values).forEach(([name, value]) => node.style.setProperty(`--${name}`, value.toFixed(4)));
+      const impact = $('.scene-impact', stage);
+      const damage = own.state.kind === 'planet' && battleAftermath(at, now);
+      impact.hidden = !damage;
+      own.effectDelay = damage ? Math.ceil(damage.remaining * 1000) : Infinity;
+      if (damage) {
+        const [x, y] = around(view, 152, 0.47);
+        set(impact, { x, y });
+        impact.classList.toggle('has-smoke', damage.smoke);
+        impact.classList.toggle('has-shield', damage.shield);
+      }
       const least = [28 / Math.max(28, stage.clientWidth), 28 / Math.max(28, stage.clientHeight)];
       const sway = at.day?.lengthSeconds ? Math.sin(now / numeric(at.day.lengthSeconds) * 2 * Math.PI) : 0;
       const outside = view.ringed ? 2.05 : 1.12;
@@ -606,7 +626,7 @@
       // The hour goes on without animation too, and so do fleets.
       const { night } = daytime.at(own.state.at);
       const between = night > 0 && night < 1;
-      own.timer = window.setTimeout(() => show(own), own.near ? 1000 : between ? 5000 : 20000);
+      own.timer = window.setTimeout(() => show(own), Math.min(own.effectDelay ?? Infinity, own.near ? 1000 : between ? 5000 : 20000));
       if (!moving || !own.points) return;
       const width = Math.min(1280, Math.round($('.scene-stage', own.element).clientWidth * Math.min(2, window.devicePixelRatio || 1)));
       canvas.width = width;
@@ -667,6 +687,15 @@
           });
           observer.observe($('.scene-frame', own.element));
           own.stops.push(() => observer.disconnect());
+        }
+        if (state.kind === 'planet') {
+          const onBattle = ({ detail }) => {
+            if (String(detail.id) !== String(own.state.at.id)) return;
+            own.state.at = detail;
+            if (own.element.isConnected) show(own);
+          };
+          document.addEventListener('universus:aftermath', onBattle);
+          own.stops.push(() => document.removeEventListener('universus:aftermath', onBattle));
         }
         const onSight = () => { if (own.element.isConnected && document.visibilityState === 'visible') show(own); else move(own); };
         document.addEventListener('visibilitychange', onSight);

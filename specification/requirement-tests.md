@@ -482,7 +482,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IMG-019 | By hand: motion, pause and calm were tried in a browser |
 | IMG-020 | `crates/app-web-frontend/tests/client/homeworld.test.mjs`, `crates/platform-db/tests/home_debris_postgres.rs::debris_is_told_to_its_owner_and_nobody_else` |
 | IMG-021 | `crates/app-web-frontend/tests/client/homeworld.test.mjs` |
-| IMG-022 | Open: smoke, scorch marks and flicker are not built |
+| IMG-022 | `crates/platform-db/tests/home_debris_postgres.rs::aftermath_tracks_only_the_newest_readable_planet_report` and `crates/app-web-frontend/tests/client/homeworld.test.mjs` (battle effects, shield inventory and deadlines) |
 | IMG-023 | Open: buildings and time of day are proved by `crates/game-planet-visuals/src/vista/mod.rs::construction_moves_neither_the_land_nor_the_sun`, continents by `crates/game-planet-visuals/src/globe/coastlines.rs::coastlines_stay_as_version_36_drew_them`; landscapes in later versions of the renderer are not |
 | IMG-024 | Open: not built for every type |
 | IMG-025 | `crates/game-planet-visuals/src/vista/mod.rs::abandoned_towers_are_ruins_until_their_quarter_is_rebuilt` and the night lighting tests in IMG-017 |

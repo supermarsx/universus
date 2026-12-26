@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use axum::extract::{rejection::JsonRejection, Path};
 use axum::response::Response;
@@ -8,7 +8,8 @@ use game_economy::Building;
 use game_planet_visuals::GLOBE_RENDERER_VERSION;
 use platform_db::{
     rules_display_name, Database, GameplayCompletionKind, GameplayOrderContext, GameplayPlanetRow,
-    GameplayQueueRow, GameplayResourceProjectionRow, HomeDebris, OrderPlace, ResourceForecast,
+    GameplayQueueRow, GameplayResourceProjectionRow, HomeDebris, HomeScenes, OrderPlace,
+    ResourceForecast,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,8 @@ struct PlanetPayload {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     resources: Option<PlanetResources>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_battle_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     account_dark_matter: Option<i64>,
     name: String,
@@ -362,7 +365,7 @@ async fn list_planets_handler(
     {
         Ok(mut read) => {
             // After the production is settled, and in no transaction with it.
-            let Ok(debris) = database.debris_at_planets_of(&user.user_id).await else {
+            let Ok(debris) = database.home_scenes(&user.user_id, true).await else {
                 return repository_unavailable();
             };
             let pictures = Pictures::new(&accounts, &Some(database));
@@ -394,7 +397,7 @@ async fn get_planet_handler(
         .await
     {
         Ok(Some(planet)) => {
-            let Ok(debris) = database.debris_at_planets_of(&user.user_id).await else {
+            let Ok(debris) = database.home_scenes(&user.user_id, true).await else {
                 return repository_unavailable();
             };
             let pictures = Pictures::new(&accounts, &Some(database));
@@ -945,7 +948,7 @@ fn api_unit_keys(units: BTreeMap<String, i64>) -> BTreeMap<String, i64> {
 async fn planet_payloads(
     pictures: &Pictures,
     planets: Vec<GameplayPlanetRow>,
-    debris: &HashMap<i32, HomeDebris>,
+    scenes: &HomeScenes,
 ) -> Vec<PlanetPayload> {
     let places = planets
         .iter()
@@ -961,9 +964,13 @@ async fn planet_payloads(
         .into_iter()
         .zip(pictures)
         .map(|(planet, pictures)| {
-            let here = planet.id.parse().ok().and_then(|id: i32| debris.get(&id));
-            let here = here.map(DebrisPayload::from);
-            planet_payload(planet, pictures, here)
+            let id = planet.id.parse::<i32>().ok();
+            let here = id
+                .and_then(|id| scenes.debris.get(&id))
+                .map(DebrisPayload::from);
+            let mut payload = planet_payload(planet, pictures, here);
+            payload.latest_battle_at = id.and_then(|id| scenes.latest_battle_at.get(&id).copied());
+            payload
         })
         .collect()
 }
@@ -976,6 +983,7 @@ fn planet_payload(
     let (fields_used, fields_max) = (planet.used_fields(), planet.total_fields());
     PlanetPayload {
         resources: None,
+        latest_battle_at: None,
         account_dark_matter: None,
         id: planet.id,
         name: planet.name,

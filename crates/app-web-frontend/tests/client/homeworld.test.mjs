@@ -31,7 +31,7 @@ function page({ now = 0, kept = {} } = {}) {
   };
   const files = ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/daytime.js', 'src/client/gameplay/homeworld.js'];
   const parts = new Function(...Object.keys(known), `${files.map(read).join('\n')}
-    return { daytime, sunTimes, parentShadow, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, clearOf, anchorage, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
+    return { daytime, sunTimes, parentShadow, battleAftermath, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, clearOf, anchorage, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
   return { ...parts, clock, kept };
 }
 
@@ -417,4 +417,18 @@ test('the lunar sky phases the parent around local noon with opposite quarter di
   daytime.choose('day');
   assert.equal(daytime.parentPhase(moon).lit, 0);
   assert.match(sunTimes(moon).note, / 100%/);
+});
+
+test('battle effects follow the newest visible report, shield inventory and exact deadlines', () => {
+  const { battleAftermath } = page();
+  const at = { latestBattleAt: 100, defences: { smallShieldDome: 1 } };
+  assert.equal(battleAftermath(at, 99), null);
+  assert.deepEqual(battleAftermath(at, 100), { smoke: true, shield: true, remaining: 10 });
+  assert.equal(battleAftermath({ latestBattleAt: 100 }, 100).shield, false);
+  assert.equal(battleAftermath({ ...at, defences: { large_shield_dome: 1 } }, 109).shield, true);
+  assert.deepEqual(battleAftermath(at, 110), { smoke: true, shield: false, remaining: 1790 });
+  assert.deepEqual(battleAftermath(at, 1900), { smoke: false, shield: false, remaining: 19800 });
+  assert.equal(battleAftermath(at, 21700), null);
+  delete at.latestBattleAt;
+  assert.equal(battleAftermath(at, 101), null);
 });

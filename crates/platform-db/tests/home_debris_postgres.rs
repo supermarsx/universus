@@ -90,3 +90,61 @@ async fn debris_is_told_to_its_owner_and_nobody_else() {
         .unwrap();
     assert_eq!(told(&world, &mut cursor).await, []);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aftermath_tracks_only_the_newest_readable_planet_report() {
+    let world = World::create().await;
+    let owner = &world.defender;
+    let add = |defender: i32, age: i32| {
+        format!(
+        "INSERT INTO combat_reports(universe_id,attacker_id,defender_id,planet_galaxy,planet_system,planet_position,
+            rounds,winner,attacker_losses,defender_losses,target_kind,target_planet_id,fought_at)
+         SELECT universe_id,{}, {defender},galaxy,system,position,'[]','draw','{{}}','{{}}','planet',id,
+                NOW() - INTERVAL '{age} seconds' FROM planets WHERE id={}
+         RETURNING id,FLOOR(EXTRACT(EPOCH FROM fought_at))::BIGINT",
+        world.attacker.user_id,owner.planet_id)
+    };
+    let insert = async |defender, age| {
+        let row = world
+            .client
+            .query_one(&add(defender, age), &[])
+            .await
+            .unwrap();
+        (row.get::<_, i32>(0), row.get::<_, i64>(1))
+    };
+    let latest = async || {
+        world
+            .database
+            .home_scenes(&owner.id, true)
+            .await
+            .unwrap()
+            .latest_battle_at
+            .get(&owner.planet_id)
+            .copied()
+    };
+    insert(owner.user_id, 21601).await;
+    insert(world.outsider.user_id, 1).await;
+    assert_eq!(latest().await, None);
+    let (id, at) = insert(owner.user_id, 10).await;
+    let (_, earlier) = insert(owner.user_id, 1700).await;
+    assert_eq!(latest().await, Some(at));
+    assert!(world
+        .database
+        .home_scenes(&world.attacker.id, true)
+        .await
+        .unwrap()
+        .latest_battle_at
+        .is_empty());
+    assert!(world
+        .database
+        .debris_at_planets_of(&owner.id)
+        .await
+        .unwrap()
+        .is_empty());
+    world
+        .client
+        .execute("DELETE FROM combat_reports WHERE id=$1", &[&id])
+        .await
+        .unwrap();
+    assert_eq!(latest().await, Some(earlier));
+}

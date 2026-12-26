@@ -82,3 +82,37 @@
 .is-moving:not(.is-sized) [data-thing="fleet"] a { transition: left 1s linear, top 1s linear; }
 @keyframes clouds-drift { to { transform: translateX(-50%); } }
 @keyframes debris-turn { to { transform: rotate(360deg); } }
+
+/* The impact stays on the visible face of the globe. Smoke drifts upward
+   from the same three hot spots even when a page refreshes its data. */
+.scene-impact {
+  position: absolute; pointer-events: none; left: calc(var(--x) * 100%); top: calc(var(--y) * 100%);
+  height: 15%; aspect-ratio: 1.65; transform: translate(-50%, -50%) rotate(-12deg);
+  background:
+    radial-gradient(ellipse 32% 26% at 45% 59%, #130b0ac9, #24171390 52%, transparent),
+    radial-gradient(ellipse 20% 14% at 76% 57%, #211315b8, transparent),
+    radial-gradient(ellipse 16% 12% at 19% 46%, #1a1011ad, transparent);
+}
+.scene-impact.has-smoke {
+
+  filter: drop-shadow(0 0 2px #e3682926);
+}
+.scene-impact.has-smoke::before, .scene-impact.has-smoke::after {
+  content: ""; position: absolute; inset: -65% 0 25%; transform-origin: 50% 100%;
+  background:
+    radial-gradient(ellipse 5% 3% at 45% 89%, #ffdf97, #ff7114ad 42%, transparent),
+    radial-gradient(ellipse 14% 30% at 45% 69%, #1b1514db, transparent),
+    radial-gradient(ellipse 22% 30% at 51% 47%, #39383ba8, transparent),
+    radial-gradient(ellipse 29% 26% at 62% 27%, #77767569, transparent);
+}
+.scene-impact.has-smoke::after { left: 40%; width: 75%; transform: scale(.7); }
+.scene-impact.has-shield span {
+  position: absolute; inset: -20% 5% 35%; border-radius: 55% 55% 38% 38% / 95% 95% 20% 20%;
+  background: radial-gradient(ellipse 50% 95% at 50% 95%, transparent 65%, #64caff30 86%, #a8edff91 96%, transparent);
+  opacity: .55;
+}
+.is-moving .scene-impact.has-smoke::before { animation: impact-drift 4.8s ease-in-out infinite alternate; }
+.is-moving .scene-impact.has-smoke::after { animation: impact-drift 3.6s ease-in-out -2.2s infinite alternate-reverse; }
+.is-moving .scene-impact.has-shield span { animation: shield-waver 1.2s ease-in-out infinite; }
+@keyframes impact-drift { to { rotate: 9deg; opacity: .65; } }
+@keyframes shield-waver { 0%, 100% { opacity: .28; } 45% { opacity: .82; } 70% { opacity: .44; } 82% { opacity: .55; } }

@@ -76,8 +76,11 @@
       const id = current?.id ?? remembered();
       list = planets;
       const next = planets.find((planet) => String(planet.id) === String(id)) || planets[0] || null;
-      if (current && next && String(current.id) === String(next.id)) current = next;
-      else if (next) set(next.id);
+      if (current && next && String(current.id) === String(next.id)) {
+        const changed = current.latestBattleAt !== next.latestBattleAt;
+        current = next;
+        if (changed) document.dispatchEvent(new CustomEvent('universus:aftermath', { detail: next }));
+      } else if (next) set(next.id);
       else current = null;
     }
 
