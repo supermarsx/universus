@@ -1,4 +1,7 @@
 {
+  "assistant.oauth_title": "Anmeldung mit OAuth",
+  "assistant.http_title": "Streamable HTTP mit Token",
+  "assistant.stdio_title": "Lokale stdio-Brücke",
   "assistant.oauth_off": "OAuth ist deaktiviert. Verwende ein Token für die Verbindung.",
   "assistant.tools": "Einzelne Werkzeuge",
   "assistant.economy": "Wirtschaft",

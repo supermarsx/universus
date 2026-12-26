@@ -694,7 +694,7 @@ mod tests {
             }
         }
         // Names of keys, headers and browser functions.
-        const NAMES: [&str; 16] = [
+        const NAMES: [&str; 17] = [
             "Id",
             // Outside the address of the staff site nothing tells that there is one.
             "Not found",
@@ -712,6 +712,7 @@ mod tests {
             "Content-Type",
             "Retry-After",
             "Authorization: Bearer …",
+            "Authorization:${UNIVERSUS_AUTH}",
         ];
         // Messages for developers, and the names of pages in the code.
         const NOT_SHOWN: [&str; 15] = [

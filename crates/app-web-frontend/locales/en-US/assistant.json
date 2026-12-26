@@ -1,4 +1,7 @@
 {
+  "assistant.oauth_title": "Sign in with OAuth",
+  "assistant.http_title": "Streamable HTTP with a token",
+  "assistant.stdio_title": "Local stdio bridge",
   "assistant.oauth_off": "OAuth is disabled here. Use a token for the connection.",
   "assistant.tools": "Individual tools",
   "assistant.economy": "Economy",

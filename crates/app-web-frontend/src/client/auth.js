@@ -297,8 +297,9 @@
       const { terms } = await loadSignInOptions();
       shown = terms;
       $('[data-terms-draft]', form).hidden = !terms.draft;
-      $('[data-terms-link]', form).href = terms.termsUrl;
-      $('[data-privacy-link]', form).href = terms.privacyUrl;
+      // These routes resolve operator overrides and deployment defaults alike.
+      $('[data-terms-link]', form).href = '/terms';
+      $('[data-privacy-link]', form).href = '/privacy-policy';
       $('[data-age-label]', form).textContent = t('public.terms.age', { age: terms.minimumAge });
     }
     load().catch(() => feedback(form, t('public.terms.unavailable'), true));

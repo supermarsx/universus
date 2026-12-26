@@ -1,4 +1,7 @@
 {
+  "assistant.oauth_title": "Connexion avec OAuth",
+  "assistant.http_title": "Streamable HTTP avec jeton",
+  "assistant.stdio_title": "Pont stdio local",
   "assistant.oauth_off": "OAuth est désactivé. Utilisez un jeton pour vous connecter.",
   "assistant.tools": "Outils individuels",
   "assistant.economy": "Économie",

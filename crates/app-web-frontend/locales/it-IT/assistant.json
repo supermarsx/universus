@@ -1,4 +1,7 @@
 {
+  "assistant.oauth_title": "Accesso con OAuth",
+  "assistant.http_title": "Streamable HTTP con token",
+  "assistant.stdio_title": "Ponte stdio locale",
   "assistant.oauth_off": "OAuth è disattivato. Usa un token per la connessione.",
   "assistant.tools": "Strumenti singoli",
   "assistant.economy": "Economia",
