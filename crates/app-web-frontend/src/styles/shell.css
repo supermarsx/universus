@@ -307,20 +307,68 @@ main { flex: 1; min-width: 0; width: 100%; }
 html:has(.notices > .notice) { scroll-padding-block-end: calc(var(--notice-room, 0px) + 2rem); }
 body { padding-block-end: var(--notice-room, 0px); }
 
+/* Symmetric tracks keep the credit centered even when the clock or help
+   text changes width. A long translation can wrap without covering it. */
 .site-footer {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: .5rem 1.5rem;
-  padding: .6rem 1rem;
-  border-top: 1px solid var(--line);
+  gap: 0 clamp(.5rem, 1vw, 1.25rem);
+  padding: .3rem clamp(.75rem, 1.6vw, 2rem);
+  border-block-start: 1px solid var(--line-strong);
   background: var(--deck);
   color: var(--muted);
   font-size: .8125rem;
+  line-height: 1.3;
 }
 .own-css-off { display: none; }
-.site-footer time { font-variant-numeric: tabular-nums; }
+.footer-links, .footer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(.125rem, .45vw, .65rem); min-width: 0; }
+.footer-tools { justify-content: flex-end; }
+.footer-copy { justify-self: center; text-align: center; font-size: .75rem; letter-spacing: .035em; }
+.footer-tools .server-time { order: 1; white-space: nowrap; }
+.site-footer time { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .025em; }
+.site-footer :is(.footer-links > a, .footer-links > button, .footer-links summary, .footer-menu a, .footer-menu button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .3rem;
+  min-height: 2rem;
+  padding: .2rem .4rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ice);
+  font: inherit;
+  font-weight: 520;
+  letter-spacing: normal;
+  text-decoration: none;
+  cursor: pointer;
+}
+.site-footer .footer-links :is(a, button, summary):is(:hover, :focus-visible),
+.site-footer .footer-links details[open] > summary { background: var(--hover); color: var(--text); }
+.footer-links summary { list-style: none; user-select: none; }
+.footer-links summary::-webkit-details-marker { display: none; }
+.footer-links .icon { width: 1rem; height: 1rem; }
+.footer-legal { position: relative; }
+.footer-menu {
+  position: absolute;
+  z-index: 31;
+  inset-block-end: calc(100% + .55rem);
+  inset-inline-start: 0;
+  width: min(17rem, 100vw - 2rem);
+  max-height: calc(100dvh - var(--player-bottom, 4rem) - 1rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .35rem;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 .25rem 1rem var(--shade);
+}
+.site-footer .footer-menu :is(a, button) { width: 100%; justify-content: flex-start; text-align: start; padding: .5rem .65rem; color: var(--text); }
+.footer-menu p { margin: 0; }
+.footer-links .sky-pause::before { content: ""; width: .65rem; height: .75rem; border-inline: .2rem solid currentColor; }
+.footer-links .sky-pause[data-playing="false"]::before { width: 0; height: 0; border: .4rem solid transparent; border-inline-start: .65rem solid currentColor; border-inline-end: 0; }
 
 /* The menu of languages. In the footer it opens upwards, at the head of a page
    downwards, and on a phone it is a sheet from below. */
@@ -398,8 +446,6 @@ body { padding-block-end: var(--notice-room, 0px); }
 :root[data-motion="full"] .auth-page::after, :root[data-motion="full"] .auth-page .public-page { transition: opacity .18s ease-out, translate .18s ease-out; }
 /* Keep the moving sky outside the header and footer text. */
 .auth-page .public-header { background: var(--void); }
-.auth-page .site-footer > * { --ground: var(--void); border-radius: var(--radius); background: var(--ground); box-shadow: 0 0 .9rem .45rem var(--ground); }
-.public .site-footer { margin-block-start: 1.5rem; background: none; border: 0; padding-inline: clamp(1rem, 4vw, 3rem); }
 .landing { padding: clamp(2rem, 11vh, 8rem) clamp(1rem, 4vw, 3rem) 3rem; }
 .landing-hero { max-width: 31rem; }
 .landing-hero h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); font-weight: 560; line-height: 1.04; }
@@ -413,6 +459,11 @@ body { padding-block-end: var(--notice-room, 0px); }
 
 .public-page { flex: 0 1 auto; width: min(27rem, 100% - 2rem); margin: clamp(1rem, 7vh, 5rem) auto auto clamp(1rem, 9vw, 11rem); padding: clamp(1.25rem, 4vw, 1.9rem); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--sun); border-radius: var(--radius); box-shadow: 0 1.5rem 4rem var(--shade); }
 .public-page h1 { margin-block-end: 1.25rem; }
+.legal-details > div { display: grid; gap: .25rem; padding-block: .8rem; border-block-start: 1px solid var(--line); }
+.legal-details dt { font-size: var(--text-s); color: var(--muted); font-weight: 550; }
+.legal-details dd { white-space: pre-line; overflow-wrap: anywhere; }
+.legal-details + .legal-links { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-block-start: .5rem; border-block-start: 1px solid var(--line); padding-block-start: .75rem; }
+.legal-links a { display: inline-flex; align-items: center; min-height: 2.25rem; }
 .public-page p + p:has(> [data-retry]) { margin-block-start: 1.25rem; }
 .lead { color: var(--muted); margin-block-end: 1.1rem; }
 .auth-form { display: grid; gap: .9rem; }
@@ -518,41 +569,60 @@ body { padding-block-end: var(--notice-room, 0px); }
 }
 .public-header :is(a, .button) { white-space: nowrap; }
 
-/* The player clock and quick navigation share a single fixed edge. The
-   measured height includes wrapped labels, installed-app insets and zoom. */
+/* One opaque edge. The clock measures the real bar including the player's
+   quick navigation, safe areas, font loading, text zoom and wrapping. */
 @media screen {
-  .player-bottom {
+  .player-bottom, .public .site-footer {
     position: fixed;
     inset: auto 0 0;
     z-index: 25;
     background: var(--deck);
+    box-shadow: 0 -.3rem 1rem var(--shade);
+  }
+  .player-bottom {
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
     padding-block-end: env(safe-area-inset-bottom);
   }
+  .public .site-footer {
+    padding-left: calc(clamp(.75rem, 1.6vw, 2rem) + env(safe-area-inset-left));
+    padding-right: calc(clamp(.75rem, 1.6vw, 2rem) + env(safe-area-inset-right));
+    padding-block-end: calc(.3rem + env(safe-area-inset-bottom));
+  }
   .player-bottom .tab-bar { position: static; padding-block-end: 0; }
-  .player-bottom .site-footer { justify-content: flex-start; gap: .25rem clamp(.75rem, 2vw, 2rem); padding: .3rem 1rem; }
-  .player-bottom .server-time { margin-inline-start: auto; white-space: nowrap; }
-  .player-bottom .server-time time { color: var(--text); font-weight: 600; }
-  .player-bottom .scene-phase { margin-inline-start: -.4rem; }
-  .player-bottom .site-footer > a, .player-bottom .site-footer > p > a { display: inline-flex; align-items: center; min-height: 2rem; }
-  body.app:has(.player-bottom) { padding-block-end: calc(var(--player-bottom, 3rem) + var(--notice-room, 0px)); }
-  html:has(body.app .player-bottom) { scroll-padding-block-end: calc(var(--player-bottom, 3rem) + var(--notice-room, 0px) + 1rem); }
-  .app:has(.player-bottom) .notices { --notice-edge: calc(var(--player-bottom, 3rem) + .5rem); }
+  body:is(.app, .public):has(.site-footer) { padding-block-end: calc(var(--player-bottom, 3rem) + var(--notice-room, 0px)); }
+  html:has(body:is(.app, .public) .site-footer) { scroll-padding-block-end: calc(var(--player-bottom, 3rem) + var(--notice-room, 0px) + 1rem); }
+  :is(.app, .public):has(.site-footer) .notices { --notice-edge: calc(var(--player-bottom, 3rem) + .5rem); }
   .app:has(.player-bottom) .rail-links { max-height: calc(100dvh - var(--deck-height) - var(--player-bottom, 3rem)); }
-  .player-bottom .language-list { max-height: calc(100dvh - var(--player-bottom, 3rem) - 1rem); overflow-y: auto; }
+  .site-footer .language-list { max-height: calc(100dvh - var(--player-bottom, 3rem) - 1rem); overflow-y: auto; }
+}
+@media screen and (max-width: 88rem) {
+  .footer-legal summary > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .site-footer .footer-legal summary { min-width: 2rem; }
+}
+@media screen and (max-width: 64rem) {
+  .site-footer { font-size: .75rem; font-stretch: var(--narrow); }
+  .footer-links, .footer-tools { column-gap: .125rem; }
+  .site-footer .footer-links :is(summary, .sky-pause), .site-footer .footer-links > a { padding-inline: .3rem; }
+  .footer-tools .server-time > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .site-footer .footer-links .sky-pause { font-size: 0; width: 2rem; gap: 0; }
 }
 @media screen and (max-width: 47.9rem) {
-  html:has(.player-bottom) { --player-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
-  .player-bottom .site-footer { gap: .15rem .6rem; padding: .15rem .5rem; font-size: .75rem; }
-  .player-bottom .server-time > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .player-bottom .copyright { display: none; }
-  .player-bottom .languages summary { padding-inline: .35rem; gap: .25rem; }
-  .player-bottom .language-list { max-height: 80dvh; }
+  html:has(.player-bottom) { --player-bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
+  html:has(.public .site-footer) { --player-bottom: calc(4rem + env(safe-area-inset-bottom)); }
+  .site-footer { grid-template-columns: minmax(0, 1fr) auto; gap: 0 .25rem; padding: .15rem .5rem .3rem; }
+  .footer-copy { grid-area: 2 / 1 / 3 / -1; font-size: .6875rem; }
+  .footer-legal { position: static; }
+  .footer-menu { inset-inline-start: calc(.5rem + env(safe-area-inset-left)); }
+  .site-footer .language-list { max-height: 80dvh; }
+  .site-footer .footer-menu :is(a, button) { min-height: 2.75rem; font-size: .9375rem; }
+  .footer-links .languages summary .icon:first-child { display: none; }
 }
 @media screen and (max-width: 26rem) {
-  .player-bottom .site-footer { gap: .125rem .4rem; font-stretch: var(--narrow); }
-  .player-bottom .languages summary .icon:first-child { display: none; }
-  .player-bottom .scene-phase { margin-inline-start: 0; }
+  .site-footer { padding-inline: .25rem; font-stretch: 78%; }
+  .site-footer .footer-links :is(summary, .sky-pause), .site-footer .footer-links > a { padding-inline: .2rem; }
+  .footer-links .languages summary .icon:last-child { display: none; }
+  .site-footer .footer-legal summary, .site-footer .footer-links .sky-pause { min-width: 1.75rem; width: 1.75rem; }
+  .site-footer .footer-links .languages summary { min-width: 1.75rem; }
 }
 
 /* Staff look at the game of a player. It stays in sight on every page. */

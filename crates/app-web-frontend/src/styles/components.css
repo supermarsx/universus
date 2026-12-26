@@ -340,8 +340,7 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .old-state p { margin: 0; }
 /* While something loads for the first time, what comes after it waits, so that
    nothing appears only to be pushed down. */
-[data-view] [aria-busy="true"]:not([data-loaded]) ~ :is(.panel, [data-loaded]),
-body:has([data-view] [aria-busy="true"]:not([data-loaded]), [data-view] > .loading-state) > .site-footer { visibility: hidden; }
+[data-view] [aria-busy="true"]:not([data-loaded]) ~ :is(.panel, [data-loaded]) { visibility: hidden; }
 [data-view] .panel:empty { min-height: 100vh; visibility: hidden; }
 .map-frame:has(~ .panel:empty) { visibility: hidden; }
 /* As high as the window, or the footer would jump away when the page arrives. */
