@@ -7,7 +7,8 @@ use axum::http::StatusCode;
 use platform_db::{McpApproval, McpCallStart, McpCommandClaim, McpServerKind};
 use platform_mcp::{
     find_tool, is_listed, judge_again, judge_call, mark_untrusted, resource_call, tools_of, Caller,
-    Prompt as GamePrompt, Tool as GameTool, Verdict, NOTICE, PROMPTS,
+    Prompt as GamePrompt, Tool as GameTool, Verdict, ACTIONS_PER_MINUTE, NOTICE, PROMPTS,
+    WRITES_PER_MINUTE,
 };
 use platform_policy::{Effect, Server};
 use rmcp::model::{
@@ -109,7 +110,14 @@ impl ServerHandler for Tools {
                 .build(),
         )
         .with_server_info(Implementation::new(name, env!("CARGO_PKG_VERSION")))
-        .with_instructions(format!("{instructions}\n\n{NOTICE}"))
+        .with_instructions(format!(
+            "{instructions}\n\nRate limits per account across tokens in the same universe: \
+             {ACTIONS_PER_MINUTE} tool calls and resource reads combined per 60 seconds, \
+             including at most {WRITES_PER_MINUTE} changes (including marking messages read). \
+             Policy, route and IP limits also apply. On rate_limited, wait at least \
+             retryAfterSeconds or HTTP Retry-After before retrying. Reuse the original \
+             commandId for the same order.\n\n{NOTICE}"
+        ))
     }
 
     async fn list_tools(
@@ -206,7 +214,7 @@ impl ServerHandler for Tools {
                 tracing::debug!("a resource leads to nothing");
                 return Err(missing());
             }
-            _ => {
+            failure => {
                 let told = result
                     .content
                     .iter()
@@ -214,7 +222,8 @@ impl ServerHandler for Tools {
                     .map(|part| part.text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                return Err(ErrorData::internal_error(told, None));
+                let details = failure.filter(|body| body["data"]["httpStatus"] == 429);
+                return Err(ErrorData::internal_error(told, details));
             }
         };
         let content = ResourceContents::text(data.to_string(), request.uri)
@@ -518,7 +527,18 @@ fn refusal(verdict: &Verdict) -> Result<CallToolResult, ErrorData> {
             ))
         }
     };
-    Ok(CallToolResult::error(vec![ContentBlock::text(text)]))
+    let mut result = CallToolResult::error(vec![ContentBlock::text(text)]);
+    if let Some(seconds) = verdict.retry_after {
+        let code = if verdict.reason == "rate" {
+            "rate_limited"
+        } else {
+            "budget_exceeded"
+        };
+        result.structured_content = Some(json!({
+            "data": {"httpStatus":429, "answer":{"code":code, "retryAfterSeconds":seconds}}
+        }));
+    }
+    Ok(result)
 }
 
 pub(crate) fn result(answer: Answer) -> CallToolResult {

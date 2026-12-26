@@ -91,7 +91,15 @@ pub(crate) async fn count(game: &Game, key: &str, limit: Limit) -> Result<(), Re
     match game.limiter.take(key, limit).await {
         Taken::Granted(_) => Ok(()),
         Taken::Refused { retry_after } => {
-            let mut response = refuse(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+            let mut response = (
+                StatusCode::TOO_MANY_REQUESTS,
+                [
+                    (header::CONTENT_TYPE, "application/json"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                json!({"error":"rate_limited", "retryAfterSeconds":retry_after}).to_string(),
+            )
+                .into_response();
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, HeaderValue::from(retry_after));

@@ -309,23 +309,8 @@ async fn the_test_tool_decides_as_the_server_does() {
     let db = TestDatabase::create().await;
     let boss = sign_in(&db, "Boss", "superadmin").await;
     let moderator = sign_in(&db, "Mod", "mod").await;
-    // As Redis makes it for the two processes.
-    let limiter = platform_policy::RateLimiter::local();
-    let servers = Servers::counting(
-        db.database(),
-        AccountRepository::from_environment(Some(db.database())),
-        limiter.clone(),
-    )
-    .await;
-    let admin = app_admin_api::build_router(
-        app_admin_api::state::AppState::new(db.database()).with_limiter(limiter),
-    );
-    let player = connect(
-        &servers.player,
-        &player_token(&db.database(), moderator.id, 1).await,
-    )
-    .await;
-    let staff = connect(&servers.staff, &staff_token(&db, &moderator).await).await;
+    let player_secret = player_token(&db.database(), moderator.id, 1).await;
+    let staff_secret = staff_token(&db, &moderator).await;
     let tokens = db
         .client()
         .await
@@ -425,6 +410,22 @@ async fn the_test_tool_decides_as_the_server_does() {
     let mut seen = std::collections::BTreeSet::new();
     let mut commands = 0;
     for document in &documents {
+        // Keep each policy scenario independent of calls in earlier scenarios.
+        // Otherwise the account window may expire between preview and execution.
+        // As Redis makes it for the two processes.
+        let limiter = platform_policy::RateLimiter::local();
+        let servers = Servers::counting(
+            db.database(),
+            AccountRepository::from_environment(Some(db.database())),
+            limiter.clone(),
+        )
+        .await;
+        let admin = app_admin_api::build_router(
+            app_admin_api::state::AppState::new(db.database()).with_limiter(limiter),
+        );
+        let player = connect(&servers.player, &player_secret).await;
+        let staff = connect(&servers.staff, &staff_secret).await;
+
         set_policy(&db, document).await;
         for (server, tool, arguments) in &calls {
             let mut arguments = arguments.clone();
@@ -486,6 +487,99 @@ async fn client_name(db: &TestDatabase) -> Option<String> {
         .await
         .unwrap()
         .map(|row| row.get(0))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn account_ceiling_is_disclosed_and_shared_by_tokens_tools_and_resources() {
+    use platform_policy::{Limit, RateLimiter, Taken};
+    use rmcp::model::ReadResourceRequestParams;
+    let db = TestDatabase::create().await;
+    let anna = sign_in(&db, "Anna", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let limiter = RateLimiter::local();
+    let database = db.database();
+    let servers = Servers::counting(
+        database.clone(),
+        AccountRepository::from_environment(Some(database.clone())),
+        limiter.clone(),
+    )
+    .await;
+    set_policy(&db, &everything()).await;
+    let first = connect(&servers.player, &player_token(&database, anna.id, 1).await).await;
+    let second = connect(&servers.player, &player_token(&database, anna.id, 1).await).await;
+    let other = connect(&servers.player, &player_token(&database, ben.id, 1).await).await;
+    let peer = first.peer_info().unwrap();
+    let instructions = peer.instructions.as_ref().unwrap();
+    for phrase in ["120 tool calls", "20 changes", "retryAfterSeconds"] {
+        assert!(instructions.contains(phrase), "{instructions}");
+    }
+    // Leave room for exactly one resource read and one ordinary tool.
+    let key = format!("mcp:account:actions:1:{}", anna.id);
+    for _ in 0..118 {
+        assert!(matches!(
+            limiter
+                .take(
+                    &key,
+                    Limit {
+                        calls: 120,
+                        seconds: 60
+                    }
+                )
+                .await,
+            Taken::Granted(_)
+        ));
+    }
+    let planets = || ReadResourceRequestParams::new("universus://player/list_planets");
+    first.read_resource(planets()).await.unwrap();
+    data(&second, "list_planets", json!({})).await;
+    let refused = call_tool(&first, "list_planets", json!({})).await.unwrap();
+    assert_eq!(refused.is_error, Some(true));
+    let details = refused.structured_content.unwrap();
+    assert_eq!(details["data"]["httpStatus"], 429);
+    assert_eq!(details["data"]["answer"]["code"], "rate_limited");
+    assert!(matches!(
+        details["data"]["answer"]["retryAfterSeconds"].as_u64(),
+        Some(1..=60)
+    ));
+    let denied = second.read_resource(planets()).await.unwrap_err();
+    assert!(
+        format!("{denied:?}").contains("retryAfterSeconds"),
+        "{denied:?}"
+    );
+    data(&other, "list_planets", json!({})).await;
+
+    // The transport can refuse a request before a tool or token is known.
+    for _ in 0..1200 {
+        if matches!(
+            limiter
+                .take(
+                    "mcp:address:127.0.0.1",
+                    Limit {
+                        calls: 1200,
+                        seconds: 60
+                    }
+                )
+                .await,
+            Taken::Refused { .. }
+        ) {
+            break;
+        }
+    }
+    let response = reqwest::Client::new()
+        .post(&servers.player)
+        .json(&hello())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let seconds: u64 = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body = response.json::<Value>().await.unwrap();
+    assert!((1..=60).contains(&seconds));
+    assert_eq!(body["retryAfterSeconds"], seconds);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

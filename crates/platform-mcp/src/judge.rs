@@ -10,6 +10,11 @@ use serde_json::{Map, Value};
 
 use crate::Tool;
 
+/// Shared by the two servers, every tool, and all tokens of this account.
+/// Separate from editable policy rules so changing a rule never resets them.
+pub const ACTIONS_PER_MINUTE: u32 = 120;
+pub const WRITES_PER_MINUTE: u32 = 20;
+
 /// A caller as far as the decision goes.
 #[derive(Debug, Clone)]
 pub struct Caller {
@@ -160,6 +165,25 @@ fn weigh(
             .collect(),
         budgets: Vec::new(),
     };
+    if arguments.is_some() && decision.effect != Effect::Deny {
+        let account_limit = |kind: &str, calls| {
+            (
+                format!(
+                    "mcp:account:{kind}:{}:{}",
+                    caller.universe_id, caller.user_id
+                ),
+                Limit { calls, seconds: 60 },
+            )
+        };
+        counts
+            .rates
+            .push(account_limit("actions", ACTIONS_PER_MINUTE));
+        if tool.writes || tool.marks {
+            counts
+                .rates
+                .push(account_limit("writes", WRITES_PER_MINUTE));
+        }
+    }
     for (index, budget) in decision.budgets.iter().enumerate() {
         let Some(arguments) = arguments else {
             break;
@@ -380,6 +404,54 @@ mod tests {
             "galaxy": 1, "system": 1, "position": 1, "ships": ships, "metal": cargo,
         });
         fleet.as_object().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn account_limits_span_tokens_and_tools_but_not_other_universes() {
+        let policy = Policy::read(&json!({
+            "format": 1, "servers": {"player": true, "staff": true},
+            "rules": [{"id": "all", "effect": "allow"}]
+        }))
+        .unwrap();
+        let limiter = RateLimiter::local();
+        let mut caller = player(&["fleet:write", "empire:read"]);
+        let send = find_tool(Server::Player, "send_fleet").unwrap();
+        let args = fleet(json!({"small_cargo": 1}), 0);
+        let planets = find_tool(Server::Player, "list_planets").unwrap();
+        for _ in 0..20 {
+            let verdict = judge_call(&policy, &limiter, send, &caller, &args, 0)
+                .await
+                .0;
+            assert!(verdict.allowed(), "{verdict:?}");
+        }
+        caller.token_id = Some(999);
+        let preview = test_call(&policy, &limiter, send, &caller, &args, 0).await;
+        assert_eq!(preview.reason, "rate");
+        assert_eq!(
+            preview,
+            judge_call(&policy, &limiter, send, &caller, &args, 0)
+                .await
+                .0
+        );
+        // A refused write has not taken a read slot.
+        for _ in 0..100 {
+            assert!(
+                judge_call(&policy, &limiter, planets, &caller, &Map::new(), 0)
+                    .await
+                    .0
+                    .allowed()
+            );
+        }
+        let verdict = judge_call(&policy, &limiter, planets, &caller, &Map::new(), 0)
+            .await
+            .0;
+        assert_eq!(verdict.reason, "rate");
+        assert!(matches!(verdict.retry_after, Some(1..=60)));
+        caller.universe_id += 1;
+        assert!(judge_call(&policy, &limiter, send, &caller, &args, 0)
+            .await
+            .0
+            .allowed());
     }
 
     #[tokio::test]

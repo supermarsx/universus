@@ -43,6 +43,21 @@ Keep secrets out of the config and command line. Restart the client and list
 its tools. For a 401 check the token and expiry. For a 403 check the tool grant
 and server policy. For a connection error verify the URL, HTTPS and allowed host.
 
+### How often an assistant can act
+
+All tokens for the same account in one universe share a rolling 60-second
+limit of **120 tool calls and resource reads combined**. Up to **20** of those
+calls can change the game or mark messages as read. This applies to both
+player and staff tools over HTTP, including requests through a stdio bridge.
+The server sends the limits to clients during initialization. Server policies
+and individual game actions can impose lower limits.
+
+If an assistant reaches a limit, pause its requests for at least the number of
+seconds in `data.answer.retryAfterSeconds` on the tool result or resource
+error. The shared HTTP limit of 1,200 requests per IP address per minute can
+also return HTTP 429 with a `Retry-After` header. For the same order, reuse
+the original `commandId` when retrying to avoid placing it twice.
+
 ### What it can do
 
 Token presets select groups. Expand a group to select individual tools instead.
