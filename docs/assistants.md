@@ -79,7 +79,7 @@ At first the operator allows reading only; then tools that write are not even li
 
 Your permissions count as they are at each call, and each call is on record under your name.
 
-**Changes wait for a second person.** Every tool that changes something only makes a request, except adding a note to a case, assigning a case, and trying a fleet again. Somebody else approves it on the page "Approvals" within 15 minutes, with a fresh code. They need the right to approve, which only superadmins have at first, and the right for the change itself. Nobody can approve their own request, so a single superadmin can approve none. No rule can switch this off.
+**Review changes in Approvals.** Staff tools submit changes for review, except when adding a case note, assigning a case or retrying a fleet. Each request expires after 15 minutes. The reviewer must confirm their identity and have permission both to approve and to make the change. Normally another person reviews it. On a single database server, a global admin or superadmin with approval rights may review their own request if there is no other administrator or approver. A second administrator who is signed out still counts. An assistant cannot approve a request itself.
 
 Data about players goes to the company behind your assistant. Use only one with which the operator has a contract.
 

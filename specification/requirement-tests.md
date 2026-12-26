@@ -59,8 +59,8 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | SET-008 | `sch/world::doubling_the_speed_changes_flights_and_production_from_then_on`, `db/galaxy::doubling_the_speed_shortens_the_next_flight_only` |
 | REL-001 | By hand: a rule for the release |
 | REL-002 | By hand: a rule for the release |
-| REL-003 | Open: the final check has not been run |
-| REL-004 | Open: the final check has not been run |
+| REL-003 | Open: the restart segment passed, but two consecutive clean full journeys are still required. |
+| REL-004 | Open: [the million-request trial](acceptance-2026-12-26.md) reported 14 unexplained resource and 14 ship changes. Repeat with the corrected ledger. |
 | REL-005 | By hand: [Release notes and outstanding reviews](release-notes.md) |
 | REL-006 | By hand: a rule for the release |
 
@@ -858,7 +858,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | OPS-011 | `site/i18n::translations_match_the_english_texts` (part), `tests/a11y/walk.mjs` (part: its job has not run in CI yet) |
 | OPS-012 | By hand: the scripts were read; those below `scripts/test` have tests |
 | OPS-013 | `crates/platform-tls/tests/checks.rs::postgres_talks_only_to_the_right_server`, `scripts/test/tls-stack.sh` |
-| OPS-014 | Open: `tests/load` exists, but no run has been accepted yet |
+| OPS-014 | Open: see [measurements, failures and reproduction](acceptance-2026-12-26.md) for the real gateway run. |
 | BKP-001 | By hand: `database/scripts/backup/verify.sh` restores the newest backup and compares it |
 | BKP-002 | By hand: `scripts/backup/recover.sh` was used in a drill; no test repeats it |
 | BKP-003 | By hand: `database/scripts/backup/check.sh` and its alerts were read |

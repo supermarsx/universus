@@ -102,6 +102,10 @@ Switching demolition off blocks new orders immediately. If it is still off when 
 
 **Answer a privacy request.** Privacy. Each request has a date under "Answer by"; begin with those marked "Overdue", then the nearest date. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
 
+**Name new bots.** Open Bots, choose the universe and set the batch size. Enter nicknames or use the suggested names. Each nickname starts with a letter and uses 3 to 16 letters, digits or underscores. Use a different nickname for each bot in the batch. The server appends a short unique ending and the visible [BOT] label. Existing bots keep their names.
+
+**View a bot’s game.** A Superadmin or Super Game Master with the right to view players in that universe can open the view from an active or paused bot’s row. Give a reason and confirm your identity. The audited view is read-only and expires after 15 minutes. To see the actions a bot chose and why, open its turn history.
+
 **Approve the removal of bots.** Privacy, "Removal of bots", at the end of the page. With several database servers, choose one first; each has a list of its own. Read the list, then approve all of it with one reason; one person is enough. What arrived after you opened the page is not included, and what could not be approved is named with the cause.
 
 **Tell players about an incident.** Incidents, "Report an incident". Title and description are public and appear in your words, so write them in a language most players read, without names and without anything about the servers. You see a preview before you confirm. Set the state to "Resolved" when it is over; it stays on the status page for 30 days.

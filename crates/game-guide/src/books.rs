@@ -222,6 +222,14 @@ pub const DEVELOPER: Plan = Plan {
                     "Scenarios that have to work.",
                 ),
                 (
+                    "specification/release-notes.md",
+                    "Release checks and outstanding reviews.",
+                ),
+                (
+                    "specification/acceptance-2026-12-26.md",
+                    "December load results, open checks and reproduction steps.",
+                ),
+                (
                     "specification/requirement-tests.md",
                     "The test of each requirement.",
                 ),
