@@ -51,7 +51,7 @@
             ${coloniesTable(planets)}
           </div>
           <div class="play-side">
-            ${productionPanel(projection, vacation.active)}
+            ${productionPanel(projection, vacation.active, planet)}
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.colonies'))}</h2><span class="count-badge">${formatNumber(planets.length)}</span></div><ul class="colony-list">${planets.map((item) => `<li><button type="button" class="colony-choice" data-pick="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}${worldTip(item)}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small>${energyMark(item)}</span></button></li>`).join('')}</ul></section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
@@ -118,7 +118,7 @@
   }
 
   /** Where production comes from. The amounts in stock are in the bar at the top. */
-  function productionPanel(projection, vacation) {
+  function productionPanel(projection, vacation, planet) {
     const { productionPerHour: rate, productionBreakdown: parts, storageCap: cap, energy } = projection;
     const line = (name, amount) => `<tr class="resource-${name}"><th scope="row">${icon(name)}${thingLink(`r-${name}`, RESOURCE_LABELS[name]())}</th><td class="number">${escapeHtml(signed(amount))}</td><td class="number">${shortNumber(cap[name])}</td></tr>`;
     const notes = [];
@@ -126,7 +126,7 @@
     const paused = vacation || projection.onVacation;
     if (paused) notes.push(t('gameplay.production.vacation'));
     return `<section class="panel"><h2>${escapeHtml(t('gameplay.production.title'))}</h2><table class="production"><caption class="sr-only">${escapeHtml(t('gameplay.production.caption'))}</caption><thead><tr><th scope="col">${escapeHtml(t('gameplay.production.resource'))}</th><th scope="col" class="number">${icon('production')}${escapeHtml(t('gameplay.production.per_hour'))}</th><th scope="col" class="number">${icon('storage')}${escapeHtml(t('gameplay.production.storage'))}</th></tr></thead><tbody>${['metal', 'crystal', 'deuterium'].map((name) => line(name, rate[name])).join('')}</tbody></table><p class="energy-line resource-energy">${icon('energy')}<span>${escapeHtml(t('gameplay.production.energy', { demand: numeric(energy.demand), supply: numeric(energy.supply) }))}</span></p>${notes.map((note) => `<p class="field-hint">${escapeHtml(note)}</p>`).join('')}
-      ${meta('staff-view') ? '' : `<button type="button" class="secondary" id="adjust-production" aria-haspopup="dialog"${paused ? ' disabled' : ''}>${icon('production')}${escapeHtml(t('gameplay.production.adjust'))}</button>`}
+      ${meta('staff-view') || !builtOutputs(planet).length ? '' : `<button type="button" class="secondary" id="adjust-production" aria-haspopup="dialog"${paused ? ' disabled' : ''}>${icon('production')}${escapeHtml(t('gameplay.production.adjust'))}</button>`}
       <h3>${escapeHtml(t('forecast.storage'))}</h3><div class="storage-lines">${STOCKS.map((name) => storageLine(projection.planetId, name)).join('')}</div><p class="field-hint">${escapeHtml(t('forecast.current_rate'))}</p></section>`;
   }
 
@@ -135,7 +135,16 @@
   const OUTPUT_KEYS = ['metalMine', 'crystalMine', 'deuteriumSynthesizer', 'solarPlant', 'fusionReactor', 'solarSatellite'];
   const outputSteps = Array.from({ length: 11 }, (_, i) => 100 - i * 10);
 
-  function productionForm(planet, settings) {
+  // Base income and saved percentages are not evidence of a built producer.
+  function builtOutputs(planet) {
+    return OUTPUT_KEYS.filter(key => {
+      const owned = key === 'solarSatellite' ? planet.ships : planet.buildings;
+      return Number(owned?.[key] ?? owned?.[ruleKey(key)]) > 0;
+    });
+  }
+
+  function productionForm(planet, settings, visible = builtOutputs(planet)) {
+    const canBalance = visible.some(key => OUTPUT_KEYS.indexOf(key) < 3);
     const percent = new Intl.NumberFormat(language, { style: 'percent' });
     const row = (key) => {
       const satellite = key === 'solarSatellite';
@@ -147,12 +156,12 @@
     };
     return `<h2 id="output-title">${escapeHtml(t('gameplay.production.title'))} · <bdi>${escapeHtml(planet.name)}</bdi></h2>
       <p class="field-hint" id="output-help">${escapeHtml(t('gameplay.production.help'))}</p>
-      <form method="post"><div class="output-grid"><fieldset aria-labelledby="output-title">${OUTPUT_KEYS.map(row).join('')}
+      <form method="post"><div class="output-grid"><fieldset aria-labelledby="output-title">${visible.map(row).join('')}
         <div class="output-presets"><button type="button" class="secondary compact-button" data-full>${escapeHtml(t('gameplay.production.full'))}</button>
         <button type="button" class="secondary compact-button" data-reset>${escapeHtml(t('gameplay.production.reset'))}</button></div></fieldset>
         <section class="output-preview"><h3>${escapeHtml(t('gameplay.production.preview'))}</h3>
-          <div data-estimate></div><button type="button" class="secondary" data-balance>${icon('adjust-output')}${escapeHtml(t('gameplay.production.auto_balance'))}</button>
-          <p class="field-hint">${escapeHtml(t('gameplay.production.balance_hint'))}</p>
+          <div data-estimate></div>${canBalance ? `<button type="button" class="secondary" data-balance>${icon('adjust-output')}${escapeHtml(t('gameplay.production.auto_balance'))}</button>
+          <p class="field-hint">${escapeHtml(t('gameplay.production.balance_hint'))}</p>` : ''}
           <p role="status" data-result></p></section></div>
       <p class="form-feedback" role="status"></p><div class="dialog-actions">
         <button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>
@@ -176,7 +185,7 @@
     const sync = [];
     for (const key of OUTPUT_KEYS) {
       const select = form.elements[key];
-      if (!select.options || window.matchMedia('(forced-colors: active)').matches) continue;
+      if (!select?.options || window.matchMedia('(forced-colors: active)').matches) continue;
       const row = select.parentElement;
       const label = row.querySelector('label');
       const toggle = document.createElement('button');
@@ -247,6 +256,8 @@
   }
 
   async function openProduction(planet, opener, field) {
+    const visible = builtOutputs(planet);
+    if (!visible.length || meta('staff-view')) return;
     const path = `/api/planets/${id(planet.id)}/production-settings`;
     const settings = await captureApi(path, { fresh: true });
     if (!opener.isConnected) return;
@@ -255,18 +266,20 @@
     dialog.className = 'output-dialog';
     dialog.setAttribute('aria-labelledby', 'output-title');
     dialog.setAttribute('aria-describedby', 'output-help');
-    dialog.innerHTML = productionForm(planet, settings.value);
+    dialog.innerHTML = productionForm(planet, settings.value, visible);
     const form = $('form', dialog);
     const fields = $('fieldset', form);
     const save = $('[type="submit"]', form);
     const balance = $('[data-balance]', form);
     const result = $('[data-result]', form);
     const estimate = $('[data-estimate]', form);
-    const read = () => Object.fromEntries(OUTPUT_KEYS.map(key => [key, Number(form.elements[key].value)]));
-    if (field && OUTPUT_KEYS.includes(field)) form.elements[field].autofocus = true;
+    // The API requires the full six-field snapshot, including dormant settings.
+    const read = () => Object.fromEntries(OUTPUT_KEYS.map(key =>
+      [key, Number(visible.includes(key) ? form.elements[key].value : settings.value[key] ?? 100)]));
+    if (field && visible.includes(field)) form.elements[field].autofocus = true;
     const sync = outputPickers(form);
     const set = values => {
-      OUTPUT_KEYS.forEach(key => { form.elements[key].value = String(values[key] ?? 100); });
+      visible.forEach(key => { form.elements[key].value = String(values[key] ?? 100); });
       sync();
     };
     const initial = read();
@@ -280,7 +293,8 @@
       cancelPreview();
       const request = revision;
       const values = read();
-      save.disabled = balance.disabled = autoBalance;
+      save.disabled = autoBalance;
+      if (balance) balance.disabled = autoBalance;
       result.textContent = t('gameplay.production.pending');
       estimate.setAttribute('aria-busy', 'true');
       async function calculate() {
@@ -288,7 +302,8 @@
           method: 'POST', body: jsonBody({ ...values, autoBalance })
         });
         if (!dialog.open || request !== revision) return;
-        save.disabled = balance.disabled = false;
+        save.disabled = false;
+        if (balance) balance.disabled = false;
         estimate.removeAttribute('aria-busy');
         if (!answer.ok) {
           estimate.innerHTML = '';
@@ -296,7 +311,12 @@
           return;
         }
         const planned = answer.value;
-        if (autoBalance) set(planned.settings);
+        if (autoBalance) {
+          set(planned.settings);
+          // A mine may have finished while the dialog was open. Reprice the
+          // displayed split if the server balanced a field we cannot edit.
+          if (!equal(read(), planned.settings)) return preview();
+        }
         if (equal(initial, planned.settings)) baseline = planned;
         estimate.innerHTML = productionEstimate(baseline, planned);
         result.textContent = autoBalance
@@ -307,7 +327,7 @@
       else calculate();
     }
     form.addEventListener('change', () => preview(false, 150));
-    balance.addEventListener('click', () => preview(true));
+    balance?.addEventListener('click', () => preview(true));
     $('[data-full]', form).addEventListener('click', () => { set({}); preview(); });
     $('[data-reset]', form).addEventListener('click', () => { set(initial); preview(); });
     form.addEventListener('submit', (event) => {
@@ -317,14 +337,15 @@
         cancelPreview();
         result.textContent = '';
         estimate.removeAttribute('aria-busy');
-        balance.disabled = true;
+        if (balance) balance.disabled = true;
         const values = read();
         fields.disabled = true;
         feedback(form, '');
         try {
           await sendOnce(path, values);
         } catch (error) {
-          fields.disabled = balance.disabled = false;
+          fields.disabled = false;
+          if (balance) balance.disabled = false;
           if (dialog.open) preview();
           if (!dialog.open) return notify({ tone: 'danger', id: 'production', text: error.message });
           return feedback(form, error.message, true);
