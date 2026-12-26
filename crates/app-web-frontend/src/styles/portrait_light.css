@@ -1,20 +1,20 @@
 /* Positions follow the emitters in the card paintings and the larger dialog. */
 .art[data-art="metal_mine"] { --light-at: 52% 80%; --lamp: var(--sun-bright); }
 .art[data-art="crystal_mine"] { --light-at: 50% 49%; }
-.art[data-art="deuterium_synthesizer"] { --light-at: 50% 47%; }
+.art[data-art="deuterium_synthesizer"] { --light-at: 49% 28%; }
 .art[data-art="solar_plant"] { --light-at: 52% 16%; --lamp: var(--sun-bright); }
-.art[data-art="fusion_reactor"] { --light-at: 50% 42%; }
+.art[data-art="fusion_reactor"] { --light-at: 44% 53%; }
 .art[data-art="metal_storage"] { --light-at: 34% 40%; }
-.art[data-art="crystal_storage"] { --light-at: 44% 32%; }
-.art[data-art="deuterium_tank"] { --light-at: 51% 34%; --lamp: var(--sun-bright); }
+.art[data-art="crystal_storage"] { --light-at: 32% 35%; }
+.art[data-art="deuterium_tank"] { --light-at: 66% 42%; --lamp: var(--sun-bright); }
 .art[data-art="robotics_factory"] { --light-at: 60% 51%; --lamp: var(--sun-bright); }
 .art[data-art="shipyard"] { --light-at: 36% 35%; }
 .art[data-art="research_lab"] { --light-at: 56% 43%; }
-.art[data-art="nanite_factory"] { --light-at: 51% 32%; }
-.art[data-art="terraformer"] { --light-at: 51% 9%; }
-.art[data-art="missile_silo"] { --light-at: 50% 33%; }
-.art[data-art="alliance_depot"] { --light-at: 49% 38%; }
-.art[data-art="space_dock"] { --light-at: 16% 42%; }
+.art[data-art="nanite_factory"] { --light-at: 52% 62%; }
+.art[data-art="terraformer"] { --light-at: 48% 45%; }
+.art[data-art="missile_silo"] { --light-at: 46% 38%; }
+.art[data-art="alliance_depot"] { --light-at: 38% 30%; }
+.art[data-art="space_dock"] { --light-at: 66% 12%; }
 .art[data-art="lunar_base"] { --light-at: 53% 49%; }
 .art[data-art="sensor_phalanx"] { --light-at: 51% 30%; }
 .art[data-art="jump_gate"] { --light-at: 55% 41%; }
@@ -170,12 +170,12 @@
     radial-gradient(ellipse 9% 12% at 38% 82%, var(--fx-fire-11), transparent),
     radial-gradient(ellipse 8% 11% at 62% 83%, var(--fx-fire-9), transparent);
   --trace-edge: polygon(42% 46%, 59% 46%, 63% 67%, 67% 78%, 73% 90%, 59% 93%, 50% 78%, 39% 93%, 28% 89%, 36% 77%, 39% 62%);
-  --effect: exhaust-flow; --cycle: 2.4s; --trace-direction: normal;
+  --effect: exhaust-flow; --cycle: 6.8s; --trace-direction: normal;
 }
 .art[data-art="impulse_drive"] {
   --light-at: 57% 48%;
-  --trace: radial-gradient(ellipse 3% 12% at var(--light-at), transparent 45%, var(--fx-arc-6) 65%, transparent);
-  --effect: transit; --dx: 33%; --dy: 0%; --trace-direction: normal; --cycle: 3.7s;
+  --trace: radial-gradient(ellipse 13% 5% at var(--light-at), var(--fx-arc-6), transparent);
+  --effect: exhaust-flow; --trace-origin: var(--light-at); --trace-direction: normal; --cycle: 8s;
 }
 .art[data-art="hyperspace_drive"] {
   --light-at: 91.5% 47%; --trace-origin: var(--light-at);
@@ -240,12 +240,10 @@
   --effect: graviton-flare; --cycle: 3.1s; --trace-direction: normal;
 }
 @keyframes exhaust-flow {
-  0%, 100% { opacity: .16; transform: scale(1, .95); }
-  16% { opacity: .55; transform: scale(1.02, 1.04); }
-  29% { opacity: .29; transform: scale(.99, .98); }
-  49% { opacity: .63; transform: scale(1.01, 1.06); }
-  67% { opacity: .21; transform: scale(.98, .97); }
-  83% { opacity: .44; transform: scale(1, 1.02); }
+  0%, 100% { opacity: .055; transform: scale(1); }
+  31% { opacity: .14; transform: scale(1.005, 1.015); }
+  56% { opacity: .085; transform: scale(1); }
+  78% { opacity: .12; transform: scale(1.002, 1.01); }
 }
 @keyframes bevel-glint {
   0%, 14% { opacity: 0; background-position: 100% 50%; }
