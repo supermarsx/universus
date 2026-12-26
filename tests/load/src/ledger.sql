@@ -23,6 +23,8 @@ CREATE TABLE load_ledger.stock (
     crystal NUMERIC NOT NULL,
     deuterium NUMERIC NOT NULL
 );
+-- Match a moon raid to its exact debit without scanning the whole run.
+CREATE INDEX moon_debits ON load_ledger.stock (tx, place) WHERE account = 'moon';
 CREATE TABLE load_ledger.units (
     id BIGSERIAL PRIMARY KEY,
     tx BIGINT NOT NULL DEFAULT pg_current_xact_id()::TEXT::BIGINT,
@@ -307,10 +309,43 @@ CREATE TRIGGER load_fleet_ships AFTER INSERT OR UPDATE OR DELETE ON fleet_missio
 
 CREATE FUNCTION load_ledger.battle() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    attempt JSONB := NEW.moon_destruction;
+    lost BIGINT := (attempt ->> 'deathstarsLost')::BIGINT;
+    survived BIGINT := (NEW.attacker_forces ->> 'deathstar')::BIGINT
+                       - COALESCE((NEW.attacker_losses ->> 'deathstar')::BIGINT, 0);
 BEGIN
     PERFORM load_ledger.note_units('destroyed', NEW.id, NEW.attacker_losses, 1);
     PERFORM load_ledger.note_units('destroyed', NEW.id, NEW.defender_losses, 1);
     PERFORM load_ledger.note_units('destroyed', NEW.id, NEW.defense_rebuilt, -1);
+    -- A destroy mission fights alone. Only after the combat losses above
+    -- are settled does the surviving fleet try to break the moon (MOO-044).
+    IF NEW.target_kind = 'moon' AND NEW.winner = 'attacker'
+       AND attempt @> '{"moonDestroyed":false}' AND lost BETWEEN 1 AND survived
+       AND (attempt ->> 'deathstars')::BIGINT = survived
+       AND EXISTS (
+           SELECT 1 FROM fleets f JOIN fleet_mission_ships s ON s.fleet_id = f.id
+           WHERE f.id = NEW.fleet_id AND f.universe_id = NEW.universe_id
+             AND f.user_id = NEW.attacker_id AND f.mission_type = 'destroy'
+             AND f.target_moon_id = NEW.target_moon_id
+             AND s.ship_type = 'deathstar' AND s.current_count = survived - lost
+       ) THEN
+        PERFORM load_ledger.note_units('destroyed', NEW.id, jsonb_build_object('deathstar', lost), 1);
+        -- Loot taken before the attempt never enters a fleet stock row if
+        -- the last ship sinks. Account for exactly the reported loot, never
+        -- the observed deficit or the moon's remaining stock.
+        IF attempt @> '{"fleetDestroyed":true}' AND lost = survived
+           AND NOT EXISTS (SELECT 1 FROM fleet_mission_ships
+                           WHERE fleet_id = NEW.fleet_id AND current_count <> 0)
+           AND EXISTS (
+               SELECT 1 FROM load_ledger.stock
+               WHERE tx = pg_current_xact_id()::TEXT::BIGINT
+                 AND account = 'moon' AND place = NEW.target_moon_id
+                 AND (metal, crystal, deuterium) = (-NEW.loot_metal, -NEW.loot_crystal, -NEW.loot_deuterium)
+           ) THEN
+            PERFORM load_ledger.note('sunk loot', NEW.id, NEW.loot_metal, NEW.loot_crystal, NEW.loot_deuterium);
+        END IF;
+    END IF;
     -- Debris is made of destroyed ships.
     PERFORM load_ledger.note('wreckage', NEW.id, -NEW.debris_metal, -NEW.debris_crystal, 0);
     RETURN NULL;
