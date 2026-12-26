@@ -449,3 +449,19 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .sample pre code { padding: 0; background: none; }
 .icon-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: var(--space-3); }
 .icon-list li { display: grid; justify-items: center; gap: var(--space-1); }
+
+.community-text {
+  min-width: 0;
+  max-width: 100%;
+  max-height: 28rem;
+  margin: 0;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  tab-size: 4;
+  font: .875rem/1.35 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+}
+.community-text a { font: inherit; text-decoration: underline; text-underline-offset: .15em; }
