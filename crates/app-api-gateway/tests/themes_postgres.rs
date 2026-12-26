@@ -244,6 +244,7 @@ async fn a_theme_is_free_or_owned() {
         json!({"style": "ember", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
                "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatUnread":true,
+               "queueForecasts":true,"compareForecasts":true,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true})
     );
     // UIX-027: "as my device" is an answer, too, and nobody asks again.
