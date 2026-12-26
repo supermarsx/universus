@@ -210,6 +210,8 @@ fn substitution_groups() -> Vec<Vec<String>> {
         texts(&["economy_score", "research_score", "military_score"]),
         texts(&["economy", "research", "military"]),
         texts(&["", "FOR UPDATE OF q"]),
+        // Cursor order for chat history and reconnects.
+        texts(&["ASC", "DESC"]),
         SITE_ORDERS
             .iter()
             .map(|(file, name)| constant(file, name))
