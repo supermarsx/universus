@@ -18,7 +18,9 @@ function page(drawn = '') {
     createElement: () => ({ setAttribute() {}, addEventListener() {}, innerHTML: '' })
   };
   const known = {
-    document, window: {}, texts, language: 'en-US',
+    document, window: {}, texts, language: 'en-US', coordinates: p => p.at,
+    isFlying: fleet => ['outbound', 'holding', 'returning'].includes(fleet.status),
+    fleetStatus: String,
     t: (key, values = {}) => {
       assert.ok(key in texts, key);
       const text = typeof texts[key] === 'string' ? texts[key] : texts[key].other;
@@ -30,7 +32,7 @@ function page(drawn = '') {
     $: () => null, $$: (_, source) => source.facts ?? []
   };
   const parts = ['art', 'shared', 'details'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks };`)(...Object.values(known));
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations };`)(...Object.values(known));
   made.image = (thing, name) => {
     let focused = false;
     const button = { dataset: { thing }, textContent: name, closest: () => null, focus() { focused = true; } };
@@ -91,6 +93,16 @@ test('all catalogue cards and details share the same local light and large artwo
     assert.doesNotMatch(portrait, /data-catalogue/);
   }
   assert.doesNotMatch(orderCard({ symbol: 'b-metal_mine', thing: '', key: 'metal_mine', title: 'Boost' }), /facility|data-catalogue/);
+});
+
+test('ship inventory includes moons and active missions and reverses the return route', () => {
+  const rows = page().unitLocations('heavy_fighter',
+    [{ name: 'Home', at: '[1:2:3]', ships: { heavyFighter: 4 } }, { ships: { cruiser: 1 } }],
+    [{ name: 'Rock', at: '[1:2:3]', ships: { heavy_fighter: 2 } }],
+    ['completed', 'returning'].map(status => ({ status, mission: 'attack', units: { heavy_fighter: 5 }, origin: '[1:2:3]', destination: '[1:3:4]' })),
+    place => place.ships);
+  assert.deepEqual(rows.map(row => row.count), [4, 2, 5]);
+  assert.equal(rows[2].place, '[1:3:4] → [1:2:3]');
 });
 
 test('every kind of thing says what it is', () => {

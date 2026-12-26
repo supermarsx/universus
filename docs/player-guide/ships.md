@@ -8,23 +8,23 @@ Ships are built on the page Shipyard. You order a number, pay for all of them at
 
 | Ship | What it is for |
 | --- | --- |
-| Small cargo ship | Quick and cheap transport for small loads. |
-| Large cargo ship | Carries five times as much as the small one. |
-| Light fighter | Cheap and quick to build. Strong in numbers. |
-| Heavy fighter | Better armed and armored than the light fighter. |
-| Cruiser | Fast warship that clears fighters and rocket launchers. |
-| Battleship | The backbone of every large fleet. |
-| Battlecruiser | Fast hunter of heavy warships. |
-| Bomber | Made to break planetary defenses. |
-| Destroyer | Heavy warship with great firepower. |
-| Battle station | Immense and slow. The only ship that can destroy moons. |
-| Recycler | Collects debris fields. |
-| Espionage probe | Tiny and very fast. Brings back a report of its target. |
-| Colony ship | Founds a new colony and is used up by it. |
-| Solar satellite | Supplies energy from orbit. It cannot fly and is easily shot down. |
-| Reaper | Heavy warship. Surviving attackers of this type share up to 10% of fresh debris. |
-| Pathfinder | Fast scout. Adds 25% to expedition metal finds once per fleet, subject to cargo and reward limits. |
-| Crawler | Stationary mining rig. Each active rig boosts mine output by 1% and needs up to 10 energy. One per combined mine level, up to 25. |
+| Small cargo ship | A light freighter for short supply runs. At Impulse Drive level 5 it switches engines, doubling both its base speed and its base fuel consumption. |
+| Large cargo ship | One large cargo ship carries as much as five small ones. Its combustion drive suits bulk shipments, but its light armament leaves valuable cargo exposed without an escort. |
+| Light fighter | A low-cost fighter with a fast combustion drive. You can field a large wing early, but enemy cruisers can fire repeatedly against these light hulls. |
+| Heavy fighter | Impulse engines carry guns with three times the base attack of a light fighter. Rapid fire against small cargo ships makes this a useful convoy raider. |
+| Cruiser | A fast interceptor with rapid fire against light fighters and rocket launchers. Send it against swarms or to clear the first line of a lightly defended planet. |
+| Battleship | A hyperspace warship that hits hard with each shot. Its hold is twice the size of a battlecruiser’s, leaving more room for loot on long raids. |
+| Battlecruiser | An efficient hunter with rapid fire against cruisers, battleships and both cargo ship sizes. It matches a battleship’s base speed on half the base fuel. |
+| Bomber | A siege ship with rapid fire against rocket launchers, both laser defenses and ion cannons. At Hyperspace Drive level 8 it switches engines for a faster approach. |
+| Destroyer | Heavy guns deliver twice the base attack of a battleship and can fire repeatedly against battlecruisers and light lasers. Its slow, fuel-hungry drive makes long trips costly. |
+| Deathstar | A slow fortress with immense shields. Only Deathstars can attempt to destroy a moon, and even after winning the battle you risk losing Deathstars in the attempt. |
+| Recycler | Recovers metal and crystal from debris fields using free cargo space. It switches to impulse drive at level 17 and can use hyperspace drive at level 15 for faster collections. |
+| Espionage probe | A fast scout with no cargo space. Your espionage level, the target’s level and the number of probes affect detection risk. A successful interception destroys all probes on the mission. |
+| Colony ship | Send it to an empty position within your Astrophysics colony limit. A successful landing consumes one colony ship and leaves the fleet’s cargo as starting supplies. |
+| Solar satellite | Converts sunlight into energy from a fixed orbit. Hotter planets yield more power per satellite, but the fragile arrays cannot retreat when an attack approaches. |
+| Reaper | A heavy warship that can also harvest debris fields. After combat, surviving attacking Reapers share up to 10% of the new debris, limited by free cargo space after looting. |
+| Pathfinder | A fast expedition scout that increases metal finds by 25%, within cargo and reward limits. One Pathfinder grants the full bonus for the fleet. Extra ships add cargo space. |
+| Crawler | A ground-based mining rig that raises mine output by 1% per active Crawler and draws up to 10 energy each. Combined mine levels determine how many can work, up to 25 per planet. |
 
 ## What they cost
 
@@ -41,7 +41,7 @@ Ships are built on the page Shipyard. You order a number, pay for all of them at
 | Battlecruiser | 30,000 | 40,000 | 15,000 | Shipyard 8, Hyperspace technology 5, Hyperspace drive 5, Laser technology 12 |
 | Bomber | 50,000 | 25,000 | 15,000 | Shipyard 8, Impulse drive 6, Plasma technology 5 |
 | Destroyer | 60,000 | 50,000 | 15,000 | Shipyard 9, Hyperspace technology 5, Hyperspace drive 6 |
-| Battle station | 5,000,000 | 4,000,000 | 1,000,000 | Shipyard 12, Hyperspace technology 6, Hyperspace drive 6, Graviton technology 1 |
+| Deathstar | 5,000,000 | 4,000,000 | 1,000,000 | Shipyard 12, Hyperspace technology 6, Hyperspace drive 6, Graviton technology 1 |
 | Recycler | 10,000 | 6,000 | 2,000 | Shipyard 4, Combustion drive 6, Shielding technology 2 |
 | Espionage probe | 0 | 1,000 | 0 | Shipyard 3, Combustion drive 3, Espionage technology 2 |
 | Colony ship | 10,000 | 20,000 | 10,000 | Shipyard 4, Impulse drive 3 |
@@ -69,7 +69,7 @@ These are the values without research. Each level of Weapons technology, Shieldi
 | Battlecruiser | 7,000 | 400 | 700 | 750 |
 | Bomber | 7,500 | 500 | 1,000 | 500 |
 | Destroyer | 11,000 | 500 | 2,000 | 2,000 |
-| Battle station | 900,000 | 50,000 | 200,000 | 1,000,000 |
+| Deathstar | 900,000 | 50,000 | 200,000 | 1,000,000 |
 | Recycler | 1,600 | 10 | 1 | 20,000 |
 | Espionage probe | 100 | 0.01 | 0.01 | 0 |
 | Colony ship | 3,000 | 100 | 50 | 7,500 |
@@ -103,7 +103,7 @@ These are the values without research. Each level of Weapons technology, Shieldi
 | Bomber | Impulse drive | 0 | 4,000 | 700 |
 | Bomber | Hyperspace drive | 8 | 5,000 | 700 |
 | Destroyer | Hyperspace drive | 0 | 5,000 | 1,000 |
-| Battle station | Hyperspace drive | 0 | 100 | 1 |
+| Deathstar | Hyperspace drive | 0 | 100 | 1 |
 | Recycler | Combustion drive | 0 | 2,000 | 300 |
 | Recycler | Impulse drive | 17 | 4,000 | 600 |
 | Recycler | Hyperspace drive | 15 | 6,000 | 900 |

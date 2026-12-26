@@ -8,25 +8,25 @@ You build on the page Buildings. A building exists once on a planet and rises on
 
 | Building | What it is for |
 | --- | --- |
-| Metal mine | Digs metal, the base of everything you build. |
-| Crystal mine | Digs crystal for electronics and research. |
-| Deuterium synthesizer | Draws deuterium from water. Cold planets give more. |
-| Solar plant | Supplies energy to the mines. |
-| Fusion reactor | Supplies much energy and burns deuterium. |
-| Metal storage | Holds more metal before production stops. |
-| Crystal storage | Holds more crystal before production stops. |
-| Deuterium tank | Holds more deuterium before production stops. |
-| Robotics factory | Shortens construction. |
-| Shipyard | Builds ships and defenses, faster with each level. |
-| Research laboratory | Needed for research, and makes it faster. |
-| Nanite factory | Halves the time of construction with each level. |
-| Terraformer | Adds building fields to the planet. |
-| Missile silo | Stores missiles for defense and attack. |
-| Alliance depot | A supply base for the fleets of allies. |
-| Space dock | Saves some of the ships lost in defense. |
-| Lunar base | Adds building fields to the moon. |
-| Sensor phalanx | Shows fleet movements at planets nearby. |
-| Jump gate | Moves ships at once between your moons. |
+| Metal mine | The mine supplies metal for buildings, ships and defenses. Each upgrade raises both output and power demand, so check your energy surplus before adding another level. |
+| Crystal mine | Crystal goes into research, ships and advanced facilities. If your power supply is tight, you can give this mine more of it by reducing production at another mine. |
+| Deuterium synthesizer | The synthesizer produces fuel for fleets and fusion reactors. At the same level and power setting, a colder planet yields more deuterium than a warmer one. |
+| Solar plant | Solar panels power your mines without consuming fuel. If an energy shortage is slowing extraction across the planet, expanding the plant can raise output at several mines at once. |
+| Fusion reactor | The reactor burns deuterium to generate power, and advances in energy technology increase its output. Lower its operating rate when you need to reserve fuel for a fleet launch. |
+| Metal storage | A larger store lets you accumulate metal for expensive construction projects. Once it fills up, the mine adds no more metal until you spend some, ship it out or expand storage. |
+| Crystal storage | The warehouse sets how much crystal can accumulate from local production. Expand it before a long absence so the mine can keep adding to your research reserves. |
+| Deuterium tank | The tank stores locally produced deuterium for fleet launches and fusion power. Increase its capacity if it regularly fills up between missions and leaves the synthesizer with nowhere to store fuel. |
+| Robotics factory | Construction robots shorten building projects on this planet or moon. Upgrade the factory early to save time on later projects and meet the requirements for a shipyard. |
+| Shipyard | The shipyard builds ships and defensive installations at this location. Higher levels shorten production times and unlock more designs once you have researched the necessary technologies. |
+| Research laboratory | An upgraded lab shortens research time and gives you access to more technologies. The Intergalactic Research Network lets suitable labs on other planets contribute to the same project. |
+| Nanite factory | Nanites speed up local construction and shipyard production. Their effect combines with that of the robotics factory and shipyard, making upgrades especially useful for large building projects and long production runs. |
+| Terraformer | The terraformer creates new building fields even when the planet has no free space left. Check your available energy before starting work, as each expansion needs more power. |
+| Missile silo | Interceptors and interplanetary missiles share the same silo. Each interplanetary missile takes more space than an interceptor, and missiles already in the production queue reserve their slots. |
+| Alliance depot | Use the depot to supply allied fleets defending this planet with deuterium from your own reserves, extending their stay. Each upgrade raises the amount you can supply per hour. |
+| Space dock | The dock salvages some of your ships lost defending this planet. Upgrades improve recovery up to a limit, but you must reclaim the ships before the wrecks expire. |
+| Lunar base | The base creates building fields on the moon and makes other lunar facilities possible. Expand it as space runs low to leave room for a sensor phalanx or jump gate. |
+| Sensor phalanx | Scan a planet in range to see flights between planets. Upgrades extend coverage to more systems in the same galaxy, but flights to or from a moon remain hidden. |
+| Jump gate | Move ships instantly between two of your moons equipped with jump gates. Resources stay behind, and both gates must recharge before either can be used again. |
 
 The last three stand on [moons](moons.md) only.
 

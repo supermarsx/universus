@@ -56,7 +56,7 @@ Two moons of yours that both have a Jump gate can exchange ships at once and wit
 
 ## Destroying a moon
 
-A Battle station can break a moon apart, with the mission Destroy moon. First it has to win the battle against what defends the moon. Then the attempt is made. If it fails, each Battle station can be lost.
+A Deathstar can break a moon apart, with the mission Destroy moon. First it has to win the battle against what defends the moon. Then the attempt is made. If it fails, each Deathstar can be lost.
 
 *Examples for destroying a moon*
 

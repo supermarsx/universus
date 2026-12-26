@@ -39,6 +39,13 @@
         ${view.note?.() ?? ''}
         <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0)).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
         ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`;
+      for (const card of $$('[data-card]', root)) {
+        const option = byKey.get(card.dataset.card);
+        if (!option?.stats) continue;
+        unitDetails.set(card, { option, held: view.held });
+        $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
+          `<div><dt>${escapeHtml(t('gameplay.' + name))}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}</dl>`);
+      }
       wireUnitForms(root, options, (shipType, quantity) => sendOnce('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);
       drawForecasts(root);

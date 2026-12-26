@@ -269,17 +269,17 @@
   --effect: dish-signal; --cycle: 5.9s;
 }
 .art[data-art="excavator"] {
-  --light-at: 10.4% 55%; --trace-origin: var(--light-at);
-  --trace: radial-gradient(ellipse 5.1% 6.7% at var(--light-at), var(--fx-core-8), var(--fx-fire-6) 25%, transparent),
-    radial-gradient(ellipse 2.4% 3.2% at 8% 60%, var(--fx-fire-10), transparent);
+  --light-at: 18% 69%; --trace-origin: var(--light-at); --trace-inset: var(--square-inset, 0);
+  --trace: radial-gradient(ellipse 9% 5% at var(--light-at), var(--fx-fire-6), transparent),
+    radial-gradient(ellipse 14% 6% at 26% 74%, var(--fx-fire-10), transparent);
   --effect: drill-sparks; --cycle: 4.7s;
 }
 .art[data-art="deathstar"] {
-  --light-at: 51% 68.5%;
-  --trace: radial-gradient(ellipse 2.5% 1.8% at var(--light-at), var(--fx-core-6), var(--fx-fire-6) 31%, transparent),
-    radial-gradient(ellipse 1.4% 1% at 47.6% 68.6%, var(--fx-fire-10), transparent),
-    radial-gradient(ellipse 1.4% 1% at 54% 68.6%, var(--fx-fire-10), transparent);
-  --effect: station-windows; --cycle: 9.5s;
+  --light-at: 28% 62.3%; --trace-origin: var(--light-at); --trace-inset: var(--square-inset, 0);
+  --trace: radial-gradient(ellipse 18% 1.5% at var(--light-at), white, transparent),
+    radial-gradient(circle at var(--light-at), white 1%, var(--fx-arc-8) 3%, var(--dark-matter) 5%, transparent 14%),
+    conic-gradient(at var(--light-at), transparent 226deg, var(--dark-matter) 234deg, var(--fx-arc-5) 236deg, white 237.5deg 241deg, var(--fx-arc-5) 242.5deg, var(--dark-matter) 245deg, transparent 252deg);
+  --effect: fortress-fire; --cycle: 9.5s; --trace-direction: normal; --phase: -4s;
 }
 @keyframes dish-signal {
   0%, 19%, 48%, 100% { opacity: .03; transform: scale(.55); }
@@ -291,10 +291,13 @@
   23%, 36% { opacity: .62; transform: scale(.96); }
   28%, 64% { opacity: .22; transform: scale(.82); }
 }
-@keyframes station-windows {
-  0%, 100% { opacity: .11; transform: translateX(-8%); }
-  27%, 73% { opacity: .51; }
-  52% { opacity: .39; transform: translateX(8%); }
+@keyframes fortress-fire {
+  0%, 34%, 86%, 100% { opacity: 0; clip-path: circle(1% at var(--light-at)); }
+  54% { opacity: .74; clip-path: circle(5% at var(--light-at)); }
+  59% { opacity: 1; clip-path: circle(3% at var(--light-at)); }
+  61%, 68% { opacity: 1; clip-path: circle(38% at var(--light-at)); }
+  70% { opacity: .72; clip-path: circle(38% at var(--light-at)); }
+  74% { opacity: .38; clip-path: circle(8% at var(--light-at)); }
 }
 .art[data-art="light_laser"] { --light-at: 58% 26%; }
 .art[data-art="heavy_laser"] {

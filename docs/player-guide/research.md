@@ -8,22 +8,22 @@ You research on the page Research. What you learn counts for all of your planets
 
 | Technology | What it is for |
 | --- | --- |
-| Energy technology | Opens many other technologies. |
-| Laser technology | Focused light, for weapons and as a step to more. |
-| Ion technology | Accelerated ions, for cannons and cruisers. |
-| Hyperspace technology | Opens the way to the fastest drive. |
-| Plasma technology | Hot, dense matter for the strongest turrets. |
-| Combustion drive | Makes ships with this drive 10% faster per level. |
-| Impulse drive | Makes ships with this drive 20% faster per level. |
-| Hyperspace drive | Makes ships with this drive 30% faster per level. |
-| Espionage technology | Your probes see more, and others see less of you. |
-| Computer technology | Lets you command more fleets at once. |
-| Astrophysics | Lets you found more colonies. |
-| Intergalactic research network | Links the laboratories of your colonies. |
-| Graviton technology | Needed for the battle station. |
-| Weapons technology | Makes the weapons of all units stronger. |
-| Shielding technology | Makes the shields of all units stronger. |
-| Armor technology | Makes the hulls of all units stronger. |
+| Energy technology | Each level increases the power your fusion reactors generate. Research it early to open the way to combustion and impulse drives, then lasers and shields. |
+| Laser technology | Focused light forms the basis of light and heavy laser defenses. Further research is essential for ion technology, plasma weapons and the battlecruiser. |
+| Ion technology | Ion research lets you build cruisers and ion cannons once your shipyard meets their requirements. Keep developing it alongside laser and energy technology to unlock plasma research. |
+| Hyperspace technology | This research lays the groundwork for the hyperspace drive and advanced warships. Higher levels also let you link laboratories through the intergalactic research network. |
+| Plasma technology | Plasma research is required for bombers and plasma turrets. Develop energy, laser and ion technology together to meet the requirements for starting this research. |
+| Combustion drive | Each level adds 10% of base speed to ships using combustion engines. Large cargo ships and light fighters benefit, but the slowest ship sets the pace of a mixed fleet. |
+| Impulse drive | Each level adds 20% of base speed to ships using impulse engines, including cruisers and Pathfinders. Small cargo ships can also use this drive once you reach level 5. |
+| Hyperspace drive | Each level adds 30% of base speed to ships using hyperspace drives, including battleships and Reapers. Bombers can also use this drive from level 8. |
+| Espionage technology | A technological lead over your target helps your probes gather more detailed reports. A higher level also makes it harder for enemy probes to gather intelligence on you. |
+| Computer technology | Each level lets you command one more fleet at a time. Higher levels also help you unlock the nanite factory and the intergalactic research network. |
+| Astrophysics | Astrophysics raises your planet limit and the number of expeditions you can run at once. These limits increase at different levels, so check both before planning your next mission. |
+| Intergalactic research network | Each level lets another qualifying laboratory help shorten research time. The network selects your best eligible labs, which cannot be upgraded while participating in the project. |
+| Graviton technology | You need graviton technology to build a Deathstar. Choose a planet with an advanced laboratory and enough energy to meet the unusually high research requirement. |
+| Weapons technology | Each level adds 10% of base firepower to the weapons of your ships and defenses. You also need this research to build Gauss cannons. |
+| Shielding technology | Each level adds 10% of base shield strength to your ships and defenses. Shields recharge between combat rounds, so surviving units benefit again in the next round. |
+| Armor technology | Each level adds 10% of base hull strength to your ships and defenses. Stronger armor helps them withstand damage once incoming fire breaks through their shields. |
 
 ## What it costs
 

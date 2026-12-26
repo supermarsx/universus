@@ -116,7 +116,13 @@ async fn list_fleets_handler(
             success(
                 fleets
                     .into_iter()
-                    .map(|fleet| fleet_payload(fleet, now, false))
+                    .map(|fleet| {
+                        // Only the owner's active missions contribute to shipyard inventory.
+                        let units = serde_json::json!(fleet.ships);
+                        let mut row = fleet_payload(fleet, now, false);
+                        row["units"] = units;
+                        row
+                    })
                     .collect::<Vec<_>>(),
             )
         }

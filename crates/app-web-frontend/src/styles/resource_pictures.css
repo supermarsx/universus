@@ -58,15 +58,17 @@
 }
 /* Move the reflections within the icon. Keep the amount and the photo still. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  :root[data-motion="full"] :is(.resource, .cost li:hover, .amount:hover) .resource-picture:has(> img:not([hidden]))::after {
+  :root[data-motion="full"] :is(.resource, .cost li:hover, .amount:hover, .order-card:hover, .thing-facts, .level-scroll [data-step="next"]) .resource-picture:has(> img:not([hidden]))::after {
     content: "";
     grid-area: 1 / 1;
+    place-self: stretch;
+    mix-blend-mode: screen;
     background: var(--reflection);
     animation: var(--resource-motion) infinite;
     pointer-events: none;
   }
   .i-metal.resource-picture {
-    --reflection: linear-gradient(126deg, transparent 33%, color-mix(in srgb, var(--metal) 42%, transparent) 49%, transparent 62%);
+    --reflection: linear-gradient(126deg, transparent 27%, color-mix(in srgb, var(--metal) 40%, transparent) 47%, var(--fx-core-2) 49%, transparent 52%, transparent 58%, var(--metal) 60%, transparent 62%);
     --resource-motion: metal-sheen 6.8s ease-in-out -1s;
   }
   .i-crystal.resource-picture {
@@ -81,22 +83,27 @@
     --resource-motion: deuterium-rise 4.8s ease-in-out -3s;
   }
   .i-energy.resource-picture {
-    --reflection: radial-gradient(ellipse at 50% 70%, var(--energy), transparent 65%);
+    --reflection: radial-gradient(ellipse 32% 9% at 50% 53%, var(--fx-core-2), transparent),
+      radial-gradient(ellipse at 50% 62%, var(--energy), transparent 65%);
     --resource-motion: energy-flare 3.8s ease-in-out -1s;
   }
   .i-darkMatter.resource-picture {
-    --reflection: radial-gradient(circle at 76% 32%, var(--dark-matter), transparent 15%),
+    --reflection: radial-gradient(circle at 76% 32%, var(--fx-core-2), var(--dark-matter) 6%, transparent 15%),
       radial-gradient(circle at 20% 60%, var(--ice), transparent 20%);
     --resource-motion: dark-orbit 11s linear -4s;
   }
 }
 @keyframes metal-sheen {
-  0%, 56% { transform: translateX(-100%); }
+  0%, 56% { transform: translateX(-100%); opacity: .58; }
+  78% { opacity: .68; }
   100% { transform: translateX(100%); }
 }
 @keyframes crystal-glint {
   0%, 40%, 70%, 100% { opacity: 0; }
-  53% { opacity: .84; }
+  53% { opacity: .94; transform: scale(1.05); }
+  72% { opacity: 0; transform: translate(-24%, 29%) scale(.75); }
+  79% { opacity: .74; transform: translate(-24%, 29%) scale(.85); }
+  88% { opacity: 0; }
 }
 @keyframes deuterium-rise {
   0% { opacity: 0; transform: translate(-5%, 35%); }

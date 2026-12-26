@@ -125,12 +125,14 @@
     const { direct, later } = buildingUnlocks(nodes, key);
     const section = (rows, label, immediate) => {
       if (!rows.length) return '';
-      return `<details class="unlock-list"${immediate ? ' open' : ''}><summary>${escapeHtml(t(label))} · ${rows.length}</summary><ul>${rows.map(({ id, node, need }) => {
+      return `<details class="unlock-list${immediate ? '' : ' indirect'}"${immediate ? ' open' : ''}><summary>${escapeHtml(t(label))}<span>${rows.length}</span></summary><ul>${rows.map(({ id, node, need }) => {
         const ready = node.requirements.every(r => r.met);
-        const level = immediate ? t('gameplay.level', { level: numeric(need.level) }) : requirementName(need);
-        return `<li><span>${escapeHtml(level)}</span><div><a href="/research?for=${encodeURIComponent(id)}">${escapeHtml(nodeName(node))}</a>
-          <small>${escapeHtml(node.requirements.map(requirementText).join(' · '))}</small></div>
-          <span class="${ready ? 'is-met' : ''}">${icon(ready ? 'check' : 'lock')}<span class="sr-only">${escapeHtml(t(ready ? 'gameplay.research.unlocked' : 'gameplay.locked'))}</span></span></li>`;
+        const level = immediate ? t('gameplay.level', { level: numeric(need.level) }) : requirementName(need) + ' ' + numeric(need.level);
+        const status = t(ready ? 'gameplay.research.unlocked' : 'gameplay.locked');
+        const title = nodeName(node) + ' · ' + status;
+        const tip = tipCard({ title, text: node.requirements.map(requirementText) });
+        return `<li><span>${escapeHtml(level)}</span><a href="/research?for=${encodeURIComponent(id)}">${escapeHtml(nodeName(node))}</a>
+          <button type="button" class="tip-sign${ready ? ' is-met' : ''}" aria-label="${escapeHtml(title)}"${tip}>${icon(ready ? 'check' : 'lock')}</button></li>`;
       }).join('')}</ul></details>`;
     };
     dialog.insertAdjacentHTML('beforeend', `<h3 tabindex="-1" class="unlock-heading">${icon('tech-tree')}${escapeHtml(t('gameplay.research.tree'))}</h3>
@@ -142,6 +144,51 @@
       heading.focus({ preventScroll: true });
       heading.scrollIntoView({ block: 'start' });
     }
+  }
+
+  const unitDetails = new WeakMap();
+  const combatFields = [['attack','spec.attack'], ['shield','spec.shield'], ['structure','spec.integrity']];
+  const statNumber = value => numeric(value).toLocaleString(language, { maximumFractionDigits: 2 });
+
+  function showUnitSpecs(dialog, source) {
+    const data = unitDetails.get(source);
+    if (!data) return;
+    const { option, held } = data;
+    const { stats, baseStats } = option;
+    const fields = [...combatFields, ['hull','spec.hp']];
+    if (stats.speed) fields.push(['speed','fleet.speed'], ['cargo','spec.cargo'], ['fuel','fleet.fuel']);
+    const label = key => escapeHtml(t('gameplay.spec.' + key));
+    const rows = fields.map(([field, key]) => `<tr><th scope="row">${escapeHtml(t('gameplay.' + key))}</th><td>${statNumber(baseStats[field])}</td><td${stats[field] !== baseStats[field] ? ' class="modified"' : ''}>${statNumber(stats[field])}</td></tr>`).join('');
+    const rapid = stats.rapidFire.map(({ shipType, value }) => `<li>${escapeHtml(unitName(shipType))} <b>×${formatNumber(value)}</b></li>`).join('');
+    dialog.classList.add('building-window', 'unit-window');
+    dialog.insertAdjacentHTML('beforeend', `<div class="unit-data">
+      <section><h3>${label('specs')}${stats.speed ? '' : ' · ' + label('stationary')}</h3>
+      <table><thead><tr><th></th><th>${label('base')}</th><th>${label('current')}</th></tr></thead><tbody>${rows}</tbody></table>
+      ${rapid ? `<details><summary>${label('rapid')} · ${stats.rapidFire.length}</summary><ul>${rapid}</ul></details>` : ''}</section>
+      <section><h3>${label('locations')}</h3><div data-inventory role="status">${escapeHtml(t('gameplay.loading'))}</div></section></div>`);
+    const target = $('[data-inventory]', dialog);
+    Promise.all([api('/api/planets'), api('/api/moons'), stats.speed ? api('/api/fleet') : []]).then(([planets, moons, fleets]) => {
+      if (!dialog.isConnected) return;
+      const entries = unitLocations(ruleKey(option.shipType), planets, moons, fleets, held);
+      const total = entries.reduce((sum, entry) => sum + entry.count, 0);
+      target.innerHTML = total ? `<ul>${entries.map(({ name, place, count }) => `<li><span><bdi>${escapeHtml(name)}</bdi><small>${escapeHtml(place)}</small></span><b>${formatNumber(count)}</b></li>`).join('')}</ul><strong>${label('owned')} <b>${formatNumber(total)}</b></strong>` : label('none');
+    }).catch(error => { target.textContent = error.message; });
+  }
+
+  function unitLocations(key, planets, moons, fleets, held) {
+    const entries = [];
+    const add = (units, name, place) => {
+      const count = new Map(presentUnits(units)).get(key);
+      if (count) entries.push({ name, place, count });
+    };
+    for (const planet of planets) add(held(planet), planet.name, coordinates(planet));
+    for (const moon of moons) add(held(moon), moon.name, t('page.moons') + ' · ' + coordinates(moon));
+    for (const fleet of fleets.filter(isFlying)) {
+      const path = [fleet.origin, fleet.destination];
+      if (fleet.status === 'returning') path.reverse();
+      add(fleet.units, missionName(fleet.mission) + ' · ' + fleetStatus(fleet.status), path.join(' → '));
+    }
+    return entries;
   }
 
   function openThing(button, focusTree = false) {
@@ -160,6 +207,7 @@
     openDialog(dialog);
     const levels = /^[bt]-/.test(symbol) && source?.querySelector?.('[data-levels]');
     if (levels) catalogueLevels(dialog, source, levels, symbol.startsWith('t-'));
+    if (symbol.startsWith('u-') && source) showUnitSpecs(dialog, source);
     const nodes = buildingTrees.get(source?.querySelector?.('[data-building-tree]'));
     if (nodes) showBuildingTree(dialog, nodes, symbol.slice(2), focusTree);
   }
