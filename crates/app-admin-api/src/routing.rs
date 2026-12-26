@@ -554,7 +554,10 @@ const STATISTICS_TABLES: &[(&str, &str)] = &[
 /// well: a number would look like that of all shards, and `null` is not 0.
 fn add_statistics(sum: &mut Value, part: &Value) {
     for (table, key) in STATISTICS_TABLES {
-        let (Some(rows), Some(more)) = (sum[*table].as_array_mut(), part[*table].as_array()) else {
+        let (Some(rows), Some(more)) = (
+            sum.get_mut(*table).and_then(Value::as_array_mut),
+            part[*table].as_array(),
+        ) else {
             continue;
         };
         // Every shard lists the same days, unless midnight came between two
