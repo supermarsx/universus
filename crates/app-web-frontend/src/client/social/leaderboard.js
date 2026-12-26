@@ -15,10 +15,10 @@
     const alliance = board === 'alliances';
     const ranked = (entry, content) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${content}</span>`;
     const points = { label: t('social.points'), number: true, about: t(alliance ? 'tooltips.alliance_points' : 'tooltips.points'), value: (entry) => formatNumber(entry.points) };
-    // A name on another universe is not a local player or alliance identifier.
+    // Keep existing links to the compact positions view working.
     if (board === 'global') return [
-      { label: t('social.player'), html: (entry) => ranked(entry, playerName(entry.name)) },
-      { label: t('social.rank.universe'), value: (entry) => entry.universeName },
+      { label: t('social.rank.position'), number: true, value: (entry) => formatNumber(entry.rank) },
+      { label: t('social.player'), html: (entry) => playerName(entry.name) },
       points
     ];
     const change = { label: t('social.rank.change'), number: true, about: t('tooltips.rank_change'), html: rankChange };
@@ -36,7 +36,7 @@
 
   async function loadLeaderboard(root) {
     const wanted = query();
-    const boards = [['players', t('social.rank.players')], ['alliances', t('social.rank.alliances')], ['global', t('social.rank.global')]];
+    const boards = [['players', t('social.rank.players')], ['alliances', t('social.rank.alliances')], ['global', t('social.rank.positions')]];
     const state = {
       board: boards.find(([name]) => name === wanted.get('board'))?.[0] || 'players',
       category: SCORE_KINDS.includes(wanted.get('category')) ? wanted.get('category') : 'total',
@@ -75,14 +75,14 @@
       try {
         const board = await api(`/api/leaderboard/${name}?category=${category}&page=${id(wantedPage)}`);
         if (!isCurrent()) return;
-        const global = name === 'global';
+        const positions = name === 'global';
         const ownRank = board.ownRank ? formatNumber(board.ownRank) : t('social.rank.none');
         if (table.isConnected) pageHead.fill({ facts: [
           ['ranking', t(name === 'alliances' ? 'social.rank.alliances' : 'social.rank.players'), formatNumber(board.total)],
-          ['trophy', t(global ? 'social.rank.global_rank' : 'social.rank.rank'), ownRank]
+          ['trophy', t(positions ? 'social.rank.your_rank' : 'social.rank.rank'), ownRank]
         ] });
-        const summary = global ? panelHead(t('social.rank.all_universes'), null,
-          `<span class="rank-badge" data-global-rank>${escapeHtml(t('social.rank.global_rank'))} ${escapeHtml(ownRank)}</span>`) : '';
+        const summary = positions ? panelHead(t('social.rank.this_universe'), null,
+          `<span class="rank-badge" data-global-rank>${escapeHtml(t('social.rank.your_rank'))} ${escapeHtml(ownRank)}</span>`) : '';
         const current = numeric(board.page);
         const pages = Math.max(1, numeric(board.pages));
         table.innerHTML = `${summary}${dataTable({

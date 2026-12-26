@@ -520,7 +520,7 @@ test('older servers cannot sell a gift as an ordinary order and enabled checkout
   assert.equal(sent[0].body.shownAmountMinor, 299);
 });
 
-test('Global rankings use universe names, highlight my place and return to local profiles and history', async () => {
+test('Positions shows rank, player and points in this universe and preserves existing links', async () => {
   const calls = [];
   let url = new URL('https://example.test/leaderboard?board=global&category=research');
   const root = { setAttribute() {} };
@@ -548,19 +548,22 @@ test('Global rankings use universe names, highlight my place and return to local
       if (unranked && path.includes('page=own')) throw { status: 404 };
       const first = path.includes('page=1');
       return { ownRank: unranked ? null : 51, total: 70, pages: 2, page: first ? 1 : 2,
-        entries: [{ rank: first ? 1 : 51, id: 8, name: 'Alfa', universeName: 'Beta<', points: 210 }] };
+        entries: [{ rank: first ? 1 : 51, name: 'Alfa<', points: 210, ...(path.includes('/players') ? { id: 8 } : {}) }] };
     },
     pageHead: { fill({ facts }) { lastFacts = facts; } },
     dataTable, loading() {}, finish() {}, failure(_, error) { throw error; },
     notify: ({ text }) => { refusal = text; }, emptyState: String, refusal: () => ''
   });
   await loadLeaderboard(root);
-  assert.match(root.innerHTML, /aria-selected="true" data-board="global"/);
+  assert.match(root.innerHTML, /aria-selected="true" data-board="global">Positions</);
   assert.deepEqual(calls, ['/api/leaderboard/global?category=research&page=1']);
   assert.equal(history.hidden, true);
-  assert.match(table.innerHTML, /data-global-rank>Your global rank 51/);
-  assert.match(table.innerHTML, /Beta&lt;/);
-  assert.doesNotMatch(table.innerHTML, /href=|Change|is-own/);
+  assert.match(table.innerHTML, /Players in this universe/);
+  assert.match(table.innerHTML, /data-global-rank>Your rank 51/);
+  assert.deepEqual(lastFacts[1], ['trophy', 'Your rank', '51']);
+  assert.deepEqual(rankColumns('global').map(column => column.label), ['Rank', 'Player', 'Points']);
+  assert.match(table.innerHTML, /<th scope="row">1<\/th><td data-label="Player"><bdi>Alfa&lt;<\/bdi><\/td><td data-label="Points" class="number">210<\/td>/);
+  assert.doesNotMatch(table.innerHTML, /href=|Change|is-own|All universes|global rank/);
   await own.click();
   assert.equal(calls.at(-1), '/api/leaderboard/global?category=research&page=own');
   assert.match(table.innerHTML, /class="is-own"/);
