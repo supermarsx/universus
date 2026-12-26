@@ -710,18 +710,31 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .unit-data summary { cursor: pointer; margin-top: .5rem; }
 .unit-window > .art { overflow: hidden; border-radius: var(--radius); }
 
-/* A full row below the title and controls, even in narrow moon queues. */
-.queue-projection { grid-column: 1 / -1; grid-row: 2; display: grid; min-width: 0; gap: .15rem; }
+/* One row at any card width. The exact figures stay in the accessible name
+   and the focus, hover and tap breakdown even when the label is compact. */
+.queue-projection { grid-column: 1 / -1; grid-row: 2; min-width: 0; container-type: inline-size; }
 .queue-item .queue-stock {
-  display: flex; flex-wrap: wrap; justify-content: flex-start; gap: .18rem .65rem;
-  padding: .3rem .45rem; min-height: 1.8rem; text-align: start;
+  display: flex; width: 100%; align-items: center; justify-content: space-between;
+  margin: 0; padding: .25rem .4rem; min-height: 2rem; white-space: nowrap; gap: .4rem;
   background: color-mix(in srgb, var(--muted) 7%, transparent);
   color: var(--text); border: 1px solid transparent; box-shadow: none;
-  font-size: var(--text-s); font-variant-numeric: tabular-nums;
+  font-size: var(--text-s); font-variant-numeric: tabular-nums; text-decoration: none;
 }
-.queue-stock > span, .queue-projection.is-short { display: inline-flex; gap: .26rem; align-items: center; overflow-wrap: anywhere; }
+.queue-stock > span, .queue-projection.is-short { display: inline-flex; gap: .22rem; align-items: center; }
 .queue-stock > :first-child { color: var(--muted); font-weight: 500; margin-inline-end: auto; }
-.queue-projection .icon { width: 1.05rem; height: 1.05rem; flex: none; }
-.queue-item .queue-stock:is(:hover, :focus-visible) { border-color: currentColor; }
-.queue-item .queue-stock.is-short, .queue-stock.is-short > :first-child, .queue-projection.is-short { color: var(--danger); }
+.queue-projection .icon { width: 1.15em; height: 1.15em; flex: none; }
+.queue-item .queue-stock:is(:hover, :focus-visible) { border-color: var(--ice); }
+.queue-item .queue-stock.is-short { border-color: var(--danger); }
+.queue-stock.is-short > :first-child, .queue-stock > .is-short, .queue-projection.is-short { color: var(--danger); }
+.tip dl > .queue-values { display: grid; gap: .1rem; padding-block: .3rem; }
+.tip .queue-values dd { text-align: start; font-variant-numeric: tabular-nums; }
+.tip .queue-values.danger dt { color: var(--danger); }
+.tip .queue-values.total dd { color: var(--ice); }
+@container (max-width: 30rem) {
+  .queue-stock > :first-child > span { display: none; }
+  .queue-stock > :first-child { margin-inline-end: 0; }
+  .queue-stock > span { gap: .15rem; }
+  .queue-item .queue-stock { padding-inline: .2rem; gap: .2rem; font-size: min(var(--text-s), 4.3cqi); }
+}
+@media (pointer: coarse) { .queue-item .queue-stock { min-height: 2.75rem; } }
 @media (max-width: 40rem) { .queue-projection { grid-row: 3; } }

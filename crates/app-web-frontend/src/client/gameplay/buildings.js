@@ -67,31 +67,40 @@
 
   // The server projects each order with the previous payments, level changes,
   // production and storage caps applied. Never extrapolate a skipped payment.
-  function queueStockEstimate(estimate) {
+  function queueStockEstimate(estimate, title) {
     if (!estimate) return '';
-    const { status, before, after, completion, shortfall } = estimate;
+    const { status, before, cost, after, completion, shortfall, paid } = estimate;
     if (status === 'skipped') return `<small class="queue-projection is-short">${icon('warning')}${escapeHtml(t('gameplay.queue.skipped'))}</small>`;
     const active = status === 'active';
     const short = status === 'short';
     const stock = active ? completion : before;
-    if (!stock || (!active && !short && !after)) return '';
+    if (!stock) return '';
     const rows = [];
-    const line = (label, values, names, warn = false) => {
-      const shown = names.map(name => {
-        const amount = warn ? formatNumber(values[name]) : formatCompact(values[name]);
-        return `<span class="resource-${name}">${icon(name)}${escapeHtml(amount)}</span>`;
-      });
-      const full = names.map(name => `${RESOURCE_LABELS[name]()} ${formatNumber(values[name])}`).join(' · ');
-      const detail = `${label} · ${full} · ${t('gameplay.queue.assumption')}`;
-      return `<button type="button" class="queue-stock${warn ? ' is-short' : ''}" aria-label="${escapeHtml(detail)}"${tipText(detail)}><span>${warn ? icon('warning') : '≈ '}${escapeHtml(label)}</span>${shown.join('')}</button>`;
-    };
-    rows.push(line(active ? t('gameplay.queue.finish') : t('gameplay.queue.start'), stock, STOCKS));
-    if (short) {
-      rows.push(line(t('gameplay.queue.missing'), shortfall, [...STOCKS, 'energy'].filter(name => shortfall?.[name] > 0), true));
-    } else if (!active) {
-      rows.push(line(t('gameplay.queue.after'), after, STOCKS));
+    const amounts = (values, names = STOCKS, format = formatNumber) =>
+      names.map(name => `${RESOURCE_LABELS[name]()} ${format(values[name])}`).join(' · ');
+    const when = (label, seconds) => seconds == null ? label : `${label} · ${shortMoment(serverNow() / 1000 + numeric(seconds))}`;
+    const label = active ? t('gameplay.queue.finish') : t('gameplay.queue.start');
+    const missing = [...STOCKS, 'energy'].filter(name => shortfall?.[name] > 0);
+    const shortage = short ? `${t('gameplay.queue.missing')} · ${amounts(shortfall, missing)}` : '';
+    if (short) rows.push([t('gameplay.queue.missing'), amounts(shortfall, missing), 'queue-values danger']);
+    if (before) rows.push([when(t('gameplay.queue.start'), estimate.startsInSeconds), amounts(before), 'queue-values']);
+    if (cost) rows.push([paid ? t('gameplay.queue.paid') : t('gameplay.levels.cost'), amounts(cost), 'queue-values']);
+    if (!short && after) rows.push([t('gameplay.queue.after'), amounts(after), 'queue-values']);
+    if (!short && after && completion) {
+      // Net stock movement during this interval includes reactor fuel and
+      // storage caps. Never manufacture a rate or an active order's baseline.
+      const delta = Object.fromEntries(STOCKS.map(key => [key, numeric(completion[key]) - numeric(after[key])]));
+      rows.push([t('gameplay.queue.change'), amounts(delta, STOCKS, signed), 'queue-values']);
     }
-    return `<span class="queue-projection">${rows.join('')}</span>`;
+    if (!short && completion) rows.push([when(t('gameplay.queue.finish'), estimate.finishesInSeconds), amounts(completion), 'queue-values total']);
+    const hint = tipCard({ title, icon: short ? 'warning' : 'clock', rows, note: t('gameplay.queue.assumption') });
+    const detail = [title, label, amounts(stock), shortage].filter(Boolean).join(' · ');
+    const figures = STOCKS.map(name => {
+      const amount = formatCompact(stock[name]);
+      const shown = amount.length > 8 ? new Intl.NumberFormat(language, { notation: 'scientific', maximumSignificantDigits: 2 }).format(stock[name]) : amount;
+      return `<span class="resource-${name}${shortfall?.[name] > 0 ? ' is-short' : ''}">${icon(name)}${escapeHtml(shown)}</span>`;
+    }).join('');
+    return `<span class="queue-projection"><button type="button" class="tip-word queue-stock${short ? ' is-short' : ''}" aria-label="${escapeHtml(detail)}"${hint}><span>${short ? icon('warning') : '≈'}<span>${escapeHtml(label)}</span></span>${figures}</button></span>`;
   }
 
   function buildingQueueItem(order) {
@@ -101,7 +110,7 @@
       detail: order.isDemolition ? t('gameplay.buildings.keep_level')
         : isRunning(order) ? t('gameplay.buildings.building') : t('gameplay.buildings.pays_later'),
       remaining: isRunning(order) ? order.finishesInSeconds : null, total: order.finishesInSeconds,
-      estimate: queueStockEstimate(order.resourceEstimate),
+      estimate: queueStockEstimate(order.resourceEstimate, title),
       action: cancelButton(order.queueId ?? order.orderId, title, order.isDemolition)
     };
   }

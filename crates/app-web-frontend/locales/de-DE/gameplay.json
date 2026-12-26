@@ -265,6 +265,8 @@
   "gameplay.abandon.universe_in_maintenance": "Das Universum wird gerade gewartet.",
   "gameplay.buildings.resources": "Rohstoffe und Energie",
   "gameplay.buildings.facilities": "Anlagen",
+  "gameplay.queue.paid": "Bereits bezahlt",
+  "gameplay.queue.change": "Nettoproduktion während des Baus",
   "gameplay.queue.finish": "Bei Abschluss",
   "gameplay.queue.start": "Vor Zahlung",
   "gameplay.queue.after": "Nach Zahlung",

@@ -265,6 +265,8 @@
   "gameplay.abandon.universe_in_maintenance": "The universe is in maintenance.",
   "gameplay.buildings.resources": "Resources and energy",
   "gameplay.buildings.facilities": "Facilities",
+  "gameplay.queue.paid": "Already paid",
+  "gameplay.queue.change": "Net production during construction",
   "gameplay.queue.finish": "At completion",
   "gameplay.queue.start": "Before payment",
   "gameplay.queue.after": "After payment",
