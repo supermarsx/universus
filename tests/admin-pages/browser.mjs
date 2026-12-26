@@ -219,6 +219,13 @@ function hands(page) {
   const quoted = JSON.stringify;
   const p = {
     open: (address) => page.go(`${BASE}${address}`),
+    // These pages simulate a missing shard by intercepting HTTP responses.
+    // Use the site's HTTP fallback for this navigation only.
+    async openForFetchMock(address) {
+      const { identifier } = await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.WebSocket = undefined;' });
+      try { await p.open(address); }
+      finally { await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
+    },
     says: (text, ms) => page.until(`document.body.innerText.includes(${quoted(text)})`, ms),
     has: (selector) => page.js(`!!document.querySelector(${quoted(selector)})`),
     act: (name, id) => page.click(`[data-act="${name}"]${id === undefined ? '' : `[data-id="${id}"]`}`),
@@ -602,7 +609,9 @@ scene('dark matter from staff', async () => {
   check('a large one says that it waits', await boss.says('The request is waiting for approval under Payments'), await boss.text());
   check('and nothing is given yet', await balance() === before + 400);
   await boss.open('/payments?tab=given');
-  check('who asked sees it and cannot approve it', await boss.says('Somebody else has to decide on your request.') && !await boss.has('[data-act="approve"]'), await boss.text());
+  check('the sole administrator may approve their own grant request but cannot refuse it',
+    await boss.says('As the only administrator, you can review and approve your own request. This decision will be logged.') &&
+    await boss.has('[data-act="approve"]') && !await boss.has('[data-act="refuse"]'), await boss.text());
   await boss.look('dark matter given');
 
   const finance = await as('Fiona');
@@ -1234,7 +1243,10 @@ scene('statistics', async () => {
     UNION ALL SELECT gen_random_uuid(), one, 'feature_used', '{"feature": "market"}', now() FROM unnest(ARRAY[${people.slice(0, 4)}]) AS one`);
   const support = await as('Selma');
   await support.open('/statistics');
-  check('it says whom it counts', await support.says('only from players who have allowed statistics') && await support.says('fewer than 5 people'), await support.text());
+  check('it distinguishes opt-in activity, all registrations and anonymous page counts',
+    await support.says('Activity and feature reports use opt-in data.') && await support.says('Registrations include everyone.') &&
+    await support.says('Page views are aggregate counts and exclude players who opted out.') &&
+    await support.says('fewer than 5 people'), await support.text());
   const uses = await support.js("[...document.querySelectorAll('main table')].find(t=>t.caption.textContent.startsWith('Uses'))?.innerText||''");
   check('six are a figure, four are not', /galaxy\s+6/i.test(uses) && /market\s+too few people/i.test(uses), uses);
   check('nor does the answer of the service hold it', (await support.js(`fetch('/${SLUG}/api/admin/analytics?days=7').then(r=>r.text())`)).includes('"uses":null'));
@@ -1244,6 +1256,7 @@ scene('statistics', async () => {
   check('a period can be chosen', await support.until("[...document.querySelectorAll('main table')].at(-1)?.tBodies[0].rows.length===7") && await support.js("location.search==='?days=7'"), await support.text());
   check('one server is no choice', !await support.has('#statistics-server') && !await support.says('the sum of all servers'), await support.text());
   // Several servers are tested in admin-configuration/two-shards.mjs. There all of them answer.
+  await support.openForFetchMock('/statistics?days=7');
   await support.js(`(()=>{const real=window.fetch;window.fetch=async(...a)=>{const r=await real(...a);const path=String(a[0]);if(!/admin\\/(places|analytics)/.test(path))return r;const b=await r.json();
     b.data.unavailableShards=['shard-3'];return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`);
   await support.js("(()=>{const n=document.querySelector('#statistics-days');n.value='30';n.dispatchEvent(new Event('change',{bubbles:true}));return 1})()");
@@ -1351,18 +1364,25 @@ scene('approvals', async () => {
   await page.write('reason', 'Not enough for a ban');
   await page.send();
   check('refused', await page.says('Not enough for a ban') && await banned('Hugo') === 'f', await page.text());
-  // Boss is the only one who may approve, and does not approve what Boss asked for.
+  // Keep the same request pending while the number of administrators changes.
   const own = await request('Hugo', 'approve-0003', 'Spam again', 'Boss');
   await page.open('/approvals');
-  check('one approver alone is told why', await page.says('You are the only person who may approve'), await page.text());
+  check('the sole administrator sees the identity and audit requirements',
+    await page.says('A sole administrator can approve their own assistant’s requests after confirming their identity. Each decision is logged.') &&
+    await page.has('[data-alone]'), await page.text());
   await page.open(`/approvals?request=${own}`);
-  check('also at the request, which has no buttons', await page.has('[data-alone]') && !await page.has('[data-act="approve"], [data-act="refuse"]'), await page.text());
+  check('the sole administrator may approve but cannot refuse their own assistant’s request',
+    await page.has('[data-alone]') && await page.has('[data-act="approve"]') && !await page.has('[data-act="refuse"]'), await page.text());
   await page.look('own approval alone');
-  const direct = await page.call('POST', `mcp/approvals/${own}/approve`, {});
-  check('a direct request is refused', direct.status === 409 && await banned('Hugo') === 'f', direct);
+  await page.act('approve');
+  await page.escape();
+  check('opening the confirmation does not ban the player', await banned('Hugo') === 'f');
   PEOPLE.Berta = await ask({ ask: 'staff', who: 'Berta', text: 'superadmin' });
   await page.open(`/approvals?request=${own}`);
-  check('with a second person it says that they decide', await page.says('so somebody else decides') && !await page.has('[data-alone], [data-act="approve"]'), await page.text());
+  check('with a second person it says that they decide', await page.says('so somebody else decides') && !await page.has('[data-alone], [data-act="approve"], [data-act="refuse"]'), await page.text());
+  const direct = await page.call('POST', `mcp/approvals/${own}/approve`, {});
+  check('a direct request is refused once another administrator can decide',
+    direct.status === 409 && direct.answer.code === 'own_request' && await banned('Hugo') === 'f', direct);
   const other = await as('Berta');
   await other.open(`/approvals?request=${own}`);
   await other.act('approve');
@@ -1375,7 +1395,7 @@ scene('approvals', async () => {
     if(b.data?.approvals){b.data.approvals=b.data.approvals.flatMap(x=>[{...x,shardId:'shard-1',targetShardId:'shard-2',targetAnswers:false},{...x,shardId:'shard-2',targetShardId:'shard-2',status:'running'}]);b.data.unavailableShards=['shard-3']}
     else if(b.data&&window.asRunning)Object.assign(b.data.approval??b.data,{status:'running',mayApprove:false});
     return new Response(JSON.stringify(b),{status:r.status,headers:r.headers})};return 1})()`;
-  await page.open('/approvals');
+  await page.openForFetchMock('/approvals');
   await page.js(several);
   await page.js("(()=>{const f=document.querySelector('form [name=status]').form;f.requestSubmit();return 1})()");
   check('the requests of all servers are one list', await page.until("document.querySelectorAll('[data-list] tbody tr').length===2") && await page.says('shard-1') && await page.says('shard-2'), await page.text());
@@ -1384,7 +1404,7 @@ scene('approvals', async () => {
   check('a number of another server is no link to a player', !await page.has('[data-list] tbody a[href*="players"]'));
   check('the link says on which server the request is', await page.has(`[data-list] a[href$="/approvals?request=${third}&shard=shard-2"]`), await page.js("document.querySelector('[data-list]').innerHTML"));
   await page.look('approvals of several servers');
-  await page.open(`/approvals?request=${third}&shard=shard-1`);
+  await page.openForFetchMock(`/approvals?request=${third}&shard=shard-1`);
   const named = (part) => page.requests.some((sent) => sent.url.includes(part) && Object.entries(sent.headers).some(([name, value]) => name.toLowerCase() === 'x-universus-shard' && value === 'shard-1'));
   check('a request is read on its server', await page.says('Changes on') && named(`/mcp/approvals/${third}`), await page.text());
   await page.js(`${several}&&(window.asRunning=true)`);
