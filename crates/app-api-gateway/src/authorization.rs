@@ -562,6 +562,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn chained_route_methods_each_require_their_own_policy() {
+        let routes = extract_route_declarations(
+            r#".route("/settings", get(read_settings).post(save_settings))"#,
+        );
+        assert_eq!(
+            routes,
+            [
+                ("GET".to_owned(), "/settings".to_owned()),
+                ("POST".to_owned(), "/settings".to_owned()),
+            ]
+        );
+    }
+
     fn extract_route_declarations(source: &str) -> Vec<(String, String)> {
         let mut declarations = Vec::new();
         let mut remainder = source;
@@ -572,11 +586,16 @@ mod tests {
             };
             let call = &remainder[..call_end];
             let path = first_string_literal(call).expect("route path literal");
-            let method = ["get", "post", "put", "patch", "delete"]
-                .into_iter()
-                .find(|method| call.contains(&format!("{method}(")))
-                .expect("route method");
-            declarations.push((method.to_ascii_uppercase(), path));
+            let before = declarations.len();
+            for method in ["get", "post", "put", "patch", "delete"] {
+                if call.contains(&format!("{method}(")) {
+                    declarations.push((method.to_ascii_uppercase(), path.clone()));
+                }
+            }
+            assert!(
+                declarations.len() > before,
+                "missing route method for {path}"
+            );
             remainder = &remainder[call_end + 1..];
         }
         declarations

@@ -118,6 +118,7 @@ const NO_CHANGES: &[(&Method, &str)] = &[
     (&Method::POST, "/api/mcp/oauth/check"),
     (&Method::POST, "/api/missiles/preview"),
     (&Method::POST, "/api/planets/:planet_id/build-quote"),
+    (&Method::POST, "/api/planets/:planet_id/production-preview"),
     (&Method::POST, "/api/privacy/requests/:request_id/download"),
     (&Method::POST, "/api/research/:tech_id/cost"),
     (&Method::POST, "/api/shipyard/:planet_id/build-preview"),
