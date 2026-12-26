@@ -53,7 +53,7 @@
     const list = (items, empty) => items.length ? `<ul class="plain-list">${items.map(card).join('')}</ul>` : emptyState(empty);
     // Usable ones first; the old ones explain what has happened.
     const sorted = [...usable, ...tokens.filter((token) => !token.usable).slice(0, 10)];
-    root.innerHTML = `<p class="lead">${text('account.assistants.text')}</p><div data-secret></div>
+    root.innerHTML = `<p class="lead">${text('account.assistants.text')}</p><div data-secret></div><p class="callout" role="note">${text('shell.mcp_limits')}</p>
       ${serverUrl ? '' : `<p class="callout" role="note">${text('account.assistants.off')}</p>`}
       <section class="panel"><h2>${text('account.assistants.apps')}</h2>${list(sorted.filter((token) => token.clientId), t('account.assistants.no_apps'))}</section>
       <section class="panel"><h2>${text('account.assistants.tokens')}</h2>${list(sorted.filter((token) => !token.clientId), t('account.assistants.no_tokens'))}${FORM_FEEDBACK}</section>

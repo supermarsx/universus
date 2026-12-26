@@ -35,7 +35,7 @@
       ${local ? `<p class="callout" role="note">${text('assistant.local')}</p>` : ''}
       <fieldset><legend>${text('assistant.scopes')}</legend>${reading.map(box).join('')}</fieldset>
       ${writing.length ? `<fieldset><legend>${text('assistant.scopes_write')}</legend><p class="callout" role="note">${text('assistant.write_warning')}</p>${writing.map(box).join('')}</fieldset>` : ''}
-      <p>${text('assistant.data_leaves')}</p>
+      <p>${text('assistant.data_leaves')}</p><p class="callout" role="note">${text('shell.mcp_limits')}</p>
       <p>${text('assistant.never')} ${text('assistant.ends')}</p>
       <div class="button-row"><button type="submit">${text('assistant.allow')}</button><button type="button" class="secondary" data-cancel>${text('assistant.refuse')}</button></div>
       <p class="form-feedback" role="status" aria-live="polite"></p></form>`;

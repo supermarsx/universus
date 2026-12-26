@@ -73,6 +73,28 @@
     return (families ? `<div class="theme-families">${families}</div>` : '') + grid([...remaining.values()]);
   }
 
+  const paletteModes = ['dark', 'light', 'auto', 'planet', 'local'];
+  const paletteMode = look => look.themeMode || (look.themeKey?.endsWith('-light') ? 'light' : 'dark');
+  function modePicker(look) {
+    return `<fieldset class="palette-modes" aria-describedby="palette-help"><legend>${escapeHtml(t('shell.mode.title'))}</legend>
+      <div>${paletteModes.map(mode => `<label><input type="radio" name="paletteMode" value="${mode}"${mode === paletteMode(look) ? ' checked' : ''}><span>${escapeHtml(t(`shell.mode.${mode}`))}</span></label>`).join('')}</div>
+      <p class="field-hint" id="palette-help">${escapeHtml(t('shell.mode.hint'))}</p></fieldset>`;
+  }
+
+  // Keep the selected family while switching modes. Synced modes follow
+  // their clock across palette changes, including purchased pairs.
+  function paletteChange(look, input) {
+    const modeOnly = input.name === 'paletteMode';
+    const key = modeOnly ? look.themeKey : input.value;
+    let mode = modeOnly ? input.value : paletteMode(look);
+    if (!modeOnly && !look.themeMode) return { themeKey: key };
+    if (!modeOnly && ['dark', 'light'].includes(mode)) mode = key.endsWith('-light') ? 'light' : 'dark';
+    const family = key.replace(/-(dark|light)$/, '');
+    const paired = mode === 'light' ? family + '-light' : ['command', 'polar', 'ember', 'verdant'].includes(family) ? family : family + '-dark';
+    const available = modeOnly && ['dark', 'light'].includes(mode) && look.themes.some(theme => theme.key === paired);
+    return { themeMode: mode, themeKey: available ? paired : key };
+  }
+
   function messageSettings(look, choice) {
     if (meta('staff-view')) return '';
     const badge = look.eligibleStaffBadge === 'admin' ? t('account.look.badge_admin')
@@ -113,7 +135,7 @@
       return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
     };
     const lessTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
-    root.innerHTML = `<form method="post" class="panel" data-look novalidate><fieldset><legend><h2>${text('account.look.themes')}</h2></legend>${themePicker(look)}</fieldset><p class="field-hint">${text('account.look.more')} <a href="/matrix-shop?kind=theme">${text('page.matrix-shop')}</a></p></form>
+    root.innerHTML = `<form method="post" class="panel" data-look novalidate>${modePicker(look)}<fieldset><legend><h2>${text('account.look.themes')}</h2></legend>${themePicker(look)}</fieldset><p class="field-hint">${text('account.look.more')} <a href="/matrix-shop?kind=theme">${text('page.matrix-shop')}</a></p></form>
       <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}</section>
       <section class="panel stacked-form"><h2>${text('account.look.pictures')}</h2>${Object.keys(LOOK_CHOICES).map(choice).join('')}</section>
       <section id="building-forecasts" class="panel stacked-form"><h2>${text('account.look.building_forecasts')}</h2>
@@ -191,12 +213,17 @@
       }
     }));
     $('[data-look]', root).addEventListener('change', async (event) => {
+      const fields = $$('[data-look] fieldset', root);
+      fields.forEach(field => { field.disabled = true; });
       try {
-        await saveLook({ themeKey: event.target.value });
+        await saveLook(paletteChange(look, event.target));
         notify({ tone: 'good', id: 'account', text: t('account.saved') });
       } catch (error) {
-        $$('input[name="theme"]', root).forEach((input) => { input.checked = input.value === look.themeKey; });
         notify({ tone: 'danger', id: 'account', text: error.message });
+      } finally {
+        fields.forEach(field => { field.disabled = false; });
+        $$('input[name="theme"]', root).forEach((input) => { input.checked = input.value === look.themeKey; });
+        $$('input[name="paletteMode"]', root).forEach((input) => { input.checked = input.value === paletteMode(look); });
       }
     });
     onSubmit(form, t('public.reset.progress'), async () => {

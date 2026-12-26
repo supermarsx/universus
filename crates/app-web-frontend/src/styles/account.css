@@ -198,3 +198,35 @@ legend h2 { color: var(--text); }
   .vacation-starts button { min-height: 2.75rem; }
   .vacation-starts button[data-vacation-start="random"] { grid-column: 1 / -1; }
 }
+
+.palette-modes { min-inline-size: 0; margin-bottom: var(--space-4); }
+.palette-modes legend { font-weight: 600; margin-bottom: var(--space-2); }
+.palette-modes > div {
+  display: flex; flex-wrap: wrap; gap: .25rem; width: fit-content; max-width: 100%;
+  border: 1px solid var(--line); background: var(--deck); padding: .25rem; border-radius: var(--radius);
+}
+.palette-modes label { flex: 1 1 auto; position: relative; }
+.palette-modes input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.palette-modes span {
+  display: block; padding: .55rem .9rem; text-align: center; cursor: pointer;
+  font-size: var(--text-s); font-weight: 600; border-radius: var(--radius); color: var(--muted);
+}
+.palette-modes label:hover span { color: var(--text); background: var(--hover); }
+.palette-modes input:checked + span { background: var(--sun); color: var(--on-sun); outline: 1px solid transparent; }
+.palette-modes input:focus-visible + span { outline: 2px solid var(--ice); outline-offset: 1px; }
+.palette-modes:disabled span { cursor: progress; }
+@media (forced-colors: active) { .palette-modes input:checked + span { outline: 3px double Highlight; } }
+@media (forced-colors: none) {
+  :is([data-view="account"], [data-view="appearance"], [data-view="channels"], [data-view="assistants"]) select {
+    border: 1px solid var(--line-strong); border-radius: var(--radius);
+    background-color: var(--surface); color: var(--text); font-weight: 550; min-block-size: 2.5rem;
+  }
+  :is(#language, [data-choice], [data-priority])::picker(select) {
+    border-color: var(--line-strong); background: var(--deck); padding: .4rem;
+    box-shadow: 0 .6rem 1.8rem var(--shade); color: var(--text);
+  }
+  :is(#language, [data-choice], [data-priority]) option:checked {
+    color: var(--sun-bright); background-color: var(--raised); box-shadow: inset .18rem 0 var(--sun);
+  }
+  :is(#language, [data-choice], [data-priority]) option:enabled:hover { background-color: var(--hover); color: var(--text); }
+}
