@@ -13,8 +13,13 @@
   const mayChangeSetting = (setting) => setting.editable && mayChangeCategory(setting.category)
     && (!(setting.secret || PROTECTIVE_SETTING.test(setting.key)) || can('security:manage'));
 
+  const boostPolicies = ['none', 'officers', 'boosters', 'no_packs', 'all'];
+  const boostPolicyLabel = (value) => boostPolicies.includes(value) ? t(`configuration.boosts.${value}`) : '–';
+
   const settingValue = (setting, value) => {
+    if (setting?.key === 'gameplay.paid_boosts') return boostPolicyLabel(value);
     if (value === null || value === undefined) return t('configuration.settings.hidden_value');
+    if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
     if (value === '') return t('configuration.none');
     if (setting?.dataType === 'number' && String(Number(value)).length <= 15) return new Intl.NumberFormat(language, { maximumFractionDigits: 12 }).format(value);
@@ -37,6 +42,10 @@
       : setting.minValue !== null ? t('configuration.settings.from', { min: settingValue(setting, setting.minValue) })
         : setting.maxValue !== null ? t('configuration.settings.up_to', { max: settingValue(setting, setting.maxValue) }) : '';
     const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
+    if (setting.key === 'gameplay.paid_boosts') return { ...base, type: 'choice', hint,
+      options: boostPolicies.map(value => [value, boostPolicyLabel(value)]) };
+    if (setting.key === 'notifications.default_preset') return { ...base, type: 'choice', hint,
+      options: ['standard', 'balanced', 'essentials', 'everything', 'quiet'].map(value => [value, settingValue(setting, value)]) };
     if (setting.dataType === 'boolean') return { ...base, type: 'choice', hint, options: [['true', t('configuration.on')], ['false', t('configuration.off')]] };
     if (isLegalDocument(setting)) {
       return { ...base, type: 'area', max: 50000, rows: 16, optional: true, hint };
@@ -76,6 +85,14 @@
           setting.name = t(label);
           setting.description = t(`${label}_hint`);
         }
+      }
+      if (setting.key === 'gameplay.paid_boosts') {
+        setting.name = t('configuration.boosts.name');
+        setting.description = t('configuration.boosts.hint');
+      }
+      if (setting.key === 'notifications.default_preset') {
+        setting.name = t('configuration.preset.name');
+        setting.description = t('configuration.preset.hint');
       }
       if (setting.key === 'buildings.forecast_notice') {
         setting.name = t('configuration.settings.forecast_notice');
@@ -582,6 +599,52 @@
     });
   }
 
+  const canLinkSeason = row => Boolean(row && !row.season && !row.mergedInto && row.players === 0 && row.state !== 'closed' && can('game:events'));
+
+  function seasonSummary(season) {
+    const rewards = (season.rewards || []).map(({ toRank, darkMatter, cosmetic }) =>
+      escapeHtml(t('configuration.seasons.step', { rank: formatNumber(toRank), amount: formatNumber(darkMatter) }))
+      + (cosmetic ? ' · ' + escapeHtml(cosmetic) : ''));
+    return facts([
+      [t('configuration.name'), escapeHtml(season.name)],
+      [t('configuration.shop.period'), escapeHtml(`${formatDateTime(season.startsAtUnix * 1000)} – ${formatDateTime(season.endsAtUnix * 1000)}`)],
+      [t('configuration.seasons.score'), escapeHtml(`${scoreName(season.category)} · ${t(`configuration.seasons.basis.${season.basis}`)}`)],
+      [t('configuration.seasons.rewards'), rewards.join('<br>') || escapeHtml(t('configuration.none'))],
+      [t('configuration.shop.price_dm'), escapeHtml(formatNumber(season.price))]
+    ]) + (season.description ? `<p class="long-text">${escapeHtml(season.description)}</p>` : '');
+  }
+
+  function universeSeason(row, button) {
+    if (row.mergedInto) return '';
+    const manage = can('game:events') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/seasons?universe=${Number(row.id)}">${escapeHtml(t('configuration.seasons.title'))}</a>` : '';
+    const link = canLinkSeason(row) ? button('season', 'configuration.season_link.publish') : '';
+    const details = row.season ? seasonSummary(row.season) + (row.season.ended ? statusChip(t('configuration.seasons.state.closed'), '') : '') : '';
+    const hint = row.season ? t('configuration.season_link.locked') : link ? t('configuration.season_link.hint') : t('configuration.season_link.requires');
+    return section(t('configuration.season_link.title'), details + `<p class="field-hint">${escapeHtml(hint)}</p><div class="button-row">${link}${manage}</div>`);
+  }
+
+  async function publishSeason(row, change) {
+    if (!canLinkSeason(row)) return;
+    let seasons;
+    try { ({ seasons } = await staffApi(`/api/admin/seasons/${row.id}`, { headers: shardOf(row) })); }
+    catch (error) { return notify({ tone: 'danger', text: error.message }); }
+    const choices = seasons.filter(season => season.state === 'scheduled' && !season.final && season.startsAtUnix * 1000 > Date.now());
+    if (!choices.length) return notify({ tone: 'warn', text: t('configuration.season_link.empty') });
+    return change(String(row.id), {
+      title: t('configuration.season_link.publish'), confirm: t('configuration.season_link.publish'),
+      text: t('configuration.season_link.hint'), danger: true, isNew: true,
+      fields: [
+        { name: 'ladderId', label: t('configuration.seasons.title'), type: 'choice',
+          options: choices.map(season => [Number(season.id), `${season.name} · #${season.id} · ${formatDateTime(season.startsAtUnix * 1000)}`]) },
+        { name: 'price', label: t('configuration.shop.price_dm'), type: 'whole', min: 0, max: 50000, hint: t('configuration.season_link.price') }
+      ],
+      values: { price: 0 },
+      preview: ({ ladderId, price }) => seasonSummary({ ...choices.find(season => Number(season.id) === ladderId), price })
+        + `<p class="callout">${escapeHtml(t('configuration.boosts.name'))} · ${escapeHtml(boostPolicyLabel(row.paidBoosts))}</p><p>${escapeHtml(t('configuration.season_link.hint'))}</p>`,
+      body: ({ ladderId, price }) => ({ change: 'season', ladderId, price })
+    });
+  }
+
   function universeDetails(row) {
     const back = `<div class="toolbar"><a data-universe-list href="${escapeHtml(apiPrefix)}/universes?tab=list">← ${escapeHtml(t('configuration.universes.title'))}</a></div>`;
     if (!row) return back + `<p class="callout" role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`;
@@ -611,12 +674,14 @@
     const settings = section(t('configuration.settings.title'), facts([
       [t('configuration.universes.speed'), escapeHtml(formatNumber(row.speed))],
       [t('configuration.universes.fleet_speed'), escapeHtml(fleetSpeed(row))],
-      [t('configuration.universes.seed'), escapeHtml(String(row.seed))]
+      [t('configuration.universes.seed'), escapeHtml(String(row.seed))],
+      [t('configuration.boosts.name'), escapeHtml(boostPolicyLabel(row.paidBoosts))]
     ]) + tools(
-      button('speed', 'configuration.universes.change_speed'), button('seed', 'configuration.universes.change_seed'),
+      ...(row.season ? [] : [button('speed', 'configuration.universes.change_speed'), button('seed', 'configuration.universes.change_seed')]),
+      !row.season && can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}&amp;tab=gameplay">${escapeHtml(t('configuration.boosts.name'))}</a>` : '',
       can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
     ));
-    return back + identity + access + settings;
+    return back + identity + access + settings + universeSeason(row, button);
   }
 
   // Keep the shared editor's comparison, confirmation, reason and command ID.
@@ -757,9 +822,10 @@
           const open = !find(id).registrationOpen;
           return change(id, { title: name, rows: [[name, word(!open), word(open)]], current: async () => ({ [name]: word((await now(id)()).registrationOpen) }), body: () => ({ change: 'registration', open }) });
         },
+        season: (id) => publishSeason(find(id), change),
         access: (id) => change(id, {
           title: t('configuration.universes.access'), text: t('configuration.universes.access_text'),
-          fields: accessFields(), values: find(id), current: now(id),
+          fields: accessFields().map(field => field.name === 'launchAt' && find(id).season ? { ...field, fixed: true } : field), values: find(id), current: now(id),
           body: (values) => ({ change: 'access', ...values })
         }),
         'issue-invitation': async (id) => {

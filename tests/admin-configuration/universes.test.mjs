@@ -10,7 +10,7 @@ const rows = [
   { id: 9, name: 'Merged', state: 'closed', mergedInto: 3 }
 ];
 
-function render(search, language = 'en-US', viewName = 'universes') {
+function render(search, language = 'en-US', viewName = 'universes', overrides = {}) {
   const texts = { ...JSON.parse(read(`locales/${language}/configuration.json`)), ...JSON.parse(read(`locales/${language}/people.json`)) };
   const root = {};
   const panel = {};
@@ -30,7 +30,8 @@ function render(search, language = 'en-US', viewName = 'universes') {
     dataTable: ({ rows, columns }) => rows.flatMap(row => columns.map(column => (column.html || column.value)(row))).join(''),
     actButton: (action, id) => `action:${action}:${id}`, showValue: String, can: () => true,
     wireActions: (target, actions) => { target.actions = actions; },
-    shardOf: row => row.shardId, changeSomething: options => options
+    shardOf: row => row.shardId, changeSomething: options => options,
+    ...overrides
   };
   new Function(...Object.keys(helpers), source)(...Object.values(helpers));
   root.view(root);
@@ -69,6 +70,45 @@ for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
     assert.equal(edit.fields.find(field => field.name === 'preregistrationOpen').fixed, true);
     assert.equal(edit.request({ ...edit.values, announcement: null }).body.announcement, '');
     assert.equal(render('?universe=9', language, 'registrations').panel.actions, undefined);
+  });
+  test(`${language} a seasonal universe publishes a future ladder on its own shard after review`, async () => {
+    const world = { ...rows[1], players: 0, paidBoosts: 'no_packs' };
+    const future = Math.floor(Date.now() / 1000) + 3600;
+    const ladder = { id: 20, state: 'scheduled', name: 'Spring <b>', category: 'total', basis: 'score',
+      startsAtUnix: future, endsAtUnix: future + 3600, rewards: [{ toRank: 3, darkMatter: 50, cosmetic: 'x<i>' }] };
+    const setup = (changes = {}, permitted = true) => render('?id=8', language, 'universes', {
+      can: () => permitted, scoreName: String, loadPanel: (_, read, show) => show([{ ...world, ...changes }]),
+      staffApi: async (route, options) => {
+        assert.equal(route, '/api/admin/seasons/8');
+        assert.equal(options.headers, 'west');
+        return { seasons: [ladder, { ...ladder, id: 21, state: 'cancelled' },
+          { ...ladder, id: 22, startsAtUnix: 1 }, { ...ladder, id: 23, final: true }] };
+      }
+    });
+    const page = setup();
+    assert.match(page.innerHTML, /action:season:8/);
+    assert.match(page.innerHTML, /\/staff\/seasons\?universe=8/);
+    assert.match(page.innerHTML, /\/settings\?universe=8&amp;tab=gameplay/);
+    const change = await page.actions.season('8');
+    assert.equal(change.shard, 'west');
+    assert.deepEqual(change.fields[0].options.map(([id]) => id), [20]);
+    assert.deepEqual([change.values.price, change.fields[1].min, change.fields[1].max], [0,0,50000]);
+    const values = { ladderId: 20, price: 250 };
+    assert.doesNotMatch(change.preview(values), /<b>|<i>/);
+    assert.match(change.preview(values), /Spring &lt;b>/);
+    assert.deepEqual(change.request(values), { path: '/api/admin/universes/8', method: 'PATCH', body: { change: 'season', ...values } });
+    const linked = setup({ season: { ...ladder, price: 0, ended: true } });
+    assert.doesNotMatch(linked.innerHTML, /action:(season|speed|seed):8/);
+    assert.equal(linked.actions.access('8').fields[0].fixed, true);
+    for (const blocked of [setup({ players: 1 }), setup({ state: 'closed' }), setup({}, false)]) {
+      assert.doesNotMatch(blocked.innerHTML, /action:season:/);
+      assert.equal(await blocked.actions.season('8'), undefined);
+    }
+    const texts = JSON.parse(read(`locales/${language}/configuration.json`));
+    const field = new Function('registerView', 't', 'texts', source + '\nreturn settingField;')(() => {}, key => texts[key], texts);
+    const options = field({ key: 'gameplay.paid_boosts', value: 'none', defaultValue: 'all', minValue: null, maxValue: null }).options;
+    assert.deepEqual(options.map(([value]) => value), ['none', 'officers', 'boosters', 'no_packs', 'all']);
+    assert.ok(options.every(([, label]) => label));
   });
   test(`${language} universe list and direct editor stay separate`, () => {
     const list = render('?tab=list', language);
