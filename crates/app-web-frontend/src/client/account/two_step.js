@@ -91,6 +91,37 @@
     });
   }
 
+  function loginMailPanel(state, hasPassword) {
+    const text = (key) => escapeHtml(t(key));
+    const status = state.emailLogin ? statusChip(t('account.on'), 'good') : statusChip(t('account.off'), 'warn');
+    const code = state.enrolled ? accountField({ id: 'mail-proof', label: t('account.sign_in.confirm_code'), attributes: 'type="text" name="code" required maxlength="64" autocomplete="one-time-code" spellcheck="false"' }) : '';
+    const action = !hasPassword ? `<p><a href="/account/password">${text('account.password.set')}</a></p>`
+      : !state.emailLoginAllowed && !state.emailLogin ? `<p class="field-hint">${text('account.login_mail.unavailable')} <a href="/account/email">${text('account.email.current')}</a></p>`
+      : `<form method="post" class="stacked-form narrow-form" data-login-mail novalidate>
+          ${currentPasswordField('mail-password')}${code}
+          <button type="submit" class="${state.emailLogin ? 'danger' : 'secondary'}">${text(state.emailLogin ? 'account.login_mail.disable' : 'account.login_mail.enable')}</button>${FORM_FEEDBACK}</form>`;
+    return `<section class="panel"><h2>${text('account.login_mail.title')} ${status}</h2><p>${text('account.login_mail.about')}</p>${action}</section>`;
+  }
+
+  function wireLoginMailSettings(root, state) {
+    const form = $('[data-login-mail]', root);
+    if (!form) return;
+    onSubmit(form, t('public.email.progress'), async () => {
+      const { current, code } = form.elements;
+      const body = { enabled: !state.emailLogin, password: current.value };
+      if (state.enrolled) body.code = code.value.trim();
+      try {
+        const updated = await withIdentity(() => api('/api/auth/second-factor/email-login', {
+          method: 'POST', body: jsonBody(body)
+        }), '/account/2fa');
+        if (updated) reopenView(root, loadTwoStep, t('account.saved'));
+      } catch (error) {
+        if (!code || error.code !== 'second_factor_invalid') throw error;
+        codeRefused(form, code, error);
+      }
+    });
+  }
+
   async function loadTwoStep(root) {
     loading(root, t('account.two_step.loading'));
     let state;
@@ -101,8 +132,9 @@
     if (!state.enrolled) {
       root.innerHTML = `<section class="panel"><h2>${text('account.two_step.off')} ${statusChip(t('account.off'), 'warn')}</h2><p>${text('account.two_step.what')}</p>
         ${hasPassword ? `<form method="post" class="stacked-form narrow-form" novalidate>${currentPasswordField()}<button type="submit">${text('account.two_step.start')}</button>${FORM_FEEDBACK}</form>`
-        : `<p class="callout" role="note">${text('account.two_step.needs_password')} <a href="/account/password">${text('account.password.set')}</a></p>`}</section>`;
+        : `<p class="callout" role="note">${text('account.two_step.needs_password')} <a href="/account/password">${text('account.password.set')}</a></p>`}</section>${loginMailPanel(state, hasPassword)}`;
       finish(root);
+      wireLoginMailSettings(root, state);
       const form = $('form', root);
       if (form) onSubmit(form, t('public.email.progress'), async () => showEnrolment(root, await api('/api/auth/second-factor/enrolment', { method: 'POST', body: jsonBody({ password: form.elements.current.value }) })));
       return;
@@ -112,11 +144,13 @@
         <p>${text('account.two_step.codes_left', { count: state.recoveryCodesLeft })}</p>
         <p>${text('account.two_step.renew_text')}</p><div class="button-row"><button type="button" class="secondary" data-renew>${text('account.two_step.renew')}</button></div>${FORM_FEEDBACK}</section>
       ${passkeyPanel(passkeys)}
+      ${loginMailPanel(state, hasPassword)}
       <section class="panel" data-remove-factor><h2>${text('account.two_step.remove_title')}</h2><p>${text('account.two_step.remove_text')}</p>
         <form method="post" class="stacked-form narrow-form" novalidate>${currentPasswordField()}${accountField({ id: 'remove-code', label: t('account.sign_in.confirm_code'), attributes: 'type="text" name="code" required maxlength="64" autocomplete="one-time-code" spellcheck="false"' })}<button type="submit" class="danger">${text('account.two_step.remove')}</button>${FORM_FEEDBACK}</form></section>`;
     finish(root);
     takeProviderResult();
     wirePasskeySettings(root, passkeys);
+    wireLoginMailSettings(root, state);
     const renew = $('[data-renew]', root);
     renew.addEventListener('click', () => withButtonLock(renew, async () => {
       feedback(root, '');

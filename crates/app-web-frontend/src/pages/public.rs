@@ -137,8 +137,20 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
         None,
     );
     let (authenticator, backup) = code_fields();
+    let mail_code = field(
+        "login-mail-code",
+        "public.login.mail_code",
+        r#"type="text" name="mailCode" maxlength="200" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" disabled required"#,
+        Some("public.login.mail_hint"),
+    );
     format!(
         r#"{notice}
+<section class="auth-form" data-mail-link hidden>
+  <p>{{{{public.login.mail_transfer_hint}}}}</p>
+  <button type="button" class="wide" data-transfer>{{{{public.login.mail_transfer}}}}</button>
+  <p role="status" data-transfer-status></p>
+  <a class="button secondary wide" href="/login">{{{{public.back_to_login}}}}</a>
+</section>
 <form id="login-form" class="auth-form" data-auth-form="login" data-next="{next}" method="post" novalidate>
   <div data-step="password">
     {email}
@@ -148,6 +160,8 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
   <div data-step="code" hidden>
     <h2 tabindex="-1">{{{{public.login.second_title}}}}</h2>
     <button type="button" class="secondary wide" data-passkey hidden>{{{{public.passkey.use}}}}</button>
+    <button type="button" class="secondary wide" data-mail-send hidden>{{{{public.login.mail_send}}}}</button>
+    <div data-method="mail" hidden>{mail_code}</div>
     <div data-method="authenticator">{authenticator}</div>
     <div data-method="backup" hidden>{backup}</div>
     <div class="button-row">

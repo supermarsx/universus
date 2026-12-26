@@ -407,10 +407,48 @@
     return offer;
   }
 
+  // A link only fills the field in a waiting tab. Confirmation is explicit in
+  // both tabs, and neither credentials nor the link go into browser storage.
+  const loginMailToken = (token) => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
+  function loginMailChannel() {
+    try { return new BroadcastChannel('universus.login.mail'); }
+    catch (_) { return null; }
+  }
+
+  function wireMailLink(form) {
+    if (!window.location.hash.startsWith('#email-login=')) return false;
+    const token = new URLSearchParams(window.location.hash.slice(1)).get('email-login');
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    const panel = $('[data-mail-link]');
+    const button = $('[data-transfer]', panel);
+    const status = $('[data-transfer-status]', panel);
+    form.hidden = true;
+    panel.hidden = false;
+    const channel = loginMailToken(token) && loginMailChannel();
+    if (!channel) {
+      button.hidden = true;
+      status.textContent = t('public.login.mail_manual');
+      return true;
+    }
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      status.textContent = t('public.login.mail_manual');
+      channel.postMessage({ token });
+      channel.close();
+    });
+    button.focus();
+    return true;
+  }
+
   function wireLogin(form) {
+    if (form.elements.mailCode && wireMailLink(form)) return;
     const steps = Object.fromEntries($$('[data-step]', form).map((node) => [node.dataset.step, node]));
     const methods = Object.fromEntries($$('[data-method]', form).map((node) => [node.dataset.method, node]));
-    const { email, password, code, backup } = form.elements;
+    const { email, password, code, backup, mailCode } = form.elements;
+    const send = $('[data-mail-send]', form);
+    let channel;
+    let hasApp = true;
+    let hasMail = false;
     const switcher = $('[data-switch-method]', form);
     let method = null;
     const offer = wirePasskey(form, (assertion) => login(assertion));
@@ -418,35 +456,71 @@
     // Fields that are not shown are disabled: not checked and not filled in.
     function show(next) {
       method = next;
-      if (!next) offer(null);
+      if (!next) {
+        offer(null);
+        hasMail = false;
+      }
+      channel?.close();
+      channel = null;
+      send.hidden = !hasMail;
+      switcher.hidden = !hasApp;
+      if (mailCode) {
+        methods.mail.hidden = next !== 'mail';
+        mailCode.disabled = next !== 'mail';
+        mailCode.value = '';
+        fieldError(mailCode, '');
+        if (next === 'mail') {
+          channel = loginMailChannel();
+          channel?.addEventListener('message', ({ data }) => {
+            if (method !== 'mail' || mailCode.value || !loginMailToken(data?.token)) return;
+            mailCode.value = data.token;
+            feedback(form, t('public.login.mail_ready'));
+            mailCode.focus();
+          });
+        }
+      }
       steps.password.hidden = next !== null;
       steps.code.hidden = next === null;
       methods.authenticator.hidden = next !== 'authenticator';
       methods.backup.hidden = next !== 'backup';
       code.disabled = next !== 'authenticator';
       backup.disabled = next !== 'backup';
-      switcher.textContent = next === 'backup' ? t('public.login.use_authenticator') : t('public.login.use_backup');
+      switcher.textContent = next === 'authenticator' ? t('public.login.use_backup') : t('public.login.use_authenticator');
       feedback(form, '');
       [code, backup].forEach((input) => { input.value = ''; fieldError(input, ''); });
-      ({ authenticator: code, backup }[next] || password).focus();
+      ({ authenticator: code, backup, mail: mailCode }[next] || password).focus();
     }
     switcher.addEventListener('click', () => show(method === 'backup' ? 'authenticator' : 'backup'));
     $('[data-back]', form).addEventListener('click', () => { password.value = ''; show(null); });
 
+    send.addEventListener('click', () => {
+      if (method && hasMail) submitForm(form, t('public.email.progress'), () => login('email:send'));
+    });
+
     async function login(assertion) {
       const body = { email: email.value, password: password.value };
-      if (method) body.code = assertion || typedCode(method, form.elements);
+      if (method) body.code = assertion || (method === 'mail' ? 'email:' + mailCode.value.trim().replaceAll(' ', '') : typedCode(method, form.elements));
+      if (!assertion && method === 'mail' && !/^\d{8}$/.test(body.code.slice(6)) && !loginMailToken(body.code.slice(6))) return codeRefused(form, mailCode, { message: t('public.login.mail_hint') });
       try {
         await postForm(form, '/api/auth/login', body);
       } catch (error) {
         if (error.code === 'second_factor_required') {
-          offer(error.answer?.data?.passkey);
-          return show('authenticator');
+          const data = error.answer?.data;
+          offer(data?.passkey);
+          hasMail = data?.emailLogin === true;
+          hasApp = !hasMail || data.enrolledApp !== false;
+          show(hasApp ? 'authenticator' : 'mail');
+          if (!hasApp) send.focus();
+          return;
+        }
+        if (error.code === 'email_login_sent' && hasMail) {
+          show('mail');
+          return feedback(form, t('public.login.mail_sent'));
         }
         if (error.code === 'account_banned' && error.answer.appealToken) return showAppeal(form, error.answer);
         if (error.code === 'second_factor_invalid') {
-          if (assertion) throw new Error(t('public.passkey.rejected'));
-          return codeRefused(form, method === 'backup' ? backup : code, error);
+          if (assertion?.startsWith('webauthn:')) throw new Error(t('public.passkey.rejected'));
+          return codeRefused(form, method === 'mail' ? mailCode : method === 'backup' ? backup : code, error);
         }
         if (error.status === 401) {
           if (method) show(null);
@@ -455,6 +529,7 @@
         }
         throw error;
       }
+      channel?.close();
       feedback(form, t('public.login.done'));
       await enterGame(form.dataset.next);
     }
