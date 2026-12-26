@@ -483,35 +483,78 @@ pub(crate) async fn legal_page(
 ) -> Response {
     let path = uri.path();
     let details = disclosures(&state).await.unwrap_or_default();
-    if path == "/impressum" {
-        let body = r#"<main id="content" class="public-page" tabindex="-1">
-          <h1>{{page.impressum}}</h1>
-          @disclosures
-          <p class="legal-links">
-            <a href="https://consumer-redress.ec.europa.eu/" rel="noreferrer">{{public.legal.adr}}</a>
-            <a href="https://www.livroreclamacoes.pt/" rel="noreferrer">{{shell.complaints}}</a>
-          </p>
-        </main>"#;
-        // Interpolate the untrusted plain text after all template processing.
-        let page = public_document(&state, locale, path, "auth-page", body);
-        return Html(page.replace("@disclosures", &legal_details(locale, &details)))
-            .into_response();
-    }
-    let (key, topics) = if path == "/terms" {
-        ("termsUrl", "public.draft.terms_topics")
-    } else {
-        ("privacyUrl", "public.draft.privacy_topics")
+    let reader = uri
+        .query()
+        .is_some_and(|query| query.split('&').any(|pair| pair == "reader=1"));
+    let render = |fragment: String| {
+        // The fragment is already translated and escaped. Insert it only after
+        // the document templating pass so text such as {{shell.login}} survives.
+        let body = if reader {
+            fragment
+        } else {
+            let template = format!(
+                r#"<main id="content" class="public-page" tabindex="-1"><h1>{{{{{}}}}}</h1>@legal-content</main>"#,
+                crate::i18n::page_key(path)
+            );
+            public_document(&state, locale, path, "auth-page", &template)
+                .replace("@legal-content", &fragment)
+        };
+        ([(header::CACHE_CONTROL, "no-store")], Html(body)).into_response()
     };
+    if path == "/impressum" {
+        let links = locale.render(r#"<p class="legal-links">
+            <a href="https://consumer-redress.ec.europa.eu/" target="_blank" rel="noopener noreferrer">{{public.legal.adr}}</a>
+            <a href="https://www.livroreclamacoes.pt/" target="_blank" rel="noopener noreferrer">{{shell.complaints}}</a>
+          </p>"#);
+        return render(legal_details(locale, &details) + &links);
+    }
+    let (text, key, label, topics) = if path == "/terms" {
+        (
+            "termsText",
+            "termsUrl",
+            "public.terms.read_terms",
+            "public.draft.terms_topics",
+        )
+    } else {
+        (
+            "privacyText",
+            "privacyUrl",
+            "public.terms.read_privacy",
+            "public.draft.privacy_topics",
+        )
+    };
+    if let Some(text) = details
+        .get(text)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        return render(format!(
+            r#"<div class="legal-document" dir="auto">{}</div>"#,
+            escape(text)
+        ));
+    }
     if let Some(target) = details
         .get(key)
         .and_then(|value| policy_target(value, &headers))
     {
+        if reader {
+            return render(format!(
+                r#"<p><a href="{}" target="_blank" rel="noopener noreferrer">{}</a></p>"#,
+                escape(&target),
+                escape(locale.text(label))
+            ));
+        }
         return ([(header::CACHE_CONTROL, "no-store")], Redirect::to(&target)).into_response();
     }
-    let body = format!(
-        r#"<div class="callout" role="note"><p><strong>{{{{public.draft.title}}}}</strong></p><p>{{{{public.draft.text}}}}</p></div><p>{{{{{topics}}}}}</p><p class="auth-switch"><a href="/register">{{{{public.home.register}}}}</a></p>"#
-    );
-    Html(render_public_page(&state, locale, path, &body)).into_response()
+    let mut body = locale.render(&format!(
+        r#"<div class="callout" role="note"><p><strong>{{{{public.draft.title}}}}</strong></p><p>{{{{public.draft.text}}}}</p></div><p>{{{{{topics}}}}}</p>"#
+    ));
+    if !reader {
+        body.push_str(&locale.render(
+            r#"<p class="auth-switch"><a href="/register">{{public.home.register}}</a></p>"#,
+        ));
+    }
+    render(body)
 }
 
 fn new_password_fields() -> String {
@@ -821,6 +864,16 @@ mod tests {
             ("/privacy-policy", Some("/help/privacy")),
             ("/impressum", None),
         ] {
+            let fragment = legal_reader(&site, path).await;
+            if let Some(target) = target {
+                assert!(fragment.contains(&format!(
+                    r#"href="{target}" target="_blank" rel="noopener noreferrer""#
+                )));
+                assert!(!fragment.contains("Placeholder"));
+            } else {
+                assert!(fragment.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+                assert!(fragment.contains("{{shell.login}}"));
+            }
             let response = site
                 .clone()
                 .oneshot(
@@ -842,6 +895,7 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
             let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
             let page = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(page.contains(&fragment));
             assert!(page.contains("&lt;b&gt;Games &amp; Co&lt;/b&gt; {{shell.login}}"));
             assert!(page.contains("First line\nSecond line"));
             assert!(page.contains("support@example.org\n+1234"));
@@ -853,6 +907,82 @@ mod tests {
             );
             assert!(page.contains("https://consumer-redress.ec.europa.eu/"));
             assert!(page.contains("https://www.livroreclamacoes.pt/"));
+        }
+        server.abort();
+    }
+
+    async fn legal_reader(site: &axum::Router, path: &str) -> String {
+        let response = site
+            .clone()
+            .oneshot(
+                Request::get(format!("{path}?lang=en&reader=1"))
+                    .header(header::HOST, "game.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
+        let fragment = String::from_utf8(bytes.to_vec()).unwrap();
+        for marker in [
+            "<html",
+            "<main",
+            "<script",
+            "<nav",
+            "/register",
+            "<header",
+            "<footer",
+        ] {
+            assert!(!fragment.contains(marker), "{fragment}");
+        }
+        fragment
+    }
+
+    #[tokio::test]
+    async fn legal_text_takes_priority_over_redirects_and_matches_the_reader() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let upstream = axum::Router::new().route(
+            "/api/auth/legal",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"success": true, "data": {
+                    "termsUrl": "https://docs.example/terms",
+                    "privacyUrl": "https://docs.example/privacy",
+                    "termsText": "Conditions\n\n<script> & {{shell.login}}",
+                    "privacyText": "Privacy\n\n<script> & {{shell.login}}"
+                }}))
+            }),
+        );
+        let server = tokio::spawn(
+            axum::Server::from_tcp(listener)
+                .unwrap()
+                .serve(upstream.into_make_service()),
+        );
+        let mut state = test_state();
+        state.api_gateway_url = format!("http://{address}");
+        let site = crate::build_router_with_state(state);
+        for (path, label) in [("/terms", "Conditions"), ("/privacy-policy", "Privacy")] {
+            let fragment = legal_reader(&site, path).await;
+            assert!(fragment.contains(&format!(
+                "{label}\n\n&lt;script&gt; &amp; {{{{shell.login}}}}"
+            )));
+            let response = site
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            let html = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(html.contains(&fragment));
+            assert!(!html.contains("docs.example"));
+            assert!(!html.contains("Placeholder"));
+            let (_, draft) = page(Request::get(format!("{path}?reader=1"))).await;
+            assert!(draft.contains("Placeholder"));
+            assert!(!draft.contains("/register"));
         }
         server.abort();
     }

@@ -459,6 +459,7 @@ impl BalanceValues {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SettingRule {
     data_type: String,
+    legal_document: bool,
     is_integer: bool,
     min_milli: Option<i64>,
     max_milli: Option<i64>,
@@ -475,6 +476,10 @@ impl SettingRule {
         };
         Ok(Self {
             data_type: row.get("data_type"),
+            legal_document: matches!(
+                row.get::<_, &str>("parameter_key"),
+                "legal.terms_text" | "legal.privacy_text"
+            ),
             is_integer: row.get("is_integer"),
             min_milli: bound("min_value")?,
             max_milli: bound("max_value")?,
@@ -504,6 +509,19 @@ impl SettingRule {
                 "false" | "0" => Ok("false".to_string()),
                 _ => Err("must be true or false".to_string()),
             },
+            "string" if self.legal_document => {
+                let text = value.replace("\r\n", "\n").replace('\r', "\n");
+                if text.chars().count() > 50_000 {
+                    Err("must have at most 50000 characters".to_string())
+                } else if text
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                {
+                    Err("contains an unsupported control character".to_string())
+                } else {
+                    Ok(text.trim().to_owned())
+                }
+            }
             "string" => {
                 if value.chars().count() > MAX_TEXT_LENGTH {
                     Err(format!("must have at most {MAX_TEXT_LENGTH} characters"))
@@ -1065,6 +1083,7 @@ mod tests {
     fn number(is_integer: bool, min: Option<i64>, max: Option<i64>) -> SettingRule {
         SettingRule {
             data_type: "number".to_string(),
+            legal_document: false,
             is_integer,
             min_milli: min,
             max_milli: max,

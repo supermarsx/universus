@@ -21,6 +21,14 @@
     return value;
   };
 
+  const isLegalDocument = (setting) => setting.key === 'legal.terms_text' || setting.key === 'legal.privacy_text';
+  function settingSummary(setting) {
+    if (setting.secret) return t('configuration.settings.hidden_value');
+    const text = settingValue(setting, setting.value);
+    // Keep the table readable. Editing and confirmation use the full document.
+    return isLegalDocument(setting) && text.length > 200 ? Array.from(text).slice(0, 200).join('') + '…' : text;
+  }
+
   function settingField(setting) {
     const base = { name: 'value', label: setting.name };
     if (setting.secret) return { ...base, type: 'text', max: 2000, hint: t('configuration.settings.secret_hint') };
@@ -30,6 +38,9 @@
         : setting.maxValue !== null ? t('configuration.settings.up_to', { max: settingValue(setting, setting.maxValue) }) : '';
     const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
     if (setting.dataType === 'boolean') return { ...base, type: 'choice', hint, options: [['true', t('configuration.on')], ['false', t('configuration.off')]] };
+    if (isLegalDocument(setting)) {
+      return { ...base, type: 'area', max: 50000, rows: 16, optional: true, hint };
+    }
     if (setting.dataType !== 'number') return { ...base, type: 'area', max: 20000, rows: setting.value.length > 200 ? 10 : 3, optional: true, hint };
     return {
       ...base,
@@ -96,7 +107,7 @@
         empty: t('configuration.settings.none'),
         columns: [
           { label: t('configuration.settings.setting'), html: (setting) => `<span class="row-title">${escapeHtml(setting.name)}</span><span class="row-note">${escapeHtml(setting.description)}</span><code>${escapeHtml(setting.key)}</code>` },
-          { label: t('configuration.settings.value'), html: (setting) => `<strong class="long-text">${escapeHtml(setting.secret ? t('configuration.settings.hidden_value') : settingValue(setting, setting.value))}</strong> ${source(setting)}` },
+          { label: t('configuration.settings.value'), html: (setting) => `<strong class="long-text">${escapeHtml(settingSummary(setting))}</strong> ${source(setting)}` },
           { label: t(universe ? 'configuration.settings.global' : 'configuration.settings.default'), html: (setting) => `<span class="long-text">${escapeHtml(setting.secret ? '–' : settingValue(setting, setting.defaultValue))}</span>` },
           { label: t('configuration.settings.limits'), value: (setting) => setting.minValue === null && setting.maxValue === null ? '–' : `${setting.minValue === null ? '' : settingValue(setting, setting.minValue)} – ${setting.maxValue === null ? '' : settingValue(setting, setting.maxValue)}` },
           { label: t('configuration.actions'), html: (setting) => actions(

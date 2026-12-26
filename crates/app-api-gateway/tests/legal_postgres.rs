@@ -34,7 +34,7 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
     let path = "/api/auth/legal";
     let defaults = get(&app, path).await;
     let terms = get(&app, "/api/auth/options").await;
-    assert_eq!(defaults.as_object().unwrap().len(), 17);
+    assert_eq!(defaults.as_object().unwrap().len(), 19);
     for url in ["termsUrl", "privacyUrl"] {
         assert_eq!(defaults[url], terms["terms"][url]);
     }
@@ -72,12 +72,39 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
          UPDATE config_parameters SET is_secret=TRUE,current_value='hidden' WHERE parameter_key='legal.phone';"
     ).await.unwrap();
     let shown = get(&app, path).await;
-    assert_eq!(shown.as_object().unwrap().len(), 17);
+    assert_eq!(shown.as_object().unwrap().len(), 19);
     assert_eq!(shown["operator"], "Example & Company");
     assert_eq!(shown["adr"], "Contact the office for mediation.");
     assert_eq!(shown["termsUrl"], "https://legal.example.test/terms?v=2");
     assert_eq!(shown["privacyUrl"], "https://legal.example.test/privacy");
     assert!(!shown.to_string().contains("hidden"));
+    for (key, field, url, local) in [
+        ("legal.terms_text", "termsText", "termsUrl", "/terms"),
+        (
+            "legal.privacy_text",
+            "privacyText",
+            "privacyUrl",
+            "/privacy-policy",
+        ),
+    ] {
+        assert_eq!(defaults[field], "");
+        let document = format!("Title\r\n\r\n{}\n<script>", "é".repeat(4_000));
+        database
+            .set_setting(key, &document, actor.id, note)
+            .await
+            .unwrap();
+        let published = get(&app, path).await;
+        assert_eq!(published[url], local);
+        assert_eq!(published[field], document.replace("\r\n", "\n"));
+        for bad in ["bad\u{7}control", &"x".repeat(50_001)] {
+            assert!(matches!(
+                database.set_setting(key, bad, actor.id, note).await,
+                Err(SettingChangeError::Invalid(_))
+            ));
+        }
+        database.reset_setting(key, actor.id, note).await.unwrap();
+        assert_eq!(get(&app, path).await[url], shown[url]);
+    }
     database
         .reset_setting("legal.terms_url", actor.id, note)
         .await

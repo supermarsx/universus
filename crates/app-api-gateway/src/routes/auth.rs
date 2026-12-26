@@ -265,12 +265,28 @@ async fn legal_handler(
     ] {
         details.insert(field.into(), value(&format!("legal.{field}")).into());
     }
-    for (field, key, fallback) in [
-        ("termsUrl", "legal.terms_url", terms.terms_url),
-        ("privacyUrl", "legal.privacy_url", terms.privacy_url),
+    for (field, key, fallback, document, local) in [
+        (
+            "termsUrl",
+            "legal.terms_url",
+            terms.terms_url,
+            "terms",
+            "/terms",
+        ),
+        (
+            "privacyUrl",
+            "legal.privacy_url",
+            terms.privacy_url,
+            "privacy",
+            "/privacy-policy",
+        ),
     ] {
+        let text = value(&format!("legal.{document}_text"));
+        details.insert(format!("{document}Text"), text.into());
         let address = value(key);
-        let url = if platform_db::https_host(address).is_some() {
+        let url = if !text.is_empty() {
+            local
+        } else if platform_db::https_host(address).is_some() {
             address
         } else if crate::terms::is_local_path(&fallback)
             || platform_db::https_host(&fallback).is_some()
