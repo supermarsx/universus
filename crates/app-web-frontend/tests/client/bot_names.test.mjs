@@ -5,8 +5,9 @@ import { test } from 'node:test';
 const code = readFileSync(new URL('../../../app-admin-web/src/client/configuration/game.js', import.meta.url), 'utf8');
 const suggestions = JSON.parse(readFileSync(new URL('../../../app-admin-web/src/client/configuration/bot_handles.json', import.meta.url), 'utf8'));
 const helpers = code.slice(code.indexOf('const botNames ='), code.indexOf('function planBots('));
-const make = new Function('botHandles', 'Math', helpers + 'return { botNames, botNamesValid, completeBotNames, generateBotNames, botEndings };');
-const { botNames, botNamesValid, completeBotNames, botEndings } = make(suggestions, Math);
+const botEndings = JSON.parse(readFileSync(new URL('../../../app-admin-web/src/client/configuration/bot_endings.json', import.meta.url), 'utf8'));
+const make = new Function('botHandles', 'botEndings', 'Math', helpers + 'return { botNames, botNamesValid, completeBotNames, generateBotNames };').bind(null, suggestions, botEndings);
+const { botNames, botNamesValid, completeBotNames } = make(Math);
 
 test('bot list keeps the order and rejects collisions, unsafe names and excess entries', () => {
   const handles = botNames('  NightFox,\n Sora_2 \n');
@@ -41,7 +42,7 @@ test('admin autofill and automatic registration draw from the same varied handle
 
 test('reroll keeps typed and edited names and offers fresh, distinct suggestions', () => {
   let seed = 71;
-  const { generateBotNames } = make(suggestions, { ...Math, floor: Math.floor, min: Math.min,
+  const { generateBotNames } = make({ ...Math, floor: Math.floor, min: Math.min,
     random: () => (seed = seed * 16807 % 2147483647) / 2147483647 });
   let batch = generateBotNames(['Kira'], 50, new Set());
   batch.result[4] = 'PilotOfMars';
@@ -62,7 +63,7 @@ test('reroll keeps typed and edited names and offers fresh, distinct suggestions
 });
 
 test('a repeated random draw cannot hang the generator or duplicate a handle', () => {
-  const { generateBotNames } = make(suggestions, { floor: Math.floor, min: Math.min, random: () => 0 });
+  const { generateBotNames } = make({ floor: Math.floor, min: Math.min, random: () => 0 });
   const { result } = generateBotNames([suggestions[0]], 50, new Set());
   assert.equal(result.length, 50);
   assert.ok(botNamesValid(result, 50));

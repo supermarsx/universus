@@ -7,6 +7,8 @@ pub(super) const SCRIPT: &str = concat!(
     include_str!("common.js"),
     "  const botHandles = ",
     include_str!("bot_handles.json"),
+    ";\n  const botEndings = ",
+    include_str!("bot_endings.json"),
     ";\n",
     include_str!("game.js"),
     include_str!("achievements.js"),

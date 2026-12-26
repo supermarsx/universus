@@ -1010,7 +1010,6 @@
   const botNames = text => text.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
   // Match reserved_player_name and automatic_handles on the server. Keep
   // typed names intact while rerolling only our previous suggestions.
-  const botEndings = 'Vega Ash Kim Bell Park Fox Quinn Patel Chen Val Lee Costa Hill Tan Cruz Silva Gray Tran Diaz Reed Oak Wolfe Novak Singh Lane Bellamy Wren Moss Hayes Stone Finn King Li Santos Cole Ward Yang West Seo Mori Lopez Ruiz Price Flo Lin Tanaka Kay Ray Mai Tate Ng Taylor Wise Ito Green Martin Rosa Banks Choi Evans Wynn Soto Sands Lau Maia Birch Sky Ross Woods Snow Pike Day Rose Hart Cade Mills Blair Miles Lark Wolf Kai Frost Dawn Page Grey North Knox Drew Knight Gale Beau Rin Star Moon Sol Rye Lake Hale Yoon Emma Pace Blake Lou Max Noir Brooks Webb Rivers Wood Chan Wilder Night Watts Paz Klein Nash Hood Holt Cloud Winter'.split(' ');
   function reservedBotName(name) {
     const digits = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 6: 'g', 7: 't', 8: 'b' };
     const tag = /^(gm|sgm|mod|smod|adm|sysop|go|sgo)$/;
