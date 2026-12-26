@@ -120,7 +120,8 @@ export default [
     }
   },
   {
-    id: 'ban', name: 'Banned by a rule, appeal, restored', requirements: ['ANT-006', 'ANT-010', 'ANT-012', 'ANT-020'], needs: ['staff', 'friends'],
+    // Both transports must return inside the same 90-second limit as the other fast flights.
+    id: 'ban', name: 'Banned by a rule, appeal, restored', requirements: ['ANT-006', 'ANT-010', 'ANT-012', 'ANT-020'], needs: ['staff', 'friends', 'speeds'],
     async run(world) {
       const vera = await world.staff('Vera');
       const olga = await world.staff('Olga');
@@ -218,8 +219,6 @@ export default [
     }
   },
   {
-    // Waits for FX9/FX10: a universe with an alliance cannot be moved, because its
-    // chat channel names no universe (database/sql/steps/149_chat.sql).
     id: 'move', name: 'Move a universe with an alliance to the other server', requirements: ['SHD-016', 'SHD-017'], needs: ['settlers', 'staff'],
     async run(world) {
       const vera = await world.staff('Vera');
