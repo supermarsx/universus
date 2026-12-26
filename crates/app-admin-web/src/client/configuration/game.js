@@ -276,11 +276,15 @@
   const NEXT_STATES = { creating: ['online', 'maintenance'], online: ['maintenance', 'closed'], maintenance: ['online', 'closed'], closed: ['online', 'maintenance'] };
   const readUniverses = async () => (await staffApi('/api/admin/universes')).universes;
 
-  registerView('universes', (root) => tabbedView(root, t('configuration.universes.title'), [
-    { name: 'list', title: t('configuration.universes.title'), load: showUniverses },
-    { name: 'merge', title: t('configuration.merge.title'), needs: ['*'], load: showMerge },
-    { name: 'stuck', title: t('configuration.stuck.title'), needs: ['fleet:manage'], load: showStuckFleets }
-  ]));
+  registerView('universes', (root) => {
+    const selected = new URLSearchParams(location.search).get('id');
+    if (selected !== null) return showUniverses(root, selected);
+    return tabbedView(root, t('configuration.universes.title'), [
+      { name: 'list', title: t('configuration.universes.title'), load: showUniverses },
+      { name: 'merge', title: t('configuration.merge.title'), needs: ['*'], load: showMerge },
+      { name: 'stuck', title: t('configuration.stuck.title'), needs: ['fleet:manage'], load: showStuckFleets }
+    ]);
+  });
 
   const accessFields = () => [
     { name: 'launchAt', label: t('configuration.universes.launch'), type: 'time', optional: true },
@@ -338,32 +342,81 @@
     openDialog(dialog);
   }
 
-  function showUniverses(target) {
+  const universeState = ({ state }) => tipWord(
+    statusChip(t(`configuration.universes.state.${state}`), UNIVERSE_TONES[state]),
+    ['maintenance', 'closed'].includes(state) && tipText(t(`configuration.universes.to.${state}_text`))
+  );
+  const universeNameField = () => ({ name: 'name', label: t('configuration.name'), min: 3, max: 100,
+    check: (name) => [...name.trim()].length < 3 || [...name.trim()].length > 50 ? t('configuration.universes.name_length') : '' });
+  const universeAddress = (id) => escapeHtml(`${apiPrefix}/universes?id=${encodeURIComponent(id)}`);
+  const universeRegistration = (open) => t(open ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed');
+  const fleetSpeed = (row) => fromUnits(row.fleetSpeedMultiplierMilli, 3, true);
+
+  function universeDirectory(rows) {
+    const title = t('configuration.universes.title');
+    return section(title, dataTable({ caption: title, rows, empty: t('configuration.none'), columns: [
+      { label: t('configuration.name'), html: (row) => `<a class="row-title long-text" data-universe="${escapeHtml(row.id)}" href="${universeAddress(row.id)}"><bdi>${escapeHtml(row.name)}</bdi></a>
+        <span class="row-note">#${escapeHtml(row.id)}${row.shardId ? ' · ' + escapeHtml(row.shardId) : ''}</span>` },
+      { label: t('configuration.universes.state'), html: (row) => universeState(row) + (row.mergedInto
+        ? `<span class="row-note">${escapeHtml(t('configuration.universes.merged_into', { id: row.mergedInto }))}</span>` : '') },
+      { label: t('configuration.universes.players'), number: true, value: (row) => formatNumber(row.players) },
+      { label: t('configuration.universes.speed'), number: true, value: (row) => `${formatNumber(row.speed)}×` },
+      { label: t('configuration.universes.fleet_speed'), number: true, value: (row) => `${fleetSpeed(row)}×` },
+      { label: t('configuration.universes.launch'), value: (row) => row.launchAt ? formatDateTime(row.launchAt * 1000) : '–' },
+      { label: t('configuration.universes.registration'), html: (row) => {
+        const early = row.launchAt * 1000 > Date.now();
+        const open = !row.mergedInto && row.state === 'online' && (early ? row.preregistrationOpen : row.registrationOpen);
+        const label = open && early ? t('configuration.universes.preregistration') : universeRegistration(open);
+        return escapeHtml(label) + (open && row.invitationOnly ? `<span class="row-note">${escapeHtml(t('configuration.universes.invite_only'))}</span>` : '');
+      } },
+      { label: t('configuration.actions'), html: (row) => `<a class="button secondary compact-button" href="${universeAddress(row.id)}">${escapeHtml(t('configuration.open'))}<span class="sr-only"> ${escapeHtml(row.name)}</span></a>` }
+    ] }), {
+      text: t('configuration.universes.text'),
+      action: `<button type="button" data-act="create">${escapeHtml(t('configuration.universes.create'))}</button>`
+    });
+  }
+
+  function universeDetails(row) {
+    const back = `<div class="toolbar"><a data-universe-list href="${escapeHtml(apiPrefix)}/universes?tab=list">← ${escapeHtml(t('configuration.universes.title'))}</a></div>`;
+    if (!row) return back + `<p class="callout" role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`;
+    const { id, name, state, mergedInto } = row;
+    const button = (action, label, tone) => actButton(action, id, t(label), name, tone);
+    const tools = (...buttons) => mergedInto ? '' : `<div class="button-row">${buttons.join('')}</div>`;
+    const message = (texts) => escapeHtml(texts?.[language] || texts?.['en-US'] || '');
+    const identity = section(name, facts([
+      [t('configuration.universes.state'), universeState(row)],
+      [t('configuration.universes.players'), escapeHtml(formatNumber(row.players))],
+      ...(row.shardId ? [[t('configuration.universes.database'), escapeHtml(row.shardId)]] : [])
+    ]) + (mergedInto ? `<p>${escapeHtml(t('configuration.universes.merged_into', { id: mergedInto }))}</p>` : tools(
+      ...NEXT_STATES[state].map((next) => button(`state-${next}`, `configuration.universes.to.${next}`, next === 'closed' ? 'danger' : 'secondary')),
+      button('announce', 'configuration.universes.announce')
+    )) + [row.maintenanceNotice, row.announcement].map(message).filter(Boolean).map((text) => `<p class="callout long-text">${text}</p>`).join(''), {
+      text: `#${id}`, action: mergedInto ? '' : button('rename', 'configuration.universes.rename')
+    });
+    const access = section(t('configuration.universes.access'), facts([
+      [t('configuration.universes.registration'), escapeHtml(universeRegistration(row.registrationOpen))],
+      ...accessFields().map((field) => [field.label, escapeHtml(showValue(field, row[field.name]))])
+    ]) + tools(
+      button('access', 'configuration.change'),
+      button('registration', row.registrationOpen ? 'configuration.universes.close_registration' : 'configuration.universes.open_registration'),
+      `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/registrations?universe=${Number(id)}">${escapeHtml(t('configuration.access.registrations'))}</a>`,
+      button('issue-invitation', 'configuration.universes.issue')
+    ) + (mergedInto ? '' : invitationList(row)));
+    const settings = section(t('configuration.settings.title'), facts([
+      [t('configuration.universes.speed'), escapeHtml(formatNumber(row.speed))],
+      [t('configuration.universes.fleet_speed'), escapeHtml(fleetSpeed(row))],
+      [t('configuration.universes.seed'), escapeHtml(String(row.seed))]
+    ]) + tools(
+      button('speed', 'configuration.universes.change_speed'), button('seed', 'configuration.universes.change_seed'),
+      can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
+    ));
+    return back + identity + access + settings;
+  }
+
+  function showUniverses(target, selected = null) {
     return loadPanel(target, readUniverses, (universes, seen, reload) => {
-      target.innerHTML = `${section(t('configuration.universes.title'), '', {
-        text: t('configuration.universes.text'),
-        action: `<button type="button" data-act="create">${escapeHtml(t('configuration.universes.create'))}</button>`
-      })}${universes.map((universe) => section(universe.name, `${facts([
-        [t('configuration.universes.state'), tipWord(
-          statusChip(t(`configuration.universes.state.${universe.state}`), UNIVERSE_TONES[universe.state]),
-          ['maintenance', 'closed'].includes(universe.state) && tipText(t(`configuration.universes.to.${universe.state}_text`))
-        )],
-        [t('configuration.universes.players'), escapeHtml(formatNumber(universe.players))],
-        [t('configuration.universes.speed'), escapeHtml(formatNumber(universe.speed))],
-        [t('configuration.universes.fleet_speed'), escapeHtml(fromUnits(universe.fleetSpeedMultiplierMilli, 3, true))],
-        [t('configuration.universes.registration'), escapeHtml(t(universe.registrationOpen ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed'))],
-        ...accessFields().map((field) => [field.label, escapeHtml(showValue(field, universe[field.name]))]),
-        [t('configuration.universes.seed'), escapeHtml(String(universe.seed))]
-      ])}${universe.announcement?.['en-US'] ? `<p class="callout">${escapeHtml(universe.announcement['en-US'])}</p>` : ''}${universe.mergedInto ? `<p>${escapeHtml(t('configuration.universes.merged_into', { id: universe.mergedInto }))}</p>` : `<div class="button-row">${[
-        ...NEXT_STATES[universe.state].map((state) => actButton(`state-${state}`, universe.id, t(`configuration.universes.to.${state}`), universe.name, state === 'closed' ? 'danger' : 'secondary')),
-        actButton('speed', universe.id, t('configuration.universes.change_speed'), universe.name),
-        actButton('access', universe.id, t('configuration.universes.access'), universe.name),
-        actButton('issue-invitation', universe.id, t('configuration.universes.issue'), universe.name),
-        actButton('registration', universe.id, t(universe.registrationOpen ? 'configuration.universes.close_registration' : 'configuration.universes.open_registration'), universe.name),
-        actButton('announce', universe.id, t('configuration.universes.announce'), universe.name),
-        actButton('seed', universe.id, t('configuration.universes.change_seed'), universe.name)
-      ].join('')}</div>${invitationList(universe)}`}`)).join('')}`;
       const find = (id) => universes.find((universe) => String(universe.id) === id);
+      target.innerHTML = selected === null ? universeDirectory(universes) : universeDetails(find(selected));
       const change = (id, options) => {
         const universe = find(id);
         return changeSomething({ seen, shard: shardOf(universe), command: true, reload, ...options, title: `${options.title}: ${universe.name}`, request: (values) => ({ path: `/api/admin/universes/${universe.id}`, method: 'PATCH', body: options.body(values) }) });
@@ -396,7 +449,7 @@
           title: t('configuration.universes.create'), text: t('configuration.universes.create_text'), isNew: true, command: true, reload,
           fields: [
             ...(several ? [{ name: 'shardId', label: t('configuration.universes.database'), type: 'choice', hint: t('configuration.universes.database_hint'), options: shards.filter((shard) => shard.takesUniverses).map((shard) => [shard.shardId, t('configuration.universes.database_option', { name: shard.shardId, count: shard.players })]) }] : []),
-            { name: 'name', label: t('configuration.name'), max: 100 },
+            universeNameField(),
             { name: 'speed', label: t('configuration.universes.speed'), type: 'whole', min: 1, max: 100, hint: t('configuration.universes.speed_hint') },
             { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
             { name: 'seed', label: t('configuration.universes.seed'), type: 'whole', optional: true, hint: t('configuration.universes.seed_hint') }
@@ -405,6 +458,11 @@
           request: ({ seed, shardId, ...values }) => ({ path: '/api/admin/universes', body: seed === null ? values : { ...values, seed }, ...(several ? { on: shardOf({ shardId }) } : {}) })
           });
         },
+        rename: (id) => change(id, {
+          title: t('configuration.universes.rename'), fields: [universeNameField()],
+          values: { name: find(id).name }, current: now(id),
+          body: ({ name }) => ({ change: 'rename', name })
+        }),
         'state-online': toState('online'),
         'state-maintenance': toState('maintenance'),
         'state-closed': toState('closed'),

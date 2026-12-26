@@ -133,6 +133,7 @@ async function create(name, shard) {
   const refused = await boss.edit({ ...(shard ? { shardId: shard } : {}), name, speed: '1', registrationOpen: true });
   if (refused) throw Error(refused);
   const [first, second] = [await one(`SELECT id FROM universes WHERE name = '${name}'`), await oneThere(`SELECT id FROM universes WHERE name = '${name}'`)];
+  await boss.follow(`[data-universe="${first || second}"]`);
   await boss.act('state-online', first || second);
   const late = await boss.edit();
   if (late) throw Error(late);
@@ -469,6 +470,7 @@ await part('seasons', async () => {
 await part('announcement', async () => {
   const text = `Storm over ${RUN}`;
   await boss.show('universes?tab=list');
+  await boss.follow(`[data-universe="${far.id}"]`);
   await boss.act('announce', far.id);
   await boss.until("!!document.querySelector('#edit-text-0')");
   const refused = await boss.edit({ 'text-0': text });

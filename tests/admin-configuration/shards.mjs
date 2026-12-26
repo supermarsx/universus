@@ -80,6 +80,7 @@ await page.until("!document.querySelector('dialog [data-review]').hidden");
 await save();
 const home = Object.keys(CONTAINERS).find((shard) => on(shard, `SELECT id FROM universes WHERE name = '${name}'`).length);
 const universe = on(home, `SELECT id FROM universes WHERE name = '${name}'`)[0][0];
+await page.click(`[data-universe="${universe}"]`);
 await act('state-online', universe);
 await save();
 const player = `Mover${RUN}`;

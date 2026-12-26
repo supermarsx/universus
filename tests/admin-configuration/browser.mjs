@@ -215,6 +215,14 @@ await part('universe-settings', async () => {
 
 await part('universes', async () => {
   await show('universes', 'list');
+  check('universes: the directory links to each world without inline editors',
+    await page.js("!!document.querySelector('main table a[data-universe=\"1\"]') && !document.querySelector('[data-act=registration]')"));
+  await page.click('[data-universe="1"]');
+  check('universes: opening a world gives it a separate address', await page.until("location.search==='?id=1' && !!document.querySelector('[data-act=rename]')"));
+  await page.js('history.back()');
+  check('universes: back restores the table', await page.until("!!document.querySelector('main table a[data-universe=\"1\"]')"));
+  await page.js('history.forward()');
+  check('universes: forward restores that world', await page.until("location.search==='?id=1' && !!document.querySelector('[data-act=rename]')"));
   await change('registration', 1);
   await register(`Late${RUN}`).then(
     () => check('universes: closed to new players', false),
@@ -231,13 +239,23 @@ await part('universes', async () => {
   await soon('universes: play stops', () => game('GET', '/api/planets'), ({ status, body }) => status === 503 && body.code === 'universe_maintenance');
   await change('state-online', 1);
   await soon('universes: play goes on', () => game('GET', '/api/planets'), ({ status }) => status === 200);
+  await page.click('[data-universe-list]');
+  await page.until("!!document.querySelector('[data-act=create]')");
   await page.press('Create universe', OPEN);
   await fill({ name: `Second ${RUN}`, speed: '2' });
   check('universes: a second one is created', await save() === '');
   const second = await one(`SELECT id FROM universes WHERE name = 'Second ${RUN}'`);
+  await page.click(`[data-universe="${second}"]`);
+  await page.until("!!document.querySelector('[data-universe-list]')");
   await change('state-online', second, null);
-  check('universes: and opened', (await page.js(`[...document.querySelectorAll('${OPEN} .panel')].find(n=>n.querySelector('h2').textContent==='Second ${RUN}').innerText`)).includes('Open'));
+  check('universes: and opened', (await page.js(`[...document.querySelectorAll('main .panel')].find(n=>n.querySelector('h2').textContent==='Second ${RUN}').innerText`)).includes('Open'));
+  await change('rename', second, { name: `Renamed ${RUN}` });
+  await show(`universes?id=${second}`);
+  check('universes: renaming preserves the link and only this world is editable',
+    await page.js(`[...document.querySelectorAll('main h2')].some(n=>n.textContent==='Renamed ${RUN}') && !document.querySelector('[data-act=rename][data-id="1"]')`));
   await page.look('universes-two');
+  await show('universes?id=missing');
+  check('universes: an unavailable ID opens no editor', await page.js("!!document.querySelector('main [role=alert]') && !document.querySelector('[data-act=rename]')"));
   await show('universes', 'merge');
   await page.look('universes-merge');
 });
@@ -252,6 +270,8 @@ await part('merge', async () => {
   await fill({ name: from, speed: '1', registrationOpen: true });
   await save();
   const source = await one(`SELECT id FROM universes WHERE name = '${from}'`);
+  await page.click(`[data-universe="${source}"]`);
+  await page.until("!!document.querySelector('[data-universe-list]')");
   await change('state-online', source);
   const mover = `Mover${RUN}`;
   const moverId = await register(mover, Number(source));
