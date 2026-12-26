@@ -22,12 +22,13 @@
 .scene-thing a { pointer-events: auto; color: var(--ice); }
 .is-far .scene-thing, .is-near .scene-sprite { position: absolute; left: calc(var(--x) * 100%); top: calc(var(--y) * 100%); height: calc(var(--size) * 100%); aspect-ratio: 1; transform: translate(-50%, -50%); }
 .is-far .scene-thing a, .is-far .scene-thing img { display: block; width: 100%; height: 100%; border-radius: 50%; }
-.is-far .scene-thing a { min-height: 0; }
+.is-far .scene-thing a { min-height: 0; position: relative; }
+.scene-terminator { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: #010308; opacity: .94; filter: blur(.5px); }
 /* A group in the sky: its link is the box around its pieces, so that it can be hit and shows the focus. */
 .is-near .scene-thing a { position: absolute; left: calc(var(--left) * 100%); top: calc(var(--top) * 100%); width: calc(var(--width) * 100%); height: calc(var(--height) * 100%); min-height: 0; border-radius: var(--radius); }
 /* By day a moon in the sky takes the colour of the air: its dark side is not to be seen. */
-.homeworld[data-view="ground"][data-time="day"] .is-far { mix-blend-mode: screen; }
-.homeworld[data-view="ground"] .is-far { opacity: calc(.82 + .18 * var(--night)); }
+.homeworld[data-view="ground"][data-time="day"] .is-far:has([data-thing="moon"]) { mix-blend-mode: screen; }
+.homeworld[data-view="ground"] .is-far:has([data-thing="moon"]) { opacity: calc(.82 + .18 * var(--night)); }
 .scene-sprite { display: inline-grid; place-items: center; }
 .scene-sprite img, .is-near .scene-sprite .icon { width: 100%; height: 100%; object-fit: contain; }
 .is-near .scene-sprite .icon { filter: drop-shadow(0 0 2px var(--void)); }

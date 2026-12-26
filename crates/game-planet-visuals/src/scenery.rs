@@ -14,6 +14,8 @@ pub struct DayCycle {
     pub length_seconds: u32,
     /// How far the day was at the beginning of the Unix time.
     pub offset_seconds: u32,
+    pub tidally_locked: bool,
+    pub moon: bool,
 }
 
 impl DayCycle {
@@ -27,6 +29,8 @@ impl DayCycle {
         Self {
             length_seconds: length as u32,
             // Draw longitude separately so fast rotation does not imply dawn.
+            tidally_locked: false,
+            moon: false,
             offset_seconds: (mixed(seed ^ 0xDA7) % length) as u32,
         }
     }
@@ -64,9 +68,18 @@ impl PictureSpec {
         // A public moon icon omits its parent. Use the same slower cycle
         // there as in the owner's wide surface and orbital views.
         if MOON_ARCHETYPES.contains(&self.archetype) {
-            DayCycle::between_hours(self.seed, 36, 96)
+            DayCycle {
+                moon: true,
+                ..DayCycle::between_hours(self.seed, 36, 96)
+            }
         } else {
-            DayCycle::of(self.seed)
+            DayCycle {
+                tidally_locked: matches!(
+                    self.archetype,
+                    "tidally-locked-eyeball" | "twilight-belt"
+                ),
+                ..DayCycle::of(self.seed)
+            }
         }
     }
 
@@ -116,6 +129,15 @@ mod tests {
     }
 
     #[test]
+    fn tidal_lock_is_independent_of_seed() {
+        for key in ["tidally-locked-eyeball", "twilight-belt"] {
+            for seed in 0..10 {
+                let day = spec(key, seed).day_cycle();
+                assert!(day.tidally_locked && !day.moon);
+            }
+        }
+    }
+    #[test]
     fn a_day_follows_from_the_seed_and_no_two_neighbours_share_it() {
         let days = (0..500).map(DayCycle::of).collect::<Vec<_>>();
         for (seed, day) in days.iter().enumerate() {
@@ -135,7 +157,9 @@ mod tests {
             DayCycle::of(1),
             DayCycle {
                 length_seconds: 79_723,
-                offset_seconds: 17_405
+                offset_seconds: 17_405,
+                tidally_locked: false,
+                moon: false
             }
         );
     }
@@ -147,6 +171,7 @@ mod tests {
                 let mut moon = spec(key, seed);
                 moon.kind = PictureKind::Globe128;
                 let day = moon.day_cycle();
+                assert!(day.moon && !day.tidally_locked);
                 assert!((36 * 3600..=96 * 3600).contains(&day.length_seconds));
                 assert!(day.offset_seconds < day.length_seconds);
                 moon.kind = PictureKind::Surface1920;

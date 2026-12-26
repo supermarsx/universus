@@ -2,12 +2,12 @@
 
   /**
    * The one clock for day and night in all pictures (IMG-017). A planet or
-   * moon of the API has `day: { lengthSeconds, offsetSeconds }`; with the time
+   * moon of the API has `day: { lengthSeconds, offsetSeconds, tidallyLocked, moon }`; with the time
    * of the server everybody sees the same hour there, also after a reload. The
    * player can choose day or night for all pictures; the browser remembers it.
    *
    *   daytime.at(place)     { part, night, changesAt, byHand }
-   *                         part: 'day', 'dusk', 'night' or 'dawn'
+   *                         part: 'day', 'dusk', 'night', 'dawn' or fixed 'twilight'
    *                         night: 0 to 1, how much of a night picture shows
    *                         changesAt: ms of the next part, or null
    *   { actual: true } on at or watch follows the clock even during a preview.
@@ -40,6 +40,7 @@
     }
 
     function cycle(place) {
+      if (place?.day?.tidallyLocked) return null;
       const length = numeric(place?.day?.lengthSeconds) * 1000;
       if (!(length > 0)) return null;
       const now = serverNow();
@@ -64,6 +65,7 @@
 
     function at(place, { actual = false } = {}) {
       const byHand = !actual && choice() !== 'auto';
+      if (!byHand && place?.day?.tidallyLocked) return { part: 'twilight', night: 0, changesAt: null, byHand };
       const local = !byHand && cycle(place);
       if (!local) {
         const part = byHand ? choice() : 'day';
@@ -78,6 +80,17 @@
       const eased = soft * soft * (3 - 2 * soft);
       const night = { dawn: 1 - eased, day: 0, dusk: eased, night: 1 }[part];
       return { part, night, changesAt: start + until * length, byHand };
+    }
+
+    // The parent is backlit at local noon and full at midnight. The local
+    // horizon crossings coincide with the centres of dawn and dusk.
+    function parentPhase(place, { actual = false } = {}) {
+      const local = cycle(place);
+      if (!local) return { lit: 1, right: false };
+      if (!actual && choice() !== 'auto') return { lit: choice() === 'night' ? 1 : 0, right: false };
+      const { now, start, length } = local;
+      const angle = ((now - start) / length - 0.25 - TWILIGHT / 2) * 2 * Math.PI;
+      return { lit: (1 - Math.cos(angle)) / 2, right: (Math.sin(angle) > 0) !== !!place.scenery?.sunRight };
     }
 
     const light = ({ part, night }) => (night > 0.5 || (night === 0.5 && part === 'dusk') ? 'night' : 'day');
@@ -100,7 +113,7 @@
         queued = true;
         queueMicrotask(() => { queued = false; tell(); });
       }
-      return ` data-cycle="${numeric(place.day.lengthSeconds)}:${numeric(place.day.offsetSeconds)}" data-light="${look(place)}"`;
+      return ` data-cycle="${numeric(place.day.lengthSeconds)}:${numeric(place.day.offsetSeconds)}${place.day.tidallyLocked ? ":1" : ""}" data-light="${look(place)}"`;
     }
 
     function tell() {
@@ -116,8 +129,8 @@
         watcher.listener(state);
       }
       for (const globe of document.querySelectorAll?.('[data-globe][data-cycle]') || []) {
-        const [lengthSeconds, offsetSeconds] = globe.dataset.cycle.split(':').map(Number);
-        const place = { day: { lengthSeconds, offsetSeconds } };
+        const [lengthSeconds, offsetSeconds, locked] = globe.dataset.cycle.split(':').map(Number);
+        const place = { day: { lengthSeconds, offsetSeconds, tidallyLocked: locked === 1 } };
         const state = at(place);
         next = Math.min(next, nextChange(place, state));
         if (globe.dataset.light !== light(state)) globe.dataset.light = light(state);
@@ -143,5 +156,5 @@
     // A computer that slept has missed its timers.
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tell(); });
     document.addEventListener('universus:clock', tell);
-    return { at, events, look, watch, choice, choose, globeClock };
+    return { at, events, parentPhase, look, watch, choice, choose, globeClock };
   })();

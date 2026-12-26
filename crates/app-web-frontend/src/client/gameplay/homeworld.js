@@ -211,7 +211,19 @@
   });
   const utcDate = new Intl.DateTimeFormat(language, { timeZone: 'UTC', day: 'numeric', month: 'short' });
 
+  // Project a great circle onto the globe. At quarter phase the ellipse
+  // becomes a line. Disc radii match the square textures in globe/mod.rs.
+  function parentShadow({ lit, right }, ringed) {
+    if (lit >= 1) return '';
+    const r = ringed ? 27.2 : 41.4;
+    const edge = right ? 0 : 1;
+    const arc = lit < 0.5 ? edge : 1 - edge;
+    const width = (Math.abs(1 - 2 * lit) * r).toFixed(3);
+    return `M0 -${r}A${r} ${r} 0 0 ${edge} 0 ${r}A${width} ${r} 0 0 ${arc} 0 -${r}Z`;
+  }
+
   function sunTimes(place) {
+    if (place?.day?.tidallyLocked) return { icon: 'phase-dusk', title: t('gameplay.home.twilight'), text: t('gameplay.home.locked') };
     const events = daytime.events(place);
     if (!events) return null;
     const now = serverNow();
@@ -222,6 +234,7 @@
     const windowOf = ({ begins, ends }) => `${time(begins)} – ${time(ends)}`;
     return {
       icon: 'clock', title: `${t('shell.server_time')} · ${utcTime.resolvedOptions().timeZone}`,
+      ...(place.day.moon ? { note: t('gameplay.home.parent_light', { percent: Math.round(daytime.parentPhase(place, { actual: true }).lit * 100) }) } : {}),
       rows: [
         [t('gameplay.home.sunrise'), time(events.dawn.middle)],
         [t('gameplay.home.dawn'), windowOf(events.dawn)],
@@ -247,7 +260,7 @@
       orbit: { day: ['bannerUrl', 'bannerLargeUrl'], night: ['bannerNightUrl', 'bannerNightLargeUrl'] },
       ground: { day: ['surfaceUrl', 'surfaceLargeUrl'], night: ['surfaceNightUrl', 'surfaceNightLargeUrl'] }
     }[view][look]);
-    const partName = (part) => ({ day: () => t('gameplay.home.day'), dusk: () => t('gameplay.home.dusk'), night: () => t('gameplay.home.night'), dawn: () => t('gameplay.home.dawn') }[part]());
+    const partName = (part) => ({ twilight: () => t('gameplay.home.twilight'), day: () => t('gameplay.home.day'), dusk: () => t('gameplay.home.dusk'), night: () => t('gameplay.home.night'), dawn: () => t('gameplay.home.dawn') }[part]());
     function sentence(state, part) {
       const { at } = state;
       const values = { name: at.name, time: partName(part) };
@@ -336,7 +349,7 @@
       const update = ({ part }) => {
         if (badge.dataset.phase === part) return;
         badge.dataset.phase = part;
-        const symbols = { day: 'phase-day', night: 'phase-night', dawn: 'phase-dawn', dusk: 'phase-dusk' };
+        const symbols = { twilight: 'phase-dusk', day: 'phase-day', night: 'phase-night', dawn: 'phase-dawn', dusk: 'phase-dusk' };
         $('[data-phase-icon]', badge).innerHTML = icon(symbols[part]);
         const name = partName(part);
         $('[data-phase-name]', badge).textContent = name;
@@ -375,13 +388,14 @@
     function thingHtml(own, thing, look) {
       const other = { moon: own.state.moon, parent: own.state.parent }[thing.name];
       const globeOf = () => {
-        // Each body follows its own rotation, including when seen in another sky.
-        const dark = daytime.look(other) === 'night' && other?.globeNightUrl;
+        // The parent is phased by the moon's clock over its daylight texture.
+        const dark = thing.name !== 'parent' && daytime.look(other) === 'night' && other?.globeNightUrl;
         const field = dark ? 'globeNightUrl' : thing.name === 'parent' ? 'globeUrl' : 'globe256Url';
         const large = !dark && thing.name === 'parent' ? 'globe1024Url' : '';
         const image = pictures.html(other, field, { width: 256, height: 256, lazy: true });
-        if (!large || !(window.devicePixelRatio > 1.5)) return image;
-        return pictures.html(other, large, { width: 256, height: 256, lazy: true });
+        if (thing.name !== 'parent') return image;
+        const texture = large && window.devicePixelRatio > 1.5 ? pictures.html(other, large, { width: 256, height: 256, lazy: true }) : image;
+        return texture + '<svg class="scene-terminator" aria-hidden="true" viewBox="-50 -50 100 100"><path/></svg>';
       };
       const sprite = ({ key, symbol, resource = '', way = '' }, index) => {
         const path = typeof art === 'undefined' || !key ? '' : safeAssetPath(art.url(`layer-${key}-${look}`));
@@ -404,7 +418,7 @@
       const radius = numeric(at.scenery?.discRadius) || 0.7;
       // Farther away than the planet below, so smaller than side by side.
       if (name === 'moon') return viewFor(own.state) === 'orbit' ? Math.min(0.30, Math.max(0.07, radius * share * 0.55)) : Math.min(0.20, Math.max(0.08, share * 0.24));
-      return viewFor(own.state) === 'orbit' ? Math.min(0.46, Math.max(0.26, share * 0.12)) : Math.min(0.40, Math.max(0.24, share * 0.10));
+      return viewFor(own.state) === 'orbit' ? Math.min(0.46, Math.max(0.26, share * 0.12)) : Math.min(0.44, Math.max(0.34, share * 0.12));
     }
 
     /** Puts every thing where it belongs, and leaves out what is not there. */
@@ -417,7 +431,7 @@
       const view = at.scenery || { discX: 0.73, discY: 0.66, discRadius: 0.75, horizon: 0.47 };
       const shown = things.filter(({ spot }) => spot === 'both' || spot === viewFor(own.state));
       const layerOf = ({ name, spot }) => (spot === 'ground' ? 'is-ground' : ['moon', 'parent'].includes(name) ? 'is-far' : 'is-near');
-      const mark = JSON.stringify([viewFor(own.state), look, daytime.look(own.state.moon || own.state.parent), shown.map(({ name, text, sprites }) => [name, text, sprites.length]), own.state.moon?.globe256Url, own.state.parent?.globeUrl]);
+      const mark = JSON.stringify([viewFor(own.state), look, daytime.look(own.state.moon), shown.map(({ name, text, sprites }) => [name, text, sprites.length]), own.state.moon?.globe256Url, own.state.parent?.globeUrl]);
       if (mark !== own.mark) {
         own.mark = mark;
         const focused = document.activeElement?.closest?.('[data-key]')?.dataset.key;
@@ -451,9 +465,14 @@
         const spots = [];
         if (thing.name === 'moon' || thing.name === 'parent') {
           const size = sizeOfOther(own, thing.name);
-          const [x, y] = orbit ? around(view, 152 + sway * 14, outside + 0.24 + size / numeric(view.discRadius) / 2) : [view.sunRight ? 0.30 + sway * 0.05 : 0.70 - sway * 0.05, 0.10 + size / 2];
+          const [x, y] = orbit ? around(view, 152 + sway * 14, outside + 0.24 + size / numeric(view.discRadius) / 2) : [view.sunRight ? 0.30 + sway * 0.05 : 0.70 - sway * 0.05, (thing.name === 'parent' ? 0.025 : 0.10) + size / 2];
           body = held(x, y, size);
           set(node, body);
+          if (thing.name === 'parent') {
+            const shadow = $('.scene-terminator path', node);
+            const path = parentShadow(daytime.parentPhase(at), own.state.parent?.scenery?.ringed);
+            if (shadow && shadow.getAttribute('d') !== path) shadow.setAttribute('d', path);
+          }
           links.push(groupBox([body]));
         } else if (thing.name === 'debris') {
           sprites.forEach((sprite, index) => {

@@ -31,7 +31,7 @@ function page({ now = 0, kept = {} } = {}) {
   };
   const files = ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/daytime.js', 'src/client/gameplay/homeworld.js'];
   const parts = new Function(...Object.keys(known), `${files.map(read).join('\n')}
-    return { daytime, sunTimes, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, clearOf, anchorage, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
+    return { daytime, sunTimes, parentShadow, SCENE_STEPS, stepOf, debrisPieces, unitsInPicture, fleetsInPicture, thingsInPicture, groupBox, clearOf, anchorage, freeSpot, livingPoints, SHIPS_BY_SIZE, FLYING };`)(...Object.values(known));
   return { ...parts, clock, kept };
 }
 
@@ -375,4 +375,46 @@ test('every picture the engine offers is used by a page', () => {
   const folder = new URL('../../src/client/', import.meta.url);
   const scripts = readdirSync(folder, { recursive: true }).filter((name) => name.endsWith('.js')).map((name) => readFileSync(new URL(name.replaceAll('\\', '/'), folder), 'utf8')).join('\n');
   assert.deepEqual(offered.filter((name) => !new RegExp(`['"]${name}['"]`).test(scripts)), []);
+});
+
+test('tidal lock keeps the actual badge in twilight across previews, reloads and days', () => {
+  const { daytime, clock, sunTimes } = page();
+  const place = { day: { tidallyLocked: true, lengthSeconds: 1000, offsetSeconds: 98 } };
+  const labels = [];
+  const stop = daytime.watch(place, state => labels.push(state.part));
+  assert.equal(daytime.events(place), null);
+  assert.equal(daytime.at(place).changesAt, null);
+  assert.equal(clock.timers.length, 0);
+  assert.match(daytime.globeClock(place), /data-cycle="1000:98:1"/);
+  clock.now += 123456789;
+  for (const preview of ['night', 'day']) {
+    daytime.choose(preview);
+    assert.equal(daytime.look(place), preview);
+    assert.equal(daytime.at(place, { actual: true }).part, 'twilight');
+    assert.match(sunTimes(place).text, /horizon/);
+  }
+  daytime.choose('auto');
+  assert.deepEqual(labels, ['night', 'day', 'twilight']);
+  assert.equal(page({ now: clock.now }).daytime.at(place).part, 'twilight');
+  stop();
+});
+
+test('the lunar sky phases the parent around local noon with opposite quarter discs', () => {
+  const { daytime, clock, sunTimes, parentShadow } = page();
+  const moon = { day: { moon: true, lengthSeconds: 100, offsetSeconds: 3 } };
+  const phase = seconds => { clock.now = seconds * 1000; return daytime.parentPhase(moon); };
+  const dawn = phase(0);
+  assert.ok(Math.abs(dawn.lit - 0.5) < 1e-6);
+  assert.match(parentShadow(dawn, false), /A0.000 /);
+  assert.equal(phase(25).lit, 0);
+  assert.match(parentShadow(phase(25), true), /A27.2 /);
+  assert.match(sunTimes(moon).note, / 0%/);
+  const dusk = phase(50);
+  assert.notEqual(dawn.right, dusk.right);
+  assert.ok(Math.abs(dusk.lit - 0.5) < 1e-6);
+  assert.equal(parentShadow(phase(75), false), '');
+  assert.equal(phase(175).lit, 1);
+  daytime.choose('day');
+  assert.equal(daytime.parentPhase(moon).lit, 0);
+  assert.match(sunTimes(moon).note, / 100%/);
 });

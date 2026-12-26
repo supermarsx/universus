@@ -29,7 +29,11 @@ Implemented renderer outputs:
 - `render_orbital_banner_with_progress` draws the orbital view.
 - `render_planet` writes day/night icons, day/night overview banners, profile JSON, and preview HTML by default. `--emit-manifest` adds a JSON manifest with byte lengths and SHA-256 hashes for every listed artifact.
 
-### Globe renderer (version 37)
+### Globe renderer (version 38)
+
+- On tidally locked eyeball and twilight-belt worlds, settlement lights follow the narrow band just inside the night rim. At the settlement the sun sits three degrees above the horizon. The clock marks permanent twilight and omits sunrise and sunset. Manual previews remain available.
+- Moons have no atmospheric skylight and a sharper terrain shadow. Their sky uses the actual parent globe. The client projects an elliptical shadow onto that texture using the moon’s server-relative hour, showing opposite halves at dawn and dusk, a full planet at midnight and a dark disc at noon. This is a geometric overlay on a fixed texture. Ring illumination stays baked into the image.
+- Abandoned cities show ruined roofs and weathered facades until reclaimed. Above a giant’s clouds, settlement stages add up to five platforms with domes, tanks and cloud intakes. The platforms reflect overall development, not individual building counts.
 
 `src/globe/` draws the planet seen from space. `render_globe(profile, size, options, scene, mode)` covers every archetype. `GlobeScene` holds the phase and the development level (0 to 5), which adds city lights on the night side. At level 0 nobody lives there: only nature gives light, such as lava, aurora and stars (IMG-017). Lights stand on dry land without ice. Dark ground, such as basalt, iron or carbon, gets more starlight at night, so that an empty night is never a black disc. `GLOBE_RENDERER_VERSION` covers globes, landscapes and orbital views. It must be part of every image cache key and must rise whenever pixels change.
 

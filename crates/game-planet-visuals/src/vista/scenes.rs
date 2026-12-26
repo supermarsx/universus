@@ -420,7 +420,11 @@ pub(super) fn of(profile: &PlanetVisualProfile, spec: &GlobeSpec) -> Scene {
         weather,
         eye,
         sun_side,
-        sun_lift,
+        sun_lift: if family == GlobeFamily::Eyeball {
+            3.0
+        } else {
+            sun_lift
+        },
         water_share,
     }
 }

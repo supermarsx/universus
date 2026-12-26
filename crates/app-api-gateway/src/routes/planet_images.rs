@@ -330,6 +330,8 @@ pub(super) struct OwnPictures {
 struct DayPayload {
     length_seconds: u32,
     offset_seconds: u32,
+    tidally_locked: bool,
+    moon: bool,
 }
 
 impl From<game_planet_visuals::DayCycle> for DayPayload {
@@ -337,6 +339,8 @@ impl From<game_planet_visuals::DayCycle> for DayPayload {
         Self {
             length_seconds: day.length_seconds,
             offset_seconds: day.offset_seconds,
+            tidally_locked: day.tidally_locked,
+            moon: day.moon,
         }
     }
 }
@@ -970,6 +974,20 @@ mod tests {
             .filter_map(known_archetype)
             .collect::<BTreeSet<_>>();
         assert_eq!(BODIES.len(), keys.len() * (1 + MOON_ARCHETYPES.len()));
+    }
+
+    #[test]
+    fn tidal_lock_and_moon_clock_are_distinct_on_the_wire() {
+        let clock = |place: Subject| {
+            let spec = place.view(PictureKind::Globe128, GlobePhase::Day, 0);
+            serde_json::to_value(DayPayload::from(spec.day_cycle())).unwrap()
+        };
+        let planet = clock(Subject::planet("twilight-belt", 19));
+        assert_eq!(planet["tidallyLocked"], true);
+        assert_eq!(planet["moon"], false);
+        let moon = clock(Subject::moon_of("twilight-belt", 19));
+        assert_eq!(moon["tidallyLocked"], false);
+        assert_eq!(moon["moon"], true);
     }
 
     #[test]

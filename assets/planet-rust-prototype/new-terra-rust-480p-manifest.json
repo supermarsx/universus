@@ -37,7 +37,7 @@
     "icon": 4
   },
   "executionMode": "automatic",
-  "globeRendererVersion": 37,
+  "globeRendererVersion": 38,
   "gpuBackends": [
     {
       "activeHardwareAccelerated": false,

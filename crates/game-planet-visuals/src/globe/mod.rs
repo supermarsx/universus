@@ -40,7 +40,7 @@ use rings::Rings;
 use std::sync::Mutex;
 
 /// Part of a cached globe's identity: raise it whenever the pixels change.
-pub const GLOBE_RENDERER_VERSION: u32 = 37;
+pub const GLOBE_RENDERER_VERSION: u32 = 38;
 
 /// Disc radius as a share of the image width. The rest is room for the air.
 const DISC_RADIUS: f32 = 0.414;
@@ -193,6 +193,7 @@ impl View {
 }
 
 pub(crate) struct Globe {
+    tidally_locked: bool,
     spec: GlobeSpec,
     seed: u64,
     /// Differs between kinds of planet, so that equal seeds do not settle in
@@ -292,10 +293,12 @@ impl Globe {
         scene: GlobeScene,
         threads: usize,
     ) -> Self {
-        let spec = GlobeFamily::of(profile).spec(profile, scene.phase.sun());
+        let family = GlobeFamily::of(profile);
+        let spec = family.spec(profile, scene.phase.sun());
         let night = scene.phase == GlobePhase::Night;
         let adapted = if night { adaptation(&spec) } else { 1.0 };
         Self {
+            tidally_locked: family == GlobeFamily::Eyeball,
             spec,
             seed: profile.seed,
             colony_seed: colony_seed(profile),
@@ -744,7 +747,7 @@ impl Colony {
         // picture shows them. The dark strip of the day is too narrow for that:
         // the towns of all planets would crowd into the same corner.
         let night = sun.z < 0.0;
-        for _ in 0..400 {
+        for _ in 0..if globe.tidally_locked { 2400 } else { 400 } {
             // Every stage adds sites and keeps the earlier ones.
             if colony.sites.len() >= 12 + usize::from(stage) * 6 {
                 break;
@@ -756,6 +759,10 @@ impl Colony {
             }
             let n = to_sphere(x, y);
             let mu = n.dot(sun);
+            // On a locked planet the habitable strip is just inside the night rim.
+            if globe.tidally_locked && !(-0.16..-0.06).contains(&mu) {
+                continue;
+            }
             let p = pose.object(n);
             // On living worlds towns lie on dry land without ice.
             let surface = &globe.spec.surface;
@@ -985,4 +992,43 @@ pub(crate) fn parallel_rows<T: Send>(
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tidal_tests {
+    use super::*;
+    use crate::ProfileSeedInput;
+
+    #[test]
+    fn tidal_colonies_follow_the_twilight_border() {
+        let profile = PlanetVisualProfile::from_seed_input(
+            ProfileSeedInput::new(77)
+                .with_archetype_key("catalog.archetype.twilight-belt".to_owned()),
+        );
+        let view = View {
+            width: 256,
+            height: 256,
+            centre: (128.0, 128.0),
+            radius: 106.0,
+            scale: 1,
+        };
+        for phase in [GlobePhase::Day, GlobePhase::Night] {
+            let globe = Globe::new(
+                &profile,
+                view,
+                GlobeScene {
+                    phase,
+                    development: 5,
+                },
+                1,
+            );
+            let pose = globe.pose(0.0);
+            let colony = Colony::new(&globe, &pose, globe.sun);
+            let sun = pose.object(globe.sun);
+            assert!(!colony.sites.is_empty(), "{phase:?}");
+            for (p, _) in colony.sites {
+                assert!((-0.161..-0.059).contains(&p.dot(sun)));
+            }
+        }
+    }
 }

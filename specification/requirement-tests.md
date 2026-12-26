@@ -469,7 +469,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IMG-006 | By hand: a person has to score the pictures |
 | IMG-007 | `crates/game-planet-visuals/tests/globe_contract.rs::thread_count_never_changes_a_pixel`, `pics/pictures::every_address_answers_first_with_a_stand_in_and_then_with_the_picture` |
 | IMG-008 | `crates/game-planet-visuals/tests/visual_archetype_contract.rs::giants_are_banded_along_one_direction`, `crates/game-planet-visuals/tests/globe_contract.rs::only_ringed_planets_reach_past_their_disc_and_the_dark_side_stays_readable` (part) |
-| IMG-009 | `crates/game-planet-visuals/tests/vista_contract.rs::settlements_grow_with_development_on_solid_ground_only` |
+| IMG-009 | `crates/game-planet-visuals/tests/vista_contract.rs::settlements_grow_with_development_on_solid_ground` |
 | IMG-010 | `pics/pictures::a_large_universe_orders_only_what_is_looked_at` |
 | IMG-011 | `pics/pictures::several_workers_draw_every_picture_once` |
 | IMG-012 | `pics/pictures::every_address_answers_first_with_a_stand_in_and_then_with_the_picture` |
@@ -485,10 +485,10 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | IMG-022 | Open: smoke, scorch marks and flicker are not built |
 | IMG-023 | Open: buildings and time of day are proved by `crates/game-planet-visuals/src/vista/mod.rs::construction_moves_neither_the_land_nor_the_sun`, continents by `crates/game-planet-visuals/src/globe/coastlines.rs::coastlines_stay_as_version_36_drew_them`; landscapes in later versions of the renderer are not |
 | IMG-024 | Open: not built for every type |
-| IMG-025 | Open: planets of the city type are dark at night, but by day the city does not look abandoned yet. The lights are proved by the tests of IMG-017 |
-| IMG-026 | Open: the landscape of a giant shows no buildings |
-| IMG-027 | Open: these worlds still have a change of day and night |
-| IMG-028 | Open: the planet in the sky has no phase |
+| IMG-025 | `crates/game-planet-visuals/src/vista/mod.rs::abandoned_towers_are_ruins_until_their_quarter_is_rebuilt` and the night lighting tests in IMG-017 |
+| IMG-026 | Partial. `crates/game-planet-visuals/tests/vista_contract.rs::cloud_platforms_grow_over_both_kinds_of_giant` covers staged platforms and cloud intakes. Individual buildings and defences have no separate platform placement |
+| IMG-027 | `crates/game-planet-visuals/src/globe/mod.rs::tidal_colonies_follow_the_twilight_border`, `crates/game-planet-visuals/src/vista/mod.rs::tidal_settlements_see_a_low_sun_and_moons_have_no_skylight`, `crates/app-web-frontend/tests/client/homeworld.test.mjs` (tidal lock and previews) |
+| IMG-028 | `crates/game-planet-visuals/src/vista/mod.rs::tidal_settlements_see_a_low_sun_and_moons_have_no_skylight` and `crates/app-web-frontend/tests/client/homeworld.test.mjs` (parent phase and quarter discs) |
 | IMG-029 | `crates/game-galaxy/src/star.rs::a_system_keeps_its_star`, `crates/game-galaxy/src/star.rs::every_class_is_as_frequent_as_planned`, `crates/game-galaxy/src/star.rs::orbits_lie_in_order_and_fit_the_temperature` |
 | IMG-030 | `gw/galaxy_routes::two_players_see_each_other_and_nobody_from_another_universe` (part) |
 | IMG-031 | `crates/game-object-visuals/tests/lists.rs::every_unit_has_a_picture_and_every_picture_a_unit`, `crates/game-object-visuals/tests/lists.rs::every_building_has_a_picture_and_every_picture_a_building`, `crates/game-object-visuals/tests/lists.rs::every_technology_has_a_picture_and_every_picture_a_technology`, `crates/app-web-frontend/tests/client/art.test.mjs` |
