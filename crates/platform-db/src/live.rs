@@ -76,6 +76,7 @@ const READ_LIVE_EVENTS: &str = "
                      AND player_has_blocked(block.user_id, line.user_id, 'chat')
                ) AS hidden_from,
                line.id, line.channel_id, line.user_id, line.message, author.username,
+               line.reply_to_id, visible_staff_badge(line.user_id) AS staff_badge,
                to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
                    AS sent_at
         FROM live_events AS event
@@ -85,12 +86,13 @@ const READ_LIVE_EVENTS: &str = "
         LEFT JOIN alliances AS alliance ON alliance.id = channel.alliance_id
         LEFT JOIN users AS founder ON founder.id = alliance.founder_id
         LEFT JOIN chat_messages AS line ON line.id = event.chat_line_id
-               AND event.event_type = 'chat.line' AND NOT line.is_deleted
+               AND event.event_type IN ('chat.line','chat.reactions') AND NOT line.is_deleted
+               AND line.sent_at >= statement_timestamp() - INTERVAL '48 hours'
         LEFT JOIN users AS author ON author.id = line.user_id
         WHERE event.transaction_id >= pg_snapshot_xmin($1::TEXT::PG_SNAPSHOT)
           AND NOT pg_visible_in_snapshot(event.transaction_id, $1::TEXT::PG_SNAPSHOT)
           AND event.transaction_id < pg_snapshot_xmax(pg_current_snapshot())
-          AND (event.event_type <> 'chat.line' OR line.id IS NOT NULL)
+          AND (event.event_type NOT IN ('chat.line','chat.reactions') OR line.id IS NOT NULL)
           AND (event.chat_line_id IS NULL OR event.event_type = 'chat.line'
                OR channel.id IS NOT NULL)
     ) AS event ON event.universe_id IS NOT NULL
@@ -214,7 +216,7 @@ fn live_event(row: &Row) -> Option<LiveEvent> {
         },
         (None, None) => LiveAudience::Universe { universe_id },
     };
-    let content = if row.get::<_, Option<i32>>("id").is_some() {
+    let content = if row.get::<_, &str>("event_type") == "chat.line" {
         LiveContent::ChatLine(chat_line(row))
     } else {
         let Json(payload) = row.get("payload");

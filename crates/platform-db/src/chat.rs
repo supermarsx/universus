@@ -156,6 +156,43 @@ pub struct ChatHistory {
     pub has_more: bool,
 }
 
+#[derive(Default, Debug)]
+pub struct ChatReactions {
+    pub counts: BTreeMap<String, i64>,
+    pub mine: Vec<String>,
+}
+
+// One query for the whole page. Only the current viewer's choices and
+// counts are exposed. A blocked player cannot communicate by reaction.
+async fn line_reactions<C: GenericClient + Sync>(
+    client: &C,
+    viewer: i32,
+    ids: &[i32],
+) -> ChatResult<BTreeMap<i32, ChatReactions>> {
+    let mut result = BTreeMap::<i32, ChatReactions>::new();
+    if ids.is_empty() {
+        return Ok(result);
+    }
+    for row in client
+        .query(
+            "SELECT message_id, reaction_type, count(*) AS total, bool_or(user_id = $1) AS mine
+         FROM chat_message_reactions WHERE message_id = ANY($2)
+          AND NOT player_has_blocked($1, user_id, 'chat')
+         GROUP BY message_id,reaction_type ORDER BY message_id,reaction_type",
+            &[&viewer, &ids],
+        )
+        .await?
+    {
+        let reactions = result.entry(row.get("message_id")).or_default();
+        let kind: String = row.get("reaction_type");
+        if row.get("mine") {
+            reactions.mine.push(kind.clone());
+        }
+        reactions.counts.insert(kind, row.get("total"));
+    }
+    Ok(result)
+}
+
 /// Text of a timestamp column in the form of the API.
 const SENT_AT: &str =
     "to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sent_at";
@@ -192,8 +229,20 @@ impl Database {
         command_id: &str,
         text: &str,
     ) -> ChatResult<ChatSendResult> {
+        self.send_chat_reply(user_id, channel_id, command_id, text, None)
+            .await
+    }
+
+    pub async fn send_chat_reply(
+        &self,
+        user_id: i32,
+        channel_id: i32,
+        command_id: &str,
+        text: &str,
+        reply_to_id: Option<i32>,
+    ) -> ChatResult<ChatSendResult> {
         let command_id = check_command_id(command_id).map_err(ChatError::Invalid)?;
-        let fingerprint = send_fingerprint(channel_id, text);
+        let fingerprint = send_fingerprint(channel_id, text, reply_to_id);
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
         // One send of a player at a time, so that retries, mutes and the limit hold.
@@ -212,7 +261,8 @@ impl Database {
             .query_opt(
                 &format!(
                     "SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
-                            {SENT_AT}, line.request_fingerprint
+                            {SENT_AT}, line.request_fingerprint, line.reply_to_id,
+                            visible_staff_badge(line.user_id) AS staff_badge
                      FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
                      WHERE line.user_id = $1 AND line.command_id = $2"
                 ),
@@ -284,20 +334,33 @@ impl Database {
                 &[&CHANNEL_LOCK, &channel_id],
             )
             .await?;
+        if let Some(parent) = reply_to_id {
+            transaction
+                .query_opt(
+                    "SELECT 1 FROM chat_messages AS target
+                 WHERE target.id = $1 AND target.channel_id = $2 AND NOT target.is_deleted
+                   AND NOT player_has_blocked($3,target.user_id,'chat')
+                   AND EXISTS (SELECT 1 FROM chat_history_window($2) WHERE id = $1)
+                 FOR SHARE OF target",
+                    &[&parent, &channel_id, &user_id],
+                )
+                .await?
+                .ok_or(ChatError::LineNotFound)?;
+        }
         let row = transaction
             .query_one(
                 &format!(
                     "WITH line AS (
                         INSERT INTO chat_messages
-                            (channel_id, user_id, message, command_id, request_fingerprint, sent_at)
-                        VALUES ($1, $2, $3, $4, $5, clock_timestamp())
+                            (channel_id, user_id, message, command_id, request_fingerprint, sent_at, reply_to_id)
+                        VALUES ($1, $2, $3, $4, $5, clock_timestamp(), $6)
                         RETURNING *
                      )
                      SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
-                            {SENT_AT}
+                            {SENT_AT}, line.reply_to_id, visible_staff_badge(line.user_id) AS staff_badge
                      FROM line JOIN users AS author ON author.id = line.user_id"
                 ),
-                &[&channel_id, &user_id, &text, &command_id, &&fingerprint[..]],
+                &[&channel_id, &user_id, &text, &command_id, &&fingerprint[..], &reply_to_id],
             )
             .await?;
         let line = chat_line(&row);
@@ -338,35 +401,43 @@ impl Database {
         {
             return Err(ChatError::ChannelNotFound);
         }
-        let back = format!(
-            "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT}
-             FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
-             WHERE line.channel_id = $1 AND NOT line.is_deleted
-               AND NOT player_has_blocked($2, line.user_id, 'chat')
-               AND {}
-             ORDER BY line.sent_at DESC, line.id DESC LIMIT $4",
-            older_than("chat_messages", "line.", "sent_at", "$3::BIGINT")
-        );
-        let forward = format!(
-            "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT}
-             FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
-             WHERE line.channel_id = $1 AND NOT line.is_deleted
-               AND NOT player_has_blocked($2, line.user_id, 'chat')
-               AND {}
-             ORDER BY line.sent_at, line.id LIMIT $4",
-            newer_than("chat_messages", "line.", "sent_at", "$3::BIGINT")
-        );
         let oldest_first = matches!(page, ChatPage::After(_));
-        let (statement, bound) = match page {
-            ChatPage::Latest => (back, None),
-            ChatPage::Before(id) => (back, Some(id)),
-            ChatPage::After(id) => (forward, Some(id)),
+        let bound = match page {
+            ChatPage::Latest => None,
+            ChatPage::Before(id) | ChatPage::After(id) => Some(id),
         };
+        let (comparison, order) = if oldest_first {
+            (
+                newer_than("chat_messages", "line.", "sent_at", "$3::BIGINT"),
+                "ASC",
+            )
+        } else {
+            (
+                older_than("chat_messages", "line.", "sent_at", "$3::BIGINT"),
+                "DESC",
+            )
+        };
+        let statement=format!(
+            "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT},
+                    line.reply_to_id, visible_staff_badge(line.user_id) AS staff_badge
+             FROM chat_history_window($1) AS line JOIN users AS author ON author.id = line.user_id
+             WHERE NOT player_has_blocked($2, line.user_id, 'chat')
+               AND {comparison}
+             ORDER BY line.sent_at {order}, line.id {order} LIMIT $4"
+        );
         let rows = client
             .query(&statement, &[&channel_id, &user_id, &bound, &(limit + 1)])
             .await?;
         let wanted = usize::try_from(limit).unwrap_or_default();
         let mut lines = rows.iter().take(wanted).map(chat_line).collect::<Vec<_>>();
+        let ids = lines.iter().map(|line| line.id as i32).collect::<Vec<_>>();
+        let mut reactions = line_reactions(&**client, user_id, &ids).await?;
+        for line in &mut lines {
+            if let Some(summary) = reactions.remove(&(line.id as i32)) {
+                line.reactions = summary.counts;
+                line.my_reactions = summary.mine;
+            }
+        }
         if !oldest_first {
             lines.reverse();
         }
@@ -374,6 +445,86 @@ impl Database {
             lines,
             has_more: rows.len() > wanted,
         })
+    }
+
+    /// Set explicit state so repeated requests never undo a reaction.
+    /// The line, its audience and restrictions are checked in the same transaction.
+    pub async fn chat_reactions(
+        &self,
+        user_id: i32,
+        line_id: i32,
+        change: Option<(&str, bool)>,
+    ) -> ChatResult<(i32, ChatReactions)> {
+        if let Some((reaction, _)) = change {
+            if !matches!(
+                reaction,
+                "thumbs_up" | "thumbs_down" | "rofl" | "clap" | "angry" | "cry"
+            ) {
+                return Err(ChatError::Invalid("Unknown reaction".into()));
+            }
+        }
+        let mut client = self.pool.get().await?;
+        let transaction = client.transaction().await?;
+        if change.is_some() {
+            transaction.query_opt(
+                "SELECT 1 FROM users WHERE id=$1 AND NOT privacy_restriction_active AND NOT is_banned
+                 AND privacy_erased_at IS NULL FOR NO KEY UPDATE",&[&user_id]
+            ).await?.ok_or(ChatError::Restricted)?;
+        }
+        let row = transaction
+            .query_opt(
+                "SELECT line.channel_id FROM chat_messages line
+             JOIN chat_channels channel ON channel.id=line.channel_id
+             WHERE line.id=$1 AND channel.channel_type='global' AND NOT line.is_deleted
+               AND chat_channel_is_open_to(channel.id,$2)
+               AND NOT player_has_blocked($2,line.user_id,'chat')
+               AND NOT player_has_blocked(line.user_id,$2,'chat')
+               AND EXISTS (SELECT 1 FROM chat_history_window(line.channel_id) WHERE id=line.id)
+             FOR SHARE OF line",
+                &[&line_id, &user_id],
+            )
+            .await?
+            .ok_or(ChatError::LineNotFound)?;
+        let channel_id: i32 = row.get("channel_id");
+        if let Some((reaction, active)) = change {
+            if !email_is_verified(&*transaction, user_id).await? {
+                return Err(ChatError::EmailUnverified);
+            }
+            if let Some(wait) =
+                crate::account_age::wait(&transaction, user_id, crate::account_age::CHAT).await?
+            {
+                return Err(ChatError::AccountTooNew(wait));
+            }
+            if let Some(mute) = active_chat_mutes(&*transaction, user_id)
+                .await?
+                .into_iter()
+                .find(|mute| mute.channel_id.is_none_or(|id| id == channel_id))
+            {
+                return Err(ChatError::Muted(mute));
+            }
+            let statement = if active {
+                "INSERT INTO chat_message_reactions(message_id,user_id,reaction_type)
+                 VALUES($1,$2,$3) ON CONFLICT(message_id,user_id,reaction_type) DO NOTHING"
+            } else {
+                "DELETE FROM chat_message_reactions WHERE message_id=$1 AND user_id=$2 AND reaction_type=$3"
+            };
+            let changed = transaction
+                .execute(statement, &[&line_id, &user_id, &reaction])
+                .await?;
+            if changed > 0 {
+                transaction.execute(
+                    "INSERT INTO live_events(chat_channel_id,chat_line_id,event_type,payload)
+                     VALUES ($1,$2,'chat.reactions',jsonb_build_object('channelId',$1::INTEGER,'lineId',$2::INTEGER))",
+                     &[&channel_id,&line_id]
+                ).await?;
+            }
+        }
+        let summary = line_reactions(&*transaction, user_id, &[line_id])
+            .await?
+            .remove(&line_id)
+            .unwrap_or_default();
+        transaction.commit().await?;
+        Ok((channel_id, summary))
     }
 
     /// Reports a line that this player can see. Returns the number of the case.
@@ -733,12 +884,16 @@ async fn keyword_filter(transaction: &Transaction<'_>) -> ChatResult<(WordFilter
     }
 }
 
-fn send_fingerprint(channel_id: i32, text: &str) -> [u8; 32] {
-    Sha256::new()
+fn send_fingerprint(channel_id: i32, text: &str, reply_to: Option<i32>) -> [u8; 32] {
+    let mut hash = Sha256::new()
         .chain_update(channel_id.to_be_bytes())
-        .chain_update(text.as_bytes())
-        .finalize()
-        .into()
+        .chain_update(text.as_bytes());
+    // UTF-8 cannot contain FF. Plain messages keep their existing fingerprint.
+    if let Some(id) = reply_to {
+        hash.update([0xff]);
+        hash.update(id.to_be_bytes());
+    }
+    hash.finalize().into()
 }
 
 fn channel_row(row: &Row, mutes: &[ChatMute]) -> ChatResult<ChatChannelRow> {
@@ -766,6 +921,10 @@ pub(crate) fn chat_line(row: &Row) -> ChatLine {
         author: row.get("username"),
         text: row.get("message"),
         sent_at: row.get("sent_at"),
+        reply_to_id: row.get("reply_to_id"),
+        staff_badge: row.get("staff_badge"),
+        reactions: BTreeMap::new(),
+        my_reactions: Vec::new(),
     }
 }
 

@@ -36,6 +36,16 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/chat/lines/:line_id/report",
         ActorPolicy::Player
     ),
+    rule!(
+        "GET",
+        "/api/chat/lines/:line_id/reactions",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/chat/lines/:line_id/reactions",
+        ActorPolicy::Player
+    ),
 ];
 
 pub fn router() -> Router {
@@ -44,6 +54,8 @@ pub fn router() -> Router {
         .route("/api/chat/channels/:channel_id/lines", get(history_handler))
         .route("/api/chat/channels/:channel_id/lines", post(send_handler))
         .route("/api/chat/lines/:line_id/report", post(report_handler))
+        .route("/api/chat/lines/:line_id/reactions", get(reactions_handler))
+        .route("/api/chat/lines/:line_id/reactions", post(react_handler))
 }
 
 fn refuse(error: ChatError) -> Rejection {
@@ -116,6 +128,13 @@ struct HistoryQuery {
 struct SendRequest {
     command_id: String,
     text: String,
+    reply_to_id: Option<i32>,
+}
+
+#[derive(Deserialize)]
+struct ReactionRequest {
+    reaction: String,
+    active: bool,
 }
 
 #[derive(Deserialize)]
@@ -163,16 +182,58 @@ async fn send_handler(
     let input = body(payload)?;
     let (user_id, database) = caller(&user, database)?;
     let sent = database
-        .send_chat_line(
+        .send_chat_reply(
             user_id,
             channel_id(&channel)?,
             &input.command_id,
             &input.text,
+            input.reply_to_id,
         )
         .await
         .map_err(refuse)?;
     Ok(success(
         json!({ "line": sent.line, "alreadySent": sent.already_sent }),
+    ))
+}
+
+async fn reactions_handler(
+    AuthUser(user): AuthUser,
+    Path(line): Path<String>,
+    Extension(database): Db,
+) -> Handled {
+    reaction_response(&user, &line, database, None).await
+}
+
+async fn react_handler(
+    AuthUser(user): AuthUser,
+    Path(line): Path<String>,
+    Extension(database): Db,
+    payload: Body<ReactionRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    reaction_response(
+        &user,
+        &line,
+        database,
+        Some((&input.reaction, input.active)),
+    )
+    .await
+}
+
+async fn reaction_response(
+    user: &platform_auth::AuthUser,
+    line: &str,
+    database: Option<platform_db::Database>,
+    change: Option<(&str, bool)>,
+) -> Handled {
+    let (user_id, database) = caller(user, database)?;
+    let line_id = line.parse().map_err(|_| refuse(ChatError::LineNotFound))?;
+    let (channel_id, state) = database
+        .chat_reactions(user_id, line_id, change)
+        .await
+        .map_err(refuse)?;
+    Ok(success(
+        json!({"channelId":channel_id,"lineId":line_id,"reactions":state.counts,"myReactions":state.mine}),
     ))
 }
 

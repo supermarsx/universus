@@ -240,3 +240,111 @@ async fn account_age_limits_chat_sends_but_not_reading_or_retrying() {
     .unwrap();
     ok(&app, "POST", &lines(1), &anna, line("later", "Hello again")).await;
 }
+
+#[tokio::test]
+async fn replies_and_reactions_are_scoped_and_live_without_quoting_text_or_exposing_reactors() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let (anna, ben) = (verified(&db, "Anna").await, verified(&db, "Ben").await);
+    let channels = ok(&app, "GET", "/api/chat/channels", &anna, None).await;
+    db.client()
+        .await
+        .execute("UPDATE chat_channels SET rate_limit_seconds = 0", &[])
+        .await
+        .unwrap();
+    let global = &channels[0]["id"];
+    let lines = format!("/api/chat/channels/{global}/lines");
+    let first = ok(&app, "POST", &lines, &anna, line("first", "first line")).await;
+    let id = first["line"]["id"].as_i64().unwrap();
+    let database = db.database();
+    let cursor = database.live_cursor().await.unwrap();
+    let reply =
+        Some(json!({"commandId":"reply","text":"here","replyToId":id,"staffBadge":"admin"}));
+    let answer = ok(&app, "POST", &lines, &ben, reply.clone()).await;
+    assert_eq!(answer["line"]["replyToId"], id);
+    assert!(answer["line"]["staffBadge"].is_null());
+    assert!(!answer.to_string().contains("first line"));
+    assert_eq!(
+        ok(&app, "POST", &lines, &ben, reply).await["alreadySent"],
+        true
+    );
+    assert_eq!(
+        call(&app, "POST", &lines, &ben, line("reply", "here"))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let endpoint = format!("/api/chat/lines/{id}/reactions");
+    let react = |active: bool| Some(json!({"reaction":"clap","active":active}));
+    for _ in 0..2 {
+        let added = ok(&app, "POST", &endpoint, &ben, react(true)).await;
+        assert_eq!(
+            added,
+            json!({"channelId":global,"lineId":id,"reactions":{"clap":1},"myReactions":["clap"]})
+        );
+    }
+    let (events, _) = database.read_live_events(&cursor).await.unwrap();
+    assert!(events.iter().any(|e|matches!(&e.content,platform_db::LiveContent::ChatLine(line) if line.reply_to_id==Some(id as i32))));
+    let changes = events
+        .iter()
+        .filter(|e| e.event_type == "chat.reactions")
+        .collect::<Vec<_>>();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0].content,
+        platform_db::LiveContent::Hint(json!({"channelId":global,"lineId":id}))
+    );
+    let public = ok(&app, "GET", &endpoint, &anna, None).await;
+    assert_eq!(public["reactions"], json!({"clap":1}));
+    assert_eq!(public["myReactions"], json!([]));
+    let history = ok(&app, "GET", &lines, &ben, None).await;
+    assert_eq!(history["lines"][0]["myReactions"], json!(["clap"]));
+    assert_eq!(history["lines"][1]["replyToId"], id);
+    assert_eq!(
+        ok(&app, "POST", &endpoint, &ben, react(false)).await["reactions"],
+        json!({})
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &endpoint,
+            &ben,
+            Some(json!({"reaction":"other","active":true}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let trade = format!("/api/chat/channels/{}/lines", channels[1]["id"]);
+    let other = ok(&app, "POST", &trade, &anna, line("trade", "trade line")).await;
+    let path = format!("/api/chat/lines/{}/reactions", other["line"]["id"]);
+    assert_eq!(
+        call(&app, "POST", &path, &ben, react(true)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    db.client()
+        .await
+        .execute(
+            "UPDATE chat_messages SET is_deleted=TRUE WHERE id=$1::BIGINT",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        call(&app, "GET", &endpoint, &ben, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &lines,
+            &anna,
+            Some(json!({"commandId":"after","text":"hello","replyToId":id}))
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}

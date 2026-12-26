@@ -52,6 +52,11 @@ pub struct ChatLine {
     pub author: String,
     pub text: String,
     pub sent_at: String,
+    /// Reference only. No duplicate of text that might be deleted or hidden.
+    pub reply_to_id: Option<i32>,
+    pub staff_badge: Option<String>,
+    pub reactions: BTreeMap<String, i64>,
+    pub my_reactions: Vec<String>,
 }
 
 /// The text of a line, trimmed. One line of 1 to `max_chars` characters.

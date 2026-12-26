@@ -768,3 +768,103 @@ async fn erasure_removes_what_was_written_about_the_account() {
         Err(ChatError::Restricted)
     );
 }
+
+#[tokio::test]
+async fn chat_history_window_precedes_paging_and_reply_validation() {
+    let world = World::new().await;
+    let (anna, ben) = (world.player("Anna").await, world.player("Ben").await);
+    let global = world.channel(anna, ChatChannelKind::Global).await.unwrap();
+    let trade = world.channel(anna, ChatChannelKind::Trade).await.unwrap();
+    world.no_pause().await;
+    let expired = world.send(anna, trade, "expired").await.unwrap();
+    world
+        .client
+        .execute(
+            "UPDATE chat_messages SET sent_at=now()-INTERVAL '49 hours' WHERE id=$1::BIGINT",
+            &[&expired],
+        )
+        .await
+        .unwrap();
+    assert!(world.texts(ben, trade).await.is_empty());
+    assert_eq!(
+        world
+            .database
+            .send_chat_reply(ben, trade, "old", "hello", Some(expired as i32))
+            .await,
+        Err(ChatError::LineNotFound)
+    );
+    // All times equal: the ID decides which two rows fall outside the window.
+    world
+        .client
+        .execute(
+            "INSERT INTO chat_messages(channel_id,user_id,message,sent_at)
+         SELECT $1,$2,g::TEXT,now() FROM generate_series(1,5002) AS g",
+            &[&global, &anna],
+        )
+        .await
+        .unwrap();
+    let first = world
+        .database
+        .chat_history(ben, global, ChatPage::After(0), Some(2))
+        .await
+        .unwrap();
+    assert!(first.has_more);
+    assert_eq!(first.lines[0].text, "3");
+    assert_eq!(first.lines[1].text, "4");
+    let oldest = first.lines[0].id;
+    let prior = world
+        .database
+        .chat_history(ben, global, ChatPage::Before(oldest), Some(2))
+        .await
+        .unwrap();
+    assert!(!prior.has_more && prior.lines.is_empty());
+    let parent = oldest as i32 - 1;
+    assert_eq!(
+        world
+            .database
+            .send_chat_reply(ben, global, "capped", "hello", Some(parent))
+            .await,
+        Err(ChatError::LineNotFound)
+    );
+    assert!(matches!(
+        world
+            .database
+            .chat_reactions(ben, parent, Some(("clap", true)))
+            .await,
+        Err(ChatError::LineNotFound)
+    ));
+    let last = world
+        .database
+        .chat_history(ben, global, ChatPage::Latest, Some(5000))
+        .await
+        .unwrap();
+    assert_eq!(last.lines.len(), 100);
+    assert_eq!(last.lines.last().unwrap().text, "5002");
+    let parent = last.lines.last().unwrap().id as i32;
+    assert_eq!(
+        world
+            .database
+            .send_chat_reply(ben, trade, "elsewhere", "hello", Some(parent))
+            .await,
+        Err(ChatError::LineNotFound)
+    );
+    world
+        .database
+        .block_player(ben, BlockTarget::Id(anna), BlockScope::Chat, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        world
+            .database
+            .send_chat_reply(ben, global, "blocked", "hello", Some(parent))
+            .await,
+        Err(ChatError::LineNotFound)
+    );
+    assert!(matches!(
+        world
+            .database
+            .chat_reactions(ben, parent, Some(("clap", true)))
+            .await,
+        Err(ChatError::LineNotFound)
+    ));
+}
