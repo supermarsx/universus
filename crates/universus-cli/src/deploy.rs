@@ -146,12 +146,21 @@ body:after{top:80%;background:radial-gradient(ellipse 75% 160% at 50% 182%,#080d
 main{width:min(100%,32rem);padding:3rem 1.5rem 12vh;position:relative;z-index:1}
 .orbit{display:grid;place-items:center;margin:auto;width:4.25rem;aspect-ratio:1;border:1px solid #ffffff25;border-radius:50%;position:relative}
 .orbit:before{content:"";width:57%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 75% 75%,#080d18 35%,#1a3551 62%,#9edbff 77%,#ffdcac 81%);box-shadow:-4px -3px 20px #81bfff33}
-.orbit:after{content:"";position:absolute;inset:-1px;border-radius:50%;background:radial-gradient(circle at 50% 5%,#ffe8cd 3px,transparent 4px);animation:orbit 2.8s linear infinite}
+.orbit:after{content:"";position:absolute;inset:-4px;border-radius:50%;background:radial-gradient(circle at 50% 5%,#ffe8cd 2px,#ffd09855 3px,transparent 7px);animation:orbit 8s linear infinite}
 @keyframes orbit{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.orbit:after{animation:none}}
 h1{font-size:clamp(1.6rem,4vw,2.1rem);letter-spacing:-.03em;line-height:1.2;margin:1.7rem 0 .85rem}
 p{margin:0 auto;max-width:38ch;color:#bac6db;text-wrap:balance}
-small{display:block;color:#ffdbb0;margin-top:1.6rem;font-weight:550;font-variant-numeric:tabular-nums}
+small{display:inline-flex;align-items:center;gap:.56rem;max-width:100%;margin-top:1.65rem;padding:.4rem .86rem .4rem .62rem;
+background:#101b2c;border:1px solid #354763;border-radius:2rem;color:#c6d6eb;font-size:.86rem;font-weight:500;line-height:1.45}
+small svg{flex:none;width:1.28rem;height:1.28rem;transform:rotate(-90deg);color:#94dcff}
+.arc{stroke-dasharray:100;stroke-linecap:round;animation:count 10s linear forwards}
+#seconds{font-variant-numeric:tabular-nums;min-width:2.4em;font-weight:650;color:#fff;border-inline-start:1px solid #43536b;padding-inline-start:.6rem}
+#seconds:empty{display:none}
+.checking .arc{animation:none;stroke-dasharray:28 72}
+.checking svg{animation:orbit .95s linear infinite}
+@keyframes count{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){.arc,.checking svg{animation:none}}
 [hidden]{display:none}
 </style>
 </head>
@@ -160,24 +169,28 @@ small{display:block;color:#ffdbb0;margin-top:1.6rem;font-weight:550;font-variant
 <div class="orbit" aria-hidden="true"></div>
 <h1>$title</h1>
 <p>$text</p>
-<small id="status" hidden data-checking="$checking"><span>$next </span><span id="seconds">10 s</span></small>
+<small id="status" hidden data-checking="$checking">
+<svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" aria-hidden="true">
+<circle cx="12" cy="12" r="9" stroke="rgb(57,78,103)"/><circle class="arc" cx="12" cy="12" r="9" pathLength="100" stroke="currentColor"/>
+</svg>
+<span id="label" role="status">$next</span> <span id="seconds">10 s</span></small>
 </main>
 <script>
 const line=document.getElementById('status'), seconds=document.getElementById('seconds');
-const label=line.firstElementChild, next=label.textContent;
+const label=document.getElementById('label'), next=label.textContent;
 let deadline=Date.now()+10000;
 line.hidden=false;
 async function tick(){
   const left=Math.ceil((deadline-Date.now())/1000);
   if(left>0){seconds.textContent=left+' s';setTimeout(tick,500);return}
-  label.textContent=line.dataset.checking;seconds.textContent='';
+  line.classList.add('checking');label.textContent=line.dataset.checking;seconds.textContent='';
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),5000);
   try{
     const reply=await fetch('/ready',{cache:'no-store',signal:controller.signal});
     if(reply.ok && (await reply.json()).status==='ok'){$resume;return}
   }catch{}finally{clearTimeout(timeout)}
-  label.textContent=next;deadline=Date.now()+10000;tick();
+  line.classList.remove('checking');label.textContent=next;deadline=Date.now()+10000;tick();
 }
 tick();
 </script>
