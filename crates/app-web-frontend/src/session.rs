@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::ConnectInfo;
+use axum::extract::{ConnectInfo, Extension, Query};
 use axum::http::{
-    header::{AUTHORIZATION, COOKIE, SET_COOKIE},
+    header::{AUTHORIZATION, CACHE_CONTROL, COOKIE, SET_COOKIE},
     HeaderMap, HeaderValue, Request, StatusCode,
 };
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use platform_auth::{
     authenticate_session, cookie_value, request_token, Claims, GatewaySessionLookup,
     SessionRejection, SessionRequirement, ACCESS_COOKIE, ACCESS_TOKEN_HEADER, FORWARDED_FOR_HEADER,
@@ -22,7 +22,7 @@ use tokio::sync::watch;
 
 use crate::i18n::negotiate;
 use crate::pages::errors::{unavailable_page, unchecked_page};
-use crate::pages::public::sign_in_redirect;
+use crate::pages::public::{local_path, sign_in_redirect};
 use crate::proxy::traced;
 use crate::{staff_view, AppState};
 
@@ -347,15 +347,72 @@ pub(crate) async fn renew_session(
     mut request: Request<Body>,
     next: Next<Body>,
 ) -> Response {
-    let Some((access, refresh)) = renewable_tokens(&state, request.headers()) else {
+    let cookies = match renew_if_needed(&state, &mut request).await {
+        Ok(cookies) => cookies,
+        Err(response) => return response,
+    };
+    after_renewal(next.run(request).await, cookies)
+}
+
+/// A sign-in destination must be a real player page. In particular, never
+/// bounce back into sign-in, a provider callback, or a staff view.
+fn player_destination(address: &str) -> Option<&str> {
+    let path = local_path(address)?.parse::<axum::http::Uri>().ok()?;
+    (path.path() == crate::pages::assistant::CONNECT
+        || crate::pages::routes().iter().any(|entry| {
+            entry.access == crate::pages::AccessLevel::Authenticated && entry.path == path.path()
+        }))
+    .then_some(address)
+}
+
+/// Applied only to the landing, login and password registration pages.
+/// Leave explicit sign-out and identity provider messages on screen.
+pub(crate) async fn resume_player(
+    Extension(state): Extension<Arc<AppState>>,
+    Query(query): Query<HashMap<String, String>>,
+    mut request: Request<Body>,
+    next: Next<Body>,
+) -> Response {
+    if request.extensions().get::<staff_view::Look>().is_some()
+        || ["ended", "problem", "logout"]
+            .iter()
+            .any(|key| query.contains_key(*key))
+    {
         return next.run(request).await;
+    }
+    let cookies = match renew_if_needed(&state, &mut request).await {
+        Ok(cookies) => cookies,
+        // A public page must remain usable when the gateway cannot be reached.
+        Err(_) => return next.run(request).await,
+    };
+    let response = if authenticate(&state, request.headers(), SessionRequirement::ANY_LIVE)
+        .await
+        .is_ok_and(|claims| claims.is_access_token())
+    {
+        let target = query
+            .get("next")
+            .and_then(|next| player_destination(next))
+            .unwrap_or("/overview");
+        ([(CACHE_CONTROL, "no-store")], Redirect::to(target)).into_response()
+    } else {
+        next.run(request).await
+    };
+    after_renewal(response, cookies)
+}
+
+async fn renew_if_needed(
+    state: &AppState,
+    request: &mut Request<Body>,
+) -> Result<Vec<String>, Response> {
+    let Some((access, refresh)) = renewable_tokens(state, request.headers()) else {
+        return Ok(Vec::new());
     };
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .copied();
-    let client = client_address(&state, peer.as_ref(), request.headers()).await;
-    let cookies = match state.session_renewer.renew(&state, &refresh, client).await {
+    let client = client_address(state, peer.as_ref(), request.headers()).await;
+    let cookies = match state.session_renewer.renew(state, &refresh, client).await {
         Renewal::Renewed(tokens) => {
             replace_access_cookie(request.headers_mut(), Some(&tokens.access));
             tokens.cookies(state.secure_cookies)
@@ -369,14 +426,17 @@ pub(crate) async fn renew_session(
         Renewal::Unavailable
             if access.is_some() || request.uri().path().starts_with("/game-api/") =>
         {
-            return next.run(request).await;
+            return Ok(Vec::new());
         }
         Renewal::Unavailable => {
             let locale = negotiate(request.headers(), state.developer_pages);
-            return unavailable_page(locale, state.developer_pages);
+            return Err(unavailable_page(locale, state.developer_pages));
         }
     };
-    let mut response = next.run(request).await;
+    Ok(cookies)
+}
+
+fn after_renewal(mut response: Response, cookies: Vec<String>) -> Response {
     // A login or logout in this very request has the last word.
     if !response.headers().contains_key(SET_COOKIE) {
         add_cookies(&mut response, cookies);
@@ -832,6 +892,91 @@ mod tests {
         assert_eq!(answers[1].0, 404);
         assert_eq!(answers[..3], answers[3..6]);
         assert_eq!(answers[..3], answers[6..]);
+    }
+
+    #[tokio::test]
+    async fn public_entry_pages_resume_only_live_sessions_at_player_pages() {
+        let cookie = format!("universus_token={}", session_token(900));
+        let active = gateway(live("player"), StatusCode::OK).await;
+        for (path, target) in [
+            ("/", "/overview"),
+            ("/index.html", "/overview"),
+            ("/register", "/overview"),
+            ("/login", "/overview"),
+            (
+                "/login?next=%2Ffleet%3Fto%3D1%253A2%26x%3Da%2Bb",
+                "/fleet?to=1%3A2&x=a+b",
+            ),
+            ("/login?next=%2Fassistants%2Fconnect", "/assistants/connect"),
+            ("/login?next=%2F%2Fexample.com", "/overview"),
+            ("/login?next=%2Ffleet%0Aevil", "/overview"),
+            ("/login?next=%2Fregister", "/overview"),
+            ("/login?next=%2Fstaff-view", "/overview"),
+            ("/login?next=%2Flogin", "/overview"),
+        ] {
+            let response = open(&active.state, path, &cookie).await;
+            assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+            assert_eq!(response.headers()["location"], target);
+            assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+            assert!(set_cookies(&response).is_empty());
+        }
+        for path in [
+            "/login?ended=1",
+            "/login?logout=1",
+            "/login?problem=sign_in_expired",
+            "/oauth/register",
+            "/oauth/second-factor",
+            "/forgot-password",
+        ] {
+            let response = open(
+                &active.state,
+                path,
+                "universus_token=expired; universus_refresh=old",
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+        }
+        assert!(active.renewed.lock().unwrap().is_empty());
+        active.server.abort();
+        for status in [StatusCode::UNAUTHORIZED, StatusCode::SERVICE_UNAVAILABLE] {
+            let rejected = gateway((status, serde_json::Value::Null), status).await;
+            assert_eq!(
+                open(&rejected.state, "/login", &cookie).await.status(),
+                StatusCode::OK
+            );
+            let public = open(&rejected.state, "/register", "universus_refresh=old").await;
+            assert_eq!(public.status(), StatusCode::OK);
+            assert_eq!(
+                set_cookies(&public).is_empty(),
+                status == StatusCode::SERVICE_UNAVAILABLE
+            );
+            rejected.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_public_entry_renews_and_validates_before_redirecting() {
+        let active = gateway(live("player"), StatusCode::OK).await;
+        let old = &format!(
+            "universus_token={}; universus_refresh=old",
+            session_token(-900)
+        );
+        let result = open(&active.state, "/login?next=%2Ffleet", old).await;
+        assert_eq!(result.status(), StatusCode::SEE_OTHER);
+        assert_eq!(result.headers()["location"], "/fleet");
+        assert!(set_cookies(&result)[1].starts_with("universus_refresh=renewed0;"));
+        assert_eq!(*active.renewed.lock().unwrap(), ["old"]);
+        active.server.abort();
+        let revoked = gateway(
+            (StatusCode::UNAUTHORIZED, serde_json::Value::Null),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(
+            open(&revoked.state, "/", old).await.status(),
+            StatusCode::OK
+        );
+        revoked.server.abort();
     }
 
     #[tokio::test]
