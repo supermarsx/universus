@@ -2,7 +2,7 @@
 //! and sizes; `styles/legacy.css` has the pages not rebuilt yet.
 
 /// Page background, also used by the browser's own bars.
-pub(crate) const BACKGROUND: &str = "#08080f";
+pub(crate) const BACKGROUND: &str = "#0b0e1c";
 
 const PARTS: [&str; 17] = [
     include_str!("styles/tokens.css"),

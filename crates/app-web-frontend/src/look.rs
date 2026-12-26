@@ -77,72 +77,65 @@ const fn palette(style: &'static str, colors: [&'static str; 13]) -> Theme {
     }
 }
 
-const THEMES: [Theme; 24] = [
-    // The same as in tokens.css, for the pictures of the themes.
-    Theme {
-        style: "command",
-        void: "#08080f",
-        deck: "#0c0c15",
-        surface: "#11111c",
-        raised: "#1a1a29",
-        hover: "#232336",
-        line: "#29293c",
-        strong: "#74729a",
-        text: "#ece7e4",
-        muted: "#aaa5b8",
-        sun: "#f3c8a4",
-        bright: "#ffddc0",
-        on_sun: "#24140a",
-        ice: "#b8bef8",
-    },
-    Theme {
-        style: "polar",
-        void: "#050d12",
-        deck: "#081218",
-        surface: "#0c1920",
-        raised: "#13252e",
-        hover: "#1b323d",
-        line: "#203a46",
-        strong: "#5d8798",
-        text: "#e6f0f2",
-        muted: "#9db3bb",
-        sun: "#a9e3ea",
-        bright: "#d0f5f9",
-        on_sun: "#062024",
-        ice: "#9ec8ff",
-    },
-    Theme {
-        style: "ember",
-        void: "#0f0806",
-        deck: "#150c09",
-        surface: "#1d110d",
-        raised: "#2a1a14",
-        hover: "#38241c",
-        line: "#402a21",
-        strong: "#9a7361",
-        text: "#f3e8e1",
-        muted: "#bfa79b",
-        sun: "#ffa36b",
-        bright: "#ffc39d",
-        on_sun: "#2a1003",
-        ice: "#f5c98a",
-    },
-    Theme {
-        style: "verdant",
-        void: "#060d09",
-        deck: "#09130d",
-        surface: "#0d1a12",
-        raised: "#15271c",
-        hover: "#1e3527",
-        line: "#243d2d",
-        strong: "#658a72",
-        text: "#e8f0e6",
-        muted: "#a1b5a4",
-        sun: "#c5dd86",
-        bright: "#e0f1b0",
-        on_sun: "#1a2406",
-        ice: "#93d9c0",
-    },
+const THEMES: [Theme; 28] = [
+    // Tonal adaptations of Sanzo Wada's combinations 309, 302, 328 and 332.
+    // The light variant uses ink on paper. Keep Command in sync with tokens.css.
+    palette(
+        "command",
+        [
+            "#0b0e1c", "#101529", "#161c34", "#202844", "#2b3453", "#364363", "#7888af", "#f7f1e7",
+            "#b1bcd5", "#f3a257", "#ffc793", "#25170c", "#9dcfe7",
+        ],
+    ),
+    palette(
+        "command-light",
+        [
+            "#f7f5f0", "#fffdf9", "#fffefa", "#ececf1", "#e2e4ed", "#c5c9d6", "#757993", "#1d2340",
+            "#454969", "#85400f", "#6e3109", "#fff8ed", "#064f6e",
+        ],
+    ),
+    palette(
+        "polar",
+        [
+            "#051518", "#091c21", "#0e242b", "#153036", "#1a3b43", "#224752", "#60929d", "#e9f7f5",
+            "#a4c9cf", "#bce4e5", "#e0faf5", "#09252b", "#fdbf68",
+        ],
+    ),
+    palette(
+        "polar-light",
+        [
+            "#f0f9f8", "#f9fdfc", "#fffffb", "#e2f0f0", "#d5e9e9", "#b4d5d9", "#608083", "#092e38",
+            "#344e55", "#005465", "#003d51", "#f5ffff", "#76421a",
+        ],
+    ),
+    palette(
+        "ember",
+        [
+            "#170e0a", "#20140e", "#2a1b13", "#35251b", "#422e22", "#533726", "#a07c62", "#f9eede",
+            "#d2b6a1", "#f68c50", "#ffc392", "#311409", "#85d3c9",
+        ],
+    ),
+    palette(
+        "ember-light",
+        [
+            "#fff6e9", "#fffcf6", "#fffdf9", "#f6e9da", "#eedfcc", "#dcc4af", "#906b54", "#382016",
+            "#60402d", "#882e18", "#652011", "#fffaf4", "#004f4b",
+        ],
+    ),
+    palette(
+        "verdant",
+        [
+            "#091410", "#0d1d19", "#13271f", "#1c3328", "#254031", "#2f493c", "#72917b", "#f1f4dd",
+            "#b2c7af", "#f58e84", "#ffb8a4", "#2e100f", "#9adbc9",
+        ],
+    ),
+    palette(
+        "verdant-light",
+        [
+            "#f5f8ee", "#fafbf3", "#fffff8", "#e9f0e2", "#dce8d9", "#c1d1b9", "#637e6b", "#182e24",
+            "#3c513c", "#004f46", "#003830", "#f4fff1", "#952035",
+        ],
+    ),
     Theme {
         style: "matrix-complete",
         void: "#07060f",
@@ -1001,7 +994,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers[CACHE_CONTROL], "private, no-store");
         assert_eq!(headers[CONTENT_TYPE], "text/css; charset=utf-8");
-        assert!(page.contains("--sun:#ffa36b") && page.contains("--void:#000000"));
+        assert!(page.contains("--sun:#f68c50") && page.contains("--void:#000000"));
         assert!(page.contains("--motion:reduced;") && !page.contains(SKIN));
         let (_, _, game) = open(&site, "/look/game.css", true).await;
         assert_eq!(game, format!("{page}{OWN}{SHOW_OFF_BUTTON}"));

@@ -126,6 +126,7 @@ legend h2 { color: var(--text); }
   margin-block-start: var(--space-4);
 }
 .theme-family { min-width: 0; }
+.theme-families + .theme-grid { margin-block-start: var(--space-4); }
 .theme-family h3 { margin: 0 0 var(--space-2); font-size: var(--text-s); overflow-wrap: anywhere; }
 .theme-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .theme-card {

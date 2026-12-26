@@ -1,6 +1,6 @@
-/* Colours come from the planet art: the violet-black of space, dusty cloud
-   tops, and the thin warm light along a planet's edge. Text on any surface has
-   a contrast of at least 4.5 to 1, control borders 3 to 1. */
+/* Command follows Sanzo Wada combination 309. The other base palettes and
+   their light variants are in look.rs. Text and controls share the contrast
+   tests with the purchased themes. */
 @font-face {
   font-family: Archivo;
   src: url(static:archivo.woff2) format("woff2");
@@ -27,29 +27,29 @@
   --impact-shield: #64caff30;
   --impact-shield-rim: #a8edff91;
 
-  --void: #08080f;
-  --deck: #0c0c15;
-  --surface: #11111c;
-  --raised: #1a1a29;
-  --hover: #232336;
-  --line: #29293c;
-  --line-strong: #74729a;
+  --void: #0b0e1c;
+  --deck: #101529;
+  --surface: #161c34;
+  --raised: #202844;
+  --hover: #2b3453;
+  --line: #364363;
+  --line-strong: #7888af;
   --shade: #050509cc;
 
-  --text: #ece7e4;
-  --muted: #aaa5b8;
+  --text: #f7f1e7;
+  --muted: #b1bcd5;
 
-  --sun: #f3c8a4;
-  --sun-bright: #ffddc0;
-  --on-sun: #24140a;
-  --ice: #b8bef8;
-  --limb: #f3c8a466;
-  --glow: #f3c8a41f;
-  --tint: #b8bef814;
+  --sun: #f3a257;
+  --sun-bright: #ffc793;
+  --on-sun: #25170c;
+  --ice: #9dcfe7;
+  --limb: #f3a25766;
+  --glow: #f3a2571f;
+  --tint: #9dcfe714;
   /* A surface catches a little light along its upper edge. */
   --lit: linear-gradient(#ffffff09, #ffffff00 7rem);
-  --edge: #b8bef82e;
-  --more: #b8bef838;
+  --edge: #9dcfe72e;
+  --more: #9dcfe738;
 
   --good: #8ad6ac;
   --warn: #f1c768;

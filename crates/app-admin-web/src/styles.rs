@@ -2,7 +2,7 @@
 //! admin site needs in `styles/admin.css`.
 
 /// Page background, also used by the browser's own bars.
-pub(crate) const BACKGROUND: &str = "#08080f";
+pub(crate) const BACKGROUND: &str = "#0b0e1c";
 
 /// `url(static:name)` names a file beside the style sheet.
 pub(crate) fn style_sheet() -> String {
