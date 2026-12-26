@@ -615,6 +615,8 @@ async fn sole_admin_can_request_and_explicitly_approve_bot_removal() {
 async fn staff_make_change_and_remove_bots() {
     let yard = Yard::create().await;
     let settings = |personality: Option<&str>, difficulty| NewBots {
+        usernames: vec![],
+        stagger_hours: 0,
         personality: personality.map(str::to_string),
         difficulty,
         active_from_hour: 8,
@@ -623,6 +625,38 @@ async fn staff_make_change_and_remove_bots() {
     };
     for (count, settings, field) in [
         (0, settings(None, 5), "count"),
+        (
+            1,
+            NewBots {
+                stagger_hours: 24,
+                ..settings(None, 5)
+            },
+            "stagger_hours",
+        ),
+        (
+            1,
+            NewBots {
+                usernames: vec!["Gem".into(), "Ray".into()],
+                ..settings(None, 5)
+            },
+            "usernames",
+        ),
+        (
+            2,
+            NewBots {
+                usernames: vec!["Gem".into(), "gem".into()],
+                ..settings(None, 5)
+            },
+            "usernames",
+        ),
+        (
+            1,
+            NewBots {
+                usernames: vec!["<Admin>".into()],
+                ..settings(None, 5)
+            },
+            "usernames",
+        ),
         (51, settings(None, 5), "count"),
         (1, settings(Some("angry"), 5), "personality"),
         (1, settings(None, 11), "difficulty"),
@@ -645,11 +679,22 @@ async fn staff_make_change_and_remove_bots() {
         .change(StaffChange::CreateBots {
             universe_id: 1,
             count: 12,
-            settings: settings(None, 5),
+            settings: NewBots {
+                usernames: vec!["NightFox".into(), "Sora_2".into()],
+                stagger_hours: 5,
+                ..settings(None, 5)
+            },
         })
         .await
         .unwrap();
     assert_eq!(made["bots"].as_array().unwrap().len(), 12);
+    assert!(made["bots"][0]["username"]
+        .as_str()
+        .unwrap()
+        .starts_with("NightFox-1_"));
+    assert_eq!(made["bots"][1]["activeFromHour"], 13);
+    assert_eq!(made["bots"][4]["activeFromHour"], 4);
+    assert_eq!(yard.number("SELECT COUNT(DISTINCT username) FROM users WHERE is_bot AND RIGHT(username,6)=' [BOT]'").await, 12);
     assert_eq!(
         yard.number("SELECT COUNT(DISTINCT personality) FROM bots")
             .await,
@@ -805,6 +850,8 @@ async fn bots_survive_a_merge_of_universes() {
             universe_id: id,
             count: 5,
             settings: NewBots {
+                usernames: vec![],
+                stagger_hours: 0,
                 personality: None,
                 difficulty: 5,
                 active_from_hour: 0,

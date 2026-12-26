@@ -55,6 +55,10 @@ pub enum BotScope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBots {
+    /// Optional handle stems, in creation order.
+    pub usernames: Vec<String>,
+    /// Offset between consecutive start times, modulo 24.
+    pub stagger_hours: i16,
     /// `None` spreads them over all personalities.
     pub personality: Option<String>,
     pub difficulty: i16,
@@ -129,6 +133,29 @@ fn validate(change: &BotChange) -> Result<(), StaffError> {
     )
 }
 
+// Positive bigint identifiers take at most 13 base-36 digits. Together
+// with two delimiters, a 16-character stem and BOT_MARK this fits 50.
+fn compact(mut n: i64) -> String {
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit((n % 36) as u32, 36).unwrap());
+        n /= 36;
+        if n == 0 {
+            return digits.into_iter().rev().collect();
+        }
+    }
+}
+
+fn handle(name: &str) -> bool {
+    (3..=16).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphabetic()
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        && !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "admin" | "administrator" | "support" | "system" | "moderator" | "staff"
+        )
+}
+
 /// Makes ordinary accounts, through the function that signs up people, and
 /// marks them. Nobody knows a password for them, because there is none.
 pub(super) async fn create(
@@ -139,6 +166,16 @@ pub(super) async fn create(
 ) -> Result<Done, StaffError> {
     if !(1..=MAX_BOTS_PER_REQUEST).contains(&count) {
         return Err(StaffError::Invalid("count"));
+    }
+    check(Some(settings.stagger_hours), 0, 23, "stagger_hours")?;
+    let mut seen = std::collections::HashSet::new();
+    if settings.usernames.len() > count as usize
+        || settings
+            .usernames
+            .iter()
+            .any(|name| !handle(name) || !seen.insert(name.to_ascii_lowercase()))
+    {
+        return Err(StaffError::Invalid("usernames"));
     }
     validate(&BotChange {
         personality: settings.personality.clone(),
@@ -176,19 +213,36 @@ pub(super) async fn create(
             .id
             .parse()
             .map_err(|_| StaffError::Database("invalid created account id".to_string()))?;
-        let star = NAMES[rand::thread_rng().gen_range(0..NAMES.len())];
-        // The number is unique here, the universe is unique among all shards.
-        let name: String = work
-            .transaction
-            .query_one(
-                "UPDATE users
-                 SET username = $2 || '-' || $3::BIGINT || '-' || nextval('bot_number_seq') || $4,
-                     is_bot = TRUE, email_verified = TRUE
-                 WHERE id = $1 RETURNING username",
-                &[&user_id, &star, &universe_id, &BOT_MARK],
+        let offset = index - first;
+        let start = (settings.active_from_hour + settings.stagger_hours * offset as i16) % 24;
+        let stem = settings.usernames.get(offset).cloned().unwrap_or_else(|| {
+            const TAILS: [&str; 12] = [
+                "Fox", "Rook", "Wolf", "Kite", "Vale", "Red", "Byte", "Ace", "Sky", "Drift",
+                "Echo", "Ray",
+            ];
+            let mut rng = rand::thread_rng();
+            format!(
+                "{}{}",
+                NAMES[rng.gen_range(0..NAMES.len())],
+                TAILS[rng.gen_range(0..TAILS.len())]
             )
+        });
+        // Keep both the shard-independent universe and local sequence in
+        // every handle, even when two simultaneous batches use the same list.
+        let number: i64 = work
+            .transaction
+            .query_one("SELECT nextval('bot_number_seq')", &[])
             .await?
             .get(0);
+        let name = format!(
+            "{stem}-{}_{}{BOT_MARK}",
+            compact(universe_id),
+            compact(number)
+        );
+        work.transaction.execute(
+            "UPDATE users SET username = $2, is_bot = TRUE, email_verified = TRUE WHERE id = $1",
+            &[&user_id, &name],
+        ).await?;
         let personality = match &settings.personality {
             Some(name) => name.as_str(),
             None => Personality::ALL[index % Personality::ALL.len()].as_str(),
@@ -207,14 +261,14 @@ pub(super) async fn create(
                     &personality,
                     &settings.difficulty,
                     &rand::random::<i64>(),
-                    &settings.active_from_hour,
+                    &start,
                     &settings.active_hours,
                     &settings.actions_per_hour,
                     &work.staff_id,
                 ],
             )
             .await?;
-        created.push(json!({"id": user_id, "username": name, "personality": personality}));
+        created.push(json!({"id": user_id, "username": name, "personality": personality, "activeFromHour": start}));
     }
     Ok(Done::new(
         Value::Null,

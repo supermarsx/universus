@@ -82,6 +82,8 @@ impl Yard {
                 universe_id: 1,
                 count,
                 settings: NewBots {
+                    usernames: vec![],
+                    stagger_hours: 0,
                     personality: personality.map(str::to_string),
                     difficulty,
                     active_from_hour: 0,

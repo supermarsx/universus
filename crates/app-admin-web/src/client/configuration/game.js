@@ -894,12 +894,31 @@
   ];
   const BOT_TONES = { active: 'good', paused: 'warn', removing: 'danger', removed: '' };
 
+  const botNames = text => text.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  function botNamesValid(names, count) {
+    return names.length <= count && new Set(names.map(s => s.toLowerCase())).size === names.length &&
+      names.every(s => /^[a-zA-Z][a-zA-Z0-9_]{2,15}$/.test(s) && !/^(admin|administrator|support|system|moderator|staff)$/i.test(s));
+  }
+
+  function completeBotNames(names, count) {
+    // Draw without replacement. Even 50 custom entries cannot exhaust the pool.
+    const taken = new Set(names.map(s => s.toLowerCase()));
+    const pool = ['Rin', 'Lyra', 'Koda', 'Niko', 'Mika', 'Ari', 'Una', 'Ezra', 'Arlo', 'Sora', 'Milo', 'Kaia', 'Theo', 'Remy', 'Juno', 'Kira']
+      .flatMap(first => ['Nova', 'Sky', 'Fox', 'Wren', 'Vale', 'Frost', 'Rook', 'Blue', 'Kite', 'Ash', 'Grey', 'Dash'].map(last => first + last))
+      .filter(s => !taken.has(s.toLowerCase()));
+    const result = [...names];
+    while (result.length < Math.min(count, 50)) {
+      result.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    }
+    return result;
+  }
+
   function planBots(dialog) {
     const form = $('[data-edit]', dialog);
     const input = (name) => form.elements.namedItem(name);
     const settings = ['difficulty', 'activeFromHour', 'activeHours', 'actionsPerHour'];
     const presets = { casual: [2, 9, 8, 3], regular: [5, 0, 24, 6], veteran: [9, 12, 16, 12] };
-    const label = key => escapeHtml(t('configuration.bots.' + key));
+    const label = key => escapeHtml(t(`configuration.bots.${key}`));
     const choices = (values, attr) => values.map(value =>
       `<button class="secondary" type="button" data-${attr}="${value}">${attr === 'preset' ? label(value) : value}</button>`).join('');
     form.classList.add('bot-plan');
@@ -910,23 +929,42 @@
       <div class="bot-clock" aria-hidden="true">${'<i></i>'.repeat(24)}</div>
       <div class="bot-ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
     </div>`);
+    const names = input('usernames');
+    if (names) {
+      names.insertAdjacentHTML('afterend', `<button type="button" class="secondary" data-fill-names>${label('fill_names')}</button>`);
+      $('.bot-window', form).insertAdjacentHTML('beforeend', `<details><summary>${label('preview')}</summary><ol data-bot-preview></ol></details>`);
+    }
     const hour = n => String(n % 24).padStart(2, '0') + ':00';
     const render = () => {
       const count = input('count')?.valueAsNumber ?? 1;
       const values = settings.map(key => input(key).valueAsNumber);
       const [, start, hours, rate] = values;
       const valid = [...form.querySelectorAll('input[type=number]')].every(el => el.validity.valid);
+      const step = input('staggerHours')?.valueAsNumber ?? 0;
+      const starts = Array.from({ length: valid ? Math.min(50, count) : 0 }, (_, i) => (start + i * step) % 24);
+      if (names) {
+        const list = botNames(names.value);
+        $('[data-fill-names]', form).disabled = !(count > list.length && count <= 50);
+        $('[data-bot-preview]', form).replaceChildren(...starts.map((from, i) => {
+          const item = document.createElement('li');
+          const window = hours === 24 ? '00:00 - 24:00' : hour(from) + ' - ' + hour(from + hours);
+          item.textContent = (list[i] || t('configuration.bots.auto_name')) + '-\u2026 [BOT]  ' + window + ' UTC';
+          return item;
+        }));
+      }
       $$('[data-preset]', form).forEach(button => button.setAttribute('aria-pressed',
         String(presets[button.dataset.preset].every((v, i) => v === values[i]))));
       $$('[data-size]', form).forEach(button => button.setAttribute('aria-pressed', String(count === Number(button.dataset.size))));
-      $$('.bot-clock i', form).forEach((bar, h) => bar.classList.toggle('on', valid && (h - start + 24) % 24 < hours));
+      $$('.bot-clock i', form).forEach((bar, h) => bar.classList.toggle('on', starts.some(from => (h - from + 24) % 24 < hours)));
       $('.bot-summary', form).textContent = valid
-        ? (hours === 24 ? '00:00 – 24:00' : hour(start) + ' – ' + hour(start + hours)) + ' UTC · ' +
+        ? (step && count > 1 && hours < 24 ? t('configuration.bots.varied') : hours === 24 ? '00:00 – 24:00' : hour(start) + ' – ' + hour(start + hours)) + ' UTC · ' +
           t('configuration.bots.daily', { total: formatNumber(count * hours * rate) }) : '–';
     };
     form.addEventListener('click', event => {
       const { preset, size } = event.target.dataset;
-      if (size) input('count').value = size;
+      if (event.target.hasAttribute('data-fill-names')) {
+        names.value = completeBotNames(botNames(names.value), input('count').valueAsNumber).join('\n');
+      } else if (size) input('count').value = size;
       else if (preset) settings.forEach((key, i) => { input(key).value = presets[preset][i]; });
       else return;
       form.dispatchEvent(new Event('input'));
@@ -974,10 +1012,13 @@
           fields: [
             { name: 'count', label: t('configuration.bots.count'), type: 'whole', min: 1, max: 50 },
             { name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions(), optional: true, none: t('configuration.bots.mixed') },
-            ...botFields()
+            ...botFields(),
+            { name: 'staggerHours', label: t('configuration.bots.stagger'), type: 'whole', min: 0, max: 23, hint: t('configuration.bots.stagger_hint') },
+            { name: 'usernames', label: t('configuration.bots.names'), type: 'lines', optional: true, hint: t('configuration.bots.names_hint'),
+              check: () => botNamesValid(botNames($('#edit-usernames').value), $('#edit-count').valueAsNumber) ? '' : t('configuration.bots.names_error') }
           ],
           wire: planBots,
-          values: { count: 5, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
+          values: { count: 5, usernames: [], staggerHours: 0, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
           request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...values } })
         }, t('configuration.bots.created')),
         pause: pause(true),

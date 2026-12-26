@@ -186,6 +186,10 @@ fn usual_pace() -> i16 {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CreateBody {
+    #[serde(default)]
+    usernames: Vec<String>,
+    #[serde(default)]
+    stagger_hours: i16,
     universe_id: i64,
     count: i32,
     personality: Option<String>,
@@ -209,6 +213,8 @@ async fn create(
             universe_id: body.universe_id,
             count: body.count,
             settings: NewBots {
+                usernames: body.usernames,
+                stagger_hours: body.stagger_hours,
                 personality: body.personality,
                 difficulty: body.difficulty,
                 active_from_hour: body.active_from_hour,
