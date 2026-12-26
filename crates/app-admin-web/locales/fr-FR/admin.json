@@ -3,7 +3,7 @@
   "admin.find": "Chercher une page",
   "admin.find_hint": "Chercher une page ou une rubrique",
   "admin.find_empty": "Aucune page trouvée",
-  "admin.shortcuts": "Accès rapide",
+  "admin.shortcuts": "Raccourcis du tableau de bord",
   "admin.chat.title": "Discussion de l’équipe",
   "admin.chat.general": "Général",
   "admin.chat.loading": "Chargement de la discussion de l’équipe",

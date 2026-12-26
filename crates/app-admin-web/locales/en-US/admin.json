@@ -3,7 +3,7 @@
   "admin.find": "Find a page",
   "admin.find_hint": "Search pages or sections",
   "admin.find_empty": "No matching pages",
-  "admin.shortcuts": "Quick access",
+  "admin.shortcuts": "Dashboard shortcuts",
   "admin.chat.title": "Staff chat",
   "admin.chat.general": "General",
   "admin.chat.loading": "Loading staff chat",
