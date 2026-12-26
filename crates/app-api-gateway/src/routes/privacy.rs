@@ -291,6 +291,7 @@ struct ConsentPayload {
 #[serde(rename_all = "camelCase")]
 struct ConsentCollectionPayload {
     current_policy_version: String,
+    page_counts_enabled: bool,
     consents: Vec<ConsentPayload>,
 }
 
@@ -931,6 +932,10 @@ async fn list_consents_handler(
     {
         Ok(consents) => success(ConsentCollectionPayload {
             current_policy_version: config.policy_version.clone(),
+            page_counts_enabled: match database.page_counts_enabled(owner.user_id).await {
+                Ok(enabled) => enabled,
+                Err(_) => return repository_unavailable(),
+            },
             consents: consents.into_iter().map(consent_payload).collect(),
         }),
         Err(error) => repository_error(error),
@@ -980,7 +985,10 @@ async fn update_consent_handler(
         return version_conflict();
     }
     if current.as_ref().is_some_and(|consent| {
-        consent.status == status
+        // A later withdrawal of analytics may have disabled an earlier
+        // count-only grant. Allow an explicit fresh choice in that case.
+        !(purpose == platform_db::PAGE_COUNT_PURPOSE && status == ConsentStatus::Granted)
+            && consent.status == status
             && consent.policy_version == config.policy_version
             && consent.lawful_basis == "consent"
     }) {
@@ -1369,7 +1377,9 @@ fn valid_short_identifier(value: &str) -> bool {
 fn valid_consent_scope(purpose: &str, channel: &str) -> bool {
     match purpose {
         "marketing" => channel == "all" || PRIVACY_COMMUNICATION_CHANNELS.contains(&channel),
-        platform_db::ANALYTICS_CONSENT_PURPOSE => channel == "all",
+        platform_db::ANALYTICS_CONSENT_PURPOSE | platform_db::PAGE_COUNT_PURPOSE => {
+            channel == "all"
+        }
         _ => false,
     }
 }

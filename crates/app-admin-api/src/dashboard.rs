@@ -225,6 +225,10 @@ async fn analytics(
                 "feature": feature, "uses": uses,
             })).collect::<Vec<_>>(),
             "featureDays": FEATURE_DAYS,
+            "pageViews": figures.page_views.iter().map(|(page,views)| json!({
+                "page":page,"views":views
+            })).collect::<Vec<_>>(),
+            "pageViewDays": FEATURE_DAYS,
             "onlyWithConsent": ["active", "retention", "features"],
             // Null: withheld, because it is about fewer people than this, or
             // because a figure about fewer could be worked out from it (ANA-003).

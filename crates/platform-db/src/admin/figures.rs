@@ -100,6 +100,8 @@ pub struct PlayerAnalytics {
     pub retention: Vec<Retention>,
     /// How often each feature was used in the last [`FEATURE_DAYS`].
     pub features: Vec<(String, Option<i64>)>,
+    /// Anonymous views, never unique users or activity estimates.
+    pub page_views: Vec<(String, i64)>,
 }
 
 /// Always the same period: with a choice, the difference of two answers would
@@ -463,6 +465,12 @@ impl Database {
                 &[&universes],
             )
             .await?;
+        let page_views = client.query(
+            "SELECT page, SUM(views)::BIGINT AS views FROM analytics_page_counts
+             WHERE day BETWEEN (now() AT TIME ZONE 'UTC')::DATE - ($2 - 1) AND (now() AT TIME ZONE 'UTC')::DATE
+               AND ($1::BIGINT[] IS NULL OR universe_id = ANY($1))
+             GROUP BY page ORDER BY views DESC, page", &[&universes,&FEATURE_DAYS]
+        ).await?.iter().map(|row| (row.get("page"),row.get("views"))).collect();
         let features = client
             .query(
                 "SELECT events.event_properties->>'feature' AS feature, COUNT(*) AS uses,
@@ -532,6 +540,7 @@ impl Database {
                 })
                 .collect(),
             features,
+            page_views,
         })
     }
 

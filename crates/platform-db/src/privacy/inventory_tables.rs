@@ -1931,6 +1931,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["event_type", "event_id"]),
     table("analytics_daily_usage", "Totals of a day, without players.")
         .codes(&["event_type", "unique_users"]),
+    table("analytics_page_counts", "Daily page totals by universe, without players.")
+        .codes(&["page"]),
     table("staff_audit_log", "What staff did.")
         .people(&["actor_user_id"])
         .personal(&["target_id", "reason", "before_state", "after_state", "client_address"])

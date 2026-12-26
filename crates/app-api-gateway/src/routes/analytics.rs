@@ -1,4 +1,4 @@
-//! Optional usage analytics. Nothing is collected without consent.
+//! Opt-in account-linked usage and separate anonymous page counters.
 
 use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
@@ -27,6 +27,10 @@ static AROUND_THE_BROKER: Counter = Counter::new(
 struct AnalyticsEventRequest {
     event_type: String,
     properties: Option<serde_json::Value>,
+    #[serde(default)]
+    aggregate_only: bool,
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// The figures are for staff, at `/api/admin/analytics` of the admin API.
@@ -59,6 +63,26 @@ async fn track_event_handler(
     // The shape is checked before consent, so that a wrong call is noticed even
     // while nobody consents. The universe is filled in below.
     let properties = input.properties.as_ref();
+    if input.aggregate_only {
+        let page = properties
+            .and_then(|p| p.as_object())
+            .filter(|o| o.len() == 1)
+            .and_then(|o| o.get("page"))
+            .and_then(|v| v.as_str())
+            .filter(|p| platform_db::COUNTED_PAGES.contains(p));
+        let Some(page) = page.filter(|_| input.event_type == "page_view" && input.extra.is_empty())
+        else {
+            return bad_request("Invalid analytics page counter");
+        };
+        let Some(database) = db else {
+            return service_unavailable(UNAVAILABLE);
+        };
+        return match database.count_page_view(user_id, page).await {
+            Ok(true) => outcome(StatusCode::OK, "counted", true),
+            Ok(false) => outcome(StatusCode::OK, "disabled", false),
+            Err(error) => unavailable("counting a page failed", &error),
+        };
+    }
     if let Err(error) = AnalyticsEvent::new(1, user_id, &input.event_type, properties) {
         return bad_request(&format!("Invalid analytics event: {error}"));
     }

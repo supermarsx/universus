@@ -14,6 +14,37 @@ use crate::{Database, DbResult};
 
 /// Purpose under which consent for optional analytics is stored.
 pub const ANALYTICS_CONSENT_PURPOSE: &str = "analytics";
+pub const PAGE_COUNT_PURPOSE: &str = "page_counts";
+/// A fixed vocabulary of game screens, never a path or a player-supplied label.
+pub const COUNTED_PAGES: &[&str] = &[
+    "overview",
+    "buildings",
+    "research",
+    "shipyard",
+    "defences",
+    "fleet",
+    "galaxy",
+    "moons",
+    "missiles",
+    "reports",
+    "vacation",
+    "simulator",
+    "leaderboard",
+    "achievements",
+    "messages",
+    "chat",
+    "marketplace",
+    "shop",
+    "matrix-shop",
+    "notifications",
+    "alliance",
+    "alliance-find",
+    "alliance-treasury",
+    "alliance-depot",
+    "alliance-wars",
+    "alliance-diplomacy",
+    "alliance-manage",
+];
 pub const ANALYTICS_QUEUE_NAME: &str = "analytics_events";
 pub const ANALYTICS_EVENT_TYPES: &[&str] = &["session_start", "page_view", "feature_used"];
 
@@ -227,7 +258,45 @@ pub struct AnalyticsStoreResult {
     pub refused: u64,
 }
 
+// A prior analytics refusal or expiry applies to counts too, unless the
+// player explicitly enabled just counts afterwards. A count-specific refusal
+// always wins. No choice is written when the default applies.
+const COUNTABLE_USER: &str = "SELECT u.universe_id FROM users u
+    LEFT JOIN privacy_consents a ON (a.universe_id, a.user_id) = (u.universe_id, u.id)
+        AND a.channel = 'all' AND a.purpose = 'analytics'
+    LEFT JOIN privacy_consents p ON (p.universe_id, p.user_id) = (u.universe_id, u.id)
+        AND p.channel = 'all' AND p.purpose = 'page_counts'
+    WHERE u.id = $1 AND NOT u.privacy_restriction_active AND NOT u.privacy_erasure_pending
+      AND u.privacy_erased_at IS NULL AND u.deleted_at IS NULL AND NOT u.is_banned AND NOT u.is_bot
+      AND (p.user_id IS NULL OR (p.status = 'granted' AND p.lawful_basis = 'consent'
+           AND (p.expires_at IS NULL OR p.expires_at > now())))
+      AND (a.user_id IS NULL OR (a.status = 'granted' AND a.lawful_basis = 'consent'
+           AND (a.expires_at IS NULL OR a.expires_at > now()))
+           OR p.collected_at > GREATEST(a.collected_at, CASE WHEN a.expires_at <= now() THEN a.expires_at END))";
+
 impl Database {
+    pub async fn page_counts_enabled(&self, user_id: i32) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        client
+            .query_opt(COUNTABLE_USER, &[&user_id])
+            .await
+            .map(|row| row.is_some())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Resolve scope and preferences in the increment itself. This path never
+    /// creates an event, pseudonym or broker message.
+    pub async fn count_page_view(&self, user_id: i32, page: &str) -> DbResult<bool> {
+        if !COUNTED_PAGES.contains(&page) {
+            return Err("unknown page".to_string());
+        }
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        client.execute(&format!("INSERT INTO analytics_page_counts (universe_id, day, page, views)
+            SELECT universe_id, (now() AT TIME ZONE 'UTC')::DATE, $2, 1 FROM ({COUNTABLE_USER}) eligible
+            ON CONFLICT (universe_id, day, page) DO UPDATE SET views = analytics_page_counts.views + 1"),
+            &[&user_id,&page]).await.map(|n| n == 1).map_err(|e| e.to_string())
+    }
+
     /// The player's universe if analytics may be collected, otherwise `None`.
     pub async fn analytics_consent(&self, user_id: i32) -> DbResult<Option<i64>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;

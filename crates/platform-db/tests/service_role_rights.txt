@@ -55,6 +55,7 @@ alliance_wars SIUD
 alliances SIUD
 analytics_daily_usage SIUD
 analytics_events SIUD
+analytics_page_counts SIUD
 analytics_pseudonyms SIUD
 antiabuse_access SIUD
 antiabuse_findings SIUD

@@ -546,6 +546,7 @@ const STATISTICS_TABLES: &[(&str, &str)] = &[
     ("months", "month"),
     ("retention", "days"),
     ("features", "feature"),
+    ("pageViews", "page"),
 ];
 
 /// Adds the statistics of another shard. `null` is a figure that a shard
@@ -557,13 +558,14 @@ fn add_statistics(sum: &mut Value, part: &Value) {
             continue;
         };
         // Every shard lists the same days, unless midnight came between two
-        // answers. A feature is only listed where it was used.
-        if *table != "features" {
+        // answers. A feature or page is only listed where it was used.
+        let sparse = matches!(*table, "features" | "pageViews");
+        if !sparse {
             rows.retain(|row| more.iter().any(|other| other[*key] == row[*key]));
         }
         for other in more {
             let Some(row) = rows.iter_mut().find(|row| row[*key] == other[*key]) else {
-                if *table == "features" {
+                if sparse {
                     rows.push(other.clone());
                 }
                 continue;
@@ -785,6 +787,19 @@ mod tests {
                 "days": [{"day": "2026-12-22", "active": 3}, {"day": "2026-12-23", "active": 9}],
                 "retention": [{"days": 7, "returned": 3}],
             })
+        );
+    }
+
+    #[test]
+    fn anonymous_pages_sum_by_name_without_dropping_single_shard_pages() {
+        let mut totals = json!({"pageViews":[{"page":"fleet","views":7},{"page":"chat","views":1}],"pageViewDays":30});
+        add_statistics(
+            &mut totals,
+            &json!({"pageViews":[{"page":"fleet","views":4},{"page":"moons","views":2}],"pageViewDays":30}),
+        );
+        assert_eq!(
+            totals,
+            json!({"pageViews":[{"page":"fleet","views":11},{"page":"chat","views":1},{"page":"moons","views":2}],"pageViewDays":30})
         );
     }
 
