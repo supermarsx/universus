@@ -122,6 +122,15 @@ fn calls_of(script: &str, name: &str) -> Vec<Call> {
             continue;
         }
         let (address, end) = address(script, from);
+        // The socket transport tests the API prefix before forwarding a read.
+        // That comparison does not request the prefix itself.
+        if address == START
+            && before
+                .trim_end_matches(['\'', '`', '"'])
+                .ends_with(".startsWith(")
+        {
+            continue;
+        }
         let rest = &script[end..closing(script, end)];
         let given = rest
             .split_once("method:")
@@ -268,6 +277,7 @@ fn every_route_has_a_page_or_a_reason() {
 #[test]
 fn the_walk_reads_calls_as_the_pages_write_them() {
     let script = r#"
+  if (!path.startsWith('/api/admin/')) return;
   // staffApi('/api/admin/comment')
   staffApi('/api/admin/plain');
   staffApi(`/api/admin/list${search({ from, limit })}`);
@@ -278,6 +288,7 @@ fn the_walk_reads_calls_as_the_pages_write_them() {
   request: () => ({ path: `/api/admin/bots/${id}/${verb}` })
 "#;
     let calls = calls_of(script, "sample.js");
+    assert!(!calls.iter().any(|call| call.path == parts(START)));
     let served = |method: &str, path: &str| {
         calls
             .iter()
