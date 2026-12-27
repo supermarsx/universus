@@ -563,6 +563,12 @@ a + .status-chip { margin-inline-start: var(--space-2); }
   width: .875rem; height: .875rem;
   background: var(--ice); box-shadow: 0 0 0 2px var(--deck);
 }
+.chat-bubble .new-dot.has-count, .chat .new-dot.has-count {
+  min-width: 1.25rem; width: auto; height: 1.25rem; padding-inline: .3rem;
+  font-size: .75rem; line-height: 1.25rem; font-weight: 750; text-align: center;
+  font-variant-numeric: tabular-nums; border-radius: 1rem;
+  background: var(--sun); color: var(--on-sun); pointer-events: none;
+}
 .chat-popup {
   display: grid; grid-template-rows: auto minmax(0, 1fr);
   width: min(25rem, 100vw - 2 * var(--chat-gutter));

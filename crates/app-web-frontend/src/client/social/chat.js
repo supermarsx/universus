@@ -89,6 +89,59 @@
     return mute.reason ? `${until} ${t('shell.error.account_banned_reason', { reason: mute.reason })}` : until;
   }
 
+  // Read state belongs to this signed-in document, shared between both chat
+  // views. Remember IDs only. Never count the history request as new traffic.
+  const chatUnread = (() => {
+    const seen = new Set();
+    const pending = new Map();
+    let globalId, userId;
+    function remember(value) {
+      const key = String(value);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      if (seen.size > 512) seen.delete(seen.values().next().value);
+      return true;
+    }
+    function configure(channels, me) {
+      userId = String(me.id);
+      globalId = String(channels.find(c => c.kind === 'global')?.id);
+      for (const [id, line] of pending) {
+        if (line.author === userId || !channels.some(c => String(c.id) === line.channel)) pending.delete(id);
+      }
+    }
+    function incoming(line) {
+      if (line.id == null || line.channelId == null || !remember(line.id)) return;
+      const author = String(line.authorId);
+      if (author === userId) return;
+      pending.set(String(line.id), { channel: String(line.channelId), author });
+      if (pending.size > 512) pending.delete(pending.keys().next().value);
+    }
+    function remove(id) { remember(id); pending.delete(String(id)); }
+    function read(id) {
+      for (const [key, line] of pending) if (line.channel === String(id)) pending.delete(key);
+    }
+    function paint(node, channel) {
+      const bubble = channel == null;
+      const target = bubble ? globalId : String(channel);
+      let count = 0;
+      for (const line of pending.values()) if (line.channel === target) count++;
+      const numbered = target === globalId && count > 0;
+      const hidden = !(bubble ? pending.size : count);
+      const value = numbered ? (count > 99 ? '99+' : formatNumber(count)) : '';
+      if (node.hidden === hidden && node.dataset.count === value) return;
+      node.dataset.count = value;
+      node.hidden = hidden;
+      node.classList.toggle('has-count', numbered);
+      node.textContent = value;
+      const label = document.createElement('span');
+      label.className = 'sr-only';
+      label.textContent = (numbered ? ' ' + t('social.chat.channel_global') + ' · ' : '') + t('social.chat.new_lines');
+      node.append(label);
+    }
+    function reset() { seen.clear(); pending.clear(); globalId = userId = undefined; }
+    return { configure, incoming, remove, read, paint, remember, reset, ready: () => userId != null };
+  })();
+
   async function loadChat(root, drafts = new Map()) {
     root._chatStop?.();
     const reload = () => loadChat(root, drafts);
@@ -97,6 +150,7 @@
     try { [channels, me] = await Promise.all([api('/api/chat/channels'), api('/api/users/me')]); }
     catch (error) { return failure(root, error, reload); }
     if (!root.isConnected) return;
+    chatUnread.configure(channels, me);
     if (!channels.length) {
       root.innerHTML = `<section class="panel">${emptyState(t('social.chat.none'))}</section>`;
       return finish(root);
@@ -136,7 +190,19 @@
     };
     restoreDraft();
     input.addEventListener('input', () => drafts.set(current.id, input.value));
-    let reader;
+    let reader, loadedChannel;
+    const paintUnread = () => {
+      for (const tab of $$('[data-channel]', root)) chatUnread.paint($('[data-new]', tab), tab.dataset.channel);
+    };
+    const markRead = () => {
+      if (loadedChannel !== current.id || document.hidden || !log.isConnected ||
+          scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 60) return;
+      chatUnread.read(current.id);
+      paintUnread();
+    };
+    paintUnread();
+    scroll.addEventListener('scroll', markRead);
+    document.addEventListener('visibilitychange', markRead);
     const toEnd = () => { if (floatingChat.follows()) scroll.scrollTop = scroll.scrollHeight; };
     const add = lines => reader?.append(lines);
 
@@ -155,6 +221,7 @@
     async function draw() {
       const channel = current;
       reader?.stop();
+      loadedChannel = undefined;
       const session = reader = chatHistory({ root, log, scroll, older, channel, lineHtml, toEnd });
       log.setAttribute('aria-live', 'off');
       loading(log, t('gameplay.loading'));
@@ -162,10 +229,11 @@
       try {
         const history = await api(`/api/chat/channels/${id(channel.id)}/lines?limit=${CHAT_PAGE}`, { method: 'GET' });
         if (reader !== session || !log.isConnected) return;
+        for (const line of history.lines) chatUnread.remember(line.id);
         session.loaded(history);
         finish(log);
         await floatingChat.ready();
-        if (session === reader && log.isConnected) toEnd();
+        if (session === reader && log.isConnected) { loadedChannel = channel.id; toEnd(); markRead(); }
         window.setTimeout(() => { if (reader === session) log.setAttribute('aria-live', 'polite'); }, 0);
       } catch (error) { if (reader === session && log.isConnected) failure(log, error, draw); }
     }
@@ -188,7 +256,6 @@
       if (!next || next === current) return;
       current = next;
       restoreDraft();
-      $('[data-new]', tab).hidden = true;
       $('#chat-room', root).setAttribute('aria-labelledby', tab.id);
       delete log.dataset.loaded;
       draw();
@@ -239,14 +306,20 @@
       const { eventType: type = '', payload = {} } = event.data || {};
       const isHere = String(payload.channelId) === String(current.id);
       if (type === 'chat.line') {
+        chatUnread.incoming(payload);
         if (isHere) add([payload]);
-        else $$('[data-channel]', root).filter((tab) => tab.dataset.channel === String(payload.channelId)).forEach((tab) => { $('[data-new]', tab).hidden = false; });
-      } else if (type === 'chat.deleted') reader?.remove(payload.lineId);
+        paintUnread();
+        if (isHere) markRead();
+      } else if (type === 'chat.deleted') {
+        reader?.remove(payload.lineId);
+        chatUnread.remove(payload.lineId);
+        paintUnread();
+      }
       else if (type === 'chat.reactions' && isHere) actions.refresh(payload.lineId);
       else if (type === 'chat.changed' && isHere) catchUp();
       else if (['chat.mute_changed', 'alliance.membership_changed'].includes(type)) drawChannels();
     });
-    const stop = root._chatStop = () => { reader?.stop(); reader = null; actions.stop(); unsubscribe(); };
+    const stop = root._chatStop = () => { reader?.stop(); reader = null; actions.stop(); unsubscribe(); document.removeEventListener('visibilitychange', markRead); };
     if (root.dataset.view === 'chat') whenLeft(root, stop);
     finish(root);
     await draw();
@@ -350,6 +423,7 @@
       $('.chat-popup', dock).hidden = true;
       button.setAttribute('aria-expanded', 'false');
       button.hidden = false;
+      if (look?.chatUnread && chatUnread.ready()) chatUnread.paint($('[data-new]', button));
       if (refocus) button.focus({ preventScroll: true });
     }
 
@@ -396,10 +470,23 @@
         if (room && event.key === 'Escape') { event.preventDefault(); close(true); }
       });
       document.body.append(dock);
-      stop = realtime.on((event) => {
-        const type = event.data?.eventType;
-        if (room || !look.chatUnread || type !== 'chat.line') return;
-        $('[data-new]', dock).hidden = false;
+      // Resolve the global channel lazily. IDs vary between universes.
+      let checking;
+      stop = realtime.on(async (event) => {
+        const { eventType, payload } = event.data || {};
+        if (room || !look.chatUnread || !payload) return;
+        if (eventType === 'chat.deleted') chatUnread.remove(payload.lineId);
+        else if (eventType === 'chat.line') chatUnread.incoming(payload);
+        else return;
+        if (!chatUnread.ready()) {
+          if (checking) return;
+          checking = true;
+          const [channels, me] = await Promise.all([captureApi('/api/chat/channels'), captureApi('/api/users/me')]);
+          checking = false;
+          if (!bubble.isConnected || room || !look?.chatUnread || !channels.ok || !me.ok) return;
+          chatUnread.configure(channels.value, me.value);
+        }
+        chatUnread.paint($('[data-new]', bubble));
       });
     }
 
@@ -423,6 +510,7 @@
       dock.dataset.side = look.chatPosition === 'left' ? 'left' : 'right';
       locate(look.chatDock);
       if (!look.chatUnread) $('[data-new]', dock).hidden = true;
+      else if (chatUnread.ready()) chatUnread.paint($('[data-new]', dock));
     }
 
     function apply(value) {
@@ -465,6 +553,7 @@
         window.visualViewport?.removeEventListener('resize', keyboard);
         window.visualViewport?.removeEventListener('scroll', keyboard);
         apply(null);
+        chatUnread.reset();
       });
       preferences = read();
     }

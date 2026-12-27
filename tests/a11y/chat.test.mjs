@@ -25,11 +25,15 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     document.body.innerHTML = '<div id="content"></div>';
     const $ = (s, r = document) => r.querySelector(s), t = String, escapeHtml = String, icon = () => '', tipText = () => '';
-    const meta = () => '', signedOut = false, realtime = { on: () => () => {} }, loadChat = () => {};
+    const meta = () => '', signedOut = false, realtime = { on(f) { window.live = f; return () => {}; } }, loadChat = () => {}, formatNumber = String;
     const jsonBody = JSON.stringify;
-    const captureApi = async (path, req) => { window.saved = JSON.parse(req.body).chatDock; return {ok:true}; };
+    const captureApi = async (path, req) => {
+      if (!req) return {ok:true,value:path.endsWith('channels') ? [{kind:'global',id:53},{kind:'trade',id:51}] : {id: 42}};
+      window.saved = JSON.parse(req.body).chatDock; return {ok:true}; };
+    ${chat.slice(chat.indexOf('  const chatUnread ='), chat.indexOf('  async function loadChat'))}
     ${chat.slice(chat.indexOf('  const floatingChat ='))}
-    window.restore = point => floatingChat.apply({chatAllowed:true, floatingChat:true, chatPosition:'right',chatDock:point});
+    window.incoming = (id, authorId, channelId = 53) => live({data:{eventType:'chat.line',payload:{id,authorId,channelId}}});
+    window.restore = point => floatingChat.apply({chatAllowed:true, floatingChat:true, chatUnread:true, chatPosition:'right',chatDock:point});
     restore(null);
   })()`);
   const drag = async (selector, x, y) => {
@@ -39,6 +43,13 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
     await mouse('mouseMoved', {x,y});
     await mouse('mouseReleased', {x,y});
   };
+  await page.js('incoming(9,42)');
+  const bubble = 'document.querySelector(".chat-bubble [data-new]")';
+  assert.equal(await page.js(bubble + '.hidden'), true);
+  await page.js('Promise.all([incoming(10,11), incoming(10,11), incoming(11,11), incoming(12,21,51)])');
+  assert.equal(await page.js(bubble + '.firstChild.nodeValue'), '2');
+  await page.js('live({data:{eventType:"chat.deleted",payload:{lineId:10}}})');
+  assert.equal(await page.js(bubble + '.firstChild.nodeValue'), '1');
   await drag('.chat-bubble', 100, 200);
   assert(await page.until('window.saved?.[0] < 200'));
   assert.equal(await page.js('document.querySelector(".chat-popup").hidden'), true);
@@ -109,6 +120,12 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
   assert.equal(await page.js('document.querySelector(".chat-role").textContent'), 'Moderator');
   assert.equal(await page.js('document.querySelectorAll(".chat-log img").length'), 0);
+  await hit('#channel-2');
+  await page.js('[[8,7],[20,42],[21,7],[22,7],[21,7]].forEach(([id,authorId]) => pushLine({data:{eventType:"chat.line",payload:{id,authorId,channelId:1}}}))');
+  const global = 'document.querySelector("#channel-1 [data-new]")';
+  assert.equal(await page.js(global + '.firstChild.nodeValue'), '2');
+  await hit('#channel-1');
+  assert(await page.until(global + '.hidden'));
   await hit('[data-reaction-picker]');
   await hit('[data-react="clap"]');
   assert.equal(await page.js(`document.querySelector('[data-react="clap"]').getAttribute('aria-pressed')`), 'true');
