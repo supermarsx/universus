@@ -342,8 +342,86 @@
     function locate(point) {
       if (!dock) return;
       const [x, y] = point || [look.chatPosition === 'left' ? 0 : 1000, 1000];
+      dock.dataset.resizeCorner = (y >= 500 ? 'n' : 's') + (x >= 500 ? 'w' : 'e');
       dock.style.setProperty('--chat-x', x / 10 + '%');
       dock.style.setProperty('--chat-y', y / 10 + '%');
+    }
+
+    // The corner furthest from the dock anchor always has room to grow.
+    // Percent placement moves both edges, so only a fraction of each change
+    // appears at that corner. Scale the gesture so it tracks the pointer.
+    function resizeChat(width, height) {
+      if (!dock) return;
+      const scroll = room && $('.chat-scroll', room);
+      const atEnd = scroll && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 3;
+      const top = scroll?.getBoundingClientRect().top;
+      const anchor = scroll && !atEnd && Array.from($('.chat-lines', scroll)?.children || [])
+        .find(row => row.getBoundingClientRect().bottom > top);
+      const offset = anchor && anchor.getBoundingClientRect().top - top;
+      for (const [axis, value] of [['width', width], ['height', height]]) {
+        const name = '--chat-' + axis;
+        if (value) dock.style.setProperty(name, value + 'px');
+        else dock.style.removeProperty(name);
+      }
+      if (atEnd) scroll.scrollTop = scroll.scrollHeight;
+      else if (anchor) scroll.scrollTop += anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
+    }
+
+    function remember(change) {
+      Object.assign(look, change);
+      queued = { ...queued, ...change };
+      clearTimeout(timer);
+      timer = setTimeout(persist, 220);
+    }
+
+    function resizable(handle, box) {
+      let grab, moved;
+      const size = () => [box.offsetWidth, box.offsetHeight];
+      const clamp = (value, limit) => Math.max(240, Math.min(4096, Math.floor(limit), Math.round(value)));
+      const save = ([chatDockWidth, chatDockHeight]) => {
+        resizeChat(chatDockWidth, chatDockHeight);
+        remember({ chatDockWidth, chatDockHeight });
+        $('[data-chat-size]', box).textContent = size().join(' × ');
+      };
+      const adjust = ([width, height], dx, dy) => [
+        dx ? clamp(width + dx, dock.clientWidth) : look.chatDockWidth || Math.max(width, 240),
+        dy ? clamp(height + dy, dock.clientHeight) : look.chatDockHeight || Math.max(height, 240)
+      ];
+      handle.addEventListener('pointerdown', event => {
+        if (!event.isPrimary || event.button !== 0) return;
+        const [x, y] = look.chatDock || [look.chatPosition === 'left' ? 0 : 1000, 1000];
+        const factor = p => p >= 500 ? -1000 / p : 1000 / (1000 - p);
+        grab = { pointer: event.pointerId, x: event.clientX, y: event.clientY, fx: factor(x), fy: factor(y), size: size() };
+        moved = false;
+        handle.setPointerCapture(event.pointerId);
+      });
+      handle.addEventListener('pointermove', event => {
+        if (grab?.pointer !== event.pointerId || !room) return;
+        const dx = event.clientX - grab.x;
+        const dy = event.clientY - grab.y;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        moved = true;
+        grab.next = adjust(grab.size, dx * grab.fx, dy * grab.fy);
+        resizeChat(...grab.next);
+      });
+      const end = event => {
+        if (grab?.pointer !== event.pointerId || !dock) return;
+        if (event.type === 'pointerup' && grab.next && room) save(grab.next);
+        else resizeChat(look.chatDockWidth, look.chatDockHeight);
+        grab = null;
+      };
+      for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(name, end);
+      handle.addEventListener('click', event => {
+        if (!moved || !event.detail) save([0, 0]);
+        moved = false;
+      });
+      handle.addEventListener('keydown', event => {
+        if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+        const delta = { ArrowRight: [24, 0], ArrowLeft: [-24, 0], ArrowUp: [0, 24], ArrowDown: [0, -24] }[event.key];
+        if (!delta && event.key !== 'Home') return;
+        event.preventDefault();
+        save(delta ? adjust(size(), ...delta) : [0, 0]);
+      });
     }
 
     async function persist() {
@@ -351,9 +429,9 @@
       saving = true;
       try {
         while (queued && !signedOut) {
-          const point = queued;
+          const change = queued;
           queued = null;
-          const answer = await captureApi('/api/themes/user/preferences', { method: 'PUT', body: jsonBody({ chatDock: point }) });
+          const answer = await captureApi('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
           if (!answer.ok && !signedOut && !queued) notify({ tone: 'warn', id: 'chat', text: answer.error });
         }
       } finally { saving = false; }
@@ -363,11 +441,9 @@
       let grab;
       let moved = false;
       const clamp = value => Math.max(0, Math.min(1000, Math.round(value)));
-      const remember = point => {
-        look.chatDock = queued = point;
+      const move = point => {
         locate(point);
-        clearTimeout(timer);
-        timer = setTimeout(persist, 220);
+        remember({ chatDock: point });
       };
       handle.addEventListener('pointerdown', event => {
         if (!event.isPrimary || event.button !== 0 || (box !== handle && event.target.closest('button,a'))) return;
@@ -394,7 +470,7 @@
       const end = event => {
         if (grab?.pointer !== event.pointerId || !dock) return;
         delete dock.dataset.moving;
-        if (event.type === 'pointerup' && grab.point) remember(grab.point);
+        if (event.type === 'pointerup' && grab.point) move(grab.point);
         else locate(look.chatDock);
         grab = null;
       };
@@ -409,7 +485,7 @@
         if (!direction && event.key !== 'Home') return;
         event.preventDefault();
         const initial = [look.chatPosition === 'left' ? 0 : 1000, 1000];
-        remember(direction ? (look.chatDock || initial).map((value, i) => clamp(value + direction[i] * 50)) : initial);
+        move(direction ? (look.chatDock || initial).map((value, i) => clamp(value + direction[i] * 50)) : initial);
       });
     }
 
@@ -449,6 +525,8 @@
       dock.setAttribute('aria-label', t('account.look.chat'));
       dock.innerHTML = `<button type="button" class="chat-bubble" aria-controls="chat-popup" aria-expanded="false"${tipText(t('social.chat.open'))}>${icon('chat')}<span class="sr-only">${escapeHtml(t('social.chat.open'))}</span><span class="new-dot" data-new hidden><span class="sr-only">${escapeHtml(t('social.chat.new_lines'))}</span></span></button>
         <section class="chat-popup" id="chat-popup" aria-labelledby="chat-caption" hidden>
+          <button type="button" class="chat-resize" data-resize-chat aria-label="${escapeHtml(t('social.chat.resize'))}"${tipText(t('social.chat.resize'))}></button>
+          <span class="sr-only" data-chat-size role="status"></span>
           <div class="chat-caption"><h2 id="chat-caption">${icon('chat')}${escapeHtml(t('page.chat'))}</h2>
           <a href="/chat">${escapeHtml(t('social.chat.full'))}</a>
           <button type="button" class="tool" data-fold aria-label="${escapeHtml(t('shell.close'))}"${tipText(t('shell.close'))}>${icon('close')}</button></div>
@@ -462,6 +540,7 @@
       hint.textContent = t('social.chat.move');
       dock.append(hint);
       for (const handle of [bubble, title]) handle.setAttribute('aria-describedby', hint.id);
+      resizable($('[data-resize-chat]', dock), $('.chat-popup', dock));
       movable(bubble, bubble);
       movable($('.chat-caption', dock), $('.chat-popup', dock));
       bubble.addEventListener('click', open);
@@ -509,13 +588,14 @@
       if (!dock) mount();
       dock.dataset.side = look.chatPosition === 'left' ? 'left' : 'right';
       locate(look.chatDock);
+      resizeChat(look.chatDockWidth, look.chatDockHeight);
       if (!look.chatUnread) $('[data-new]', dock).hidden = true;
       else if (chatUnread.ready()) chatUnread.paint($('[data-new]', dock));
     }
 
     function apply(value) {
       generation++;
-      look = value;
+      look = value ? { ...value, ...queued } : value;
       draw();
     }
 

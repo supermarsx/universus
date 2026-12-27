@@ -92,6 +92,8 @@ pub struct PlayerLook {
     pub keyboard_navigation: bool,
     pub keyboard_navigation_allowed: bool,
     pub keyboard_keys: Value,
+    pub chat_dock_width: i16,
+    pub chat_dock_height: i16,
     pub keyboard_defaults: Value,
     pub keyboard_inherited: bool,
     /// One of [`THEME_MODES`].
@@ -142,6 +144,8 @@ pub struct LookChange {
     pub theme: Option<String>,
     pub keyboard_navigation: Option<bool>,
     pub keyboard_keys: Option<Value>,
+    pub chat_dock_width: Option<i16>,
+    pub chat_dock_height: Option<i16>,
     pub theme_mode: Option<String>,
     /// Any value answers the question of [`PlayerLook::motion_asked`] as well.
     pub motion: Option<String>,
@@ -182,6 +186,8 @@ fn read(row: Option<Row>) -> PlayerLook {
             floating_chat: None,
             chat_position: None,
             chat_dock: None,
+            chat_dock_width: 0,
+            chat_dock_height: 0,
             chat_unread: None,
             chat_auto_scroll: None,
             dm_privacy: "everyone".into(),
@@ -245,6 +251,8 @@ fn read(row: Option<Row>) -> PlayerLook {
         backdrop: row.get("backdrop"),
         floating_chat: row.get("floating_chat"),
         chat_position: row.get("chat_position"),
+        chat_dock_width: row.get("chat_dock_width"),
+        chat_dock_height: row.get("chat_dock_height"),
         chat_dock: row
             .get::<_, Option<i16>>("chat_dock_x")
             .zip(row.get("chat_dock_y"))
@@ -319,6 +327,8 @@ impl Database {
                             'false') = 'true' AS keyboard_navigation_allowed,
                         COALESCE(scope.game_settings ->> 'navigation.keyboard_keys',
                             (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.keyboard_keys' AND retired_at IS NULL)) AS keyboard_defaults,
+                        COALESCE(look.chat_dock_width, 0::smallint) AS chat_dock_width,
+                        COALESCE(look.chat_dock_height, 0::smallint) AS chat_dock_height,
                         look.floating_chat, look.chat_position, look.chat_dock_x, look.chat_dock_y, look.chat_unread, look.chat_auto_scroll,
                         COALESCE(look.dm_privacy, 'everyone') AS dm_privacy,
                         COALESCE(look.show_staff_badge, FALSE) AS show_staff_badge,
@@ -394,6 +404,10 @@ impl Database {
             !keys.as_object().is_some_and(|m| m.is_empty()) && !valid_keyboard_keys(keys)
         }) {
             return Err(PremiumShopError::Invalid("look"));
+        }
+        match (change.chat_dock_width, change.chat_dock_height) {
+            (None, None) | (Some(0), Some(0)) | (Some(240..=4096), Some(240..=4096)) => {}
+            _ => return Err(PremiumShopError::Invalid("look")),
         }
         if let Some(point) = change.chat_dock {
             if change.chat_position.is_some() || point.iter().any(|axis| !(0..=1000).contains(axis))
@@ -472,7 +486,8 @@ impl Database {
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
-                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys)
+                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
+                     chat_dock_width, chat_dock_height)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
@@ -483,8 +498,11 @@ impl Database {
                          CASE WHEN NOT $17::BOOLEAN THEN $16::BOOLEAN END, $18::TEXT,
                          $17 OR COALESCE($19::BOOLEAN, TRUE), $20::SMALLINT, $21::SMALLINT,
                          $17 OR COALESCE($22::BOOLEAN, TRUE),
-                         COALESCE($23::BOOLEAN, FALSE), COALESCE($24::JSONB, '{}'::JSONB))
+                         COALESCE($23::BOOLEAN, FALSE), COALESCE($24::JSONB, '{}'::JSONB),
+                         COALESCE($25::SMALLINT, 0), COALESCE($26::SMALLINT, 0))
                  ON CONFLICT (user_id) DO UPDATE SET
+                    chat_dock_width = COALESCE($25, theme_preferences.chat_dock_width),
+                    chat_dock_height = COALESCE($26, theme_preferences.chat_dock_height),
                     keyboard_navigation = COALESCE($23, theme_preferences.keyboard_navigation),
                     keyboard_keys = COALESCE($24, theme_preferences.keyboard_keys),
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
@@ -535,6 +553,8 @@ impl Database {
                     &change.show_shop_notice,
                     &change.keyboard_navigation,
                     &change.keyboard_keys,
+                    &change.chat_dock_width,
+                    &change.chat_dock_height,
                 ],
             )
             .await?;

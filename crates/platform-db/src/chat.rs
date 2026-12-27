@@ -346,6 +346,8 @@ impl Database {
                 &format!(
                     "SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
                             {SENT_AT}, line.request_fingerprint, line.reply_to_id,
+                            (SELECT cosmetic_code FROM player_cosmetics
+                             WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
                             visible_staff_badge(line.user_id) AS staff_badge
                      FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
                      WHERE line.user_id = $1 AND line.command_id = $2"
@@ -437,7 +439,9 @@ impl Database {
                         RETURNING *
                      )
                      SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
-                            {SENT_AT}, line.reply_to_id, visible_staff_badge(line.user_id) AS staff_badge
+                            {SENT_AT}, line.reply_to_id, (SELECT cosmetic_code FROM player_cosmetics
+                             WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
+                            visible_staff_badge(line.user_id) AS staff_badge
                      FROM line JOIN users AS author ON author.id = line.user_id"
                 ),
                 &[&channel_id, &user_id, &text, &command_id, &&fingerprint[..], &reply_to_id],
@@ -525,7 +529,9 @@ impl Database {
         };
         let statement=format!(
             "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT},
-                    line.reply_to_id, visible_staff_badge(line.user_id) AS staff_badge
+                    line.reply_to_id, (SELECT cosmetic_code FROM player_cosmetics
+                     WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
+                    visible_staff_badge(line.user_id) AS staff_badge
              FROM chat_history_window($1) AS line JOIN users AS author ON author.id = line.user_id
              WHERE NOT player_has_blocked($2, line.user_id, 'chat')
                AND {comparison}
@@ -1025,6 +1031,7 @@ pub(crate) fn chat_line(row: &Row) -> ChatLine {
         channel_id: row.get("channel_id"),
         author_id: row.get("user_id"),
         author: row.get("username"),
+        avatar: row.get("avatar"),
         text: row.get("message"),
         sent_at: row.get("sent_at"),
         reply_to_id: row.get("reply_to_id"),

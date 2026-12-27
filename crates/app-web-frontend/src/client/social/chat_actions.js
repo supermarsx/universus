@@ -43,13 +43,14 @@
     }
     const quote = line.replyToId ? `<button type="button" class="chat-quote" dir="auto" data-quote="${numeric(line.replyToId)}" disabled>${escapeHtml(t('social.chat.earlier'))}</button>` : '';
     const role = ['admin', 'moderator'].includes(line.staffBadge) ? line.staffBadge : '';
-    const initial = Array.from(name.trim())[0]?.toUpperCase() || '';
+    const portrait = line.avatar ? shopArt(line.avatar, 'cosmetic')
+      : escapeHtml(Array.from(name.trim())[0]?.toUpperCase() || '');
     const sent = unixOf(line.sentAt);
     const date = new Date(sent * 1000);
     const today = date.toDateString() === new Date(serverNow()).toDateString();
     const stamp = today ? chatClock.format(date) : shortOf(line.sentAt);
-    return `<li class="chat-line${mine ? ' is-mine' : ''}" tabindex="-1" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}" data-handle="${escapeHtml(name)}" data-role="${role}" data-sent="${sent}" data-day="${date.toDateString()}"${quote ? ' data-has-reply' : ''}>
-      <span class="chat-initial" aria-hidden="true">${escapeHtml(initial)}</span>
+    return `<li class="chat-line${mine ? ' is-mine' : ''}" tabindex="-1" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}" data-handle="${escapeHtml(name)}" data-role="${role}" data-avatar="${escapeHtml(line.avatar || '')}" data-sent="${sent}" data-day="${date.toDateString()}"${quote ? ' data-has-reply' : ''}>
+      <span class="chat-initial" aria-hidden="true">${portrait}</span>
       <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${role ? escapeHtml(role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator')) : ''}</span><small${today ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time></small></div>
       <span class="line-tools">${tools.join('')}</span>${more}
       ${quote}<p dir="auto" data-chat-body>${channel.kind === 'trade' ? chatTradeText(line, me.username) : channel.kind === 'alliance' ? allianceChatText(line.text, me.username) : chatText(line.text, me.username)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;

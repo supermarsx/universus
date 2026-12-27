@@ -29,11 +29,18 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
     const jsonBody = JSON.stringify;
     const captureApi = async (path, req) => {
       if (!req) return {ok:true,value:path.endsWith('channels') ? [{kind:'global',id:53},{kind:'trade',id:51}] : {id: 42}};
-      window.saved = JSON.parse(req.body).chatDock; return {ok:true}; };
+      const data = JSON.parse(req.body);
+      if (data.chatDock) window.saved = data.chatDock;
+      if ('chatDockWidth' in data) window.dimensions = [data.chatDockWidth, data.chatDockHeight];
+      return {ok:true}; };
     ${chat.slice(chat.indexOf('  const chatUnread ='), chat.indexOf('  async function loadChat'))}
     ${chat.slice(chat.indexOf('  const floatingChat ='))}
     window.incoming = (id, authorId, channelId = 53) => live({data:{eventType:'chat.line',payload:{id,authorId,channelId}}});
-    window.restore = point => floatingChat.apply({chatAllowed:true, floatingChat:true, chatUnread:true, chatPosition:'right',chatDock:point});
+    window.restore = (point, [chatDockWidth, chatDockHeight] = [0,0]) => floatingChat.apply({
+      chatAllowed:true, floatingChat:true, chatUnread:true, chatPosition:'right',chatDock:point,chatDockWidth,chatDockHeight
+    });
+    window.sizeOf = () => [$('.chat-popup').offsetWidth, $('.chat-popup').offsetHeight];
+    window.corner = () => { const r = $('[data-resize-chat]').getBoundingClientRect(); return {x:r.x+10,y:r.y+10}; };
     restore(null);
   })()`);
   const drag = async (selector, x, y) => {
@@ -56,10 +63,40 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
   await page.click('.chat-bubble');
   await drag('#chat-caption', 1200, 780);
   assert(await page.until('window.saved?.[0] > 800'));
-  await page.js('restore(saved)');
+  const initial = await page.js('sizeOf()');
+  const corner = await page.js('corner()');
+  await drag('[data-resize-chat]', corner.x - 100, corner.y - 65);
+  assert(await page.until('window.dimensions?.[0] > ' + initial[0] + ' && dimensions[1] > ' + initial[1]));
+  const resized = await page.js('dimensions');
+  assert.deepEqual(await page.js('sizeOf()'), resized);
+  await page.click('[data-fold]');
+  await page.js('restore(saved, dimensions)');
+  await page.click('.chat-bubble');
+  assert.deepEqual(await page.js('sizeOf()'), resized);
   await page.size(320, 620);
   const fits = '(() => {const r=document.querySelector(".chat-popup").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;})()';
   assert(await page.until(fits));
+  await page.size(1300, 900);
+  assert.deepEqual(await page.js('sizeOf()'), resized);
+  await page.js('document.querySelector("[data-resize-chat]").focus()');
+  await page.key('ArrowRight');
+  await page.key('ArrowUp');
+  assert(await page.until('dimensions[0] === ' + (resized[0]+24) + ' && dimensions[1] === ' + (resized[1]+24)));
+  await page.key('Home');
+  assert(await page.until('dimensions[0] === 0 && dimensions[1] === 0'));
+  assert.deepEqual(await page.js('sizeOf()'), initial);
+  await page.cdp('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const tip = await page.js('corner()');
+  const touch = (type, where) => page.cdp('Input.dispatchTouchEvent', {type, touchPoints: where ? [where] : []});
+  await touch('touchStart', tip);
+  await touch('touchMove', {x:tip.x+65,y:tip.y+40});
+  await touch('touchEnd');
+  assert(await page.until('dimensions[0] >= 240 && dimensions[0] < ' + initial[0]));
+  assert(await page.until(fits));
+  await page.cdp('Emulation.setTouchEmulationEnabled', {enabled:false});
+  await page.click('[data-resize-chat]');
+  assert(await page.until('dimensions[0] === 0 && dimensions[1] === 0'));
+  await page.size(320,620);
   await page.js('document.querySelector("#chat-caption").focus()');
   await page.key('Home');
   assert(await page.until('saved[0] === 1000 && saved[1] === 1000'));
@@ -85,10 +122,11 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     const floatingChat = { ready() {}, follows: () => true }, wireTabs = (tabs, fn) => tabs.onclick = e => fn(e.target);
     const orderKeys = () => ({sign: a => a, done() {}}), realtime = { on: f => { window.pushLine = f; return () => {}; } };
     const TRADE_GOODS = ['metal','crystal','deuterium'], RESOURCE_LABELS = Object.fromEntries(TRADE_GOODS.map(k => [k, () => k]));
-    const one = { id: 8, author: 'Mira', authorId: 7, text: '<img> Scout', staffBadge: 'moderator', sentAt: Date.now()/1000 };
+    const one = { id: 8, avatar: 'catpilot-avatar', author: 'Mira', authorId: 7, text: '<img> Scout', staffBadge: 'moderator', sentAt: Date.now()/1000 };
     const channels = [{id:1,kind:'global'}, {id:2,kind:'trade'}, {id:3,kind:'alliance'}];
-    const api = async path => path.endsWith('channels') ? channels : path.endsWith('/me') ? {id: 42, username:'Joe'} : { lines:path.includes('/channels/2/') ? [one, {...one,id:11,text:'A'.repeat(650)}, {...one,id:12,replyToId:8,text:'test'}, {...one,id:13,staffBadge:'admin',author:'A'.repeat(32), text:'test'}] : [one], hasMore:false };
-    const shopArt = () => '<i class="shop-art"></i>', badgeName = badge => badge.name, badgePicture = () => '<i class="goal-picture"></i>';
+    const api = async path => path.endsWith('channels') ? channels : path.endsWith('/me') ? {id: 42, username:'Joe'} : { lines:path.includes('/channels/2/') ? [one, {...one,id:11,text:'A'.repeat(650)}, {...one,id:12,replyToId:8,text:'test'}, {...one,id:13,avatar:null,staffBadge:'admin',author:'A'.repeat(32), text:'test'}] : [one], hasMore:false };
+    ${read('src/client/commerce/shared.js').split('  const shopLine =')[0]}
+    const badgeName = badge => badge.name, badgePicture = () => '<i class="goal-picture"></i>';
     const custom = { avatar:'solar-avatar', badges:[{name:'Admiral'}],rank:16,allianceTag:'A<bc>' };
     window.searched = [];
     const captureApi = async path => {
@@ -105,7 +143,7 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     const send = async (path, body) => {
       sent.push({path,body});
       if (path.endsWith('reactions')) return {lineId:8,reactions:{clap:1},myReactions:['clap']};
-      return {line:{...one, id:9, author:'Joe', authorId:42, staffBadge:null, ...body}};
+      return {line:{...one, id:9, author:'Joe', avatar:'fortress-avatar', authorId:42, staffBadge:null, ...body}};
     };
     ${allianceFields}
     const place = () => '[2:177:6]', planet = {id:11}, chosenPlanet = async () => ({planet,planets:[planet]});
@@ -130,6 +168,21 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   const hit = selector => page.js('hit(' + JSON.stringify(selector) + ')');
   assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
   assert.equal(await page.js('document.querySelector(".chat-role").textContent'), 'Moderator');
+  const portraitVisible = selector => page.js(`(() => {
+    const rect = document.querySelector(${JSON.stringify(selector + ' .chat-initial .shop-art')})?.getBoundingClientRect();
+    return !!rect && rect.width >= 24 && Math.abs(rect.width - rect.height) < 1;
+  })()`);
+  const actionsFit = () => page.js(`Array.from(document.querySelectorAll('.line-tools')).every(tools => {
+    const row = tools.closest('[data-line]').getBoundingClientRect();
+    const meta = tools.closest('[data-line]').querySelector('.chat-meta').getBoundingClientRect();
+    return [...tools.children].every(button => {
+      const r = button.getBoundingClientRect();
+      return r.width >= 24 && r.left >= row.left && r.right <= row.right + 1 &&
+        (r.left >= meta.right || r.top >= meta.bottom);
+    });
+  })`);
+  assert(await portraitVisible('[data-line="8"]'));
+  assert(await actionsFit());
   assert.equal(await page.js('document.querySelectorAll(".chat-log img").length'), 0);
   await hit('#channel-2');
   await page.js('[[8,7],[20,42],[21,7],[22,7],[21,7]].forEach(([id,authorId]) => pushLine({data:{eventType:"chat.line",payload:{id,authorId,channelId:1}}}))');
@@ -175,6 +228,8 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     {path:'/api/chat/channels/1/lines',body:{text:'Public answer',replyToId:8}}
   ]);
   assert.match(await page.js('document.querySelector("[data-quote]").textContent'), /Mira/);
+  assert(await portraitVisible('.chat-line.is-mine'));
+  assert(await actionsFit());
   await page.js('pushLine({data:{eventType:"chat.deleted",payload:{channelId:1,lineId:8}}})');
   assert.doesNotMatch(await page.js('document.querySelector(".chat-log").textContent'), /Scout/);
   await hit('[data-channel="2"]');
@@ -184,11 +239,16 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
   assert.equal(await page.js('document.querySelectorAll("[data-continued]").length'), 1);
   assert.equal(await page.js('document.querySelector("[data-continued]").dataset.line'), '11');
+  assert.equal(await page.js(`document.querySelector('[data-line="13"] .chat-initial').textContent`), 'A');
   const fits = () => page.js('Array.from(document.querySelectorAll(".chat-scroll, .chat-line")).every(n => n.scrollWidth <= n.clientWidth + 1)');
   assert.equal(await fits(), true);
   await page.js('document.querySelector("#root").classList.add("chat-compact")');
   assert.equal(await fits(), true);
+  assert(await actionsFit());
+  assert(await portraitVisible('[data-line="8"]'));
   await page.size(1100, 800);
+  assert(await portraitVisible('[data-line="8"]'));
+  assert(await actionsFit());
   await page.js('document.querySelector("#root").classList.remove("chat-compact")');
   assert.equal(await fits(), true);
   assert.equal(await page.js('getComputedStyle(document.querySelector("[data-continued] .chat-identity")).display'), 'none');

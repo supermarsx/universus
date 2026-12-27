@@ -76,7 +76,9 @@ const READ_LIVE_EVENTS: &str = "
                      AND player_has_blocked(block.user_id, line.user_id, 'chat')
                ) AS hidden_from,
                line.id, line.channel_id, line.user_id, line.message, author.username,
-               line.reply_to_id, visible_staff_badge(line.user_id) AS staff_badge,
+               line.reply_to_id, (SELECT cosmetic_code FROM player_cosmetics
+                WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
+               visible_staff_badge(line.user_id) AS staff_badge,
                to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
                    AS sent_at
         FROM live_events AS event

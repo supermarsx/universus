@@ -375,12 +375,20 @@ async fn alliance_chat_reaches_members_and_stops_when_they_leave() {
         .await;
     assert_eq!(accepted["type"], "subscribed");
 
+    world
+        .run(&format!(
+            "INSERT INTO player_cosmetics(user_id,cosmetic_code,kind,source,worn)
+            VALUES ({},'catpilot-avatar','avatar','matrix',TRUE)",
+            anna.id
+        ))
+        .await;
     let line = world.say(&anna, channel, "secret plan").await;
     let (heard_on, payload) = member.event("chat.line").await;
     assert_eq!(heard_on, name);
     assert_eq!(payload["id"], line);
     assert_eq!(payload["author"], "Anna");
     assert_eq!(payload["text"], "secret plan");
+    assert_eq!(payload["avatar"], "catpilot-avatar");
 
     let mut staff = world.db.client().await;
     let transaction = staff.transaction().await.unwrap();

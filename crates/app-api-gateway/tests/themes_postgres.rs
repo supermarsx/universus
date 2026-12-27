@@ -227,9 +227,36 @@ async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_maste
     assert_eq!(status, 200);
     assert_eq!(chosen["themeKey"], "polar");
     assert_eq!(chosen["chatUnread"], false);
+    let (status, resized) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"chatDockWidth":540,"chatDockHeight":630}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(resized["chatDockHeight"], 630);
+    for invalid in [
+        json!({"chatDockWidth":300}),
+        json!({"chatDockWidth":0,"chatDockHeight":350}),
+        json!({"chatDockWidth":239,"chatDockHeight":420}),
+        json!({"chatDockWidth":420,"chatDockHeight":4097}),
+    ] {
+        assert_eq!(put(&app, &player, CHOICE, invalid).await.0, 400);
+    }
     let (status, dock) = put(&app, &player, CHOICE, json!({"chatDock":[501,0]})).await;
     assert_eq!(status, 200);
     assert_eq!(dock["chatDock"], json!([501, 0]));
+    assert_eq!(get(&app, &player, CURRENT).await["chatDockWidth"], 540);
+    let (_, normal) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"chatDockWidth":0,"chatDockHeight":0}),
+    )
+    .await;
+    assert_eq!(normal["chatDockHeight"], 0);
+    assert_eq!(normal["chatDock"], json!([501, 0]));
     assert_eq!(
         get(&app, &player, CURRENT).await["chatDock"],
         json!([501, 0])
@@ -381,7 +408,7 @@ async fn a_theme_is_free_or_owned() {
         look,
         json!({"style": "ember", "themeMode": "dark", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
-               "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatUnread":true,
+               "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatDockWidth":0,"chatDockHeight":0,"chatUnread":true,
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,"showShopNotice":true,
                "keyboardNavigation":false,"keyboardNavigationAllowed":true,"keyboardInherited":true,
                "keyboardDefaults":shortcuts,"keyboardKeys":shortcuts,

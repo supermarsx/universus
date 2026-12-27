@@ -243,6 +243,7 @@
   "social.chat.channel_global": "Everyone",
   "social.chat.channel_trade": "Trade",
   "social.chat.channel_help": "Help",
+  "social.chat.resize": "Drag or use the arrow keys to resize chat. Click or press Home to restore the default size.",
   "social.chat.move": "Drag to move chat, or use the arrow keys. Press Home to reset the position.",
   "social.chat.members": "Members only",
   "social.chat.request": "New request",

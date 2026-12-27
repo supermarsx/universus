@@ -12,7 +12,7 @@
     const previous = prior?.dataset;
     const elapsed = Number(current.sent) - Number(previous?.sent);
     if (current.author && current.author === previous?.author && current.handle === previous.handle
-        && current.day === previous.day && current.role === previous.role && current.hasReply === undefined && elapsed >= 0 && elapsed < 120) {
+        && current.avatar === previous.avatar && current.day === previous.day && current.role === previous.role && current.hasReply === undefined && elapsed >= 0 && elapsed < 120) {
       current.continued = '';
     } else delete current.continued;
   }

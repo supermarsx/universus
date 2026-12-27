@@ -248,6 +248,7 @@
   "social.chat.channel_global": "Général",
   "social.chat.channel_trade": "Commerce",
   "social.chat.channel_help": "Aide",
+  "social.chat.resize": "Faites glisser ce coin ou utilisez les flèches pour redimensionner le chat. Cliquez ou appuyez sur Début pour rétablir la taille initiale.",
   "social.chat.move": "Faites glisser le chat ou utilisez les flèches. Appuyez sur Début pour rétablir sa position.",
   "social.chat.members": "Membres uniquement",
   "social.chat.request": "Nouvelle demande",

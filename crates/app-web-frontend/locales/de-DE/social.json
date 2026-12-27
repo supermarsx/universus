@@ -243,6 +243,7 @@
   "social.chat.channel_global": "Alle",
   "social.chat.channel_trade": "Handel",
   "social.chat.channel_help": "Hilfe",
+  "social.chat.resize": "Ziehe die Ecke oder nutze die Pfeiltasten, um die Chatgröße zu ändern. Klicke oder drücke Pos1 für die Standardgröße.",
   "social.chat.move": "Verschiebe den Chat durch Ziehen oder mit den Pfeiltasten. Pos1 setzt die Position zurück.",
   "social.chat.members": "Nur Mitglieder",
   "social.chat.request": "Neue Anfrage",

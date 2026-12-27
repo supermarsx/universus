@@ -260,18 +260,29 @@ async fn replies_and_reactions_are_scoped_and_live_without_quoting_text_or_expos
     let lines = format!("/api/chat/channels/{global}/lines");
     let first = ok(&app, "POST", &lines, &anna, line("first", "first line")).await;
     let id = first["line"]["id"].as_i64().unwrap();
+    assert_eq!(first["line"].get("avatar"), Some(&Value::Null));
+    db.client()
+        .await
+        .execute(
+            "INSERT INTO player_cosmetics(user_id,cosmetic_code,kind,source,worn)
+         VALUES ($1,'catpilot-avatar','avatar','matrix',TRUE)",
+            &[&ben.id],
+        )
+        .await
+        .unwrap();
     let database = db.database();
     let cursor = database.live_cursor().await.unwrap();
-    let reply =
-        Some(json!({"commandId":"reply","text":"here","replyToId":id,"staffBadge":"admin"}));
+    let reply = Some(
+        json!({"commandId":"reply","text":"here","replyToId":id,"staffBadge":"admin","avatar":"fake-avatar"}),
+    );
     let answer = ok(&app, "POST", &lines, &ben, reply.clone()).await;
     assert_eq!(answer["line"]["replyToId"], id);
+    assert_eq!(answer["line"]["avatar"], "catpilot-avatar");
     assert!(answer["line"]["staffBadge"].is_null());
     assert!(!answer.to_string().contains("first line"));
-    assert_eq!(
-        ok(&app, "POST", &lines, &ben, reply).await["alreadySent"],
-        true
-    );
+    let replay = ok(&app, "POST", &lines, &ben, reply).await;
+    assert_eq!(replay["alreadySent"], true);
+    assert_eq!(replay["line"]["avatar"], "catpilot-avatar");
     assert_eq!(
         call(&app, "POST", &lines, &ben, line("reply", "here"))
             .await
@@ -288,7 +299,7 @@ async fn replies_and_reactions_are_scoped_and_live_without_quoting_text_or_expos
         );
     }
     let (events, _) = database.read_live_events(&cursor).await.unwrap();
-    assert!(events.iter().any(|e|matches!(&e.content,platform_db::LiveContent::ChatLine(line) if line.reply_to_id==Some(id as i32))));
+    assert!(events.iter().any(|e|matches!(&e.content,platform_db::LiveContent::ChatLine(line) if line.reply_to_id==Some(id as i32) && line.avatar.as_deref()==Some("catpilot-avatar"))));
     let changes = events
         .iter()
         .filter(|e| e.event_type == "chat.reactions")
@@ -303,6 +314,17 @@ async fn replies_and_reactions_are_scoped_and_live_without_quoting_text_or_expos
     assert_eq!(public["myReactions"], json!([]));
     let history = ok(&app, "GET", &lines, &ben, None).await;
     assert_eq!(history["lines"][0]["myReactions"], json!(["clap"]));
+    assert_eq!(history["lines"][1]["avatar"], "catpilot-avatar");
+    db.client()
+        .await
+        .execute(
+            "UPDATE player_cosmetics SET worn = FALSE WHERE user_id=$1",
+            &[&ben.id],
+        )
+        .await
+        .unwrap();
+    let later = ok(&app, "GET", &lines, &anna, None).await;
+    assert_eq!(later["lines"][1].get("avatar"), Some(&Value::Null));
     assert_eq!(history["lines"][1]["replyToId"], id);
     assert_eq!(
         ok(&app, "POST", &endpoint, &ben, react(false)).await["reactions"],

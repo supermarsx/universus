@@ -50,6 +50,8 @@ pub struct ChatLine {
     pub channel_id: i32,
     pub author_id: i32,
     pub author: String,
+    /// Currently equipped cosmetic code, shared with mention suggestions.
+    pub avatar: Option<String>,
     pub text: String,
     pub sent_at: String,
     /// Reference only. No duplicate of text that might be deleted or hidden.
