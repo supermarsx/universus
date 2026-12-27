@@ -71,7 +71,7 @@
   const tips = (() => {
     const TRIGGER = '[data-tip], [data-tip-card], [data-tip-live]';
     /** Controls that do something else when pressed. Everything else shows its bubble. */
-    const CONTROL = 'a[href], button:not(.tip-word, .tip-sign), input, select, textarea, summary, label';
+    const CONTROL = 'a[href], button:not(.tip-word, .tip-sign, .forecast-badge), input, select, textarea, summary, label';
     const OPEN_AFTER = 400;
     /** From one to its neighbour. */
     const NEXT_AFTER = 60;
