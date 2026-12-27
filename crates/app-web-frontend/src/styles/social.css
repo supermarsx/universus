@@ -581,8 +581,10 @@ a + .status-chip { margin-inline-start: var(--space-2); }
 [data-resize-corner="ne"] .chat-resize { transform: scaleX(-1); cursor: nesw-resize; }
 [data-resize-corner="sw"] .chat-resize { transform: scaleY(-1); cursor: nesw-resize; }
 [data-resize-corner="se"] .chat-resize { transform: rotate(180deg); }
-[data-resize-corner="nw"] .chat-caption { padding-left: 2rem; }
-[data-resize-corner="ne"] .chat-caption { padding-right: 2rem; }
+[data-resize-corner="nw"]:dir(ltr) .chat-caption,
+[data-resize-corner="ne"]:dir(rtl) .chat-caption { padding-inline-start: 2rem; }
+[data-resize-corner="ne"]:dir(ltr) .chat-caption,
+[data-resize-corner="nw"]:dir(rtl) .chat-caption { padding-inline-end: 2rem; }
 [data-resize-corner^="s"] .chat-popup { padding-bottom: 1.65rem; }
 .chat-caption {
   display: flex; align-items: center; gap: .5rem; padding-inline: .85rem .25rem;
