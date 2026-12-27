@@ -18,7 +18,7 @@
     const name = techName(key);
     const at = (value) => t('gameplay.level', { level: value });
     const add = (symbol, label, rows, note = '', unlock = false) => {
-      const card = tipCard({ icon: symbol, title: name, text: aboutTech(key), rows, note });
+      const card = tipCard({ icon: symbol, title: name, text: described(`gameplay.tech_about.${ruleKey(key)}`), rows, note });
       badges.push(`<button type="button" class="tip-word research-benefit${unlock ? ' is-unlock' : ''}"${card}>${icon(symbol)}<span>${escapeHtml(label)}</span></button>`);
     };
     const compare = (value) => [[at(level), value(level)], [at(level + 1), value(level + 1), 'good']];

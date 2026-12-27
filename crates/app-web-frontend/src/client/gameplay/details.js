@@ -203,10 +203,12 @@
     const portrait = /^[op]-/.test(symbol) && source ? $('.shop-art', source)?.outerHTML : '';
     const facts = source ? $$(THING_FACTS, source).map((node) => node.outerHTML).join('') : '';
     const about = THING_TEXTS[symbol[0]](symbol.slice(2)) || $('.order-about', source ?? document.createElement('p'))?.textContent || '';
+    const kind = { t: 'tech', u: 'unit' }[symbol[0]];
+    const mechanics = kind && described(`gameplay.${kind}_about.${ruleKey(symbol.slice(2))}`);
     const dialog = document.createElement('dialog');
     dialog.className = 'thing-window';
     dialog.setAttribute('aria-labelledby', 'thing-title');
-    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${portrait || thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${portrait || thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${mechanics && mechanics !== about ? `<p>${escapeHtml(mechanics)}</p>` : ''}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
     document.body.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     openDialog(dialog);

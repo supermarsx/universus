@@ -34,7 +34,7 @@ function page(drawn = '') {
     $: () => null, $$: (_, source) => source.facts ?? []
   };
   const parts = ['art', 'shared', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList };`)(...Object.values(known));
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList };`)(...Object.values(known));
   made.tips = tips;
   made.image = (thing, name) => {
     let focused = false;
@@ -106,6 +106,23 @@ test('ship inventory includes moons and active missions and reverses the return 
     place => place.ships);
   assert.deepEqual(rows.map(row => row.count), [4, 2, 5]);
   assert.equal(rows[2].place, '[1:3:4] → [1:2:3]');
+});
+
+test('technology and ship cards introduce the design and reserve mechanics for the second paragraph', () => {
+  const { open, aboutUnit, aboutTech, orderCard } = page();
+  const intros = Object.keys(texts).filter(key => /^gameplay\.(tech|unit)_intro\./.test(key));
+  assert.equal(intros.length, 33);
+  for (const intro of intros) {
+    const [, kind, key] = intro.split('.');
+    const about = (kind === 'tech_intro' ? aboutTech : aboutUnit)(key);
+    const symbol = kind[0] + '-' + key;
+    const mechanics = texts[intro.replace('_intro.', '_about.')];
+    assert.equal(about, texts[intro]);
+    const card = orderCard({ symbol, key, title: key, about, locked: true });
+    assert.ok(card.includes(about) && !card.includes(mechanics), key);
+    assert.ok(open(symbol, key).includes(`<p>${about}</p><p>${mechanics}</p>`), key);
+  }
+  assert.equal(aboutUnit('gauss_cannon'), texts['gameplay.unit_about.gauss_cannon']);
 });
 
 test('every kind of thing says what it is', () => {
