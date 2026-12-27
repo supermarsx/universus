@@ -153,10 +153,18 @@ async fn bio_handler(
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ProfileQuery {
+    #[serde(default)]
+    intel: bool,
+}
+
 async fn profile_handler(
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
     Path(wanted): Path<String>,
+    Extension(claims): Extension<platform_auth::Claims>,
+    parameters: Result<Query<ProfileQuery>, QueryRejection>,
 ) -> Response {
     let Ok(wanted) = wanted.parse::<i32>() else {
         return bad_request("Invalid user id");
@@ -165,8 +173,29 @@ async fn profile_handler(
         Ok(found) => found,
         Err(refused) => return refused.into_response(),
     };
-    match database.player_profile(universe_id, wanted, viewer).await {
-        Ok(Some(profile)) => success(profile_json(&profile)),
+    let Ok(Query(query)) = parameters else {
+        return bad_request("Invalid profile parameters");
+    };
+    // A staff view may see public profiles, never the player's reports.
+    let include = query.intel
+        && !super::staff_view::is_view(&claims)
+        && user.universe_id == Some(universe_id);
+    match database
+        .player_profile_for_viewer(universe_id, wanted, viewer, include)
+        .await
+    {
+        Ok(Some((profile, reports))) => {
+            let mut answer = profile_json(&profile);
+            if query.intel {
+                answer["spyReports"] = Value::Array(reports);
+            }
+            let mut response = success(answer);
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("private, no-store"),
+            );
+            response
+        }
         // The same for every reason, so that it tells nothing.
         Ok(None) => not_found("No such player"),
         Err(error) => unavailable("profile", &error).into_response(),
@@ -186,6 +215,7 @@ fn profile_json(profile: &PlayerProfileRow) -> Value {
         "onVacation": profile.on_vacation,
         "achievementPoints": profile.achievement_points,
         "achievementsEarned": profile.achievements_earned,
+        "recentAchievements":profile.recent_achievements,
         "badges": profile.badges.iter().map(badge_json).collect::<Vec<_>>(),
     });
     add_standing(&mut answer, &profile.standing);

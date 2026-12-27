@@ -10,6 +10,32 @@
       : `<span class="order-icon player-portrait">${icon('account')}</span>`;
   }
 
+  function profileRank(player, category) {
+    const rank = numeric(player.ranks?.[category]);
+    if (!(rank > 0)) return escapeHtml(t('social.rank.none'));
+    const page = Math.ceil(rank / 50);
+    return `<a href="/leaderboard?category=${id(category)}&amp;page=${page}">#${formatNumber(rank)}</a>`;
+  }
+
+  function recentMilestones(items) {
+    if (!items?.length) return '';
+    return `<h3>${escapeHtml(t('social.profile.recent'))}</h3><ul class="profile-milestones">${items.map(item =>
+      `<li>${goalPicture(item)}<div><strong>${escapeHtml(achievementName(item))}</strong><small>${momentOf(item.unlockedAt)}</small></div>
+        <span>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</span></li>`).join('')}</ul>`;
+  }
+
+  function profileReports(reports) {
+    if (!reports?.length) return '';
+    return `<section class="panel profile-intel">${panelHead(t('social.profile.intel'), null,
+      `<a href="/reports?tab=spy">${escapeHtml(t('page.reports'))}</a>`)}
+      <p class="field-hint">${escapeHtml(t('social.profile.locations'))}</p>
+      <ul>${reports.map(report => `<li>
+        <div>${galaxyLink(report)} · ${escapeHtml(placeKind(report.targetKind))}<small>${momentOf(report.createdAt)}</small></div>
+        <div class="button-row"><a class="button secondary compact-button" href="/reports?spy=${id(report.id)}">${icon('m-espionage')}${escapeHtml(t('gameplay.fleet.open_spy'))}</a>
+        <a class="button secondary compact-button" href="/simulator?spy=${id(report.id)}">${escapeHtml(t('page.simulator'))}</a></div>
+      </li>`).join('')}</ul></section>`;
+  }
+
   async function loadPlayer(root) {
     const reload = () => loadPlayer(root);
     loading(root, t('gameplay.loading'));
@@ -17,8 +43,9 @@
       const me = await api('/api/users/me');
       const wanted = query().get('id') || String(me.id);
       const isMe = wanted === String(me.id);
-      const player = await api(`/api/users/${id(wanted)}/profile`);
-      const [worn, blocks] = await Promise.all([captureApi(`/api/shop-enhanced/worn?players=${id(wanted)}`), isMe ? { ok: true, value: [] } : captureApi('/api/player-blocks')]);
+      const [player, worn, blocks] = await Promise.all([
+        isMe ? api(`/api/users/${id(wanted)}/profile`) : api(`/api/users/${id(wanted)}/profile?intel=true`, { cache: 'no-store' }),
+        captureApi(`/api/shop-enhanced/worn?players=${id(wanted)}`), isMe ? { ok: true, value: [] } : captureApi('/api/player-blocks')]);
       const block = blocks.ok && blocks.value.find((item) => String(item.blockedUserId) === wanted);
       const cosmetics = worn.ok ? worn.value.filter((item) => ['avatar', 'badge', 'theme'].includes(item.kind)) : [];
       const awards = [
@@ -28,18 +55,19 @@
       ];
       const wornLabels = cosmetics.filter(item => item.kind !== 'badge');
       root.innerHTML = `
-        <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}</h2>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
+        <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}</h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" ${block ? 'data-unblock' : 'data-block'}>${escapeHtml(block ? t('social.block.undo') : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
         ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio>${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
           <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div></section>` : ''}
+        ${isMe ? '' : profileReports(player.spyReports)}
         <div class="columns"><section class="panel">${panelHead(t('social.profile.standing'))}${dataTable({
           caption: t('social.profile.standing_caption'), rows: SCORE_KINDS, empty: '', columns: [
             { label: t('social.rank.category'), value: scoreName },
             { label: t('social.points'), number: true, about: t('tooltips.points'), value: (kind) => formatNumber(player.scores?.[kind]) },
-            { label: t('social.rank.rank'), number: true, value: (kind) => (player.ranks?.[kind] ? formatNumber(player.ranks[kind]) : t('social.rank.none')) }
+            { label: t('social.rank.rank'), number: true, html: kind => profileRank(player, kind) }
           ]
         })}</section>
-        <section class="panel">${panelHead(t('page.achievements'))}<p class="big-number">${escapeHtml(t('social.achievements.points', { count: numeric(player.achievementPoints) }))}</p><p>${escapeHtml(t('social.profile.earned', { count: numeric(player.achievementsEarned) }))}</p><h3>${escapeHtml(t('social.badges'))}</h3>${player.badges.length ? badgeTiles(player.badges) : emptyState(t('social.profile.no_badges'))}</section></div>`;
+        <section class="panel">${panelHead(t('page.achievements'))}<p class="big-number">${escapeHtml(t('social.achievements.points', { count: numeric(player.achievementPoints) }))}</p><p>${escapeHtml(t('social.profile.earned', { count: numeric(player.achievementsEarned) }))}</p>${recentMilestones(player.recentAchievements)}<h3>${escapeHtml(t('social.badges'))}</h3>${player.badges.length ? badgeTiles(player.badges) : emptyState(t('social.profile.no_badges'))}</section></div>`;
       wireCommunityText(root);
       if (isMe) $('[data-edit-bio]', root).addEventListener('click', () => formDialog({
         title: t('social.profile.edit_bio'), submit: t('social.save'),

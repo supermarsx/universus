@@ -78,6 +78,17 @@
 .badge-tiles, .badge-choice { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3); }
 .badge-tiles li, .achievement { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); }
 .badge-tiles small, .badge-choice small { display: block; }
+.profile-rank { font-size: var(--text-s); color: var(--muted); font-variant-numeric: tabular-nums; }
+.profile-rank a { font-weight: 650; }
+.profile-intel li, .profile-milestones li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem;
+  padding-block: .65rem; border-block-end: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.profile-intel li { justify-content: space-between; }
+.profile-intel small, .profile-milestones small { display: block; color: var(--muted); }
+.profile-milestones li > div { flex: 1 1 8rem; min-width: 0; }
+.profile-milestones li > span:last-child { color: var(--sun-bright); font-size: var(--text-s); }
+.profile-milestones .goal-picture { width: 2.6rem; height: 2.6rem; }
 .player-head .bot-chip { display: flex; width: fit-content; margin-block-start: .4rem; }
 .badge-choice .goal-picture { width: 2.5rem; }
 .badge-choice label { display: grid; grid-template-columns: auto auto minmax(0, 1fr); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--deck); cursor: pointer; }

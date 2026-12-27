@@ -111,6 +111,7 @@ pub struct PlayerProfileRow {
     pub standing: PlayerStanding,
     pub achievement_points: i64,
     pub achievements_earned: i64,
+    pub recent_achievements: Vec<serde_json::Value>,
     /// Up to three, chosen by the player.
     pub badges: Vec<BadgeRow>,
 }
@@ -364,6 +365,21 @@ impl Database {
         user_id: i32,
         viewer: i32,
     ) -> DbResult<Option<PlayerProfileRow>> {
+        Ok(self
+            .player_profile_for_viewer(universe_id, user_id, viewer, false)
+            .await?
+            .map(|(profile, _)| profile))
+    }
+
+    /// Keep a reader's private references separate from the public profile.
+    /// Both reads share the same snapshot of the target's visibility.
+    pub async fn player_profile_for_viewer(
+        &self,
+        universe_id: i64,
+        user_id: i32,
+        viewer: i32,
+        include_reports: bool,
+    ) -> DbResult<Option<(PlayerProfileRow, Vec<serde_json::Value>)>> {
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = read_only(&mut client).await?;
         let Some(row) = transaction
@@ -372,7 +388,13 @@ impl Database {
                     (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar, account.vacation_mode,
                         alliance.id AS alliance_id, alliance.tag, alliance.name,
-                        COALESCE(earned.points, 0) AS points, COALESCE(earned.number, 0) AS number
+                        COALESCE(earned.points, 0) AS points, COALESCE(earned.number, 0) AS number,
+                        ARRAY(SELECT jsonb_build_object('code', a.code, 'name', a.name, 'points', mine.points,
+                                                   'unlockedAt', EXTRACT(EPOCH FROM mine.unlocked_at)::BIGINT)
+                              FROM user_achievements mine JOIN achievements a ON a.id=mine.achievement_id
+                              WHERE mine.user_id=account.id AND mine.unlocked_at IS NOT NULL
+                                AND a.is_active AND NOT a.is_secret
+                              ORDER BY mine.unlocked_at DESC, a.id DESC LIMIT 5) AS recent
                  FROM users AS account
                  LEFT JOIN alliance_members AS member ON member.user_id = account.id
                  LEFT JOIN alliances AS alliance
@@ -407,20 +429,40 @@ impl Database {
             )
             .await
             .map_err(text)?;
-        Ok(Some(PlayerProfileRow {
-            bio: row.get("bio"),
-            id: row.get("id"),
-            username: row.get("username"),
-            avatar: row.get("avatar"),
-            alliance: row
-                .get::<_, Option<i32>>("alliance_id")
-                .map(|id| (id, row.get("tag"), row.get("name"))),
-            on_vacation: row.get("vacation_mode"),
-            standing: standing(&transaction, user_id).await?.unwrap_or_default(),
-            achievement_points: row.get("points"),
-            achievements_earned: row.get("number"),
-            badges: badges.iter().map(badge_row).collect(),
-        }))
+        let reports = if include_reports && user_id != viewer {
+            // Same ownership and scope as espionage_report_for_user. Take the
+            // original scan coordinates only, even after a transfer or move.
+            transaction.query(
+                "SELECT jsonb_build_object('id',r.id,'createdAt',EXTRACT(EPOCH FROM r.created_at)::BIGINT,
+                          'targetKind',r.target_kind,'galaxy',r.target_galaxy,
+                          'system',r.target_system,'position',r.target_position)
+                 FROM espionage_reports r
+                 JOIN users spy ON spy.id=r.spy_id AND spy.universe_id=r.universe_id
+                 WHERE r.universe_id=$1 AND r.spy_id=$2 AND r.target_owner_id=$3
+                 ORDER BY r.created_at DESC, r.id DESC LIMIT 10",
+                &[&universe_id,&viewer,&user_id]).await.map_err(text)?
+                .into_iter().map(|r| r.get(0)).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Some((
+            PlayerProfileRow {
+                recent_achievements: row.get("recent"),
+                bio: row.get("bio"),
+                id: row.get("id"),
+                username: row.get("username"),
+                avatar: row.get("avatar"),
+                alliance: row
+                    .get::<_, Option<i32>>("alliance_id")
+                    .map(|id| (id, row.get("tag"), row.get("name"))),
+                on_vacation: row.get("vacation_mode"),
+                standing: standing(&transaction, user_id).await?.unwrap_or_default(),
+                achievement_points: row.get("points"),
+                achievements_earned: row.get("number"),
+                badges: badges.iter().map(badge_row).collect(),
+            },
+            reports,
+        )))
     }
 
     pub async fn own_account(&self, user_id: i32) -> DbResult<Option<OwnAccountRow>> {

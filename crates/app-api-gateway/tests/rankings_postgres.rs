@@ -130,6 +130,79 @@ async fn profile_art_is_plain_text_and_only_the_owner_can_change_it() {
     assert_eq!(read(&app, &uri, &ada).await["data"]["bio"], "");
 }
 
+#[tokio::test]
+async fn profile_intel_is_opt_in_and_only_shows_the_viewers_own_scans() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let cy = sign_in(&db, "Cyrus", "player").await;
+    let uri = format!("/api/users/{}/profile", ada.id);
+    let detail = format!("{uri}?intel=true");
+    run(&db,&format!("
+        INSERT INTO espionage_reports(universe_id,spy_id,target_owner_id,target_kind,
+            target_galaxy,target_system,target_position,detail_level,probes_sent,counter_espionage_chance,resources,created_at)
+        SELECT 1, {ben}, {ada}, 'planet', 2, 55, n, 'resources', 1, 0.02, '{{}}', to_timestamp(1700000000+n)
+        FROM generate_series(1,11) AS n;
+        INSERT INTO espionage_reports(universe_id,spy_id,target_owner_id,target_kind,
+            target_galaxy,target_system,target_position,detail_level,probes_sent,counter_espionage_chance,resources,created_at)
+        VALUES (1,{cy},{ada},'planet',3,45,7,'resources',1,0.02,'{{}}',now()),
+               (1,{ben},{cy},'moon',1,44,2,'resources',1,0.02,'{{}}',now()),
+               (1,{ben},{ada},'moon',2,55,12,'resources',1,0.02,'{{}}',to_timestamp(1700000012));
+        WITH added AS (
+            INSERT INTO achievements(code,name,description,is_active,is_secret)
+            SELECT 'profile_' || n, 'Awards', 'Private text', n <> 8, n=7 FROM generate_series(1,9) n
+            RETURNING id,code)
+        INSERT INTO user_achievements(user_id,achievement_id,points,unlocked_at)
+        SELECT {ada},id,23,CASE WHEN code <> 'profile_9' THEN timestamp '2024-01-01' END FROM added;",
+        ada=ada.id,ben=ben.id,cy=cy.id)).await;
+    let plain = read(&app, &uri, &ben).await["data"].clone();
+    assert!(plain.get("spyReports").is_none());
+    let recent = plain["recentAchievements"].as_array().unwrap();
+    assert_eq!(recent.len(), 5);
+    assert_eq!(
+        recent[0],
+        json!({"code":"profile_6","name":"Awards","points":23,"unlockedAt":1704067200})
+    );
+    let private = read(&app, &detail, &ben).await["data"].clone();
+    let scans = private["spyReports"].as_array().unwrap();
+    assert_eq!(scans.len(), 10);
+    let id = scans[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        scans[0],
+        json!({"id":id,"createdAt":1700000012,"targetKind":"moon","galaxy":2,"system":55,"position":12})
+    );
+    assert_eq!(scans[9]["position"], 3);
+    assert_eq!(
+        read(&app, &detail, &ada).await["data"]["spyReports"],
+        json!([])
+    );
+    let other = read(&app, &detail, &cy).await;
+    assert_eq!(other["data"]["spyReports"].as_array().unwrap().len(), 1);
+    assert_eq!(other["data"]["spyReports"][0]["system"], 45);
+    let report = format!("/api/reports/espionage/{id}");
+    assert_eq!(
+        call(&app, "GET", &report, &cy, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        read(&app, &report, &ben).await["data"]["target"]["position"],
+        12
+    );
+    run(
+        &db,
+        &format!(
+            "UPDATE users SET privacy_restriction_active=true WHERE id={}",
+            ada.id
+        ),
+    )
+    .await;
+    assert_eq!(
+        call(&app, "GET", &detail, &ben, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
 /// RNK-009.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_profile_tells_others_nothing_private() {
@@ -154,6 +227,7 @@ async fn a_profile_tells_others_nothing_private() {
             "id",
             "onVacation",
             "ranks",
+            "recentAchievements",
             "scores",
             "username"
         ],

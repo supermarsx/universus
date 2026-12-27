@@ -32,7 +32,15 @@ test('public bios preserve artwork, preview internal references on demand and sa
       }
       return {ok:true,value:[]};
     };
+    const galaxyLink = r => '<a href="/galaxy?at='+r.galaxy+':'+r.system+':'+r.position+'">Map</a>';
+    const placeKind = String, shortMoment = String, moment = String;
+    const goalPicture = () => '<span class="goal-picture"></span>', named = (_, fallback) => fallback;
     const api = async (path, opts) => {
+      if (path === '/api/users/8/profile?intel=true' && opts?.cache === 'no-store') return {
+        id:8, username:'Lyra', badges:[], ranks:{total:62},
+        recentAchievements:[{code:'new',name:'Explorer <img>',points:10,unlockedAt:12}],
+        spyReports:[{id:73,createdAt:15,targetKind:'moon',galaxy:1,system:207,position:6}]
+      };
       if (opts) { orders.push({path, ...opts}); return JSON.parse(opts.body); }
       return {id:7,username:'Joe',badges:[],bio:${JSON.stringify(original)}};
     };
@@ -41,7 +49,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
     await load();
   })()`);
   assert.equal(await page.js('document.querySelector("[data-bio]").textContent'), original);
-  assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
+  assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   await page.js('document.querySelector("[data-edit-bio]").click()');
   assert.equal(await page.js('document.querySelector("textarea").value'), original);
   assert.equal(await page.js('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth'), true);
@@ -61,6 +69,12 @@ test('public bios preserve artwork, preview internal references on demand and sa
   await page.js(`change(${JSON.stringify(expected)}), document.querySelector('dialog form').requestSubmit()`);
   assert.deepEqual(await page.js('orders'), [{path:'/api/users/me/bio',method:'PUT',body:JSON.stringify({bio:expected})}]);
   assert.equal(await page.js('document.querySelector("[data-bio] a").textContent'), '@Mira');
+  assert.equal(await page.js('document.querySelectorAll(".profile-intel").length'), 0);
   await page.js('window.search = "id=8", load()');
+  assert.equal(await page.js('document.querySelector(".profile-rank a").textContent'), '#62');
+  assert.equal(await page.js('document.querySelector(".profile-rank a").getAttribute("href")'), '/leaderboard?category=total&page=2');
+  assert.equal(await page.js('document.querySelector(".profile-milestones strong").textContent'), 'Explorer <img>');
+  assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".profile-intel li a"),a=>a.getAttribute("href"))'), ['/galaxy?at=1:207:6','/reports?spy=73','/simulator?spy=73']);
+  assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   assert.equal(await page.js('document.querySelectorAll("[data-edit-bio], img").length'), 0);
 });

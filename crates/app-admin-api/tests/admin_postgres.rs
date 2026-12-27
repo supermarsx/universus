@@ -2133,7 +2133,20 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
         ada.id
     ))
     .await;
+    site.run(&format!("INSERT INTO espionage_reports(universe_id,spy_id,target_owner_id,target_kind,
+        target_galaxy,target_system,target_position,detail_level,probes_sent,counter_espionage_chance,resources)
+        VALUES (1,{},{},'planet',1,42,3,'resources',1,0.0,'{{}}')",ada.id,boss.id)).await;
     let before = state().await;
+    let profile = format!("GET /api/users/{}/profile?intel=true", boss.id);
+    let (status, headers, profile_body) = Site::request(&site.game, &profile, &token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
+    let profile: Value = serde_json::from_slice(&profile_body).unwrap();
+    assert_eq!(
+        profile["data"]["spyReports"],
+        json!([]),
+        "staff views never see the player's private scans"
+    );
     let look = "GET /api/themes/current";
     let (status, _, body) = Site::request(&site.game, look, &token, None).await;
     assert_eq!(status, StatusCode::OK);
