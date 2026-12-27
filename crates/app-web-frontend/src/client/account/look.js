@@ -1,5 +1,72 @@
   // --- Appearance (UIX-010 to UIX-012) --------------------------------------
 
+  // Keep the downloadable example within the filtered game CSS subset.
+  // Never apply editor contents directly to a page or to this static preview.
+  const themeTemplate = `.panel, .order-card {
+  background-color: #112439;
+  color: #e4f2ff;
+  border: 1px solid #416782;
+  border-radius: 12px;
+}
+
+.panel h2, .order-card h3 {
+  color: #83ebd9;
+  font-weight: 700;
+}
+
+.panel a {
+  color: #ffcd8b;
+  text-decoration: underline;
+}
+
+.panel td {
+  font-variant-numeric: tabular-nums;
+}
+
+.panel tbody tr:hover {
+  background-color: #1c3c55;
+}
+`;
+
+  function cssGuide() {
+    const words = key => escapeHtml(t(`account.guide.${key}`));
+    return `<details class="css-guide"><summary>${words('title')}</summary>
+      <div class="guide-sample">
+        <h3>${words('sample')}</h3>
+        <p>${words('colors')}</p>
+        <span aria-hidden="true">${['#112439', '#83EBD9', '#FFCD8B'].join(' · ')}</span>
+      </div>
+      <ol><li>${words('start')}</li><li>${words('edit')}</li><li>${words('check')}</li></ol>
+      <details><summary>${words('source')}</summary><pre tabindex="0"><code>${escapeHtml(themeTemplate)}</code></pre></details>
+      <dl>
+        <div><dt><code>${escapeHtml('.panel')}</code> · <code>${escapeHtml('.order-card')}</code></dt><dd>${words('cards')}</dd></div>
+        <div><dt><code>${escapeHtml('.panel h2')}</code> · <code>${escapeHtml('.panel a')}</code></dt><dd>${words('links')}</dd></div>
+        <div><dt><code>${escapeHtml('.panel td')}</code> · <code>${escapeHtml('tr:hover')}</code></dt><dd>${words('tables')}</dd></div>
+      </dl>
+      <p class="field-hint">${words('limits')}</p><p class="field-hint">${words('reset')}</p>
+    </details>
+    <div class="button-row guide-actions">
+      <button type="button" class="secondary compact-button" data-template-download>${words('download')}</button>
+      <button type="button" class="secondary compact-button" data-template-add>${words('insert')}</button>
+      <button type="button" class="secondary compact-button" data-css-export>${words('export')}</button>
+    </div>`;
+  }
+
+  function wireCssGuide(root, field) {
+    const download = (value, file) => saveFile(new Blob([value], { type: 'text/css;charset=utf-8' }), file);
+    $('[data-template-download]', root).addEventListener('click', () => download(themeTemplate, 'universus-template.css'));
+    $('[data-css-export]', root).addEventListener('click', () => download(field.value, 'universus-custom.css'));
+    $('[data-template-add]', root).addEventListener('click', () => {
+      if (!field.value.endsWith(themeTemplate)) {
+        const offset = field.value.length;
+        field.setRangeText((offset ? '\n\n' : '') + themeTemplate, offset, offset, 'end');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      field.focus();
+      field.setSelectionRange(field.value.length - themeTemplate.length, field.value.length);
+    });
+  }
+
   /** Takes the new look at once. The browser loads the sheet again, as it may not keep it. */
   function refreshLook() {
     // That of the game too, which waits for its pages.
@@ -151,11 +218,13 @@
       ${messageSettings(look, choice)}
       ${chatSettings(look, choice)}
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
+        ${cssGuide()}
         <form method="post" class="stacked-form" data-css novalidate><div class="field"><label for="own-css">${text('account.look.css_label')}</label><textarea id="own-css" class="code-field" name="css" rows="12" spellcheck="false" autocapitalize="off" dir="ltr" aria-describedby="own-css-hint own-css-error"></textarea><p class="field-hint" id="own-css-hint">${text('account.look.css_hint', { max: Math.round(numeric(own.maxBytes) / 1024) })}</p><p class="field-error" id="own-css-error" hidden></p></div>
         ${switchRow({ label: t('account.look.css_on'), checked: own.enabled, data: { css: 'enabled' } })}
         <div class="button-row"><button type="submit">${text('account.save')}</button><button type="button" class="secondary" data-clear>${text('account.look.css_clear')}</button></div>${FORM_FEEDBACK}</form><div data-removed></div></section>`;
     const form = $('[data-css]', root);
     form.elements.css.value = own.customCss;
+    wireCssGuide(root, form.elements.css);
     const enabled = $('[data-css="enabled"]', form);
 
     function showRemoved({ removed, applied, customCss }) {

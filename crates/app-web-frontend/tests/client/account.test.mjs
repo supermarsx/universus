@@ -142,6 +142,37 @@ test('the token to appeal is never written into the page', async () => {
   assert.ok(state.innerHTML.includes('public.appeal.open') && !state.innerHTML.includes('seal'));
 });
 
+test('theme template download matches the example and appending preserves the current draft', async () => {
+  const handlers = {}, files = [];
+  let changes = 0;
+  const { cssGuide, wireCssGuide, themeTemplate } = make(['look'], 'cssGuide, wireCssGuide, themeTemplate', {
+    $: key => ({ addEventListener(event, fn) { handlers[key] = fn; } }),
+    saveFile(blob, name) { files.push({blob, name}); }
+  });
+  const field = {
+    value: '.panel { padding: 3px; }',
+    setRangeText(value, from, to) { this.value = this.value.slice(0, from) + value + this.value.slice(to); },
+    focus() {}, setSelectionRange(start, end) { this.selection = this.value.slice(start, end); },
+    dispatchEvent(event) { assert.equal(event.type, 'input'); changes++; }
+  };
+  const draft = field.value;
+  wireCssGuide({}, field);
+  handlers['[data-template-download]']();
+  handlers['[data-css-export]']();
+  assert.equal(files[0].name, 'universus-template.css');
+  assert.match(files[0].blob.type, /^text\/css/);
+  assert.equal(await files[0].blob.text(), themeTemplate);
+  assert.equal(await files[1].blob.text(), draft);
+  assert.equal(field.value, draft);
+  handlers['[data-template-add]']();
+  handlers['[data-template-add]']();
+  assert.equal(changes, 1);
+  assert.equal(field.value, draft + '\n\n' + themeTemplate);
+  assert.equal(field.selection, themeTemplate);
+  assert.ok(cssGuide().includes(themeTemplate));
+  assert.doesNotMatch(themeTemplate, /url\(|@import|position:|var\(/);
+});
+
 test('appearance offers planet time and fixed lighting beside motion and saves lighting in this browser', async () => {
   const root = {};
   const changes = [];

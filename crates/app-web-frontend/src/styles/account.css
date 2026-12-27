@@ -54,6 +54,18 @@ form.panel > *:not(button), .panel > form:not(.stacked-form) > :is(.field, .fiel
 .panel > p + :is(p, .button-row, form, .callout, .switch-row) { margin-block-start: var(--space-3); }
 .panel h3 { margin-block-start: var(--space-4); }
 .address { overflow-wrap: anywhere; }
+.css-guide { margin-block-start: var(--space-3); padding: 0 var(--space-3); background: var(--tint); border: 1px solid var(--line); border-radius: var(--radius); }
+.css-guide summary { cursor: pointer; color: var(--ice); font-weight: 600; padding-block: .75rem; }
+.css-guide ol { padding-inline-start: 1.4rem; }
+.css-guide li, .css-guide .field-hint, .guide-actions { margin-block: .7rem; }
+.css-guide dl > div { padding-block: .65rem; border-block-start: 1px solid var(--line); }
+.css-guide dd { margin: .25rem 0 0; }
+.css-guide code { overflow-wrap: anywhere; }
+.css-guide pre { padding: .8rem; max-width: 100%; max-height: 17rem; overflow: auto; background: var(--deck); }
+.guide-sample { padding: 1rem; background: #112439; color: #e4f2ff; border: 1px solid #416782; border-radius: 12px; }
+.guide-sample h3 { color: #83ebd9; font-weight: 700; }
+.guide-sample span { display: block; margin-block-start: .45rem; color: #ffcd8b; font-family: ui-monospace, monospace; }
+.guide-actions button { max-width: 100%; white-space: normal; }
 .code-field { font-family: ui-monospace, monospace; font-size: var(--text-s); resize: vertical; }
 
 .switch-row { display: grid; grid-template-columns: auto 1fr; gap: var(--space-3); align-items: start; padding-block: var(--space-2); cursor: pointer; }
