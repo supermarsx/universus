@@ -297,7 +297,8 @@ test('all shop products have a fixed square tile independent of sort order or lo
   for (const [sheet, list] of Object.entries(products)) {
     list.forEach((code, index) => {
       const tile = shopArt(code);
-      assert.ok(tile.includes(`shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}`), code);
+      const expected = code === 'matrix-cruiser' ? 'shop-legends shop-x0 shop-y3' : `shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}`;
+      assert.ok(tile.includes(expected), code);
       assert.match(tile, /aria-hidden="true"/);
       assert.doesNotMatch(tile, /style=|<img/);
     });
@@ -691,10 +692,14 @@ test('abandoned notification loads stop, failures and repeated cursors leave the
   assert.deepEqual(await noticePage(previous, 'older', false, () => true), noticeBatch([5, 4, 3]));
 });
 
-test('all fifteen new pictures match the same tiles when previewed, purchased, equipped and worn', () => {
-  const sql = read('../../database/sql/steps/360_matrix_avatars.sql');
-  const codes = [...sql.matchAll(/\('([a-z]+-avatar)',/g)].map(match => match[1]);
-  assert.equal(codes.length, 15);
+test('avatar sheets match the same tiles when previewed, purchased, equipped and worn', () => {
+  const sheets = [['avatars', '360_matrix_avatars', 15], ['legends', '373_legend_avatars', 12]];
+  const portraits = sheets.flatMap(([sheet, migration, count]) => {
+    const sql = read('../../database/sql/steps/' + migration + '.sql');
+    const codes = [...sql.matchAll(/\('([a-z]+-avatar)',/g)].map(match => match[1]);
+    assert.equal(codes.length, count);
+    return codes.map((code, index) => ({ code, index, sheet }));
+  });
   let preview, purchase;
   const shop = functions(['gameplay/shared.js', 'gameplay/details.js', 'commerce/shared.js', 'commerce/matrix-shop.js', 'social/players.js'],
     ['shopArt', 'cosmeticCard', 'openCosmetic', 'collectionRow', 'profilePicture', 'openThing'], {
@@ -704,10 +709,9 @@ test('all fifteen new pictures match the same tiles when previewed, purchased, e
       $: (selector, source) => selector === '.shop-art' ? { outerHTML: source.picture } : null
     });
   assert.match(shop.profilePicture([]), /order-icon/);
-  for (const code of [...codes].reverse()) {
-    const index = codes.indexOf(code);
+  for (const {code, index, sheet} of portraits.reverse()) {
     const picture = shop.shopArt(code);
-    assert.ok(picture.includes('shop-avatars shop-x' + (index % 4) + ' shop-y' + Math.floor(index / 4)), code);
+    assert.ok(picture.includes('shop-' + sheet + ' shop-x' + (index % 4) + ' shop-y' + Math.floor(index / 4)), code);
     const item = { kind: 'avatar', rarity: 'rare', price: 500, code, name: code, unlocked: true };
     const catalogue = shop.cosmeticCard(item);
     assert.ok(catalogue.includes(picture));
@@ -727,6 +731,24 @@ test('all fifteen new pictures match the same tiles when previewed, purchased, e
     assert.match(shop.collectionRow({ ...item, worn: true }), /is-worn[\s\S]+data-off="avatar"/);
     assert.ok(shop.profilePicture([{ kind: 'badge' }, item]).includes(picture));
   }
+});
+
+test('Matrix sorting includes sale prices and level locks without changing source order', () => {
+  const { sortedCosmetics, cosmeticCard } = functions(['gameplay/shared.js', 'commerce/shared.js', 'commerce/matrix-shop.js'], ['sortedCosmetics', 'cosmeticCard'], { statusChip: String, thingLink: String });
+  const items = [
+    {code: 'amber', name:'Amber', kind:'avatar', matrixLevel:3, rarity:'rare', price:500, unlocked:false},
+    {code: 'pearl', name:'Pearl', kind:'avatar', price:800, sale:{price:300}},
+    {code: 'blue', name:'Blue', kind:'avatar', price:400}
+  ];
+  const order = sort => sortedCosmetics(items, sort).map(item => item.code);
+  assert.deepEqual(order('level'), ['pearl','blue','amber']);
+  assert.deepEqual(order('high'), ['amber','blue','pearl']);
+  assert.deepEqual(order('low'), ['pearl','blue','amber']);
+  assert.deepEqual(order('name'), ['amber','blue','pearl']);
+  assert.equal(items[0].code, 'amber');
+  assert.match(cosmeticCard(items[0]), /order-reason/);
+  assert.doesNotMatch(cosmeticCard(items[0]), /data-cosmetic/);
+  assert.match(cosmeticCard({...items[0], unlocked:true}), /data-cosmetic/);
 });
 
 test('picture-only catalogue and collection filters keep separate URL choices', () => {

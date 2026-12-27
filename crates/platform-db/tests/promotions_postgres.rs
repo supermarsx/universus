@@ -483,6 +483,11 @@ async fn a_code_and_a_sale_do_not_add_up() {
     let bazaar = Bazaar::open().await;
     let player = bazaar.player("Buyer").await;
     bazaar.give(player, 20_000).await;
+    bazaar
+        .sql(&format!(
+            "INSERT INTO matrix_progress (user_id, source, points) VALUES ({player}, 'earlier', 120)"
+        ))
+        .await;
     bazaar.sale("cosmetic", "matrix-cruiser", 900, None).await;
     for (code, percent) in [("SMALL", 10), ("LARGE", 50)] {
         bazaar
@@ -648,6 +653,17 @@ async fn cosmetics_are_owned_once_and_seen_by_others() {
         START + 20_000 - 800,
         "paid once"
     );
+    assert_eq!(
+        bazaar
+            .buy(owner, "blocked-sentinel", "matrix-cruiser", 1_500, None)
+            .await,
+        Err(refused("matrix_level_too_low"))
+    );
+    bazaar
+        .sql(&format!(
+            "INSERT INTO matrix_progress (user_id, source, points) VALUES ({owner}, 'earlier', 120)"
+        ))
+        .await;
     bazaar
         .buy(owner, "command-3", "matrix-cruiser", 1_500, None)
         .await
@@ -774,7 +790,39 @@ async fn matrix_portraits_are_purchased_once_and_persist_when_switched_or_delist
         bazaar.database.wear_cosmetic(owner, &code).await.unwrap();
         assert_eq!(bazaar.seen(viewer, owner).await, [code]);
     }
-    assert!(shelf.next().is_none());
+    let rest: Vec<_> = shelf.collect();
+    let remaining: Vec<String> = bazaar
+        .client
+        .query(
+            "SELECT code FROM cosmetics WHERE kind = 'avatar' AND price IS NOT NULL
+             AND active AND position >= 85 AND portrait_available(code) ORDER BY position, code",
+            &[],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        rest.iter()
+            .map(|item| item.cosmetic.code.as_str())
+            .collect::<Vec<_>>(),
+        remaining
+    );
+    for (code, level) in [
+        ("commander-avatar", 4),
+        ("uwu-avatar", 2),
+        ("lonely-avatar", 3),
+    ] {
+        let offer = rest.iter().find(|row| row.cosmetic.code == code).unwrap();
+        assert_eq!(offer.cosmetic.matrix_level, Some(level));
+        assert!(!offer.unlocked);
+        let price = offer.cosmetic.price.unwrap();
+        assert_eq!(
+            bazaar.buy(viewer, code, code, price, None).await,
+            Err(refused("matrix_level_too_low"))
+        );
+    }
     assert_eq!(
         bazaar
             .buy(owner, "duplicate", "eclipse-avatar", 1200, None)

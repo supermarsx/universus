@@ -13,12 +13,13 @@
 
   function rankColumns(board) {
     const alliance = board === 'alliances';
+    const portrait = (entry, name) => entry.avatar ? `<span class="rank-player">${shopArt(entry.avatar, 'cosmetic')}${name}</span>` : name;
     const ranked = (entry, content) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${content}</span>`;
     const points = { label: t('social.points'), number: true, about: t(alliance ? 'tooltips.alliance_points' : 'tooltips.points'), value: (entry) => formatNumber(entry.points) };
     // Keep existing links to the compact positions view working.
     if (board === 'global') return [
       { label: t('social.rank.position'), number: true, value: (entry) => formatNumber(entry.rank) },
-      { label: t('social.player'), html: (entry) => playerName(entry.name) },
+      { label: t('social.player'), html: (entry) => portrait(entry, playerName(entry.name)) },
       points
     ];
     const change = { label: t('social.rank.change'), number: true, about: t('tooltips.rank_change'), html: rankChange };
@@ -28,7 +29,7 @@
       points, change
     ];
     return [
-      { label: t('social.player'), html: (entry) => ranked(entry, `<span>${playerLink(entry.id, entry.name)}${entry.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</span>`) },
+      { label: t('social.player'), html: (entry) => ranked(entry, portrait(entry, `<span>${playerLink(entry.id, entry.name)}${entry.onVacation ? ` ${vacationChip(t('social.on_vacation'))}` : ''}</span>`)) },
       { label: t('page.alliance'), html: (entry) => (entry.allianceId ? allianceLink(entry.allianceId, entry.allianceTag) : '<span class="idle">–</span>') },
       points, change
     ];

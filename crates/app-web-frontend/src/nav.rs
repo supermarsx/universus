@@ -397,7 +397,11 @@ impl Shell<'_> {
                     .map(|entry| {
                         nav_link(
                             entry.path,
-                            self.locale.page_title(entry.path),
+                            if entry.path == "/players" {
+                                self.locale.text("shell.my_profile")
+                            } else {
+                                self.locale.page_title(entry.path)
+                            },
                             nav_icon(entry.path),
                             is_current(entry, self.path),
                         )
@@ -549,7 +553,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
       <div class="popover" id="account-menu" hidden>
         <p class="menu-name" dir="auto"><span class="sr-only">{{shell.signed_in_as}}</span> @username</p>
-        <ul><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li hidden>@install</li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
+        <ul><li><a href="/players">{{shell.my_profile}}</a></li><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li hidden>@install</li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
       </div>
     </div>
   </div>

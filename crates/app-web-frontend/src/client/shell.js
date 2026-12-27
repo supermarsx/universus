@@ -243,6 +243,13 @@
       if (state === 'live') drawLink.told = false;
     }
 
+    let avatarRevision = 0;
+    function setAvatar(code) {
+      avatarRevision++;
+      const button = $('button[aria-controls="account-menu"]');
+      if (button) button.innerHTML = code ? shopArt(code, 'cosmetic') : icon('account');
+    }
+
     let refreshTimer = 0;
 
     function start() {
@@ -251,6 +258,10 @@
       $('#menu-button')?.addEventListener('click', () => openDialog($('#menu-dialog')));
       $('#logout-button')?.addEventListener('click', logOut);
       if (!bar) return;
+      const revision = avatarRevision;
+      captureApi('/api/users/me').then(answer => {
+        if (answer.ok && revision === avatarRevision) setAvatar(answer.value.avatar);
+      });
       popover = wirePopover($('.colony-button'), (panel) => $('[aria-current="true"]', panel)?.focus());
       $('#colony-panel').addEventListener('click', (event) => {
         const choice = event.target.closest('[data-colony]');
@@ -289,6 +300,6 @@
       stock: ['energy', 'darkMatter'].includes(name) ? null : stockNow(name)
     }));
 
-    return { start, refresh };
+    return { start, refresh, setAvatar };
   })();
 
