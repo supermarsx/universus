@@ -90,7 +90,10 @@ impl StaffChange {
         match self {
             Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
+            | Self::SetResearch { .. }
             | Self::SetBuilding { .. }
+            | Self::QueueBuilding { .. }
+            | Self::CancelBuilding { .. }
             | Self::AdjustDarkMatter { .. }
             | Self::MovePlanet { .. }
             | Self::RecallFleet { .. }

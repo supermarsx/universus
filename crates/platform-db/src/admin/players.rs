@@ -189,7 +189,9 @@ impl Database {
         for sql in [
             "SELECT to_jsonb(planets) - ARRAY['user_id', 'visual_seed'] AS entry
              FROM planets WHERE user_id = $1 ORDER BY created_at, id",
-            "SELECT to_jsonb(moons) - 'user_id' AS entry
+            "SELECT (to_jsonb(moons) - 'user_id') || jsonb_build_object(
+                    'robotics_factory', moon_robotics_factory, 'shipyard', moon_shipyard,
+                    'nanite_factory', moon_nanite_factory) AS entry
              FROM moons WHERE user_id = $1 AND destroyed_at IS NULL ORDER BY created_at, id",
             "SELECT jsonb_build_object(
                 'banId', id, 'reason', reason, 'by', suspended_by, 'rule', rule_key,
@@ -214,24 +216,29 @@ impl Database {
              ORDER BY created_at DESC NULLS LAST, id DESC",
             "SELECT jsonb_build_object(
                 'kind', orders.kind, 'orderId', orders.id, 'planetId', orders.planet_id,
-                'item', orders.item, 'status', orders.status,
+                'item', orders.item, 'status', CASE WHEN orders.paused_at IS NULL THEN orders.status ELSE 'paused' END,
+                'moonId', orders.moon_id, 'targetLevel', orders.level, 'isDemolition', orders.is_demolition,
+                'startsAtUnix', EXTRACT(EPOCH FROM orders.start_time)::BIGINT,
+                'durationSeconds', EXTRACT(EPOCH FROM orders.end_time - COALESCE(orders.paused_at,orders.start_time))::BIGINT,
                 'endsAtUnix', EXTRACT(EPOCH FROM orders.end_time)::BIGINT) AS entry
              FROM (
                 SELECT 'building' AS kind, queue.id, planets.id AS planet_id,
-                       queue.building_type::TEXT AS item, queue.status, queue.end_time
+                       queue.building_type::TEXT AS item, queue.status, queue.end_time,
+                       queue.moon_id, queue.level, queue.is_demolition, queue.start_time, queue.paused_at
                 FROM construction_queue AS queue
                 LEFT JOIN moons ON moons.id = queue.moon_id
                 JOIN planets ON planets.id = COALESCE(moons.planet_id, queue.planet_id)
                 WHERE planets.user_id = $1
                 UNION ALL
                 SELECT 'shipyard', queue.id, planets.id, queue.unit_type::TEXT, queue.status,
-                       queue.end_time
+                       queue.end_time, queue.moon_id, NULL, FALSE, queue.start_time, queue.paused_at
                 FROM shipyard_queue AS queue
                 LEFT JOIN moons ON moons.id = queue.moon_id
                 JOIN planets ON planets.id = COALESCE(moons.planet_id, queue.planet_id)
                 WHERE planets.user_id = $1
                 UNION ALL
-                SELECT 'research', id, planet_id, research_type::TEXT, status, end_time
+                SELECT 'research', id, planet_id, research_type::TEXT, status, end_time,
+                       NULL, NULL, FALSE, start_time, paused_at
                 FROM research_queue WHERE user_id = $1
              ) AS orders
              WHERE orders.status IN ('queued', 'processing', 'waiting')

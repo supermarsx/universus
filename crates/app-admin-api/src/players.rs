@@ -43,7 +43,10 @@ pub const POLICIES: &[RoutePolicy] = &[
     ),
     RoutePolicy::new("POST", "/api/admin/users/:id/resources", HOLDINGS),
     RoutePolicy::new("POST", "/api/admin/users/:id/units", HOLDINGS),
+    RoutePolicy::new("POST", "/api/admin/users/:id/research", HOLDINGS),
     RoutePolicy::new("POST", "/api/admin/users/:id/buildings", HOLDINGS),
+    RoutePolicy::new("POST", "/api/admin/users/:id/buildings/queue", HOLDINGS),
+    RoutePolicy::new("POST", "/api/admin/users/:id/buildings/cancel", HOLDINGS),
     RoutePolicy::new(
         "POST",
         "/api/admin/users/:id/dark-matter",
@@ -87,7 +90,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/users/:id/verify-email", post(verify_email))
         .route("/api/admin/users/:id/resources", post(resources))
         .route("/api/admin/users/:id/units", post(units))
+        .route("/api/admin/users/:id/research", post(research))
         .route("/api/admin/users/:id/buildings", post(buildings))
+        .route("/api/admin/users/:id/buildings/queue", post(queue_building))
+        .route(
+            "/api/admin/users/:id/buildings/cancel",
+            post(cancel_building),
+        )
         .route("/api/admin/users/:id/dark-matter", post(dark_matter))
         .route("/api/admin/users/:id/view", post(start_view))
         .route("/api/admin/views/:id/end", post(end_view))
@@ -228,6 +237,13 @@ async fn detail(
                 ("planets", json!(player.planets)),
                 ("moons", json!(player.moons)),
                 ("research", player.research),
+                (
+                    "researchOptions",
+                    json!(platform_db::research_columns()
+                        .into_iter()
+                        .map(|(_, column)| column)
+                        .collect::<Vec<_>>()),
+                ),
                 ("orders", json!(player.orders)),
                 ("fleets", json!(player.fleets)),
                 ("cases", json!(player.cases)),
@@ -350,6 +366,31 @@ async fn units(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResearchBody {
+    technology: String,
+    expected_level: i32,
+    level: i32,
+}
+
+async fn research(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: ResearchBody| {
+        Ok(StaffChange::SetResearch {
+            user_id,
+            technology: body.technology,
+            expected_level: body.expected_level,
+            level: body.level,
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BuildingBody {
     planet_id: Option<i32>,
     moon_id: Option<i32>,
@@ -371,6 +412,52 @@ async fn buildings(
             level: body.level,
         })
     })
+    .await
+}
+
+async fn queue_building(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: BuildingBody| {
+        Ok(StaffChange::QueueBuilding {
+            user_id,
+            place: place(body.planet_id, body.moon_id)?,
+            building: body.building,
+            level: body.level,
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CancelBuildingBody {
+    planet_id: Option<i32>,
+    moon_id: Option<i32>,
+    order_id: i32,
+}
+
+async fn cancel_building(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |body: CancelBuildingBody| {
+            Ok(StaffChange::CancelBuilding {
+                user_id,
+                place: place(body.planet_id, body.moon_id)?,
+                order_id: body.order_id,
+            })
+        },
+    )
     .await
 }
 

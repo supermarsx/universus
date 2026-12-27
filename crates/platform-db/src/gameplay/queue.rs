@@ -444,6 +444,18 @@ impl Database {
             .await
             .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        let answer = Self::cancel_order_in(&transaction, kind, user_id, id, expected).await?;
+        transaction.commit().await.map_err(map_write_db_error)?;
+        Ok(answer)
+    }
+
+    pub(crate) async fn cancel_order_in(
+        transaction: &Transaction<'_>,
+        kind: GameplayCompletionKind,
+        user_id: i32,
+        id: i32,
+        expected: impl Fn(Site) -> bool,
+    ) -> Result<GameplayCancelledOrder, GameplayWriteError> {
         let key = transaction
             .query_opt(
                 &format!(
@@ -460,9 +472,9 @@ impl Database {
             .ok_or(GameplayWriteError::NotFound)?;
         let (site, planet_id) = (key.site, key.planet_id);
 
-        let planet = lock_site(&transaction, user_id, site, None).await?;
+        let planet = lock_site(transaction, user_id, site, None).await?;
         planet.refuse_vacation()?;
-        let mut order = lock_order(&transaction, key)
+        let mut order = lock_order(transaction, key)
             .await?
             .ok_or(GameplayWriteError::NotFound)?;
         let open = matches!(order.status.as_str(), "queued" | "waiting");
@@ -474,23 +486,22 @@ impl Database {
         // Units finished by now are the player's, even if no pass has put
         // them there yet. Any that do not fit are refunded.
         if order.status == "queued" && order.due > order.delivered {
-            let _ = deliver_due_units(&transaction, &mut order).await?;
+            let _ = deliver_due_units(transaction, &mut order).await?;
         }
-        add_resources(&transaction, site, order.refund()).await?;
+        add_resources(transaction, site, order.refund()).await?;
         close_order(
-            &transaction,
+            transaction,
             &order,
             "cancelled",
             None,
             order.refund_state(true),
         )
         .await?;
-        let later = drop_later_levels(&transaction, &order, true).await?;
+        let later = drop_later_levels(transaction, &order, true).await?;
         let refund = order.refund();
         let [metal, crystal, deuterium] =
             std::array::from_fn(|index| refund[index].saturating_add(later[index]));
-        start_next_order(&transaction, kind, site, None).await?;
-        transaction.commit().await.map_err(map_write_db_error)?;
+        start_next_order(transaction, kind, site, None).await?;
         Ok(GameplayCancelledOrder {
             id: order.id.to_string(),
             planet_id: planet_id.to_string(),

@@ -14,12 +14,13 @@
   };
   const siteName = (site, moon) => `${written(site.name || t(moon ? 'people.moon' : 'people.planet'))} ${moon ? '' : place(site)}`;
 
-  function siteCard(site, moon) {
+  function siteCard(site, moon, own) {
     const kind = moon ? 'moon' : 'planet';
     const about = `${site.name || ''} ${moon ? '' : place(site)}`;
     const tools = [
       can('game:resources') ? button('resources', t('people.resources'), { id: site.id, value: kind, about }) : '',
       can('game:resources') ? button('units', t('people.units'), { id: site.id, value: kind, about }) : '',
+      !own && can('game:resources') ? button('queue-building', t('people.order.add'), { id: site.id, value: kind, about }) : '',
       can('game:resources') ? button('building', t('people.building'), { id: site.id, value: kind, about }) : '',
       !moon && can('user:write') ? button('move', t('people.move'), { id: site.id, about }) : ''
     ].join('');
@@ -186,6 +187,20 @@
     });
   }
 
+  function changeResearch(row) {
+    return change(`/api/admin/users/${row.id}/research`, {
+      title: t('people.research.change'),
+      target: player(row.id, row.username),
+      fields: [
+        { name: 'technology', label: t('people.research'), required: true, options: [['', t('people.research.choose')], ...row.researchOptions.map(key => [key, `${pretty(key)} (${numeric(row.research?.[key])})`])] },
+        { name: 'level', label: t('people.building.level'), type: 'number', required: true, attributes: 'min="0" max="100" step="1"' }
+      ],
+      effect: t('people.research.effect'),
+      confirm: t('people.building.confirm'),
+      body: ({ values }) => ({ technology: values.technology.value, expectedLevel: numeric(row.research?.[values.technology.value]), level: Number(values.level.value) })
+    });
+  }
+
   function changeBuilding(row, site, kind) {
     const offered = BUILDINGS.filter((key) => key in site);
     return change(`/api/admin/users/${row.id}/buildings`, {
@@ -282,7 +297,7 @@
         </section>
         ${tools}${playerChecks(row)}
         <section class="panel">${tabbed(t('people.parts'), [
-          ['colonies', t('people.colonies'), `<div class="sites">${row.planets.map((site) => siteCard(site, false)).join('')}${row.moons.map((site) => siteCard(site, true)).join('')}</div>${row.planets.length ? '' : emptyState(t('people.colonies.none'))}`],
+          ['colonies', t('people.colonies'), `<div class="sites">${row.planets.map((site) => siteCard(site, false, own)).join('')}${row.moons.map((site) => siteCard(site, true, own)).join('')}</div>${row.planets.length ? '' : emptyState(t('people.colonies.none'))}`],
           ['work', t('people.work'), `${dataTable({
             caption: t('people.fleets'), rows: row.fleets, empty: t('people.fleets.none'), columns: [
               { label: t('people.fleet'), value: (item) => `${pretty(item.missionType)} ${item.fleetId}` },
@@ -291,15 +306,8 @@
               { label: t('people.cargo'), html: (item) => costList(item.cargo) },
               { label: t('people.action'), html: (item) => can('fleet:manage') && ['outbound', 'holding'].includes(item.status) ? button('recall', t('people.recall'), { id: item.fleetId, about: String(item.fleetId) }) : nothing }
             ]
-          })}${dataTable({
-            caption: t('people.orders'), rows: row.orders, empty: t('people.orders.none'), columns: [
-              { label: t('people.item'), value: (item) => pretty(item.item) },
-              { label: t('people.kind'), value: (item) => pretty(item.kind) },
-              { label: t('people.state'), value: (item) => pretty(item.status) },
-              { label: t('people.ends'), html: (item) => time(item.endsAtUnix) }
-            ]
-          })}`],
-          ['research', t('people.research'), levels.length ? `<ul class="amounts wide-amounts">${levels.map(([key, level]) => `<li><span>${escapeHtml(pretty(key))}</span> <strong>${escapeHtml(formatNumber(level))}</strong></li>`).join('')}</ul>` : emptyState(t('people.research.none'))],
+          })}${playerOrders(row, own)}`],
+          ['research', t('people.research'), (!own && can('game:resources') && row.researchOptions?.length ? button('research', t('people.research.change')) : '') + (levels.length ? `<ul class="amounts wide-amounts">${levels.map(([key, level]) => `<li><span>${escapeHtml(pretty(key))}</span> <strong>${escapeHtml(formatNumber(level))}</strong></li>`).join('')}</ul>` : emptyState(t('people.research.none')))],
           ['history', t('people.history'), `<div class="history">${historyOf(row)}</div>`],
           ['personal', t('people.personal'), personalOf(row)],
           row.darkMatterLedger && ['ledger', t('people.ledger'), ledgerOf(row)],
@@ -314,6 +322,7 @@
         await load();
       };
       wireActions(root, {
+        research: async () => after(await changeResearch(row), t('people.research.done')),
         view: () => viewGame(row),
         'verify-email': async () => after(await change(`/api/admin/users/${row.id}/verify-email`, {
           title: t('people.verify_email'),
@@ -335,6 +344,8 @@
         gift: async () => after(await giveSomething(row), t('people.gift.done')),
         resources: async (pressed) => after(await changeResources(row, site(pressed), pressed.dataset.value), t('people.changed')),
         units: async (pressed) => after(await changeUnits(row, site(pressed), pressed.dataset.value), t('people.changed')),
+        'queue-building': async (pressed) => after(await queueBuilding(row, site(pressed), pressed.dataset.value), t('people.changed')),
+        'cancel-building': async (pressed) => after(await cancelBuilding(row, row.orders.find((item) => item.kind === 'building' && String(item.orderId) === pressed.dataset.id)), t('people.changed')),
         building: async (pressed) => after(await changeBuilding(row, site(pressed), pressed.dataset.value), t('people.changed')),
         move: async (pressed) => after(await movePlanet(row, row.planets.find((item) => String(item.id) === pressed.dataset.id)), t('people.move.done')),
         recall: async (pressed) => after(await recallFleet(pressed.dataset.id, player(row.id, row.username)), t('people.recall.done'))

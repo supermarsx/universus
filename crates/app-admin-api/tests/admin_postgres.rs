@@ -3289,3 +3289,61 @@ async fn research_corrections_are_audited_scored_and_preserve_live_orders() {
         ["research_adjusted", "research_adjusted"]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_building_orders_match_site_and_level_and_use_normal_refunds() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let path = format!("/api/admin/users/{}", ada.id);
+    let add = format!("POST {path}/buildings/queue");
+    let cancel = format!("POST {path}/buildings/cancel");
+    site.run(&format!("UPDATE planets SET metal=1000,crystal=1000,deuterium=1000,metal_mine=0,last_resource_update=now() WHERE id={}",ada.planet_id)).await;
+    let moon:i32=site.sql.query_one("INSERT INTO moons (planet_id,user_id,universe_id,name,diameter,total_fields,metal,crystal,deuterium) VALUES ($1,$2,1,'Moon',5000,1,100000,100000,100000) RETURNING id",&[&ada.planet_id,&ada.id]).await.unwrap().get(0);
+    assert_eq!(
+        site.refused(
+            &add,
+            &boss,
+            json!({"planetId":ada.planet_id,"building":"metal_mine","level":2})
+        )
+        .await,
+        "409 state_changed"
+    );
+    for (field, id, building) in [
+        ("planetId", ada.planet_id, "metal_mine"),
+        ("moonId", moon, "lunar_base"),
+    ] {
+        let request = command(json!({(field):id,"building":building,"level":1}));
+        site.change(&add, &boss, request.clone()).await;
+        site.change(&add, &boss, request).await;
+        let detail = site.read(&path, &boss).await;
+        let orders = detail["orders"].as_array().unwrap();
+        assert_eq!(orders.len(), 1);
+        let order = &orders[0];
+        assert_eq!(order["planetId"], ada.planet_id);
+        assert_eq!(order[field], id);
+        assert_eq!(order["item"], building);
+        assert_eq!(order["targetLevel"], 1);
+        assert!(order["durationSeconds"].as_i64().unwrap() > 0);
+        let wrong = if field == "planetId" {
+            json!({"moonId":moon})
+        } else {
+            json!({"planetId":ada.planet_id})
+        };
+        let mut bad = wrong;
+        bad["orderId"] = order["orderId"].clone();
+        assert_eq!(site.refused(&cancel, &boss, bad).await, "404 not_found");
+        site.change(
+            &cancel,
+            &boss,
+            json!({(field):id,"orderId":order["orderId"]}),
+        )
+        .await;
+        assert!(
+            site.audited().await.after["refund"]["metal"]
+                .as_i64()
+                .unwrap()
+                > 0
+        );
+    }
+}

@@ -139,6 +139,8 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: var(--gap); }
 .site { display: grid; gap: .6rem; align-content: start; padding: .9rem; border: 1px solid var(--line); border-radius: var(--radius); }
 .site .button-row { gap: .5rem; }
+.order-item { display: inline-flex; gap: .65rem; align-items: center; }
+.order-item img { flex: none; border-radius: .45rem; border: 1px solid var(--line); }
 .amounts { display: grid; gap: .2rem; margin-block-start: .4rem; }
 .amounts li { display: flex; justify-content: space-between; gap: 1rem; }
 .wide-amounts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); column-gap: 2rem; }

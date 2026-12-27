@@ -9,6 +9,7 @@ mod ads;
 mod anticheat;
 mod bans;
 mod bots;
+mod building_orders;
 mod cases;
 mod figures;
 mod fleets;
@@ -146,11 +147,28 @@ pub enum StaffChange {
         place: StaffPlace,
         units: BTreeMap<String, i64>,
     },
+    SetResearch {
+        user_id: i32,
+        technology: String,
+        expected_level: i32,
+        level: i32,
+    },
     SetBuilding {
         user_id: i32,
         place: StaffPlace,
         building: String,
         level: i32,
+    },
+    QueueBuilding {
+        user_id: i32,
+        place: StaffPlace,
+        building: String,
+        level: i32,
+    },
+    CancelBuilding {
+        user_id: i32,
+        place: StaffPlace,
+        order_id: i32,
     },
     AdjustDarkMatter {
         user_id: i32,
@@ -356,7 +374,10 @@ impl StaffChange {
             Self::DeleteChatLine { .. } => "chat.delete_line",
             Self::AdjustResources { .. } => "player.resources",
             Self::AdjustUnits { .. } => "player.units",
+            Self::SetResearch { .. } => "player.research",
             Self::SetBuilding { .. } => "player.building",
+            Self::QueueBuilding { .. } => "player.building.queue",
+            Self::CancelBuilding { .. } => "player.building.cancel",
             Self::AdjustDarkMatter { .. } => "player.dark_matter",
             Self::MovePlanet { .. } => "planet.move",
             Self::RecallFleet { .. } => "fleet.recall",
@@ -430,7 +451,10 @@ impl StaffChange {
             Self::DeleteChatLine { .. } => Permission::ContentModerate,
             Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
+            | Self::SetResearch { .. }
             | Self::SetBuilding { .. }
+            | Self::QueueBuilding { .. }
+            | Self::CancelBuilding { .. }
             | Self::RefundOrder { .. } => Permission::GameResources,
             Self::AdjustDarkMatter { .. } => Permission::PaymentsRefund,
             Self::VerifyEmail { .. } => Permission::UserVerifyEmail,
@@ -489,7 +513,10 @@ impl StaffChange {
             | Self::Unban { .. }
             | Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
+            | Self::SetResearch { .. }
             | Self::SetBuilding { .. }
+            | Self::QueueBuilding { .. }
+            | Self::CancelBuilding { .. }
             | Self::AdjustDarkMatter { .. }
             | Self::VerifyEmail { .. }
             | Self::MovePlanet { .. }
@@ -538,7 +565,8 @@ impl StaffChange {
             ))
         };
         match self {
-            Self::VerifyEmail { user_id, .. }
+            Self::SetResearch { user_id, .. }
+            | Self::VerifyEmail { user_id, .. }
             | Self::Ban { user_id, .. }
             | Self::Unban { user_id }
             | Self::Warn { user_id, .. }
@@ -570,6 +598,8 @@ impl StaffChange {
             // The place has to be the player's: a page may be out of date.
             Self::AdjustResources { user_id, place, .. }
             | Self::AdjustUnits { user_id, place, .. }
+            | Self::QueueBuilding { user_id, place, .. }
+            | Self::CancelBuilding { user_id, place, .. }
             | Self::SetBuilding { user_id, place, .. } => match place {
                 StaffPlace::Planet(id) => {
                     let row = client
@@ -782,12 +812,29 @@ impl StaffChange {
             Self::AdjustUnits { place, units, .. } => {
                 holdings::adjust_units(work, *place, units).await
             }
+            Self::SetResearch {
+                user_id,
+                technology,
+                expected_level,
+                level,
+            } => holdings::set_research(work, *user_id, technology, *expected_level, *level).await,
             Self::SetBuilding {
                 place,
                 building,
                 level,
                 ..
             } => holdings::set_building(work, *place, building, *level).await,
+            Self::QueueBuilding {
+                user_id,
+                place,
+                building,
+                level,
+            } => building_orders::enqueue(work, *user_id, *place, building, *level).await,
+            Self::CancelBuilding {
+                user_id,
+                place,
+                order_id,
+            } => building_orders::cancel(work, *user_id, *place, *order_id).await,
             Self::AdjustDarkMatter { user_id, amount } => {
                 holdings::adjust_dark_matter(work, *user_id, *amount).await
             }

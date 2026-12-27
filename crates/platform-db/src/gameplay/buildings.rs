@@ -123,6 +123,23 @@ impl Database {
         site: Site,
         remember: Remember<'_>,
     ) -> Result<GameplayQueueRow, GameplayWriteError> {
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
+        let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        let queued = Self::enqueue_building_in(&transaction, input, site, remember).await?;
+        transaction.commit().await.map_err(map_write_db_error)?;
+        Ok(queued)
+    }
+
+    pub(crate) async fn enqueue_building_in(
+        transaction: &Transaction<'_>,
+        input: &GameplayQueueInput,
+        site: Site,
+        remember: Remember<'_>,
+    ) -> Result<GameplayQueueRow, GameplayWriteError> {
         validate_queue_input(input)?;
         let user_id = parse_id(&input.user_id)?;
         let column = site.building_column(&input.item_type).ok_or_else(|| {
@@ -141,14 +158,8 @@ impl Database {
             ));
         }
 
-        let mut client = self
-            .pool
-            .get()
-            .await
-            .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
-        let transaction = client.transaction().await.map_err(map_write_db_error)?;
-        take_key(&transaction, remember.map(|(command, _)| command)).await?;
-        let stock = lock_site(&transaction, user_id, site, Some(column)).await?;
+        take_key(transaction, remember.map(|(command, _)| command)).await?;
+        let stock = lock_site(transaction, user_id, site, Some(column)).await?;
         stock.refuse_vacation()?;
         let open = transaction
             .query(
@@ -175,7 +186,7 @@ impl Database {
             return Err(GameplayWriteError::QueueBusy);
         }
         // The Commander of the premium shop (PRM-004).
-        let more = premium_bonuses(&*transaction, user_id)
+        let more = premium_bonuses(&**transaction, user_id)
             .await
             .map_err(map_write_db_error)?
             .building_queue;
@@ -193,10 +204,10 @@ impl Database {
             _ => None,
         };
         if let Some((kind, reason)) = user {
-            let in_use = has_open_order(&transaction, kind, site, None).await?
+            let in_use = has_open_order(transaction, kind, site, None).await?
                 || match (kind, site) {
                     (GameplayCompletionKind::Research, Site::Planet(planet_id)) => {
-                        laboratory_is_linked(&transaction, user_id, planet_id).await?
+                        laboratory_is_linked(transaction, user_id, planet_id).await?
                     }
                     _ => false,
                 };
@@ -210,20 +221,19 @@ impl Database {
         let current_level = stock.current_level.ok_or_else(|| {
             GameplayWriteError::Database("building level was not selected".to_string())
         })?;
-        let open_levels = open_building_levels(&transaction, site).await?;
+        let open_levels = open_building_levels(transaction, site).await?;
         let queued = open_levels.get(&input.item_type).copied().unwrap_or(0);
         if current_level.checked_add(queued + 1) != Some(target_level) {
             return Err(GameplayWriteError::StaleState);
         }
-        if let Some(reason) =
-            no_room_for(&transaction, site, &open_levels, &input.item_type).await?
+        if let Some(reason) = no_room_for(transaction, site, &open_levels, &input.item_type).await?
         {
             return Err(GameplayWriteError::Conflict(reason));
         }
         let starts_now = open.is_empty();
         if starts_now {
             ensure_affordable(&stock, input)?;
-            deduct_resources(&transaction, site, input).await?;
+            deduct_resources(transaction, site, input).await?;
         }
 
         let duration = input.duration_seconds as f64;
@@ -258,7 +268,7 @@ impl Database {
             .map_err(map_queue_insert_error)?
             .get::<_, String>("id");
         // Orders can wait behind one that ended outside this module.
-        start_next_order(&transaction, GameplayCompletionKind::Building, site, None).await?;
+        start_next_order(transaction, GameplayCompletionKind::Building, site, None).await?;
         let queued = match site {
             Site::Planet(id) => transaction.query(OPEN_ORDERS, &[&user_id, &id]).await,
             Site::Moon(moon_id) => {
@@ -275,11 +285,45 @@ impl Database {
             // It was next in the queue and could not be paid.
             .ok_or(GameplayWriteError::InsufficientResources)?;
         if let Some((command, answer)) = remember {
-            keep_answer(&transaction, command, answer(queued.clone())).await?;
+            keep_answer(transaction, command, answer(queued.clone())).await?;
         }
-        transaction.commit().await.map_err(map_write_db_error)?;
         Ok(queued)
     }
+}
+
+/// Quote and enqueue under the caller's existing transaction and site lock.
+/// The staff command supplies a requested level, never prices or durations.
+pub(crate) async fn queue_next_level(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    site: Site,
+    building: Building,
+    level: i32,
+) -> Result<GameplayQueueRow, GameplayWriteError> {
+    if site.building_column(building.key()).is_none() {
+        return Err(GameplayWriteError::Invalid("building".into()));
+    }
+    let context = match site {
+        Site::Planet(id) => super::settings::read_order_context(transaction, user_id, id).await?,
+        Site::Moon(id) => {
+            lock_site(transaction, user_id, site, None)
+                .await?
+                .refuse_vacation()?;
+            let context = super::moon::read_context(transaction, user_id, id)
+                .await?
+                .ok_or(GameplayWriteError::NotFound)?;
+            if let Some(reason) = context.building_refusal(building) {
+                return Err(GameplayWriteError::Conflict(reason.to_string()));
+            }
+            context.orders
+        }
+    };
+    let input = super::quotes::building_quote(&user_id.to_string(), &context, building)
+        .map_err(|error| GameplayWriteError::Conflict(error.to_string()))?;
+    if input.target_level != Some(level) {
+        return Err(GameplayWriteError::StaleState);
+    }
+    Database::enqueue_building_in(transaction, &input, site, None).await
 }
 
 /// Why one more level of `building` does not fit on the locked site, if so.
