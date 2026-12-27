@@ -35,7 +35,7 @@ function setup(extra = {}) {
     ...['gameplay/shared', 'gameplay/galaxy', 'gameplay/reports', 'social/leaderboard'].map(file => read('src/client/' + file + '.js'))
   ].join('\n');
   return new Function(...Object.keys(ctx), src + `
-    systemCanvas = starCanvas = () => ({ draw(){}, select(){}, resize(){} });
+    systemCanvas = starCanvas = () => ({ draw(){}, select(){}, resize(){}, stop(){} });
     return { $, galaxyPage, wireReplay, lossTable, rankHistory };
   `)(...Object.values(ctx));
 }
@@ -103,4 +103,49 @@ test('the leaderboard chart offers all points and ranks as exact numbers without
   assert.match(table, /<summary>Show the numbers<\/summary>.*<caption>Total points by day<\/caption>/s);
   assert.match(table, /Mar 3, 2026.*>19024<.*>12<.*Mar 2, 2026.*>19023<.*>20<.*Mar 1, 2026.*>0<.*>\u2013</s);
   assert.equal((table.match(/scope="row"/g) || []).length, 3);
+});
+
+test('the open system follows colonization, removal and reconnect without overwriting navigation', async () => {
+  let slots = [], timer, ms, news, resume, defer = false;
+  const galaxies = [{ galaxy: 1, systems: 3, stars: 'MGR' }];
+  const { $, galaxyPage } = setup({
+    wireTabs() {}, worldName: () => '', navigator: { onLine: true },
+    document: { addEventListener() {}, removeEventListener() {} },
+    window: { history: { replaceState() {} }, setTimeout(fn, time) { timer = fn; ms = time; }, clearTimeout() { timer = null; }, addEventListener() {}, removeEventListener() {} },
+    realtime: { on(fn) { news = fn; return () => { news = null; }; } },
+    api: async (path, opts) => {
+      if (path === '/api/galaxy') return galaxies;
+      if (opts?.fresh && defer) await new Promise(resolve => { resume = resolve; });
+      return { galaxy: 1, system: Number(path.split('/').at(-1)), positions: 2,
+        star: { letter: 'G', kelvin: 5900, orbits: [1, 2] }, slots };
+    }
+  });
+  const here = { galaxy: 1, system: 2, position: 1 };
+  const fields = $('#galaxy-controls').elements = { galaxy: {}, system: {} };
+  const page = galaxyPage({ isConnected: true }, { planets: [], moons: [], galaxies, rules: {}, here });
+  await page.open();
+  page.watch();
+  assert.equal(ms, 5000);
+  fields.system.value = '3';
+  slots = [{ position: 1, planetName: 'Haven', occupant: 'Tessa', isOwn: true }];
+  await timer();
+  assert.match($('#slot-choice').innerHTML, /Haven/);
+  assert.match($('#system-list').innerHTML, /Tessa/);
+  assert.equal(fields.system.value, '3');
+  slots = [];
+  news({ type: 'resync' });
+  assert.equal(ms, 200);
+  await timer();
+  assert.match($('#slot-choice').innerHTML, /Free/);
+  assert.doesNotMatch($('#system-list').innerHTML, /Tessa/);
+  defer = true;
+  const late = timer();
+  here.system = 3;
+  await page.open();
+  resume();
+  await late;
+  assert.match($('#system-list').innerHTML, /1:3/);
+  page.stop();
+  assert.equal(timer, null);
+  assert.equal(news, null);
 });

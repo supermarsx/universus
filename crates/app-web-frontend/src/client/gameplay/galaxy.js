@@ -78,6 +78,7 @@
       root._map = map;
       whenLeft(root, () => map.stop());
       await map.open();
+      if (root.isConnected && root._map === map) map.watch();
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
@@ -185,14 +186,80 @@
       view = next;
       root._place = here;
       window.history.replaceState(null, '', `/galaxy?at=${here.galaxy}:${here.system}:${here.position || 1}`);
+      drawSystem(moved);
+      const about = galaxies.find((item) => item.galaxy === here.galaxy);
+      starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '' });
+      drawStars();
+      if (tab === 'debris') await drawDebris(null);
+    }
+
+    function drawSystem(moved) {
       const about = galaxies.find((item) => item.galaxy === here.galaxy);
       $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: t('gameplay.galaxy.planets', { count: numeric(about?.planets) }), players: t('gameplay.galaxy.players', { count: numeric(about?.players) }) })} ${t('gameplay.galaxy.star', { star: t(`gameplay.galaxy.star_${view.star.letter.toLowerCase()}`), kelvin: numeric(view.star.kelvin) })}`;
       systemMap.draw(view, moved);
-      starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '' });
-      drawStars();
       drawList();
       choose(here.position && here.position <= view.positions ? here.position : 0, false);
-      if (tab === 'debris') await drawDebris(null);
+    }
+
+    // Only the participants get private fleet events. Read the public system
+    // while visible to cover other players' arrivals and departures as well.
+    let wake = () => {}, stopWatching = () => {};
+    async function refreshSystem() {
+      const before = view, token = round;
+      const current = () => root.isConnected && tab === 'system' && token === round && view === before
+        && before?.galaxy === here.galaxy && before.system === here.system;
+      if (!current()) return;
+      const next = await api(`/api/galaxy/${here.galaxy}/${here.system}`, { fresh: true });
+      if (!current() || JSON.stringify(before) === JSON.stringify(next)) return;
+      const [counts, allies] = await Promise.all([
+        api('/api/galaxy', { fresh: true }).catch(() => null),
+        rules.acsDefendEnabled && next.slots.some(slot => !slot.isOwn && slot.allianceTag)
+          ? defenceTags(rules).catch(() => tags) : tags
+      ]);
+      if (!current()) return;
+      if (counts) galaxies = counts;
+      tags = allies;
+      view = next;
+      drawSystem(false);
+    }
+
+    function watch() {
+      let timer, urgent = false, busy = false, pending = false, stopped = false, delay = 5000;
+      const visible = () => !stopped && root.isConnected && tab === 'system' && !document.hidden && navigator.onLine !== false;
+      function schedule(ms) {
+        window.clearTimeout(timer);
+        urgent = ms === 200 && visible();
+        if (visible()) timer = window.setTimeout(check, ms);
+      }
+      async function check() {
+        urgent = false;
+        if (!visible()) return;
+        busy = true;
+        try { await refreshSystem(); delay = 5000; }
+        catch { delay = Math.min(60000, delay * 2); }
+        finally {
+          busy = false;
+          schedule(pending ? 200 : delay);
+          pending = false;
+        }
+      }
+      wake = () => {
+        if (busy) pending = true;
+        else if (!urgent || !visible()) schedule(200);
+      };
+      const unsubscribe = realtime.on(event => {
+        if (event.type === 'resync' || /^(planet|colony|moon|debris|fleet|battle|alliance|player|galaxy)\./.test(event.data?.eventType || '')) wake();
+      });
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('online', wake);
+      stopWatching = () => {
+        stopped = true;
+        window.clearTimeout(timer);
+        unsubscribe();
+        document.removeEventListener('visibilitychange', wake);
+        window.removeEventListener('online', wake);
+      };
+      schedule(delay);
     }
     const go = () => open().catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
 
@@ -270,11 +337,11 @@
       form.hidden = tab === 'colonies';
       if (tab === 'colonies') drawColonies();
       else window.clearInterval(board._countdown);
-      if (tab === 'system') systemMap.resize();
+      if (tab === 'system') { systemMap.resize(); wake(); }
       if (tab === 'stars') { drawStars(); starMap.resize(); }
       if (tab === 'debris') drawDebris(null).catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
     });
-    return { open, stop: () => { systemMap.stop(); starMap.stop(); } };
+    return { open, watch, refreshSystem, stop: () => { round++; stopWatching(); systemMap.stop(); starMap.stop(); } };
   }
 
   function colonyBoard(planets, moons, galaxies, snapshot) {
