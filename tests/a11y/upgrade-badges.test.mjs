@@ -91,12 +91,12 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
   const pictures = Object.fromEntries(['metal', 'crystal', 'deuterium', 'energy', 'metal_mine', 'shipyard'].map(name =>
     [name, 'data:image/webp;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/objects/' + name + '-128.webp', import.meta.url)).toString('base64')]));
   const parts = read('src/client/components.js');
-  const tones = read('src/styles/shell.css').split('\n').filter(line => line.includes('{ --tone:')).join('\n');
+  const shell = read('src/styles/shell.css');
   await page.js(`(async () => {
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
-    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + tones + read('src/styles/resource_pictures.css'))};
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + shell + read('src/styles/resource_pictures.css'))};
     const pictures = ${JSON.stringify(pictures)}, art = { resourceUrl: name => pictures[name] || '' };
-    const texts = ${read('locales/en-US/shell.json')};
+    const texts = { ...${read('locales/en-US/shell.json')}, ...${read('locales/en-US/gameplay.json')} };
     const language = 'en-US', signedOutHandlers = new Set(), numeric = Number, serverNow = Date.now;
     const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
     const t = (key, vars = {}) => (texts[key] || key).replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
