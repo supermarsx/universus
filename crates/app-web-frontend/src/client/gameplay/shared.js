@@ -257,6 +257,14 @@
     }
   }
 
+  function unitTotals(cost, seconds, stock = null) {
+    return `<div class="unit-totals">
+      <span class="order-caption">${escapeHtml(t('gameplay.total_cost'))}</span>${costList(cost, stock)}
+      <span class="order-caption">${escapeHtml(t('gameplay.total_duration'))}</span>
+      <span class="order-time">${icon('clock')}${escapeHtml(formatDuration(seconds))}</span>
+    </div>`;
+  }
+
   function unitCard(option, stock, held, context) {
     const key = ruleKey(option.shipType);
     const units = unitLimits(option, held, context);
@@ -267,7 +275,7 @@
       symbol: `u-${key}`, title: name, about: aboutUnit(key), key,
       badge: ownedChip(held),
       cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, units, seconds: option.buildTimeSeconds,
-      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" required max="${units.max}" placeholder="0">${unitQuantityButtons(name, most, units)}<button type="submit"${refusal(unitBlock(units, 0) || t('gameplay.whole_number'))} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
+      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" required max="${units.max}" placeholder="0">${unitQuantityButtons(name, most, units)}<div data-unit-total role="status" aria-atomic="true" hidden></div><button type="submit"${refusal(unitBlock(units, 0) || t('gameplay.whole_number'))} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
     });
   }
 
@@ -284,17 +292,22 @@
     $$('.unit-form', root).forEach((form) => {
       const input = $('input', form);
       const option = options.find((item) => item.shipType === form.dataset.unit);
+      const summary = $('[data-unit-total]', form);
       const total = () => {
+        feedback(form, '');
         const count = Number(input.value);
-        feedback(form, Number.isSafeInteger(count) && count > 0 && count <= Number(input.max) ? t('gameplay.order_total', {
-          price: listFormat.format(['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => t('gameplay.amount_of', { amount: option[name] * count, name: resourceName(name) }))),
-          time: formatDuration(option.buildTimeSeconds * count)
-        }) : '');
+        summary.hidden = !Number.isSafeInteger(count) || count < 1 || count > Number(input.max);
+        summary.innerHTML = summary.hidden ? '' : unitTotals({
+          metal: numeric(option.metal) * count,
+          crystal: numeric(option.crystal) * count,
+          deuterium: numeric(option.deuterium) * count
+        }, option.buildTimeSeconds * count);
         const line = $('[data-wait]', form.closest('.order-card'));
         drawWait(line);
       };
       input.addEventListener('input', total);
       wireUnitQuantity(form, input, JSON.parse($('[data-wait]', form.closest('.order-card')).dataset.wait).units);
+      if (input.value) total();
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         const quantity = Number(input.value);
@@ -310,6 +323,7 @@
             await order(option.shipType, quantity);
             feedback(form, '');
             input.value = '';
+            input.dispatchEvent(new Event('input'));
             notify({ tone: 'good', id: 'order', text: t('gameplay.ordered', { amount: quantity, name: unitName(option.shipType) }) });
           } catch (error) {
             return feedback(form, error.message, true);

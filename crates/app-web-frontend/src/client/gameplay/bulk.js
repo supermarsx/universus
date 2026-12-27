@@ -79,8 +79,8 @@
         const cost = Object.fromEntries(STOCKS.map(key => [key, numeric(option[key]) * (count || 1)]));
         show($('[data-line]', row), why ? escapeHtml(why) : `${count ? '' : '<small>1 ×</small>'}${costList(cost, remaining)}${escapeHtml(formatDuration(option.buildTimeSeconds * (count || 1)))}`);
       }
-      show($('[data-total]', form), `${escapeHtml(t('social.bulk.slots', { used: plan.items.length, free: slots }))} · ${escapeHtml(formatDuration(plan.seconds))}
-        ${costList(plan.total, present)}${plan.reason ? `<strong>${escapeHtml(plan.reason)}</strong>` : ''}`);
+      show($('[data-total]', form), `${escapeHtml(t('social.bulk.slots', { used: plan.items.length, free: slots }))}
+        ${plan.items.length ? unitTotals(plan.total, plan.seconds, present) : ''}${plan.reason ? `<strong>${escapeHtml(plan.reason)}</strong>` : ''}`);
       submit.disabled = Boolean(plan.reason || !plan.items.length || meta('staff-view'));
       return plan.items;
     }

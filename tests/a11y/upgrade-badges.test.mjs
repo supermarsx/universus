@@ -293,7 +293,7 @@ test('unit quantity buttons preview without submitting, respect limits and use l
     const t = (key, vars = {}) => texts[key].replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
     const escapeHtml = String, numeric = Number, language = 'en-US', signedOutHandlers = new Set();
     const formatNumber = String, formatCompact = String, art = { html: () => '<span class="art"></span>' };
-    const icon = String, thingLink = String, costList = () => '', formatDuration = String;
+    const icon = String, thingLink = String, costList = cost => '<ul class="cost"><li>'+cost.metal+'</li></ul>', formatDuration = String;
     const $ = (s, root = document) => root.querySelector(s), $$ = (s, root = document) => [...root.querySelectorAll(s)];
     const resourceName = String;
     const feedback = (form, text) => $('.form-feedback', form).textContent = text;
@@ -302,7 +302,8 @@ test('unit quantity buttons preview without submitting, respect limits and use l
     const drawWait = () => window.previews++;
     ${read('src/client/tooltip.js')}
     ${shared}
-    const options = [{ shipType:'smallCargo', metal: 20, maxPerOrder: 111 }, { shipType:'rocketLauncher', metal: 10, maxPerPlanet: 1 }];
+    const orderTip = () => ({title:'Cost'});
+    const options = [{ shipType:'smallCargo', metal: 20, buildTimeSeconds: 30, maxPerOrder: 111 }, { shipType:'rocketLauncher', metal: 10, buildTimeSeconds: 45, maxPerPlanet: 1 }];
     document.body.innerHTML = '<ul class="order-grid">' + options.map(option => unitCard(option, {metal: 100}, 0)).join('') + '</ul>';
     document.addEventListener('submit', event => { event.preventDefault(); window.sent++; }, true);
     wireUnitForms(document, options, () => {}, () => {});
@@ -320,6 +321,15 @@ test('unit quantity buttons preview without submitting, respect limits and use l
     return [...values, input.value, defence.querySelector('input').value, window.previews, window.sent];
   })()`);
   assert.deepEqual(result, ['111', 'true', '8', false, '11', '', 6, 0]);
+  assert.deepEqual(await page.js(`[...document.querySelectorAll('.unit-totals > *')].map(e=>e.textContent.trim())`),
+    ['Total cost','220','Total duration','clock330']);
+  await page.js("document.querySelectorAll('.unit-form')[1].querySelector('[data-add-units]').click()");
+  assert.equal(await page.js("document.querySelectorAll('.unit-totals .order-time')[1].textContent"), 'clock45');
+  assert.ok(await page.js(`(() => {
+    const input=document.querySelector('.unit-form input');
+    input.value='';input.dispatchEvent(new Event('input'));
+    return document.querySelector('[data-unit-total]').hidden;
+  })()`));
   for (const width of [320, 390, 768, 1024]) {
     await page.size(width, 740, width < 500);
     assert.ok(await page.js(`[...document.querySelectorAll('.unit-steps button')].every(button => button.scrollWidth <= button.clientWidth + 1 && button.getBoundingClientRect().right <= innerWidth)`));

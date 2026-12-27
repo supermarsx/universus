@@ -250,6 +250,15 @@ td .storage-line { min-width: 6.5rem; }
 .requirements .icon { width: .95rem; height: .95rem; margin-block-start: .15rem; color: var(--warn); }
 .requirements .is-met .icon { color: var(--good); }
 .unit-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .375rem; align-items: stretch; }
+.unit-totals {
+  display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  align-items: start; gap: .375rem .625rem; padding-block: .45rem;
+  border-block: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
+.unit-totals .order-caption { font-weight: 600; overflow-wrap: anywhere; }
+.unit-totals .order-time { justify-self: start; max-width: 100%; }
+.bulk-review [data-total] { min-width: 0; flex: 1 1 18rem; }
+.bulk-review .unit-totals { margin-block-start: .4rem; border-block-end: 0; }
 .unit-form input { width: 100%; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
 .unit-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.85fr); gap: 1px; min-width: 0; }
 .unit-steps .compact-button {
