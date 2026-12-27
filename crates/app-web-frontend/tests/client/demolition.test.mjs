@@ -32,7 +32,7 @@ function page({ at = '/api/planets/9', buildingType = 'metalMine', confirm = tru
   };
   const { buildingCard, wireDemolition, buildingQueueItem } = new Function(...Object.keys(given), `${parts}\n${lock}\n${tips}\nreturn { buildingCard, wireDemolition, buildingQueueItem };`)(...Object.values(given));
   wireDemolition({ isConnected: true }, at, { name: 'Terra' }, () => events.push('reload'));
-  const card = (extra, busy, demolishing) => buildingCard({ buildingType, currentLevel: 2, nextLevel: 3, demolitionEnabled: true, demolitionSeconds: 83, ...extra }, null, { busy, demolishing, energy });
+  const card = (extra, busy, demolishing, nodes) => buildingCard({ buildingType, currentLevel: 2, nextLevel: 3, demolitionEnabled: true, demolitionSeconds: 83, ...extra }, null, { busy, demolishing, energy, nodes });
   return { card, click, events, buildingQueueItem };
 }
 
@@ -58,6 +58,12 @@ test('only built levels with demolition enabled offer removal, even when no upgr
   assert.match(card({}), /class="building-actions".*disabled>Locked.*data-demolish=/);
   assert.match(card({}), /data-demolish="metalMine".*aria-haspopup="dialog".*Metal mine · 2 → 1 · 83s.*>demolish<\/button>/);
   assert.match(card({ quote: {} }), /data-build="metalMine".*data-demolish="metalMine"/);
+});
+
+test('the header keeps the tree, build and demolition controls together', () => {
+  const html = page().card({ quote: {} }, false, false, new Map([['metal_mine', { requirements: [] }]]));
+  assert.match(html, /class="order-head".*class="building-tools".*data-building-tree.*class="order-action".*data-build="metalMine".*data-demolish=.*class="order-about"/);
+  assert.equal(html.split('data-build=').length, 2);
 });
 
 test('server or local work blocks activation and explains why', async () => {

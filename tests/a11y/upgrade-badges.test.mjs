@@ -83,3 +83,87 @@ test('the affordability countdown sits with costs and stays compact at phone wid
   assert.ok(await page.js("clearMark(),document.querySelector('.order-wait').offsetWidth === 0"));
   assert.deepEqual(page.errors, []);
 });
+
+test('real cost, energy, availability, upgrade and remaining time badges share a compact grid', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  const pictures = Object.fromEntries(['metal', 'crystal', 'deuterium', 'energy', 'metal_mine', 'shipyard'].map(name =>
+    [name, 'data:image/webp;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/objects/' + name + '-128.webp', import.meta.url)).toString('base64')]));
+  const parts = read('src/client/components.js');
+  const tones = read('src/styles/shell.css').split('\n').filter(line => line.includes('{ --tone:')).join('\n');
+  await page.js(`(async () => {
+    document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + tones + read('src/styles/resource_pictures.css'))};
+    const pictures = ${JSON.stringify(pictures)}, art = { resourceUrl: name => pictures[name] || '' };
+    const texts = ${read('locales/en-US/shell.json')};
+    const language = 'en-US', signedOutHandlers = new Set(), numeric = Number, serverNow = Date.now;
+    const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+    const t = (key, vars = {}) => (texts[key] || key).replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
+    const formatNumber = v => v.toLocaleString('en-US'), thingLink = (_, title) => title;
+    const formatDuration = () => '1h 45m 30s', $ = (s, root = document) => root.querySelector(s), meta = () => '';
+    ${read('src/client/tooltip.js')}
+    ${parts.slice(parts.indexOf('  const icon ='), parts.indexOf('  /** \`tone\`'))}
+    ${parts.slice(parts.indexOf('  const RESOURCE_LABELS'), parts.indexOf('  /** Counts down'))}
+    ${shared.slice(shared.indexOf('  function orderCard'), shared.indexOf('  const levelChip'))}
+    ${forecast.slice(forecast.indexOf('  const waitMark'), forecast.indexOf('  /** A moon has'))}
+    registerTip('wait', () => ({ title: 'Enough in 2h 16m' }));
+    ${shared.split('\n').find(line => line.includes('const levelChip ='))}
+    ${buildings.slice(buildings.indexOf('  function catalogueInfo'), buildings.indexOf('  function wireCatalogueTrees'))}
+    const scene = (title, key, cost) => orderCard({
+      title, symbol: 'b-' + key, cost, stock: { metal: 0, crystal: Infinity, deuterium: Infinity },
+      portrait: '<span class="art"><img src="' + pictures[key] + '" alt=""></span>',
+      mark: '<li class="resource-energy energy-mark"><button type="button" class="tip-word" data-tip="Energy">' + icon('energy') + '<span>82</span></button></li>',
+      forecastTime: '<span class="order-time">' + icon('clock') + '<button type="button" class="tip-word" data-tip="Build duration">3h 25m</button></span>',
+      forecasts: '<button class="forecast-badge" data-tip="Production">' + icon('metal') + '<span>+2,450/h</span></button>',
+      badge: catalogueInfo([], {}, title, 11, '<div class="building-actions"><button data-build>Build level 12</button><button data-output>' + icon('energy') + '</button><button data-demolish>' + icon('demolish') + '</button></div>').badge
+    });
+    document.body.style.padding = '12px';
+    document.body.innerHTML = '<div hidden>' + ${JSON.stringify(read('static/icons.svg'))} + '</div>' +
+      queueList([{ title: 'Metal mine', detail: 'Level 11', remaining: 6330, total: 7200, action: '<button class="secondary compact-button">Cancel</button>' }]) +
+      '<ul class="order-grid">' + scene('Metal mine', 'metal_mine', { metal: 34000, crystal: 8110, deuterium: 75 }) +
+      scene('Shipyard', 'shipyard', { metal: 123456789012, crystal: 1234567890, deuterium: 12345678 }) + '</ul>';
+    document.querySelectorAll('[data-mark]').forEach(mark => drawMark(mark, {icons:['wait'],text:'2h 16m',label:'Enough in 2h 16m'}));
+    $('.queue-time').tabIndex = 0;
+    $('.queue-time').dataset.tipLive = 'end';
+    await Promise.all([...document.images].map(img => img.decode()));
+    await document.fonts.ready;
+  })()`);
+  for (const width of [320, 390, 768, 1024]) {
+    await page.size(width, 940, width < 500);
+    const problems = await page.js(`(() => {
+      const bad = [];
+      for (const head of document.querySelectorAll('.order-head')) {
+        const [tree, build, output, demolish] = [...head.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        if (build.left < tree.right || build.left - tree.right > 7 || Math.abs(build.y - tree.y) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('header controls');
+      }
+      const boxes = '.cost li, .wait-mark, .order-time, .forecast-badge';
+      for (const pay of document.querySelectorAll('.order-pay')) {
+        const bounds = pay.getBoundingClientRect();
+        let prior;
+        for (const badge of pay.querySelectorAll(boxes)) {
+          const box = badge.getBoundingClientRect();
+          if (box.left < bounds.left - 1 || box.right > bounds.right + 1 || badge.scrollWidth > badge.clientWidth + 1) bad.push('overflow ' + badge.className);
+          if (Math.abs(box.height - 28.8) > 1 || getComputedStyle(badge).borderTopWidth === '0px') bad.push(badge.className + ' height ' + box.height);
+          if (prior) {
+            const gap = Math.abs(prior.top - box.top) < 1 ? box.left - prior.right : box.top - prior.bottom;
+            if (Math.abs(gap - 6) > 1) bad.push(badge.className + ' gap ' + gap);
+          }
+          prior = box;
+        }
+      }
+      if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
+      const tones = ['.wait-mark', '.order-time', '.queue-time'].map(sel => getComputedStyle(document.querySelector(sel)).color);
+      if (new Set(tones).size !== 3) bad.push('ambiguous clocks');
+      return bad;
+    })()`);
+    assert.deepEqual(problems, [], 'at ' + width + ': ' + problems.join(', '));
+  }
+  await page.key('Tab');
+  for (const selector of ['.cost .is-short', '.energy-mark button', '.wait-mark', '.order-time button', '.forecast-badge', '.queue-time']) {
+    await page.js(`document.querySelector('${selector}').focus()`);
+    assert.equal(await page.js(`document.activeElement.getAttribute('aria-describedby') === 'tip' && Boolean(document.getElementById('tip'))`), true, selector);
+    await page.key('Escape');
+  }
+  assert.deepEqual(page.errors, []);
+});

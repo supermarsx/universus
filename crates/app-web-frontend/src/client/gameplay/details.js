@@ -59,7 +59,7 @@
       const symbol = state === 'previous' ? 'demolish' : state === 'current' ? 'adjust-output' : technology ? 'research' : 'upgrade';
       const action = button ? `<button type="button" class="secondary compact-button" data-level-action="${state}" aria-label="${escapeHtml(button.getAttribute('aria-label') || label)}">${icon(symbol)}</button>` : '';
       return `<tr${state ? ` data-step="${state}"` : ''}><th scope="row">${level}${label ? ` <small>${escapeHtml(label)}</small>` : ''}</th>
-        <td>${level ? costList(cost) : '—'}</td><td>${seconds ? escapeHtml(formatDuration(seconds)) : '—'}</td>
+        <td>${level ? costList(cost) : '—'}</td><td>${seconds ? `<span class="order-time">${icon('clock')}${escapeHtml(formatDuration(seconds))}</span>` : '—'}</td>
         ${effects.map(key => `<td>${escapeHtml(value(key, values?.[key]))}</td>`).join('')}<td>${action}</td></tr>`;
     });
     const headings = [t('gameplay.levels.level'), t('gameplay.levels.cost'), t(technology ? 'gameplay.duration' : 'gameplay.levels.time'), ...effects.map(key => titles[key]), t('gameplay.levels.actions')];
@@ -121,6 +121,19 @@
     return { direct, later };
   }
 
+  function prerequisiteTable(requirements) {
+    if (!requirements.length) return `<p class="field-hint">${escapeHtml(t('gameplay.research.no_needs'))}</p>`;
+    const headers = ['prerequisite', 'levels.current', 'required_level'].map(key =>
+      `<th scope="col">${escapeHtml(t('gameplay.' + key))}</th>`).join('');
+    const rows = requirements.map(need => {
+      const status = t(need.met ? 'gameplay.research.met' : 'gameplay.research.unmet');
+      return `<tr><th scope="row"><a href="/research?for=${encodeURIComponent(ruleKey(need.id))}">${escapeHtml(requirementName(need))}</a></th>
+        <td class="${need.met ? 'is-met' : 'is-missing'}"><span class="sr-only">${escapeHtml(status)} </span>${icon(need.met ? 'check' : 'lock')}${numeric(need.currentLevel)}</td>
+        <td>${numeric(need.level)}</td></tr>`;
+    }).join('');
+    return `<table class="prerequisites"><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
   function showBuildingTree(dialog, nodes, key, focus) {
     if (nodes.get(key).requirements.length) $('.thing-facts .requirements', dialog)?.remove();
     const { direct, later } = buildingUnlocks(nodes, key);
@@ -137,7 +150,7 @@
       }).join('')}</ul></details>`;
     };
     dialog.insertAdjacentHTML('beforeend', `<h3 tabindex="-1" class="unlock-heading">${icon('tech-tree')}${escapeHtml(t('gameplay.research.tree'))}</h3>
-      ${requirementList(nodes.get(key).requirements) || `<p class="field-hint">${escapeHtml(t('gameplay.research.no_needs'))}</p>`}
+      ${prerequisiteTable(nodes.get(key).requirements)}
       ${section(direct, 'gameplay.research.required_by', true)}${section(later, 'gameplay.research.indirect', false)}
       <a class="tree-target" href="/research?for=${encodeURIComponent(key)}">${escapeHtml(t('gameplay.research.tree') + ' · ' + nodeName(nodes.get(key)))}</a>`);
     if (focus) {

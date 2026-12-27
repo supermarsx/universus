@@ -34,7 +34,7 @@ function page(drawn = '') {
     $: () => null, $$: (_, source) => source.facts ?? []
   };
   const parts = ['art', 'shared', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList };`)(...Object.values(known));
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList, prerequisiteTable };`)(...Object.values(known));
   made.tips = tips;
   made.image = (thing, name) => {
     let focused = false;
@@ -190,4 +190,18 @@ test('locked cards explain each outstanding facility and research level', () => 
     ['Laser technology', '0 → 2', 'warn'], ['Research level 1', 'Levels left · 2']
   ]);
   assert.equal(requirementList([needs[2]], { onlyMissing: true }), '');
+});
+
+test('the detail tree lists reached and missing levels without a badge', () => {
+  const { prerequisiteTable } = page();
+  const table = prerequisiteTable([
+    { id: 'researchLab', currentLevel: 3, level: 4, met: false },
+    { id: 'metalMine', currentLevel: 9, level: 6, met: true }
+  ]);
+  assert.match(table, /<table.*Prerequisite.*Current.*Required level/);
+  assert.match(table, /research\?for=research_lab/);
+  assert.match(table, /Still missing.*3<\/td>\s*<td>4/);
+  assert.match(table, /Reached.*9<\/td>\s*<td>6/);
+  assert.doesNotMatch(table, /need-badge/);
+  assert.doesNotMatch(prerequisiteTable([]), /<table/);
 });

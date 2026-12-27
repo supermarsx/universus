@@ -312,19 +312,43 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .status-chip.danger, .status-chip.war { color: var(--danger); border-color: var(--danger); background: var(--danger-tint); }
 .status-chip.locked { color: var(--muted); border-style: dashed; }
 
-/* A price: each resource with its icon, missing amounts marked. */
-.cost { display: flex; flex-wrap: wrap; gap: .25rem .9rem; font-size: .875rem; }
-.cost li { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
-.cost .icon { width: 1.05rem; height: 1.05rem; color: var(--tone); }
-.cost .is-short { color: var(--danger); font-weight: 600; }
+/* Stock, prices, forecasts and clocks share a baseline and the same footprint.
+   A warning overlays the resource picture, leaving every digit in place. */
+.cost, .order-pay, .order-line, .order-wait, .wait-ways { --badge-gap: .375rem; }
+.cost { display: flex; flex-wrap: wrap; gap: var(--badge-gap); min-width: 0; max-width: 100%; }
+:is(.cost > li, .order-time, .order-wait .wait-mark, .queue-time, .order-line .forecast-badge, .thing-window .forecast-badge) {
+  display: inline-flex; align-items: center; justify-content: center; gap: .32rem;
+  min-height: 1.8rem; min-width: 0; max-width: 100%; padding: .18rem .46rem; margin: 0;
+  border-radius: .48rem; border: 1px solid color-mix(in srgb, var(--badge-tone, var(--ice)) 28%, var(--deck));
+  background: color-mix(in srgb, var(--badge-tone, var(--ice)) 8%, var(--deck));
+  color: var(--badge-tone, var(--ice)); font-weight: 600; font-size: .8125rem; line-height: 1.2;
+  font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; text-decoration: none;
+}
+.cost > li[class] { position: relative; --badge-tone: var(--tone, var(--muted)); padding-inline-start: .22rem; color: var(--text); }
+.cost .icon { width: 1.3rem; height: 1.3rem; border-radius: .28rem; flex: none; color: var(--tone); }
+.cost > li.is-short { --badge-tone: var(--danger); color: var(--danger); }
+.cost .is-short .i-warning {
+  position: absolute; inset-inline-start: 1rem; inset-block-end: .025rem;
+  width: .8rem; height: .8rem; color: var(--danger); background: var(--deck); border-radius: .2rem;
+}
+.cost li:is([data-tip], :has(button)):is(:hover, :focus-within, [aria-describedby]) { border-color: currentColor; }
+.queue-time { --badge-tone: var(--good); }
+time.queue-time[data-ends]::before {
+  content: ""; flex: none; width: 1em; height: 1em; border: .12em solid; border-radius: 50%;
+  background: linear-gradient(currentColor 0 0) 50% 27% / .1em 35%,
+    linear-gradient(currentColor 0 0) 72% 54% / 32% .1em;
+  background-repeat: no-repeat;
+}
+.queue-time[data-tip-live] { cursor: help; }
+.queue-time[data-tip-live]:is(:hover, :focus-visible) { border-color: currentColor; }
+.queue-item.is-waiting .queue-time { --badge-tone: var(--muted); border-style: dashed; }
 
 /* A running order, with its orbit. */
 .queue { display: grid; }
 .queue-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .25rem .8rem; padding: .6rem 0; }
 .queue-item + .queue-item { border-top: 1px solid var(--line); }
 .queue-text { display: grid; min-width: 0; }
-.queue-item > :last-child { display: flex; align-items: center; gap: var(--space-3); }
-.queue-time { text-align: end; font-weight: 600; white-space: nowrap; }
+.queue-item > :last-child { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: .375rem; }
 .queue-item.is-waiting { color: var(--muted); }
 .queue-item.is-waiting .orbit circle { stroke-dasharray: 2 4; stroke: var(--line-strong); }
 .queue-item.is-waiting .orbit .body { fill: var(--line-strong); stroke: none; }
