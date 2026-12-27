@@ -107,7 +107,10 @@ async fn chat_settings(
         .map(|router| router.first_shard().database())
         .unwrap_or(local);
     if !is_view(claims) {
-        match settings.floating_chat(look, local, claims.universe_id).await {
+        match settings
+            .floating_chat(look, local, claims.universe_id)
+            .await
+        {
             Ok(chat) => return chat,
             Err(error) => tracing::warn!(%error, "floating chat settings unavailable"),
         }
@@ -227,6 +230,7 @@ async fn preferences(
         "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "dmPrivacy": look.dm_privacy,
         "showStaffBadge": look.show_staff_badge,
+        "staffBadgePlaces": look.staff_badge_places,
         "eligibleStaffBadge": look.eligible_staff_badge,
         "themes": themes,
     })))
@@ -266,6 +270,7 @@ struct UpdateThemePreferencesRequest {
     chat_auto_scroll: Option<bool>,
     dm_privacy: Option<String>,
     show_staff_badge: Option<bool>,
+    staff_badge_places: Option<Vec<String>>,
     queue_forecasts: Option<bool>,
     compare_forecasts: Option<bool>,
     #[serde(default)]
@@ -310,6 +315,7 @@ async fn update_preferences_handler(
                 chat_auto_scroll: input.chat_auto_scroll,
                 dm_privacy: input.dm_privacy,
                 show_staff_badge: input.show_staff_badge,
+                staff_badge_places: input.staff_badge_places,
                 queue_forecasts: input.queue_forecasts,
                 compare_forecasts: input.compare_forecasts,
                 reset_building_forecasts: input.reset_building_forecasts,

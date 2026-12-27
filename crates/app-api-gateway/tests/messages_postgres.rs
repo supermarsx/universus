@@ -41,6 +41,49 @@ fn letter(key: &str, to: &str) -> Option<Value> {
 }
 
 #[tokio::test]
+async fn dm_badge_follows_the_sender_current_role_and_message_opt_in() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "superadmin").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let sent = ok(&app, "POST", SEND, &anna, letter("k1", "Ben")).await;
+    let path = format!("/api/messages/{}", sent["messageId"]);
+    let opened = ok(&app, "GET", &path, &ben, None).await;
+    assert!(opened.get("staffBadge").is_none());
+    let client = db.client().await;
+    client.execute(
+        "INSERT INTO theme_preferences (user_id, show_staff_badge, staff_badge_places)
+         VALUES ($1, TRUE, ARRAY['messages']::text[])
+         ON CONFLICT (user_id) DO UPDATE SET show_staff_badge=TRUE, staff_badge_places=EXCLUDED.staff_badge_places",
+        &[&anna.id],
+    ).await.unwrap();
+    assert_eq!(
+        ok(&app, "GET", &path, &ben, None).await["staffBadge"],
+        "admin"
+    );
+    let inbox = ok(&app, "GET", "/api/messages", &ben, None).await;
+    assert_eq!(inbox[0]["staffBadge"], "admin");
+    let outbox = ok(&app, "GET", "/api/messages?box=outbox", &anna, None).await;
+    assert_eq!(outbox[0]["staffBadge"], "admin");
+    let mut forgery = letter("k2", "Anna").unwrap();
+    forgery["staffBadge"] = json!("admin");
+    ok(&app, "POST", SEND, &ben, Some(forgery)).await;
+    let inbox = ok(&app, "GET", "/api/messages", &anna, None).await;
+    assert!(inbox[0].get("staffBadge").is_none());
+    client
+        .execute(
+            "UPDATE theme_preferences SET staff_badge_places=ARRAY['global'] WHERE user_id=$1",
+            &[&anna.id],
+        )
+        .await
+        .unwrap();
+    assert!(ok(&app, "GET", &path, &ben, None)
+        .await
+        .get("staffBadge")
+        .is_none());
+}
+
+#[tokio::test]
 async fn sender_only_edits_and_retractions_expire_from_original_send_time() {
     let db = TestDatabase::create().await;
     let app = router(&db);

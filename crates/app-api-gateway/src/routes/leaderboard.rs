@@ -142,12 +142,15 @@ async fn board(
         .iter()
         .map(|entry| match view {
             View::Full(_) => entry_json(entry, board, category),
-            View::Universe => json!({
-                "rank": entry.rank,
-                "name": entry.name,
-                "avatar": entry.avatar,
-                "points": entry.scores.get(category),
-            }),
+            View::Universe => with_staff_badge(
+                json!({
+                    "rank": entry.rank,
+                    "name": entry.name,
+                    "avatar": entry.avatar,
+                    "points": entry.scores.get(category),
+                }),
+                entry.staff_badge.as_deref(),
+            ),
         })
         .collect::<Vec<_>>();
     let mut payload = json!({
@@ -240,6 +243,13 @@ pub(super) fn by_category<T: Into<Value> + Copy>(values: &[T; 4]) -> Value {
         .into()
 }
 
+pub(super) fn with_staff_badge(mut value: Value, badge: Option<&str>) -> Value {
+    if let Some(badge) = badge {
+        value["staffBadge"] = json!(badge);
+    }
+    value
+}
+
 fn entry_json(entry: &RankingEntry, board: Board, category: ScoreCategory) -> Value {
     let mut json = json!({
         "rank": entry.rank,
@@ -262,7 +272,7 @@ fn entry_json(entry: &RankingEntry, board: Board, category: ScoreCategory) -> Va
             json["members"] = json!(entry.members);
         }
     }
-    json
+    with_staff_badge(json, entry.staff_badge.as_deref())
 }
 
 /// The caller's own history, or with `board=alliances` that of their alliance.

@@ -619,3 +619,50 @@ async fn positions_ignore_higher_scores_in_other_universes() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 }
+
+#[tokio::test]
+async fn staff_badges_follow_the_public_profile_and_leaderboard_choices_independently() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let viewer = sign_in(&db, "Ada", "player").await;
+    let staff = sign_in(&db, "Raven", "superadmin").await;
+    give_scores(&db, &[(viewer.id, 12), (staff.id, 100)]).await;
+    let profile = format!("/api/users/{}/profile", staff.id);
+    assert!(read(&app, &profile, &viewer).await["data"]
+        .get("staffBadge")
+        .is_none());
+    for place in ["profile", "leaderboard"] {
+        run(&db, &format!(
+            "INSERT INTO theme_preferences (user_id,show_staff_badge,staff_badge_places)
+             VALUES ({},TRUE,ARRAY['{place}']::text[])
+             ON CONFLICT (user_id) DO UPDATE SET show_staff_badge=TRUE, staff_badge_places=EXCLUDED.staff_badge_places",
+            staff.id
+        )).await;
+        let badge = json!("admin");
+        let on_profile = (place == "profile").then_some(&badge);
+        let on_board = (place == "leaderboard").then_some(&badge);
+        assert_eq!(
+            read(&app, &profile, &viewer).await["data"].get("staffBadge"),
+            on_profile
+        );
+        assert_eq!(
+            read(&app, "/api/chat/mentions?prefix=Ra", &viewer).await["data"][0].get("staffBadge"),
+            on_profile
+        );
+        for endpoint in [
+            "/api/leaderboard/players",
+            "/api/leaderboard/global",
+            "/api/users/leaderboard",
+        ] {
+            let payload = read(&app, endpoint, &viewer).await;
+            let entries = if payload.is_array() {
+                &payload
+            } else {
+                &payload["data"]["entries"]
+            };
+            assert_eq!(entries[0]["rank"], 1);
+            assert_eq!(entries[0].get("staffBadge"), on_board);
+            assert!(entries[1].get("staffBadge").is_none());
+        }
+    }
+}

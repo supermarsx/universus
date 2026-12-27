@@ -13,7 +13,11 @@
 
   function rankColumns(board) {
     const alliance = board === 'alliances';
-    const portrait = (entry, name) => entry.avatar ? `<span class="rank-player">${shopArt(entry.avatar, 'cosmetic')}${name}</span>` : name;
+    const portrait = (entry, name) => {
+      const badge = entry.staffBadge ? chatBadge(entry.staffBadge) : '';
+      const identity = badge ? `<span>${name} ${badge}</span>` : name;
+      return entry.avatar ? `<span class="rank-player">${shopArt(entry.avatar, 'cosmetic')}${identity}</span>` : identity;
+    };
     const ranked = (entry, content) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${content}</span>`;
     const points = { label: t('social.points'), number: true, about: t(alliance ? 'tooltips.alliance_points' : 'tooltips.points'), value: (entry) => formatNumber(entry.points) };
     // Keep existing links to the compact positions view working.

@@ -240,6 +240,20 @@ test('a gift is named, as the server sends its item', () => {
   assert.match(row, /<strong>Geologist<\/strong>/);
 });
 
+test('only a direct message sender can display a recognized staff role', () => {
+  const { messageRow, messageSenderBadge } = functions(
+    ['social/shared.js', 'social/messages.js', 'social/chat_actions.js'], ['messageRow', 'messageSenderBadge'],
+    { document: { documentElement: { lang: 'en-US' } }, playerName: String, shortOf: () => '' }
+  );
+  const item = { id: 1, kind: 'player', from: 'Ada', fromUserId: 7, staffBadge: 'admin', subject: 'Hi' };
+  assert.match(messageRow(item, 'inbox'), /Ada <span class="chat-role role-admin">Admin<\/span>/);
+  assert.match(messageSenderBadge({ ...item, staffBadge: 'moderator' }), /role-moderator">Moderator/);
+  for (const change of [{ fromDeleted: true }, { staffBadge: '<img>' }, { staffBadge: null }, { kind: 'alliance' }]) {
+    assert.equal(messageSenderBadge({ ...item, ...change }), '');
+  }
+  assert.doesNotMatch(messageRow({ id: 2, kind: 'player', to: 'Eve', toUserId: 8, staffBadge: 'admin' }, 'outbox'), /chat-role/);
+});
+
 test('mail of the game does not say "From" twice', () => {
   const { messageRow } = functions(['social/shared.js', 'social/messages.js'], ['messageRow'], { registerView: () => {}, moment: () => '', playerName: String, shortOf: () => '', shortTime: () => '' });
   const row = messageRow({ id: 1, kind: 'battle', subject: 'Battle', from: null, unread: false, createdAt: 1 }, 'inbox');

@@ -423,6 +423,9 @@ fn message_payload(message: &MessageRow) -> Value {
     if let Some(edited_at) = &message.edited_at {
         payload["editedAt"] = json!(edited_at);
     }
+    if let Some(badge) = &message.staff_badge {
+        payload["staffBadge"] = json!(badge);
+    }
     payload[party] = json!(name);
     payload[format!("{party}UserId")] = json!(message.other.as_ref().map(|other| other.user_id));
     payload[format!("{party}Deleted")] = json!(message

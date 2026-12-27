@@ -265,6 +265,7 @@ impl Database {
                 'avatar',(SELECT cosmetic_code FROM player_cosmetics WHERE user_id=m.id AND kind='avatar' AND worn),
                 'badges',COALESCE((SELECT jsonb_agg(jsonb_build_object('code',b.code,'name',b.name,'description',b.description) ORDER BY d.display_slot,d.earned_at DESC,b.id)
                    FROM shown_player_badges(m.id) d JOIN badges b ON b.id=d.badge_id),'[]'::jsonb))
+                || jsonb_strip_nulls(jsonb_build_object('staffBadge', visible_staff_badge(m.id, 'profile')))
              FROM matches m LEFT JOIN board ON board.user_id=m.id
              LEFT JOIN alliance_members am ON am.user_id=m.id LEFT JOIN alliances a ON a.id=am.alliance_id
              ORDER BY lower(m.username),m.id", &[&user,&prefix.to_ascii_lowercase()]).await?;
@@ -444,7 +445,7 @@ impl Database {
                             {SENT_AT}, line.is_deleted, line.request_fingerprint, line.reply_to_id,
                             (SELECT cosmetic_code FROM player_cosmetics
                              WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
-                            visible_staff_badge(line.user_id) AS staff_badge
+                            visible_staff_badge(line.user_id, (SELECT channel_type::text FROM chat_channels WHERE id=line.channel_id)) AS staff_badge
                      FROM chat_messages AS line JOIN users AS author ON author.id = line.user_id
                      WHERE line.user_id = $1 AND line.command_id = $2"
                 ),
@@ -520,7 +521,7 @@ impl Database {
                      SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
                             {SENT_AT}, line.reply_to_id, (SELECT cosmetic_code FROM player_cosmetics
                              WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
-                            visible_staff_badge(line.user_id) AS staff_badge
+                            visible_staff_badge(line.user_id, (SELECT channel_type::text FROM chat_channels WHERE id=line.channel_id)) AS staff_badge
                      FROM line JOIN users AS author ON author.id = line.user_id"
                 ),
                 &[&channel_id, &user_id, &text, &command_id, &&fingerprint[..], &reply_to_id],
@@ -727,7 +728,7 @@ impl Database {
             "SELECT line.id, line.channel_id, line.user_id, author.username, line.message, {SENT_AT},
                     line.reply_to_id, (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
-                    visible_staff_badge(line.user_id) AS staff_badge
+                    visible_staff_badge(line.user_id, (SELECT channel_type::text FROM chat_channels WHERE id=line.channel_id)) AS staff_badge
              FROM chat_history_window($1) AS line JOIN users AS author ON author.id = line.user_id
              WHERE NOT player_has_blocked($2, line.user_id, 'chat')
                AND {comparison}

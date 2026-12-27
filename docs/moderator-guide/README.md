@@ -12,6 +12,12 @@ How the admin site works in general is in the [admin guide](../admin-guide.md). 
 - **Give a reason that a stranger understands.** The player reads it, and so does the colleague who decides about an appeal.
 - **Ask when you are not sure.** A case that waits a day does less harm than a wrong ban.
 
+## Choose where your staff badge appears
+
+In the game, open **Settings → Appearance → Private messages and chat**. Under **Badge visibility**, turn on your badge and select any combination of global, trade, help and alliance chat, private messages, your profile and the leaderboard. Profile visibility also applies to mention suggestions and player cards.
+
+Switch the badge off to hide it everywhere and keep your selections. The next time someone opens an older conversation they see your current choice. The server checks your active role each time it displays a badge.
+
 ## A day at work
 
 1. Sign in and open **Overview**. It shows how many cases and appeals are open.

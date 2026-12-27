@@ -29,6 +29,34 @@ async fn verified(db: &TestDatabase, name: &str) -> Actor {
 }
 
 #[tokio::test]
+async fn staff_badge_in_chat_follows_the_channel_on_send_retry_and_read() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let staff = sign_in(&db, "Guide", "mod").await;
+    let reader = verified(&db, "Reader").await;
+    let preferences = "/api/themes/user/preferences";
+    let channels = ok(&app, "GET", "/api/chat/channels", &staff, None).await;
+    let lines = format!("/api/chat/channels/{}/lines", channels[0]["id"]);
+    let command = line("hello", "Welcome");
+    for place in ["global", "help"] {
+        ok(
+            &app,
+            "PUT",
+            preferences,
+            &staff,
+            Some(json!({"showStaffBadge":true,"staffBadgePlaces":[place]})),
+        )
+        .await;
+        let sent = ok(&app, "POST", &lines, &staff, command.clone()).await;
+        assert_eq!(sent["alreadySent"], place == "help");
+        let history = ok(&app, "GET", &lines, &reader, None).await;
+        let expected = (place == "global").then_some("moderator");
+        assert_eq!(sent["line"]["staffBadge"].as_str(), expected);
+        assert_eq!(history["lines"][0]["staffBadge"].as_str(), expected);
+    }
+}
+
+#[tokio::test]
 async fn lines_are_sent_read_and_reported() {
     let db = TestDatabase::create().await;
     let app = router(&db);

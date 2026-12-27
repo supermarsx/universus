@@ -189,6 +189,8 @@ pub struct MessageRow {
     pub unread: bool,
     pub sent_at: String,
     pub edited_at: Option<String>,
+    /// The sender's current, opted-in DM role, including in their outbox.
+    pub staff_badge: Option<String>,
     pub alliance_tag: Option<String>,
     pub report: Option<MessageReportRef>,
 }
@@ -197,6 +199,8 @@ const MESSAGE_COLUMNS: &str = "message.id, message.message_type, message.subject
     to_char(message.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sent_at,
     message.metadata ->> 'allianceTag' AS alliance_tag,
     message.metadata ->> 'editedAt' AS edited_at,
+    CASE WHEN message.message_type = 'player_message'
+         THEN visible_staff_badge(message.from_user_id, 'messages'::text) END AS staff_badge,
     message.to_user_id = $1 AND NOT message.is_read AS unread,
     message.to_user_id <> $1 AS sent_by_reader,
     other.id AS other_id,
@@ -1024,6 +1028,7 @@ fn message_row(row: &Row) -> MessagingResult<MessageRow> {
         unread: row.get("unread"),
         sent_at: row.get("sent_at"),
         edited_at: row.get("edited_at"),
+        staff_badge: row.get("staff_badge"),
         alliance_tag: row.get("alliance_tag"),
         report: row
             .get::<_, Option<i32>>("report_id")

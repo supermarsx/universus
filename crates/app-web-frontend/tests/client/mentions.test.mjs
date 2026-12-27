@@ -39,3 +39,20 @@ test('autocomplete works at a caret within a handle and ignores email addresses'
     assert.equal(mentionToken(value, value.length), null);
   }
 });
+
+test('mention cards and player boards show only server-approved localized roles', () => {
+  const script = file => readFileSync(new URL('../../src/client/social/' + file + '.js', import.meta.url), 'utf8');
+  const { mentionIdentity, rankColumns } = new Function('language', 'document', 'escapeHtml', 'playerName', 'playerLink', 't', 'formatNumber',
+    source + '\n' + script('chat_actions') + '\n' + script('leaderboard') + '\nreturn { mentionIdentity, rankColumns };')(
+    'en-US', { documentElement: { lang: 'en-US' } }, escapeHtml, escapeHtml, (_, text) => escapeHtml(text), String, String);
+  for (const render of [player => mentionIdentity(player, true), rankColumns('players')[0].html, rankColumns('global')[1].html]) {
+    const player = {name: 'Raven', id: 2, rank: 1};
+    assert.doesNotMatch(render(player), /chat-role/);
+    assert.doesNotMatch(render({...player, staffBadge:'<img>'}), /chat-role|<img>/);
+    for (const role of ['admin', 'moderator']) {
+      const result = render({...player, staffBadge:role});
+      assert.ok(result.includes('role-' + role));
+      assert.ok(result.includes('social.chat.' + role));
+    }
+  }
+});

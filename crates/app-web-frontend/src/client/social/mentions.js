@@ -34,7 +34,7 @@
       return `<span class="mention-medal">${badgePicture(badge)}<span class="sr-only">${escapeHtml(label)}</span></span>`;
     }).join('');
     return `<span class="mention-identity"><span class="mention-avatar" aria-hidden="true">${picture}</span>
-      <span class="mention-name"><strong><bdi>@${escapeHtml(name)}</bdi></strong><span>${escapeHtml(facts.filter(Boolean).join(' · '))}</span></span>
+      <span class="mention-name"><strong><bdi>@${escapeHtml(name)}</bdi>${person.staffBadge ? ' ' + chatBadge(person.staffBadge) : ''}</strong><span>${escapeHtml(facts.filter(Boolean).join(' · '))}</span></span>
       ${medals ? `<span class="mention-medals">${medals}</span>` : ''}</span>`;
   }
 
@@ -181,7 +181,7 @@
         if (!answer.ok) { status.textContent = answer.error; return; }
         $('[data-chat-identity]', card).innerHTML = mentionIdentity({
           name: player.username || name, allianceTag: player.alliance?.tag, rank: player.ranks?.total,
-          avatar: player.avatar, badges: player.badges
+          avatar: player.avatar, badges: player.badges, staffBadge: player.staffBadge
         }, true);
         status.textContent = [
           player.scores?.total != null ? t('social.points') + ' ' + formatNumber(player.scores.total) : '',

@@ -294,10 +294,50 @@ test('private messages stay configurable without floating chat and only eligible
   const settings = (eligibleStaffBadge, showStaffBadge = false) => messageSettings({ eligibleStaffBadge, showStaffBadge }, name => name);
   assert.match(settings(null), /dmPrivacy/);
   assert.doesNotMatch(settings(null, true), /showStaffBadge/);
+  assert.doesNotMatch(settings('unknown', true), /data-staff-badge/);
+  assert.match(settings('moderator'), /role-moderator">social.chat.moderator/);
+  assert.match(settings('admin'), /role-admin">social.chat.admin/);
   assert.match(settings('moderator'), /account.look.badge_mod/);
   assert.match(settings('admin'), /account.look.badge_admin/);
   assert.match(settings('admin', true), /data-flag="showStaffBadge" checked/);
   assert.doesNotMatch(settings('moderator'), /data-flag="showStaffBadge" checked/);
   staffView = true;
   assert.equal(settings('admin'), '');
+});
+
+test('staff badge places default to four chat rooms and preserve an explicit empty selection', () => {
+  const { staffBadgeSettings } = make(['fields', 'look'], 'staffBadgeSettings');
+  const render = staffBadgePlaces => staffBadgeSettings({ eligibleStaffBadge: 'moderator', showStaffBadge: false, staffBadgePlaces });
+  const selected = html => Array.from(html.matchAll(/data-badge-place="([a-z]+)" checked/g), m => m[1]);
+  assert.equal(render().match(/data-badge-place=/g).length, 7);
+  assert.deepEqual(selected(render()), ['global', 'trade', 'help', 'alliance']);
+  assert.deepEqual(selected(render([])), []);
+  assert.deepEqual(selected(render(['help', 'profile', 'leaderboard', 'messages'])), ['help', 'profile', 'leaderboard', 'messages']);
+});
+
+test('a badge place saves only the selection, locks its group while pending and rolls back on error', async () => {
+  const group = {};
+  const inputs = ['global', 'trade', 'help', 'alliance', 'profile', 'leaderboard', 'messages'].map(badgePlace => ({
+    checked: false, dataset: { badgePlace }, addEventListener(type, cb) { this[type] = cb; }
+  }));
+  const { wireStaffBadge } = make(['fields', 'look'], 'wireStaffBadge', {
+    $: () => group, $$: () => inputs, notify() {}, withButtonLock: (_, run) => run()
+  });
+  const changes = [];
+  wireStaffBadge({}, async change => {
+    changes.push(change);
+    if (changes.length === 2) throw new Error('offline');
+  });
+  inputs[4].checked = true;
+  const first = inputs[4].change();
+  assert.equal(group.disabled, true);
+  await first;
+  assert.equal(group.disabled, false);
+  inputs[1].checked = true;
+  await inputs[1].change();
+  assert.equal(inputs[1].checked, false);
+  assert.equal(group.disabled, false);
+  inputs[4].checked = false;
+  await inputs[4].change();
+  assert.deepEqual(changes, [{staffBadgePlaces:['profile']}, {staffBadgePlaces:['trade', 'profile']}, {staffBadgePlaces:[]}]);
 });

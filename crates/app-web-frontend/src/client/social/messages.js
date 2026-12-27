@@ -15,6 +15,13 @@
 
   const editedNote = message => message.editedAt ? ` · ${escapeHtml(t('social.messages.edited'))}` : '';
 
+  // The outbox names the recipient. The role belongs only to the sender.
+  function messageSenderBadge(item) {
+    if (item.kind !== 'player' || !item.fromUserId || item.fromDeleted || !item.staffBadge) return '';
+    const badge = chatBadge(item.staffBadge);
+    return badge ? ` ${badge}` : '';
+  }
+
   function messageDeadlines(item) {
     if (item.kind !== 'player' || !item.toUserId || item.fromUserId || item.toDeleted) return {};
     const age = serverNow() - unixOf(item.sentAt) * 1000;
@@ -27,7 +34,7 @@
     const gone = box === 'outbox' ? message.toDeleted : message.fromDeleted;
     const who = gone ? escapeHtml(t('social.deleted_player')) : other ? playerName(other) : escapeHtml(t('social.messages.from_game'));
     const text = box === 'outbox' ? t('social.messages.to') : gone || other ? t('social.messages.from') : '';
-    return `<li><button type="button" class="report-row message-line${message.unread ? ' is-unread' : ''}" data-message="${escapeHtml(message.id)}"><span class="order-icon">${icon(MESSAGE_ICONS[message.kind] || 'messages')}</span><span class="report-text"><strong dir="auto">${escapeHtml(messageSubject(message))}</strong><small>${text ? `${escapeHtml(text)} ` : ''}${who}${message.unread ? ` · <span class="unread-word">${escapeHtml(t('social.messages.unread'))}</span>` : ''}</small></span><small>${escapeHtml(shortOf(message.sentAt))}${editedNote(message)}</small></button></li>`;
+    return `<li><button type="button" class="report-row message-line${message.unread ? ' is-unread' : ''}" data-message="${escapeHtml(message.id)}"><span class="order-icon">${icon(MESSAGE_ICONS[message.kind] || 'messages')}</span><span class="report-text"><strong dir="auto">${escapeHtml(messageSubject(message))}</strong><small>${text ? `${escapeHtml(text)} ` : ''}${who}${messageSenderBadge(message)}${message.unread ? ` · <span class="unread-word">${escapeHtml(t('social.messages.unread'))}</span>` : ''}</small></span><small>${escapeHtml(shortOf(message.sentAt))}${editedNote(message)}</small></button></li>`;
   }
 
   async function messagePrivacy(panel) {
@@ -154,7 +161,7 @@
         !isMine && other.player && other.name ? `<button type="button" class="secondary" data-block>${escapeHtml(t('social.block.open'))}</button>` : ''
       ].join('');
       const report = item.report && REPORT_PAGES[item.report.kind];
-      detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}${editedNote(item)}</p><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}<div class="button-row">${actions}</div></article>`;
+      detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${messageSenderBadge(item)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}${editedNote(item)}</p><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}<div class="button-row">${actions}</div></article>`;
       for (const [action, ms] of Object.entries(limits)) {
         const button = $(`[data-mail-${action}]`, detail);
         if (button) expiry.push(setTimeout(() => button.remove(), ms));

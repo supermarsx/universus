@@ -693,6 +693,7 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
         json!({"dmPrivacy":"staff"}),
         json!({"showStaffBadge":true}),
         json!({"eligibleStaffBadge":"admin"}),
+        json!({"staffBadgePlaces":["global"]}),
     ] {
         assert_eq!(put(&app, &actor, CHOICE, invalid).await.0, 400);
     }
@@ -723,10 +724,58 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
         let (_, updated) = put(&app, &staff, CHOICE, json!({"chatUnread":true})).await;
         assert_eq!(updated["dmPrivacy"], "nobody");
         assert_eq!(updated["showStaffBadge"], true);
+        assert_eq!(
+            updated["staffBadgePlaces"],
+            json!(["global", "trade", "help", "alliance"])
+        );
+        for places in [json!(["bogus"]), json!(["global", "global"])] {
+            assert_eq!(
+                put(&app, &staff, CHOICE, json!({"staffBadgePlaces":places}))
+                    .await
+                    .0,
+                400
+            );
+        }
+        let (status, changed) = put(
+            &app,
+            &staff,
+            CHOICE,
+            json!({"staffBadgePlaces":["help","profile"]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(changed["staffBadgePlaces"], json!(["help", "profile"]));
+        for place in [
+            "global",
+            "help",
+            "trade",
+            "alliance",
+            "profile",
+            "messages",
+            "leaderboard",
+        ] {
+            let shown: Option<String> = client
+                .query_one("SELECT visible_staff_badge($1,$2)", &[&staff.id, &place])
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(
+                shown.as_deref(),
+                matches!(place, "help" | "profile").then_some(label)
+            );
+        }
+        assert_eq!(badge().await, None);
         put(&app, &staff, CHOICE, json!({"showStaffBadge":false})).await;
         assert_eq!(badge().await, None);
         if role == "mod" {
-            put(&app, &staff, CHOICE, json!({"showStaffBadge":true})).await;
+            put(
+                &app,
+                &staff,
+                CHOICE,
+                json!({"showStaffBadge":true,"staffBadgePlaces":["global","trade","help","alliance"]}),
+            )
+            .await;
+            assert_eq!(badge().await.as_deref(), Some(label));
             client
                 .execute(
                     "DELETE FROM staff_role_grants WHERE user_id = $1",

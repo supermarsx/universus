@@ -162,13 +162,45 @@
     return { themeMode: mode, themeKey: available ? paired : key };
   }
 
+  function staffBadgeSettings(look) {
+    const role = look.eligibleStaffBadge;
+    if (role !== 'admin' && role !== 'moderator') return '';
+    const chats = ['global', 'trade', 'help', 'alliance'];
+    const selected = new Set(look.staffBadgePlaces ?? chats);
+    const toggle = (place, key) => switchRow({
+      label: t(key), checked: selected.has(place), data: { 'badge-place': place }
+    });
+    const label = role === 'admin' ? t('account.look.badge_admin') : t('account.look.badge_mod');
+    const preview = role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator');
+    return `<fieldset data-staff-badge><legend>${escapeHtml(t('account.look.badge_places'))} <span class="chat-role role-${role}">${escapeHtml(preview)}</span></legend>
+      ${switchRow({ label, detail: t('account.look.badge_hint'), checked: look.showStaffBadge, data: { flag: 'showStaffBadge' } })}
+      <fieldset><legend>${escapeHtml(t('page.chat'))}</legend>
+        <div class="button-row">${chats.map(place => toggle(place, 'social.chat.channel_' + place)).join('')}</div>
+      </fieldset>
+      <div class="button-row">${toggle('profile', 'page.players')}${toggle('leaderboard', 'page.leaderboard')}${toggle('messages', 'page.messages')}</div>
+    </fieldset>`;
+  }
+
+  function wireStaffBadge(root, saveLook) {
+    const group = $('[data-staff-badge]', root);
+    if (!group) return;
+    const toggles = $$('[data-badge-place]', group);
+    // Places are saved together. Serialize edits so a late write cannot undo another switch.
+    for (const toggle of toggles) onSwitch(toggle, async () => {
+      group.disabled = true;
+      try {
+        await saveLook({ staffBadgePlaces: toggles.filter(input => input.checked).map(input => input.dataset.badgePlace) });
+      } finally {
+        group.disabled = false;
+      }
+    });
+  }
+
   function messageSettings(look, choice) {
     if (meta('staff-view')) return '';
-    const badge = look.eligibleStaffBadge === 'admin' ? t('account.look.badge_admin')
-      : look.eligibleStaffBadge === 'moderator' ? t('account.look.badge_mod') : '';
     return `<section class="panel stacked-form" id="message-settings"><h2>${escapeHtml(t('account.look.messages'))}</h2>
       ${choice('dmPrivacy')}
-      ${badge ? switchRow({ label: badge, detail: t('account.look.badge_hint'), checked: look.showStaffBadge, data: { flag: 'showStaffBadge' } }) : ''}</section>`;
+      ${staffBadgeSettings(look)}</section>`;
   }
 
   function chatSettings(look, choice) {
@@ -238,7 +270,7 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['dmPrivacy', 'showStaffBadge', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
+      if (!['dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
@@ -248,6 +280,7 @@
     lessTransparency.addEventListener('change', showDevice);
     wireMotionHint(root, (answer) => { look = answer; $('#look-motion', root).value = look.motion; });
     $$('[data-flag]', root).forEach((input) => onSwitch(input, (on) => saveLook({ [input.dataset.flag]: on })));
+    wireStaffBadge(root, saveLook);
     const resetFlags = (selector, group, change) => {
       const reset = $(selector, root);
       reset.addEventListener('click', () => withButtonLock(reset, async () => {

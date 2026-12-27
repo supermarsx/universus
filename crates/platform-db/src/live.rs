@@ -78,7 +78,7 @@ const READ_LIVE_EVENTS: &str = "
                line.id, line.channel_id, line.user_id, line.message, author.username,
                line.reply_to_id, (SELECT cosmetic_code FROM player_cosmetics
                 WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
-               visible_staff_badge(line.user_id) AS staff_badge,
+               visible_staff_badge(line.user_id, channel.channel_type::text) AS staff_badge,
                to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
                    AS sent_at,
                to_char(line.edited_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS edited_at

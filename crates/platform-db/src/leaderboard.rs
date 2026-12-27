@@ -67,6 +67,7 @@ pub struct RankingEntry {
     pub id: i32,
     pub name: String,
     pub avatar: Option<String>,
+    pub staff_badge: Option<String>,
     /// Of an alliance its own, of a player that of the alliance.
     pub alliance: Option<(i32, String)>,
     pub scores: Scores,
@@ -120,6 +121,7 @@ pub struct PlayerProfileRow {
     pub id: i32,
     pub username: String,
     pub avatar: Option<String>,
+    pub staff_badge: Option<String>,
     pub alliance: Option<(i32, String, String)>,
     pub on_vacation: bool,
     pub standing: PlayerStanding,
@@ -401,6 +403,7 @@ impl Database {
         let Some(row) = transaction
             .query_opt(
                 "SELECT account.id, account.username, account.bio, account.profile_flag,
+                    visible_staff_badge(account.id, 'profile') AS staff_badge,
                     (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar, account.vacation_mode,
                         alliance.id AS alliance_id, alliance.tag, alliance.name,
@@ -472,6 +475,7 @@ impl Database {
                 id: row.get("id"),
                 username: row.get("username"),
                 avatar: row.get("avatar"),
+                staff_badge: row.get("staff_badge"),
                 alliance: row
                     .get::<_, Option<i32>>("alliance_id")
                     .map(|id| (id, row.get("tag"), row.get("name"))),
@@ -692,6 +696,7 @@ async fn entries(
     let sql = match query.board {
         Board::Players => format!(
             "SELECT wanted.place, account.id, account.username AS name,
+                    visible_staff_badge(account.id, 'leaderboard') AS staff_badge,
                     (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar,
                     alliance.id AS alliance_id, alliance.tag, score.total_score,
@@ -711,7 +716,8 @@ async fn entries(
              ORDER BY wanted.place"
         ),
         Board::Alliances => format!(
-            "SELECT wanted.place, alliance.id, alliance.name, NULL::TEXT AS avatar, alliance.id AS alliance_id,
+            "SELECT wanted.place, alliance.id, alliance.name, NULL::TEXT AS avatar,
+                    NULL::TEXT AS staff_badge, alliance.id AS alliance_id,
                     alliance.tag, sums.*, FALSE AS vacation_mode, past.rank AS previous_rank
              FROM unnest($1::INTEGER[]) WITH ORDINALITY AS wanted (id, place)
              JOIN alliances AS alliance ON alliance.id = wanted.id
@@ -741,6 +747,7 @@ async fn entries(
             id: row.get("id"),
             name: row.get("name"),
             avatar: row.get("avatar"),
+            staff_badge: row.get("staff_badge"),
             alliance: row
                 .get::<_, Option<i32>>("alliance_id")
                 .map(|id| (id, row.get("tag"))),

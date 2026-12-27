@@ -10,7 +10,7 @@ use platform_db::{Database, PlayerProfileRow, PlayerStanding};
 use serde_json::{json, Value};
 
 use super::leaderboard::{
-    by_category, player, ranking, scores_json, unavailable, RankingParameters,
+    by_category, player, ranking, scores_json, unavailable, with_staff_badge, RankingParameters,
 };
 use crate::accounts::AccountRepository;
 use crate::auth_guard::AuthUser;
@@ -108,20 +108,23 @@ async fn leaderboard_handler(
                 .iter()
                 .map(|entry| {
                     let scores = &entry.scores;
-                    json!({
-                        "id": entry.id,
-                        "rank": entry.rank,
-                        "username": entry.name,
-                        "avatar": entry.avatar,
-                        "total_score": scores.total,
-                        "economy_score": scores.economy,
-                        "research_score": scores.research,
-                        "military_score": scores.military,
-                        "total_score_value": scores.total,
-                        "economy_score_value": scores.economy,
-                        "research_score_value": scores.research,
-                        "military_score_value": scores.military,
-                    })
+                    with_staff_badge(
+                        json!({
+                            "id": entry.id,
+                            "rank": entry.rank,
+                            "username": entry.name,
+                            "avatar": entry.avatar,
+                            "total_score": scores.total,
+                            "economy_score": scores.economy,
+                            "research_score": scores.research,
+                            "military_score": scores.military,
+                            "total_score_value": scores.total,
+                            "economy_score_value": scores.economy,
+                            "research_score_value": scores.research,
+                            "military_score_value": scores.military,
+                        }),
+                        entry.staff_badge.as_deref(),
+                    )
                 })
                 .collect::<Vec<_>>(),
         )
@@ -231,5 +234,5 @@ fn profile_json(profile: &PlayerProfileRow) -> Value {
         answer["flag"] = json!(flag);
     }
     add_standing(&mut answer, &profile.standing);
-    answer
+    with_staff_badge(answer, profile.staff_badge.as_deref())
 }
