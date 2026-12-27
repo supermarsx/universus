@@ -461,10 +461,37 @@ struct SettingRule {
     data_type: String,
     notification_preset: bool,
     paid_boosts: bool,
+    bonus_dates: bool,
     legal_document: bool,
     is_integer: bool,
     min_milli: Option<i64>,
     max_milli: Option<i64>,
+}
+
+fn valid_bonus_day(date: &str) -> bool {
+    if date.len() != 10
+        || !date.bytes().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    {
+        return false;
+    }
+    let year = date[..4].parse::<u32>().unwrap_or_default();
+    let month = date[5..7].parse::<u32>().unwrap_or_default();
+    let day = date[8..].parse::<u32>().unwrap_or_default();
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    year > 0 && (1..=days).contains(&day)
 }
 
 impl SettingRule {
@@ -479,6 +506,7 @@ impl SettingRule {
         Ok(Self {
             data_type: row.get("data_type"),
             paid_boosts: row.get::<_, &str>("parameter_key") == "gameplay.paid_boosts",
+            bonus_dates: row.get::<_, &str>("parameter_key") == "gameplay.daily_bonus_dates",
             notification_preset: row.get::<_, &str>("parameter_key")
                 == "notifications.default_preset",
             legal_document: matches!(
@@ -514,6 +542,18 @@ impl SettingRule {
                 "false" | "0" => Ok("false".to_string()),
                 _ => Err("must be true or false".to_string()),
             },
+            "string" if self.bonus_dates => {
+                if value.trim().is_empty() {
+                    return Ok(String::new());
+                }
+                let mut dates: Vec<_> = value.split(',').map(str::trim).collect();
+                if value.len() > MAX_TEXT_LENGTH || !dates.iter().all(|day| valid_bonus_day(day)) {
+                    return Err("use comma-separated UTC dates in YYYY-MM-DD format".into());
+                }
+                dates.sort_unstable();
+                dates.dedup();
+                Ok(dates.join(","))
+            }
             "string" if self.paid_boosts => match value {
                 "all" | "none" | "boosters" | "officers" | "no_packs" => Ok(value.to_string()),
                 _ => Err("unknown paid boosts policy".into()),
@@ -1117,11 +1157,32 @@ mod tests {
         SettingRule {
             data_type: "number".to_string(),
             paid_boosts: false,
+            bonus_dates: false,
             notification_preset: false,
             legal_document: false,
             is_integer,
             min_milli: min,
             max_milli: max,
+        }
+    }
+
+    #[test]
+    fn bonus_dates_are_calendar_dates() {
+        let mut rule = number(false, None, None);
+        rule.data_type = "string".into();
+        rule.bonus_dates = true;
+        assert_eq!(
+            rule.accept("2028-03-01, 2028-02-29,2028-03-01").unwrap(),
+            "2028-02-29,2028-03-01"
+        );
+        for date in [
+            "2100-02-29",
+            "2027-04-31",
+            "2028-13-01",
+            "2028-02-00",
+            "2028-02-29,",
+        ] {
+            assert!(rule.accept(date).is_err());
         }
     }
 

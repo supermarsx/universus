@@ -79,7 +79,7 @@
       group.description = t(`configuration.settings.${group.category}_hint`);
     }
     for (const setting of answer.settings) {
-      if (['acs', 'account_age', 'inactivity'].includes(setting.category)) {
+      if (['acs', 'account_age', 'inactivity'].includes(setting.category) || setting.key.startsWith('gameplay.daily_')) {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);

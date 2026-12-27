@@ -11,6 +11,7 @@ async fn achievements_are_never_invented() {
         ("/api/achievements/badges", false),
         ("/api/achievements/rewards", false),
         ("/api/achievements/ladders", true),
+        ("/api/achievements/check-in", true),
         ("/api/achievements/ladders/1", true),
         ("/api/achievements/hall-of-fame", true),
     ] {

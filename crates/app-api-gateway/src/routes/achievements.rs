@@ -29,6 +29,8 @@ pub const POLICIES: &[RouteAuthorization] = &[
     // These name players.
     rule!("GET", "/api/achievements/hall-of-fame", ActorPolicy::Player),
     rule!("GET", "/api/achievements/ladders", ActorPolicy::Player),
+    rule!("GET", "/api/achievements/check-in", ActorPolicy::Player),
+    rule!("POST", "/api/achievements/check-in", ActorPolicy::Player),
     rule!("GET", "/api/achievements/ladders/:id", ActorPolicy::Player),
     rule!("PUT", "/api/achievements/badges/shown", ActorPolicy::Player),
     rule!(
@@ -83,6 +85,10 @@ pub fn router() -> Router {
         .route("/api/achievements/badges/shown", put(show_badges_handler))
         .route("/api/achievements/rewards", get(rewards_handler))
         .route("/api/achievements/ladders", get(seasons_handler))
+        .route(
+            "/api/achievements/check-in",
+            get(check_in).post(claim_check_in),
+        )
         .route("/api/achievements/ladders/:id", get(season_handler))
         .route("/api/achievements/hall-of-fame", get(hall_of_fame_handler))
         .route(
@@ -228,6 +234,39 @@ async fn show_badges_handler(
                     "You have not earned this badge",
                 ))),
             }
+        }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Day {
+    day: String,
+}
+
+async fn check_in(AuthUser(user): AuthUser, Extension(db): Db) -> Response {
+    answer(
+        async {
+            let (database, user_id, _) = player(&user.user_id, db).await?;
+            found(database.daily_check_in(user_id, None).await)
+        }
+        .await,
+    )
+}
+
+async fn claim_check_in(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Result<Json<Day>, JsonRejection>,
+) -> Response {
+    let Ok(Json(day)) = payload else {
+        return bad_request("Invalid check-in day");
+    };
+    answer(
+        async {
+            let (database, user_id, _) = player(&user.user_id, db).await?;
+            found(database.daily_check_in(user_id, Some(&day.day)).await)
         }
         .await,
     )

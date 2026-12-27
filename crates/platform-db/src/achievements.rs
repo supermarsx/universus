@@ -7,6 +7,7 @@
 //! same player at once, and what is unlocked or paid is recorded under a key
 //! that exists once.
 
+mod check_in;
 mod prizes;
 mod seasons;
 
