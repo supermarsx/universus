@@ -119,10 +119,11 @@ test('a notice leads to its report, invitation or order', () => {
 });
 
 test('a notice of an order says what was finished and where', () => {
-  const names = { unitName: (key) => texts[`gameplay.unit.${key}`], buildingName: (key) => texts[`gameplay.building.${key}`], techName: (key) => texts[`gameplay.tech.${key}`], ruleKey: String, amountsText: (missing) => JSON.stringify(missing) };
+  const names = { TRADE_GOODS: [], listFormat: new Intl.ListFormat('en'), unitName: (key) => texts[`gameplay.unit.${key}`], buildingName: (key) => texts[`gameplay.building.${key}`], techName: (key) => texts[`gameplay.tech.${key}`], ruleKey: String, amountsText: (missing) => JSON.stringify(missing) };
   const { noticeText, noticeAddress, noticeTitle } = functions(['social/shared.js', 'social/notifications.js'], ['noticeText', 'noticeAddress', 'noticeTitle'], names);
   const target = { kind: 'planet', galaxy: 1, system: 2, position: 3 };
   const told = (event, facts) => noticeText({ message: 'Server', title: 'Title', metadata: { event, target, ...facts } });
+  assert.equal(told('research_adjusted', { facts: { technology: 'energy_technology', from: 4, to: 0, reason: 'Audit' } }), 'Energy technology changed from level 4 to level 0. Reason: Audit');
   assert.equal(told('building_complete', { item: 'metal_mine', level: 4 }), 'Metal mine level 4 at [1:2:3]');
   const demolition = { item: 'metal_mine', level: 0, isDemolition: true };
   assert.equal(noticeTitle({ type: 'building_complete', metadata: demolition }), 'Demolition completed');

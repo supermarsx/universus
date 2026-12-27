@@ -50,6 +50,7 @@
     if (event === 'application_received') return '/alliance/manage?tab=applications';
     if (event === 'invited') return '/alliance';
     if (event === 'circular') return '/messages?kind=alliance';
+    if (event === 'research_adjusted') return '/research';
     if (event === 'season_reward') return '/achievements?tab=seasons';
     if (event.startsWith('gift_')) return '/shop?tab=gifts';
     if (event === 'ally_holding') return '/alliance/depot';
@@ -103,6 +104,7 @@
       ...facts, from: where(facts.from), to: where(facts.to), target: where(facts.target), place: facts.rank, universe: facts.universe?.name,
       rank: event === 'rank_changed' && facts.rank ? rankName(facts.rank) : facts.rank,
       building: facts.building && buildingName(facts.building),
+      technology: facts.technology && techName(facts.technology),
       amounts: goods.length ? amountsText(Object.fromEntries(goods)) : '',
       changes: listFormat.format(goods.map(([name, amount]) => `${signed(amount)} ${resourceName(name)}`)),
       until: facts.dueAt && formatDateTime(facts.dueAt * 1000),
