@@ -1070,6 +1070,7 @@
   const PERSONALITIES = ['aggressive', 'defensive', 'trader', 'explorer', 'miner', 'balanced'];
   const personalityOptions = () => PERSONALITIES.map((name) => [name, t(`configuration.bots.personality.${name}`)]);
   const botFields = () => [
+    { name: 'showBadge', label: t('configuration.bots.badge'), type: 'check' },
     { name: 'difficulty', label: t('configuration.bots.difficulty'), type: 'whole', min: 1, max: 10, hint: t('configuration.bots.difficulty_hint') },
     { name: 'activeFromHour', label: t('configuration.bots.from_hour'), type: 'whole', min: 0, max: 23, hint: t('configuration.bots.from_hour_hint') },
     { name: 'activeHours', label: t('configuration.bots.hours'), type: 'whole', min: 1, max: 24 },
@@ -1175,7 +1176,7 @@
         $('[data-bot-preview]', form).replaceChildren(...starts.map((from, i) => {
           const item = document.createElement('li');
           const window = hours === 24 ? '00:00 - 24:00' : hour(from) + ' - ' + hour(from + hours);
-          item.textContent = (list[i] || t('configuration.bots.auto_name')) + '\u2026 [BOT]  ' + window + ' UTC';
+          item.textContent = (list[i] || t('configuration.bots.auto_name')) + (input('showBadge').checked ? '\u2026 [BOT]  ' : '\u2026  ') + window + ' UTC';
           return item;
         }));
       }
@@ -1252,7 +1253,7 @@
               check: () => botNamesValid(botNames($('#edit-usernames').value), $('#edit-count').valueAsNumber) ? '' : t('configuration.bots.names_error') }
           ],
           wire: planBots,
-          values: { count: 5, usernames: [], staggerHours: 0, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
+          values: { count: 5, showBadge: true, usernames: [], staggerHours: 0, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
           request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...values } })
         }, t('configuration.bots.created')),
         pause: pause(true),
@@ -1271,7 +1272,7 @@
       let number = 0;
       let page = null;
       const read = async () => {
-        const [{ shards }, { universes }] = await Promise.all([readPlaces(), staffApi('/api/admin/bots/overview')]);
+        const [{ shards }, { universes, enabled }] = await Promise.all([readPlaces(), staffApi('/api/admin/bots/overview')]);
         // Bots of universes that somebody may not see are left out of a page,
         // so only the answer of each shard says whether there are more.
         page ||= shardPages({
@@ -1284,9 +1285,10 @@
             return { rows: answer.bots, next: answer.nextAfter ?? null };
           }
         });
-        return { ...await page(number), universes };
+        return { ...await page(number), universes, enabled };
       };
-      const show = () => loadPanel(list, read, ({ rows: found, more, universes }, seen) => {
+      const show = () => loadPanel(list, read, ({ rows: found, more, universes, enabled }, seen) => {
+        const paused = bot => enabled === false || universes.some(one => one.universeId === bot.universeId && one.paused);
         const reload = bots;
         const select = (name, label, options) => `<label for="bots-${name}">${escapeHtml(label)}<select id="bots-${name}" data-filter="${name}"><option value="">${escapeHtml(t('configuration.all'))}</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${String(value) === filter[name] ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
         list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}</div>${dataTable({
@@ -1299,7 +1301,8 @@
             { label: t('configuration.bots.personality'), value: (bot) => t(`configuration.bots.personality.${bot.personality}`) },
             { label: t('configuration.bots.difficulty'), number: true, value: (bot) => formatNumber(bot.difficulty) },
             { label: t('configuration.bots.score'), number: true, value: (bot) => formatNumber(bot.score) },
-            { label: t('configuration.bots.next'), value: (bot) => bot.state === 'active' && bot.nextTurnAt ? seconds(bot.nextTurnAt) : '–' },
+            { label: t('configuration.bots.last'), value: (bot) => bot.lastTurnAt ? seconds(bot.lastTurnAt) : '–' },
+            { label: t('configuration.bots.next'), value: (bot) => bot.state !== 'active' ? '–' : paused(bot) ? t('configuration.bots.state.paused') : seconds(bot.nextTurnAt) },
             { label: t('configuration.bots.failures'), html: (bot) => bot.failures ? `${statusChip(formatNumber(bot.failures), 'danger')} ${escapeHtml(bot.lastError || '')}` : '–' },
             { label: t('configuration.actions'), html: (bot) => actions(
               bot.canViewGame && actButton('inspect', found.indexOf(bot) + 1, t('admin.view_bot'), bot.username),
@@ -1313,7 +1316,7 @@
         })}${pageButtons(number, more)}`);
         $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; bots(); }));
         const find = (id) => found.find((bot) => String(bot.id) === id);
-        const pick = (bot) => ({ personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
+        const pick = (bot) => ({ showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
         const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
           title: `${title}: ${find(id).username}`, command: true, seen, shard: shardOf(find(id)), reload: both, confirm: title,
           rows: [[t('configuration.bots.state'), t(`configuration.bots.state.${find(id).state}`), t(`configuration.bots.state.${to}`)]],

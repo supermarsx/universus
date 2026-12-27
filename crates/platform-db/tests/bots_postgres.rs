@@ -622,6 +622,7 @@ async fn staff_make_change_and_remove_bots() {
         active_from_hour: 8,
         active_hours: 10,
         actions_per_hour: 4,
+        show_badge: true,
     };
     for (count, settings, field) in [
         (0, settings(None, 5), "count"),
@@ -688,6 +689,13 @@ async fn staff_make_change_and_remove_bots() {
         .await
         .unwrap();
     assert_eq!(made["bots"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        yard.number(
+            "SELECT COUNT(*) FROM bots WHERE next_turn_at <= created_at + INTERVAL '30 seconds'"
+        )
+        .await,
+        12
+    );
     assert!(made["bots"][0]["username"]
         .as_str()
         .unwrap()
@@ -733,6 +741,7 @@ async fn staff_make_change_and_remove_bots() {
         user_id: bot,
         change: BotChange {
             difficulty: Some(9),
+            show_badge: Some(false),
             ..BotChange::default()
         },
     })
@@ -746,6 +755,33 @@ async fn staff_make_change_and_remove_bots() {
     assert_eq!(bots.len(), 12);
     let changed = bots.iter().find(|row| row.user_id == bot).unwrap();
     assert_eq!((changed.difficulty, changed.active_hours), (9, 10));
+    assert!(!changed.show_badge);
+    assert_eq!(
+        changed.username,
+        made["bots"][0]["username"]
+            .as_str()
+            .unwrap()
+            .trim_end_matches(" [BOT]")
+    );
+    assert_eq!(
+        yard.number("SELECT COUNT(*) FROM users WHERE is_bot AND NOT show_bot_badge")
+            .await,
+        1
+    );
+    yard.change(StaffChange::ConfigureBot {
+        user_id: bot,
+        change: BotChange {
+            show_badge: Some(true),
+            ..BotChange::default()
+        },
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        yard.text(&format!("SELECT username FROM users WHERE id = {bot}"))
+            .await,
+        made["bots"][0]["username"]
+    );
     // A person is no bot.
     let refused = yard
         .change(StaffChange::RemoveBots {
@@ -876,6 +912,7 @@ async fn bots_survive_a_merge_of_universes() {
                 active_from_hour: 0,
                 active_hours: 24,
                 actions_per_hour: 6,
+                show_badge: true,
             },
         })
         .await

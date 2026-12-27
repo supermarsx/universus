@@ -46,7 +46,9 @@ async fn the_own_account_is_the_stored_one() {
         &db,
         &format!(
             "INSERT INTO research (user_id) VALUES ({id}) ON CONFLICT DO NOTHING;
-             UPDATE research SET energy_technology = 6 WHERE user_id = {id};",
+             UPDATE research SET energy_technology = 6 WHERE user_id = {id};
+             INSERT INTO player_cosmetics(user_id, cosmetic_code, kind, source, worn)
+             VALUES ({id}, 'catpilot-avatar', 'avatar', 'matrix', TRUE);",
             id = ada.id
         ),
     )
@@ -59,6 +61,11 @@ async fn the_own_account_is_the_stored_one() {
     assert_eq!(me["id"], ada.id);
     assert_eq!(me["user"], me["data"]);
     assert_eq!(me["username"], "Ada");
+    assert_eq!(me["avatar"], "catpilot-avatar");
+    assert_eq!(
+        read(&app, "/api/leaderboard", &boss).await["data"]["entries"][1]["avatar"],
+        "catpilot-avatar"
+    );
     assert_eq!(
         (&me["darkMatter"], &me["darkMatterBalance"]),
         (&dark_matter, &dark_matter)
@@ -66,19 +73,19 @@ async fn the_own_account_is_the_stored_one() {
     assert_eq!(me["research"]["energy_technology"], 6);
     assert_eq!(me["research"]["user_id"], Value::Null);
     assert_eq!(me["scores"]["total"], 77);
-    assert_eq!(me["ranks"]["total"], 1, "staff are not ranked");
+    assert_eq!(me["ranks"]["total"], 2, "playing staff are ranked");
     assert_eq!(me["isAdmin"], false);
     let me = read(&app, "/api/users/me", &boss).await;
     assert_eq!(
         (&me["isAdmin"], &me["ranks"]["total"]),
-        (&json!(true), &Value::Null)
+        (&json!(true), &json!(1))
     );
     assert_eq!(me["role"], "superadmin");
 
     let list = read(&app, "/api/users/leaderboard", &ada).await;
-    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list.as_array().unwrap().len(), 2);
     assert_eq!(
-        (&list[0]["username"], &list[0]["total_score"]),
+        (&list[1]["username"], &list[1]["total_score"]),
         (&json!("Ada"), &json!(77))
     );
 }
@@ -141,6 +148,7 @@ async fn a_profile_tells_others_nothing_private() {
             "achievementPoints",
             "achievementsEarned",
             "alliance",
+            "avatar",
             "badges",
             "bio",
             "id",
@@ -201,7 +209,7 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
     database.process_achievements().await.unwrap();
 
     let list = read(&app, "/api/achievements", &ben).await["data"].clone();
-    assert_eq!(list.as_array().unwrap().len(), 32);
+    assert_eq!(list.as_array().unwrap().len(), 136);
     assert!(!list.to_string().contains("48 hours"));
     assert_eq!(
         list[0]["reward"],
@@ -322,22 +330,22 @@ async fn positions_ignore_higher_scores_in_other_universes() {
     let result = read(&app, uri, &ada).await;
     let board = &result["data"];
     assert_eq!(board["scope"], "universe");
-    assert_eq!(board["total"], 1);
-    assert_eq!(board["ownRank"], 1);
+    assert_eq!(board["total"], 2);
+    assert_eq!(board["ownRank"], 2);
     assert_eq!(board["personalPosition"], json!({"rank":2,"total":2}));
     assert_eq!(board["pages"], 1);
-    assert_eq!(board["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(board["entries"].as_array().unwrap().len(), 2);
     assert_eq!(
-        board["entries"][0],
-        json!({"name":"Ada","rank":1,"points":5})
+        board["entries"][1],
+        json!({"name":"Ada","rank":2,"points":5,"avatar":null})
     );
     let own = read(&app, &format!("{uri}?page=own"), &ada).await;
     assert_eq!(own["data"]["page"], 1);
-    assert_eq!(own["data"]["entries"][0]["name"], "Ada");
+    assert_eq!(own["data"]["entries"][1]["name"], "Ada");
     let economy = read(&app, &format!("{uri}?category=economy"), &ada).await;
-    assert_eq!(economy["data"]["ownRank"], 1);
+    assert_eq!(economy["data"]["ownRank"], 2);
     let local = read(&app, "/api/leaderboard", &ada).await;
-    assert_eq!(local["data"]["total"], 1);
+    assert_eq!(local["data"]["total"], 2);
     assert_eq!(local["data"]["personalPosition"], board["personalPosition"]);
     // Neither a forged viewer nor a universe parameter can change the comparison.
     let uri_own = format!(
@@ -349,10 +357,10 @@ async fn positions_ignore_higher_scores_in_other_universes() {
         personal["data"]["personalPosition"],
         json!({"rank":1,"total":2})
     );
-    assert!(personal["data"]["ownRank"].is_null());
-    assert_eq!(personal["data"]["total"], 1);
+    assert_eq!(personal["data"]["ownRank"], 1);
+    assert_eq!(personal["data"]["total"], 2);
     assert_eq!(personal["data"]["entries"], local["data"]["entries"]);
-    assert!(!local.to_string().contains("Boss"));
+    assert_eq!(local["data"]["entries"][0]["name"], "Boss");
     let alliances = read(&app, "/api/leaderboard/alliances", &boss).await;
     assert!(alliances["data"].get("personalPosition").is_none());
     run(

@@ -145,6 +145,7 @@ async fn board(
             View::Universe => json!({
                 "rank": entry.rank,
                 "name": entry.name,
+                "avatar": entry.avatar,
                 "points": entry.scores.get(category),
             }),
         })
@@ -251,6 +252,7 @@ fn entry_json(entry: &RankingEntry, board: Board, category: ScoreCategory) -> Va
     let alliance_tag = entry.alliance.as_ref().map(|(_, tag)| tag);
     match board {
         Board::Players => {
+            json["avatar"] = json!(entry.avatar);
             json["allianceId"] = json!(entry.alliance.as_ref().map(|(id, _)| id));
             json["allianceTag"] = json!(alliance_tag);
             json["onVacation"] = json!(entry.on_vacation);

@@ -173,7 +173,7 @@ async fn staff_run_the_bots_over_http() {
         .ask(
             &format!("PATCH /api/admin/bots/{id}"),
             &chief,
-            command(json!({"personality": "trader", "activeFromHour": 6, "activeHours": 12})),
+            command(json!({"personality": "trader", "showBadge": false, "activeFromHour": 6, "activeHours": 12})),
         )
         .await;
     assert_eq!(status, 200, "{answer}");
@@ -203,6 +203,9 @@ async fn staff_run_the_bots_over_http() {
     let all = list("?universeId=1").await;
     println!("{all:#}");
     let changed = &all["bots"][0];
+    assert_eq!(changed["showBadge"], false);
+    assert!(!changed["username"].as_str().unwrap().ends_with(" [BOT]"));
+    assert_eq!(all["bots"][1]["showBadge"], true);
     assert_eq!(
         (&changed["personality"], &changed["activeHours"]),
         (&json!("trader"), &json!(12))

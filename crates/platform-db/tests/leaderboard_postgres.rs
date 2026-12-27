@@ -445,7 +445,7 @@ async fn the_rank_of_an_account_is_that_of_its_universe() {
 }
 
 #[tokio::test]
-async fn personal_positions_include_playing_staff_without_changing_the_public_board() {
+async fn playing_staff_are_visible_but_ineligible_for_season_rewards() {
     let db = TestDatabase::create().await;
     let (database, client) = (db.database(), db.client().await);
     let far: i64 = client.query_one(
@@ -503,16 +503,21 @@ async fn personal_positions_include_playing_staff_without_changing_the_public_bo
         .ranking_page(&query(1, Board::Players, Some(admin)))
         .await
         .unwrap();
-    assert_eq!(public.own_rank, None);
-    assert_eq!(ids(&public), [player]);
+    assert_eq!(public.own_rank, Some(1));
+    assert_eq!(ids(&public), [admin, player]);
+    assert!(client
+        .query_opt("SELECT 1 FROM ranked_accounts WHERE user_id=$1", &[&admin])
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(
         database
             .player_standing(admin)
             .await
             .unwrap()
             .unwrap()
-            .ranks,
-        [None; 4]
+            .ranks[0],
+        Some(1)
     );
     client
         .execute("DELETE FROM player_scores WHERE user_id = $1", &[&admin])

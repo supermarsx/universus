@@ -872,6 +872,7 @@ impl Database {
 pub struct BotRow {
     pub user_id: i32,
     pub username: String,
+    pub show_badge: bool,
     pub universe_id: i64,
     pub personality: String,
     pub difficulty: i16,
@@ -925,7 +926,7 @@ impl Database {
         let client = self.pool.get().await.map_err(text)?;
         client
             .query(
-                "SELECT bot.*, account.username, account.universe_id,
+                "SELECT bot.*, account.username, account.show_bot_badge, account.universe_id,
                         COALESCE(score.total_score, 0)::BIGINT AS score,
                         (SELECT COUNT(*) FROM planets WHERE user_id = bot.user_id) AS planets,
                         EXTRACT(EPOCH FROM bot.next_turn_at)::BIGINT AS next_turn_at_unix,
@@ -945,6 +946,7 @@ impl Database {
                     .map(|row| BotRow {
                         user_id: row.get("user_id"),
                         username: row.get("username"),
+                        show_badge: row.get("show_bot_badge"),
                         universe_id: row.get("universe_id"),
                         personality: row.get("personality"),
                         difficulty: row.get("difficulty"),

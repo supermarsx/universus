@@ -123,6 +123,7 @@ async fn list(
                 "id": bot.user_id,
                 "canViewGame":eligible.contains(&bot.user_id),
                 "username": bot.username,
+                "showBadge": bot.show_badge,
                 "universeId": bot.universe_id,
                 "personality": bot.personality,
                 "difficulty": bot.difficulty,
@@ -223,6 +224,7 @@ struct CreateBody {
     active_hours: i16,
     #[serde(default = "usual_pace")]
     actions_per_hour: i16,
+    show_badge: Option<bool>,
 }
 
 async fn create(
@@ -235,6 +237,7 @@ async fn create(
             universe_id: body.universe_id,
             count: body.count,
             settings: NewBots {
+                show_badge: body.show_badge.unwrap_or(true),
                 usernames: body.usernames,
                 stagger_hours: body.stagger_hours,
                 personality: body.personality,
@@ -256,6 +259,7 @@ struct ConfigureBody {
     active_from_hour: Option<i16>,
     active_hours: Option<i16>,
     actions_per_hour: Option<i16>,
+    show_badge: Option<bool>,
 }
 
 async fn configure(
@@ -272,6 +276,7 @@ async fn configure(
             Ok(StaffChange::ConfigureBot {
                 user_id,
                 change: BotChange {
+                    show_badge: body.show_badge,
                     personality: body.personality,
                     difficulty: body.difficulty,
                     active_from_hour: body.active_from_hour,

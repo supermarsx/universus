@@ -215,6 +215,7 @@ pub struct NewBots {
     pub active_from_hour: i16,
     pub active_hours: i16,
     pub actions_per_hour: i16,
+    pub show_badge: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -224,6 +225,7 @@ pub struct BotChange {
     pub active_from_hour: Option<i16>,
     pub active_hours: Option<i16>,
     pub actions_per_hour: Option<i16>,
+    pub show_badge: Option<bool>,
 }
 
 impl BotScope {
@@ -418,6 +420,7 @@ pub(super) async fn create(
         active_from_hour: Some(settings.active_from_hour),
         active_hours: Some(settings.active_hours),
         actions_per_hour: Some(settings.actions_per_hour),
+        show_badge: Some(settings.show_badge),
     })?;
     let handles = automatic_handles(&mut rand::thread_rng(), &settings.usernames, count as usize);
     let mut stems = handles.iter().map(String::as_str);
@@ -460,27 +463,30 @@ pub(super) async fn create(
             .query_one("SELECT nextval('bot_number_seq')", &[])
             .await?
             .get(0);
-        let name = bot_username(stem, universe_id, number);
+        let mut name = bot_username(stem, universe_id, number);
+        if !settings.show_badge {
+            name.truncate(name.len() - BOT_MARK.len());
+        }
         if crate::reserved_player_name(name.trim_end_matches(BOT_MARK)) {
             return Err(StaffError::Invalid("usernames"));
         }
         work.transaction.execute(
-            "UPDATE users SET username = $2, is_bot = TRUE, email_verified = TRUE WHERE id = $1",
-            &[&user_id, &name],
-        ).await?;
+            "UPDATE users SET username = $2, is_bot = TRUE, show_bot_badge = $3, email_verified = TRUE WHERE id = $1",
+            &[&user_id, &name, &settings.show_badge],
+        ).await.map_err(bot_name_error)?;
         let personality = match &settings.personality {
             Some(name) => name.as_str(),
             None => Personality::ALL[index % Personality::ALL.len()].as_str(),
         };
-        // The first turns are spread over the time of one, so that a thousand
-        // new bots do not all begin in the same second.
+        // Stagger the first decisions within one worker poll. The normal
+        // pace and active window still govern subsequent play.
         work.transaction
             .execute(
                 "INSERT INTO bots
                     (user_id, personality, difficulty, seed, active_from_hour, active_hours,
                      actions_per_hour, created_by, next_turn_at)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-                         now() + random() * INTERVAL '1 hour' / $7::SMALLINT)",
+                         now() + random() * INTERVAL '30 seconds')",
                 &[
                     &user_id,
                     &personality,
@@ -501,9 +507,18 @@ pub(super) async fn create(
     ))
 }
 
+fn bot_name_error(error: tokio_postgres::Error) -> StaffError {
+    if error.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) {
+        StaffError::Conflict("username_taken")
+    } else {
+        error.into()
+    }
+}
+
 const FACTS: &str = "jsonb_build_object(
     'personality', personality, 'difficulty', difficulty, 'activeFromHour', active_from_hour,
-    'activeHours', active_hours, 'actionsPerHour', actions_per_hour)";
+    'activeHours', active_hours, 'actionsPerHour', actions_per_hour,
+    'showBadge', (SELECT show_bot_badge FROM users WHERE id = bots.user_id))";
 
 pub(super) async fn configure(
     work: &Work<'_>,
@@ -526,6 +541,18 @@ pub(super) async fn configure(
         .await?
         .ok_or(StaffError::NotFound)?
         .get(0);
+    if let Some(show) = change.show_badge {
+        work.transaction
+            .execute(
+                "UPDATE users SET username = CASE WHEN $2 THEN username || ' [BOT]'
+                                         ELSE left(username, -6) END,
+                              show_bot_badge = $2
+             WHERE id = $1 AND is_bot AND show_bot_badge <> $2",
+                &[&user_id, &show],
+            )
+            .await
+            .map_err(bot_name_error)?;
+    }
     // A bot that would have slept looks at its new hours now.
     let after: Value = work
         .transaction

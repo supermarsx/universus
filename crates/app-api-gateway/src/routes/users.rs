@@ -60,6 +60,7 @@ async fn me_handler(
     let identity = json!({
         "id": account.id,
         "username": account.username,
+        "avatar": account.avatar,
         "email": email,
         "role": actor.role,
         "is_admin": is_admin,
@@ -69,6 +70,7 @@ async fn me_handler(
         "id": account.id,
         "universeId": account.universe_id,
         "username": account.username,
+        "avatar": account.avatar,
         "email": email,
         "role": actor.role,
         "isAdmin": is_admin,
@@ -108,6 +110,7 @@ async fn leaderboard_handler(
                         "id": entry.id,
                         "rank": entry.rank,
                         "username": entry.name,
+                        "avatar": entry.avatar,
                         "total_score": scores.total,
                         "economy_score": scores.economy,
                         "research_score": scores.research,
@@ -175,6 +178,7 @@ fn profile_json(profile: &PlayerProfileRow) -> Value {
         "id": profile.id,
         "username": profile.username,
         "bio": profile.bio,
+        "avatar": profile.avatar,
         "alliance": profile
             .alliance
             .as_ref()

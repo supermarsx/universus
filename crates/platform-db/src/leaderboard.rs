@@ -53,6 +53,7 @@ pub struct RankingEntry {
     /// Of the player or the alliance.
     pub id: i32,
     pub name: String,
+    pub avatar: Option<String>,
     /// Of an alliance its own, of a player that of the alliance.
     pub alliance: Option<(i32, String)>,
     pub scores: Scores,
@@ -104,6 +105,7 @@ pub struct PlayerProfileRow {
     pub bio: String,
     pub id: i32,
     pub username: String,
+    pub avatar: Option<String>,
     pub alliance: Option<(i32, String, String)>,
     pub on_vacation: bool,
     pub standing: PlayerStanding,
@@ -119,6 +121,7 @@ pub struct OwnAccountRow {
     pub id: i32,
     pub universe_id: i64,
     pub username: String,
+    pub avatar: Option<String>,
     pub email: String,
     pub dark_matter: i64,
     /// Column of `research` and level.
@@ -142,7 +145,7 @@ fn order_sql(board: Board, category: ScoreCategory) -> String {
             "SELECT score.user_id AS id,
                     ROW_NUMBER() OVER (ORDER BY score.{category}_score DESC,
                                        score.{category}_reached_at, score.user_id) AS rank
-             FROM ranked_accounts AS ranked
+             FROM leaderboard_accounts AS ranked
              JOIN player_scores AS score ON score.user_id = ranked.user_id
              WHERE ranked.universe_id = $1"
         ),
@@ -163,9 +166,7 @@ fn order_sql(board: Board, category: ScoreCategory) -> String {
 
 impl Database {
     /// The caller's private position among people playing in their universe.
-    /// Unlike the competitive board this includes staff with planets, even
-    /// without a score row. Count only, never add them to a public order,
-    /// profile, cache or history. Use the same tie-break as the board, with
+    /// Includes players with planets even without a score row. Use the same tie-break as the board, with
     /// missing scores behind recorded zeroes and then ordered by account id.
     pub async fn personal_ranking(
         &self,
@@ -367,7 +368,9 @@ impl Database {
         let transaction = read_only(&mut client).await?;
         let Some(row) = transaction
             .query_opt(
-                "SELECT account.id, account.username, account.bio, account.vacation_mode,
+                "SELECT account.id, account.username, account.bio,
+                    (SELECT cosmetic_code FROM player_cosmetics
+                     WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar, account.vacation_mode,
                         alliance.id AS alliance_id, alliance.tag, alliance.name,
                         COALESCE(earned.points, 0) AS points, COALESCE(earned.number, 0) AS number
                  FROM users AS account
@@ -408,6 +411,7 @@ impl Database {
             bio: row.get("bio"),
             id: row.get("id"),
             username: row.get("username"),
+            avatar: row.get("avatar"),
             alliance: row
                 .get::<_, Option<i32>>("alliance_id")
                 .map(|id| (id, row.get("tag"), row.get("name"))),
@@ -424,6 +428,8 @@ impl Database {
         let row = client
             .query_opt(
                 "SELECT account.id, account.universe_id, account.username, account.email,
+                    (SELECT cosmetic_code FROM player_cosmetics
+                     WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar,
                         COALESCE(account.dark_matter, 0)::BIGINT AS dark_matter,
                         COALESCE(to_jsonb(research) - 'user_id' - 'created_at', '{}') AS research
                  FROM users AS account LEFT JOIN research ON research.user_id = account.id
@@ -436,6 +442,7 @@ impl Database {
             id: row.get("id"),
             universe_id: row.get("universe_id"),
             username: row.get("username"),
+            avatar: row.get("avatar"),
             email: row.get("email"),
             dark_matter: row.get("dark_matter"),
             research: row.get("research"),
@@ -467,7 +474,7 @@ impl Database {
                          FROM player_scores AS score
                          JOIN users AS account ON account.id = score.user_id
                              AND account.privacy_erased_at IS NULL
-                         LEFT JOIN ranked_accounts AS ranked ON ranked.user_id = score.user_id
+                         LEFT JOIN leaderboard_accounts AS ranked ON ranked.user_id = score.user_id
                          WHERE NOT EXISTS (
                              SELECT 1 FROM player_ranking_history
                              WHERE taken_on = (now() AT TIME ZONE 'UTC')::DATE)
@@ -618,6 +625,8 @@ async fn entries(
     let sql = match query.board {
         Board::Players => format!(
             "SELECT wanted.place, account.id, account.username AS name,
+                    (SELECT cosmetic_code FROM player_cosmetics
+                     WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar,
                     alliance.id AS alliance_id, alliance.tag, score.total_score,
                     score.economy_score, score.research_score, score.military_score,
                     account.vacation_mode, NULL::BIGINT AS members, past.rank AS previous_rank
@@ -635,7 +644,7 @@ async fn entries(
              ORDER BY wanted.place"
         ),
         Board::Alliances => format!(
-            "SELECT wanted.place, alliance.id, alliance.name, alliance.id AS alliance_id,
+            "SELECT wanted.place, alliance.id, alliance.name, NULL::TEXT AS avatar, alliance.id AS alliance_id,
                     alliance.tag, sums.*, FALSE AS vacation_mode, past.rank AS previous_rank
              FROM unnest($1::INTEGER[]) WITH ORDINALITY AS wanted (id, place)
              JOIN alliances AS alliance ON alliance.id = wanted.id
@@ -664,6 +673,7 @@ async fn entries(
             rank: before + row.get::<_, i64>("place"),
             id: row.get("id"),
             name: row.get("name"),
+            avatar: row.get("avatar"),
             alliance: row
                 .get::<_, Option<i32>>("alliance_id")
                 .map(|id| (id, row.get("tag"))),
@@ -692,13 +702,13 @@ async fn standing(transaction: &Transaction<'_>, user_id: i32) -> DbResult<Optio
             &format!(
                 "SELECT mine.total_score, mine.economy_score, mine.research_score,
                         mine.military_score, ahead.*,
-                        EXISTS (SELECT 1 FROM ranked_accounts WHERE user_id = mine.user_id)
+                        EXISTS (SELECT 1 FROM leaderboard_accounts WHERE user_id = mine.user_id)
                             AS is_ranked
                  FROM player_scores AS mine
                  JOIN users AS account ON account.id = mine.user_id
                  JOIN LATERAL (
                      SELECT {ahead}
-                     FROM ranked_accounts AS ranked
+                     FROM leaderboard_accounts AS ranked
                      JOIN player_scores AS score ON score.user_id = ranked.user_id
                      WHERE ranked.universe_id = account.universe_id
                  ) AS ahead ON TRUE
