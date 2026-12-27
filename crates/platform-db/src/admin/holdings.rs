@@ -367,6 +367,14 @@ pub(super) async fn set_research(
     for planet in planets.iter().skip(1) {
         lock_site(tx, user_id, Site::Planet(planet.get(0)), None).await?;
     }
+    // Match gameplay's site-before-research lock order on both planets and moons.
+    if level < expected {
+        tx.query(
+            "SELECT id FROM moons WHERE user_id=$1 AND destroyed_at IS NULL ORDER BY id FOR UPDATE",
+            &[&user_id],
+        )
+        .await?;
+    }
     let old: i32 = tx
         .query_opt(
             &format!("SELECT COALESCE({column},0) FROM research WHERE user_id=$1 FOR UPDATE"),
@@ -381,7 +389,14 @@ pub(super) async fn set_research(
     if level == old {
         return Err(StaffError::Conflict("no_change"));
     }
-    let active:bool = tx.query_one("SELECT EXISTS (SELECT 1 FROM research_queue WHERE user_id=$1 AND status IN ('queued','processing','waiting'))", &[&user_id]).await?.get(0);
+    let active: bool = tx
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM research_queue
+                       WHERE user_id=$1 AND status IN ('queued','processing','waiting'))",
+            &[&user_id],
+        )
+        .await?
+        .get(0);
     if active {
         return Err(StaffError::Conflict("orders_running"));
     }
@@ -392,12 +407,7 @@ pub(super) async fn set_research(
             return Err(StaffError::Conflict("state_changed"));
         }
         // Do not withdraw prerequisites from active production or deployed fleets.
-        tx.query(
-            "SELECT id FROM moons WHERE user_id=$1 AND destroyed_at IS NULL ORDER BY id FOR UPDATE",
-            &[&user_id],
-        )
-        .await?;
-        let busy:bool = tx.query_one(
+        let busy: bool = tx.query_one(
             "SELECT EXISTS (SELECT 1 FROM fleets WHERE user_id=$1 AND status IN ('outbound','holding','returning'))
                OR EXISTS (
                    SELECT 1 FROM (
