@@ -17,6 +17,7 @@ mod effects;
 mod levels;
 mod moon;
 mod outlook;
+pub(crate) mod planet_names;
 mod production;
 pub(crate) mod queue;
 pub mod quotes;

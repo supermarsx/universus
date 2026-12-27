@@ -19,8 +19,8 @@ pub(crate) async fn resolve_colonization(
     }
     let row = transaction
         .query_one(
-            "SELECT (SELECT COUNT(*) FROM planets
-                     WHERE universe_id = $1 AND user_id = $2)::BIGINT AS planets,
+            "SELECT ARRAY(SELECT name::TEXT FROM planets
+                     WHERE universe_id = $1 AND user_id = $2) AS names,
                     COALESCE((SELECT astrophysics FROM research
                               WHERE user_id = $2), 0) AS astrophysics,
                     map_place_allowed($3, $4, $5) AS on_map",
@@ -37,7 +37,8 @@ pub(crate) async fn resolve_colonization(
     if !row.get::<_, bool>("on_map") {
         return refuse(transaction, mission, "outside_map").await;
     }
-    if row.get::<_, i64>("planets") >= planet_limit(row.get("astrophysics")) {
+    let owned: Vec<String> = row.get("names");
+    if owned.len() as i64 >= planet_limit(row.get("astrophysics")) {
         return refuse(transaction, mission, "planet_limit").await;
     }
     let created = transaction
@@ -50,10 +51,7 @@ pub(crate) async fn resolve_colonization(
              RETURNING id",
             &[
                 &mission.user_id,
-                &format!(
-                    "Colony {}:{}:{}",
-                    mission.target_galaxy, mission.target_system, mission.target_position
-                ),
+                &crate::gameplay::planet_names::default_planet_name(&owned),
                 &mission.target_galaxy,
                 &mission.target_system,
                 &mission.target_position,

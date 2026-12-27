@@ -363,6 +363,7 @@ async fn create_home_planet(
     stock: &GameplayStartingStock,
 ) -> Result<(), AccountCreateError> {
     let fault = |error: tokio_postgres::Error| AccountCreateError::Database(error.to_string());
+    let name = super::planet_names::default_planet_name(&[]);
     let size = load_balance_settings(transaction)
         .await
         .map_err(|error| AccountCreateError::Database(error.to_string()))?
@@ -414,7 +415,7 @@ async fn create_home_planet(
                 "INSERT INTO planets
                     (user_id, universe_id, name, galaxy, system, position, metal, crystal,
                      deuterium, energy, last_resource_update)
-                 VALUES ($1, $2, 'New Terra', $3, $4, $5, $6, $7, $8, 0,
+                 VALUES ($1, $2, $9, $3, $4, $5, $6, $7, $8, 0,
                          GREATEST(clock_timestamp(), (SELECT launch_at FROM universes WHERE id = $2)))
                  ON CONFLICT DO NOTHING",
                 &[
@@ -426,6 +427,7 @@ async fn create_home_planet(
                     &stock.metal,
                     &stock.crystal,
                     &stock.deuterium,
+                    &name,
                 ],
             )
             .await

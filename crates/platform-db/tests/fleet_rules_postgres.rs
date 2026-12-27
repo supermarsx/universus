@@ -540,6 +540,11 @@ async fn six_colony_ships_with_room_for_one_give_one_colony() {
         world.attacker.user_id
     );
     assert_eq!(world.number(&colonies).await, 2);
+    let distinct = format!(
+        "SELECT count(DISTINCT lower(name)) FROM planets WHERE user_id = {} AND name NOT LIKE 'Colony %:%'",
+        world.attacker.user_id
+    );
+    assert_eq!(world.number(&distinct).await, 2);
     let mut colony_ships = 0;
     for id in &fleets {
         let fleet = world.fleet(id).await;

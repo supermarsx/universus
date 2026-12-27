@@ -282,7 +282,6 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
              END $$;
              CREATE TRIGGER reject_starting_planet
              BEFORE INSERT ON planets FOR EACH ROW
-             WHEN (NEW.name = 'New Terra')
              EXECUTE FUNCTION reject_starting_planet();",
         )
         .await
@@ -388,6 +387,7 @@ async fn durable_gameplay_schema_and_repository_round_trip() {
         .await
         .expect("shared coordinate provisioning contract");
     assert_eq!(provisioned.user_id, first.id);
+    assert_eq!(provisioned.name, "Silent Colony");
     assert_eq!(provisioned.universe_id, first_planet.universe_id);
     assert_eq!(
         (
