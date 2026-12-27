@@ -539,6 +539,131 @@
     });
   }
 
+  // Match the explicit public projection on /api/universe. Unknown keys never
+  // become labels or content, even during a rolling upgrade.
+  function registrationRules(item) {
+    const rules = item.rules || {};
+    const label = key => t(`public.rules.${key}`);
+    const number = new Intl.NumberFormat(language, { maximumFractionDigits: 6 });
+    const row = (key, value) => `<div><dt>${escapeHtml(label(key))}</dt><dd>${escapeHtml(value)}</dd></div>`;
+    function amount(key, value, unit) {
+      if (typeof value === 'boolean') return label(value ? 'enabled' : 'disabled');
+      if (key === 'targets' && !value) return label('unlimited');
+      if (unit === 'h' && !value) return label('instant');
+      const n = number.format(unit === 'fraction' ? value * 100 : value);
+      if (unit === 'x') return n + '×';
+      if (unit === 'fraction' || unit === 'percent') return n + '%';
+      const time = { h: 'hours', s: 'seconds', min: 'minutes' }[unit];
+      return n + (time ? ' ' + label(time) : unit === 'km' ? ' km' : '');
+    }
+    const fields = [
+      ['economy'],
+      ['resources.production_multiplier', 'production', 'x'],
+      ['resources.metal_multiplier', 'metal', 'x'],
+      ['resources.crystal_multiplier', 'crystal', 'x'],
+      ['resources.deuterium_multiplier', 'deuterium', 'x'],
+      ['resources.starting_metal', 'start_metal'],
+      ['resources.starting_crystal', 'start_crystal'],
+      ['resources.starting_deuterium', 'start_deuterium'],
+      ['buildings.time_multiplier', 'build_time', 'x'],
+      ['buildings.cost_multiplier', 'build_cost', 'x'],
+      ['research.time_multiplier', 'research_time', 'x'],
+      ['research.cost_multiplier', 'research_cost', 'x'],
+      ['buildings.max_queue_size', 'queue'],
+      ['buildings.demolition_enabled', 'demolition'],
+      ['ships.max_units_per_order', 'units'],
+      ['ships.max_waiting_orders', 'orders'],
+      ['space'],
+      ['universe.max_galaxies', 'galaxies'],
+      ['universe.max_systems', 'systems'],
+      ['universe.max_planets', 'slots'],
+      ['fleet.speed_multiplier', 'flight', 'x'],
+      ['fleet.ship_speed_multiplier', 'ship_speed', 'x'],
+      ['fleet.fuel_consumption_multiplier', 'fuel', 'x'],
+      ['fleet.cargo_multiplier', 'hold', 'x'],
+      ['fleet.max_active_per_planet', 'active'],
+      ['fleet.espionage_launches_per_minute', 'spies'],
+      ['fleet.espionage_launches_per_target', 'targets'],
+      ['fleet.expedition_max_metal', 'find'],
+      ['combat'],
+      ['combat.noob_protection_enabled', 'protection'],
+      ['combat.noob_protection_points', 'threshold'],
+      ['combat.noob_protection_multiplier', 'ratio', 'x'],
+      ['combat.max_battle_rounds', 'rounds'],
+      ['combat.rapid_fire_enabled', 'rapid'],
+      ['combat.damage_multiplier', 'damage', 'x'],
+      ['combat.shield_absorption', 'shields', 'x'],
+      ['combat.armor_reduction', 'hull', 'x'],
+      ['combat.debris_field_percentage', 'debris', 'fraction'],
+      ['combat.loot_percentage', 'loot', 'fraction'],
+      ['defense.rebuild_chance', 'repair', 'fraction'],
+      ['missiles.range_per_drive_level', 'range'],
+      ['missiles.range_reduction', 'reduction'],
+      ['missiles.flight_base_seconds', 'base_flight', 's'],
+      ['missiles.flight_seconds_per_system', 'per_system', 's'],
+      ['joint'],
+      ['fleet.acs_enabled', 'acs'],
+      ['fleet.acs_attack_enabled', 'attack'],
+      ['fleet.acs_defend_enabled', 'defend'],
+      ['fleet.acs_pacts_enabled', 'pacts'],
+      ['fleet.acs_max_hold_seconds', 'stay', 's'],
+      ['fleet.acs_max_holding_fleets', 'guards'],
+      ['fleet.acs_max_invitations', 'invites'],
+      ['fleet.acs_max_participants', 'participants'],
+      ['fleet.acs_max_delay_percent', 'delay', 'percent'],
+      ['fleet.depot_deuterium_per_hour', 'depot'],
+      ['moon'],
+      ['moon.chance_cap_percent', 'chance', 'percent'],
+      ['moon.chance_unit', 'unit'],
+      ['moon.min_diameter', 'minimum', 'km'],
+      ['moon.max_diameter', 'maximum', 'km'],
+      ['moon.base_diameter', 'diameter', 'km'],
+      ['moon.diameter_per_percent', 'growth', 'km'],
+      ['moon.diameter_jitter', 'variation', 'km'],
+      ['moon.base_fields', 'fields'],
+      ['moon.fields_per_lunar_base', 'fields_level'],
+      ['moon.max_lunar_base', 'base'],
+      ['moon.scan_cost_deuterium', 'scancost'],
+      ['moon.scan_cooldown_seconds', 'scanwait', 's'],
+      ['moon.daily_scan_limit', 'scans'],
+      ['moon.jump_gate_cooldown_seconds', 'jump', 's'],
+      ['moon.destroy_factor', 'destroy', 'x'],
+      ['moon.deathstar_loss_factor', 'loss', 'x'],
+      ['moon.destroy_launch_pause_seconds', 'pause', 's'],
+      ['fleet.min_destroy_flight_seconds', 'destroy_time', 's'],
+      ['access'],
+      ['access.chat_min_age_hours', 'chat', 'h'],
+      ['access.trade_min_age_hours', 'trade', 'h'],
+      ['access.attack_min_age_hours', 'attacks', 'h'],
+      ['vacation.attack_window_minutes', 'window', 'min'],
+      ['vacation.max_pending_minutes', 'pending', 'min'],
+    ];
+    const conditions = [item.invitationOnly && label('invitation'), item.approvalRequired && label('approval')].filter(Boolean).join(' · ');
+    const entry = [
+      row('players', number.format(item.playerCount)),
+      row('speed', amount('speed', item.speed, 'x')),
+      Number.isFinite(item.fleetFactor) && row('local_fleet', amount('local_fleet', item.fleetFactor, 'x')),
+      row('conditions', conditions || label('open')),
+      item.launchAt && row('launch', formatDateTime(item.launchAt * 1000)),
+      item.paidBoosts && row('payments', t(`shell.boosts_${item.paidBoosts}`))
+    ].filter(Boolean);
+    let group;
+    const groups = [];
+    for (const [parameter, key, unit] of fields) {
+      if (!key) {
+        group = { title: label(parameter), rows: [] };
+        groups.push(group);
+        continue;
+      }
+      const value = rules[parameter];
+      if (typeof value !== 'boolean' && !Number.isFinite(value)) continue;
+      group.rows.push(row(key, amount(key, value, unit)));
+    }
+    return `<summary>${escapeHtml(label('title'))} · <bdi>${escapeHtml(item.name)}</bdi></summary>
+      <dl>${entry.join('')}</dl><p class="field-hint">${escapeHtml(label('note'))}</p>
+      ${groups.filter(section => section.rows.length).map(section => `<details><summary>${escapeHtml(section.title)}</summary><dl>${section.rows.join('')}</dl></details>`).join('')}`;
+  }
+
   function wireRegister(form) {
     const { username, email, password, universe } = form.elements;
     const field = $('[data-universe]', form);
@@ -553,6 +678,9 @@
       const item = selected();
       if (!item) return;
       field.hidden = universe.options.length === 1 && item.showSelectorWhenSingle === false;
+      const details = $('[data-world-rules]', form);
+      details.innerHTML = registrationRules(item);
+      details.hidden = false;
       const notice = $('[data-signup-announcement]', form);
       const season = item.season;
       notice.textContent = [item.signupAnnouncement, item.paidBoosts && t(`shell.boosts_${item.paidBoosts}`),

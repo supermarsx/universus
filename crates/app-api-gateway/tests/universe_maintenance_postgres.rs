@@ -292,6 +292,42 @@ async fn no_route_of_play_is_open_while_the_universe_is_not() {
 }
 
 #[tokio::test]
+async fn registration_rules_are_effective_public_gameplay_values_only() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    db.client()
+        .await
+        .batch_execute(
+            r#"UPDATE universes SET fleet_speed_multiplier_milli=1250,
+                   game_settings = game_settings || '{"research.time_multiplier":"0.75",
+                   "resources.starting_metal":"750","admin.private":"hidden-token"}'::jsonb
+               WHERE id=1;
+               UPDATE config_parameters SET is_public=FALSE WHERE parameter_key='fleet.cargo_multiplier';"#,
+        )
+        .await
+        .unwrap();
+    for path in ["/api/universe", "/api/universe/1"] {
+        let (status, body) = call(&app, "GET", path, &visitor(), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let world = if path.ends_with('1') {
+            &body["data"]
+        } else {
+            &body["data"][0]
+        };
+        let rules = &world["rules"];
+        assert_eq!(world["fleetFactor"], 1.25);
+        assert_eq!(rules["research.time_multiplier"], 0.75);
+        assert_eq!(rules["resources.starting_metal"], 750);
+        assert!(rules["resources.production_multiplier"].is_number());
+        assert!(rules["combat.rapid_fire_enabled"].is_boolean());
+        assert!(rules.get("fleet.cargo_multiplier").is_none());
+        assert!(rules.get("admin.private").is_none());
+        assert!(world.get("seed").is_none());
+        assert!(!world.to_string().contains("hidden-token"));
+    }
+}
+
+#[tokio::test]
 async fn preregistration_reserves_an_account_without_a_play_session() {
     let db = TestDatabase::create().await;
     let app = router(&db);

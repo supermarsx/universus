@@ -191,6 +191,8 @@ pub(super) fn not_playable(access: UniversePlayAccess) -> Response {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UniverseSummary {
+    rules: Value,
+    fleet_factor: f64,
     paid_boosts: String,
     season: Option<Value>,
     id: i64,
@@ -234,6 +236,8 @@ impl From<UniverseRow> for UniverseSummary {
     fn from(row: UniverseRow) -> Self {
         Self {
             registration_open: row.accepts_registrations(),
+            rules: row.public_rules.clone(),
+            fleet_factor: f64::from(row.fleet_speed_multiplier_milli) / 1_000.0,
             paid_boosts: row.paid_boosts.clone(),
             season: row.season.clone(),
             signup_announcement: row.signup_announcement.clone(),

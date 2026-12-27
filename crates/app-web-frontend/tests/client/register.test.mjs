@@ -74,10 +74,10 @@ async function signUp(refusal, universes, cleared) {
     elements: { accept_terms: { checked: true }, confirm_age: { checked: true }, username: { value: 'Raider' }, email: { value: 'r@example.test' }, password: { value: 'Str0ng-Password' }, password_confirm: { value: 'Str0ng-Password' }, universe: select },
     addEventListener: (_, listener) => { submit = listener; }
   };
-  const seen = { lists: 0, sent: null, feedback: null, result: null, notice: {}, approval: {}, button: {} };
+  const seen = { lists: 0, sent: null, feedback: null, result: null, notice: {}, approval: {}, button: {}, details: {} };
   const helpers = {
     $: (selector) => ({
-      '[data-universe]': field, '[data-signup-announcement]': seen.notice,
+      '[data-universe]': field, '[data-world-rules]': seen.details, '[data-signup-announcement]': seen.notice,
       '[data-approval]': seen.approval, 'button[type="submit"]': seen.button
     }[selector] || { dataset: {} }),
     $$: () => [],
@@ -116,6 +116,27 @@ async function signUp(refusal, universes, cleared) {
 
 const universe = (id) => ({ id, name: `U${id}`, speed: 1, playerCount: 0, registrationOpen: true });
 
+test('signup explains only published settings in all languages and never embeds server markup', () => {
+  const projection = readFileSync(new URL('../../../platform-db/src/universes.rs', import.meta.url), 'utf8')
+    .split('const REGISTRATION_RULES:')[1].split('];')[0];
+  const keys = [...projection.matchAll(/"([a-z_.]+)"/g)].map(match => match[1]);
+  assert.ok(keys.length > 50);
+  for (const language of ['en-US', 'pt-PT', 'fr-FR', 'es-ES', 'it-IT', 'de-DE']) {
+    const texts = JSON.parse(readFileSync(new URL(`../../locales/${language}/public.json`, import.meta.url)));
+    const render = new Function('globalThis', 't', 'language', 'escapeHtml', `${source}\nreturn registrationRules;`)(
+      {}, key => { assert.ok(texts[key], language + key); return texts[key]; }, language, s => String(s).replaceAll('<', '&lt;'));
+    const rules = Object.fromEntries(keys.map(key => [key, 1]));
+    rules['combat.rapid_fire_enabled'] = false;
+    rules['combat.loot_percentage'] = 0.35;
+    rules['admin.private'] = 'never disclose this';
+    const html = render({ ...universe(1), name:'<img>', fleetFactor:1.75, invitationOnly:true, rules });
+    assert.equal(html.match(/<dt>/g).length, keys.length + 4);
+    assert.ok(html.includes(texts['public.rules.disabled']));
+    assert.match(html, /35%/);
+    assert.doesNotMatch(html, /never disclose|<img>/);
+  }
+});
+
 test('a pending registration shows the notice as text and never promises a reservation', async () => {
   const world = { ...universe(2), signupAnnouncement: '<b>Review</b>', approvalRequired: true, showSelectorWhenSingle: false };
   const seen = await signUp({ approvalPending: true, preregistered: true }, [world]);
@@ -127,6 +148,8 @@ test('a pending registration shows the notice as text and never promises a reser
   assert.doesNotMatch(seen.result, /reserved/);
   const switched = await signUp('registration_closed', [world, universe(3)]);
   assert.equal(switched.approval.hidden, true);
+  assert.match(switched.details.innerHTML, /U3/);
+  assert.doesNotMatch(switched.details.innerHTML, /Review/);
   assert.equal(switched.notice.hidden, true);
   assert.equal(switched.button.textContent, 'public.register.submit');
 });
@@ -136,6 +159,8 @@ test('one open universe is visible unless its administrator hides the selector',
   assert.equal((await signUp('account_exists', [universe(1)])).field.hidden, false);
   const hidden = await signUp('account_exists', [single]);
   assert.equal(hidden.field.hidden, true);
+  assert.equal(hidden.details.hidden, false);
+  assert.match(hidden.details.innerHTML, /U2/);
   assert.equal(hidden.sent.universeId, 2);
   assert.equal((await signUp('account_exists', [single, universe(1)])).field.hidden, false);
 });

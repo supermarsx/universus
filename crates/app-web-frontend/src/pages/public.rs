@@ -269,6 +269,7 @@ pub(crate) async fn register_page(
         },
         // Shown by the script when there is a choice.
         r#"<div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>
+<details class="signup-rules" data-world-rules hidden></details>
 <p class="callout" data-signup-announcement dir="auto" aria-live="polite" hidden></p>
 <p class="callout" data-approval aria-live="polite" hidden></p>
 <p class="callout" data-launch hidden></p>

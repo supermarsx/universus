@@ -22,6 +22,85 @@ use crate::{Database, DbResult, GameplayWriteError};
 
 const WRITE_ATTEMPTS: usize = 3;
 
+// Only these numeric and boolean gameplay parameters may be published before
+// sign-up. A new parameter must be reviewed before it joins the public list.
+const REGISTRATION_RULES: &[&str] = &[
+    "resources.production_multiplier",
+    "resources.metal_multiplier",
+    "resources.crystal_multiplier",
+    "resources.deuterium_multiplier",
+    "resources.starting_metal",
+    "resources.starting_crystal",
+    "resources.starting_deuterium",
+    "buildings.time_multiplier",
+    "buildings.cost_multiplier",
+    "research.time_multiplier",
+    "research.cost_multiplier",
+    "buildings.max_queue_size",
+    "buildings.demolition_enabled",
+    "ships.max_units_per_order",
+    "ships.max_waiting_orders",
+    "universe.max_galaxies",
+    "universe.max_systems",
+    "universe.max_planets",
+    "fleet.speed_multiplier",
+    "fleet.ship_speed_multiplier",
+    "fleet.fuel_consumption_multiplier",
+    "fleet.cargo_multiplier",
+    "fleet.max_active_per_planet",
+    "fleet.espionage_launches_per_minute",
+    "fleet.espionage_launches_per_target",
+    "fleet.expedition_max_metal",
+    "combat.noob_protection_enabled",
+    "combat.noob_protection_points",
+    "combat.noob_protection_multiplier",
+    "combat.max_battle_rounds",
+    "combat.rapid_fire_enabled",
+    "combat.damage_multiplier",
+    "combat.shield_absorption",
+    "combat.armor_reduction",
+    "combat.debris_field_percentage",
+    "combat.loot_percentage",
+    "defense.rebuild_chance",
+    "missiles.range_per_drive_level",
+    "missiles.range_reduction",
+    "missiles.flight_base_seconds",
+    "missiles.flight_seconds_per_system",
+    "fleet.acs_enabled",
+    "fleet.acs_attack_enabled",
+    "fleet.acs_defend_enabled",
+    "fleet.acs_pacts_enabled",
+    "fleet.acs_max_hold_seconds",
+    "fleet.acs_max_holding_fleets",
+    "fleet.acs_max_invitations",
+    "fleet.acs_max_participants",
+    "fleet.acs_max_delay_percent",
+    "fleet.depot_deuterium_per_hour",
+    "moon.chance_cap_percent",
+    "moon.chance_unit",
+    "moon.min_diameter",
+    "moon.max_diameter",
+    "moon.base_diameter",
+    "moon.diameter_per_percent",
+    "moon.diameter_jitter",
+    "moon.base_fields",
+    "moon.fields_per_lunar_base",
+    "moon.max_lunar_base",
+    "moon.scan_cost_deuterium",
+    "moon.scan_cooldown_seconds",
+    "moon.daily_scan_limit",
+    "moon.jump_gate_cooldown_seconds",
+    "moon.destroy_factor",
+    "moon.deathstar_loss_factor",
+    "moon.destroy_launch_pause_seconds",
+    "fleet.min_destroy_flight_seconds",
+    "access.chat_min_age_hours",
+    "access.trade_min_age_hours",
+    "access.attack_min_age_hours",
+    "vacation.attack_window_minutes",
+    "vacation.max_pending_minutes",
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct UniverseRow {
     pub id: i64,
@@ -31,6 +110,7 @@ pub struct UniverseRow {
     pub approval_required: bool,
     pub signup_announcement: String,
     pub paid_boosts: String,
+    pub public_rules: Value,
     pub season: Option<Value>,
     pub registration_open: bool,
     pub launch_at: Option<i64>,
@@ -765,6 +845,15 @@ async fn universe_rows<C: GenericClient + Sync>(
         .query(
             "SELECT id, name, speed, registration_open AND season_access(id,0)<>'ended' AS registration_open, approval_required, signup_announcement, state, seed,
                     paid_boosts_policy(id) AS paid_boosts, season_details(id) AS season,
+                    COALESCE((SELECT jsonb_object_agg(parameter_key, effective::jsonb)
+                       FROM config_parameters AS p
+                       CROSS JOIN LATERAL (SELECT COALESCE(universes.game_settings ->> p.parameter_key,
+                                                          p.current_value) AS effective) AS setting
+                       WHERE p.parameter_key = ANY($2) AND p.is_public AND NOT p.is_secret
+                         AND p.retired_at IS NULL
+                         AND ((p.data_type = 'boolean' AND effective IN ('true', 'false'))
+                           OR (p.data_type = 'number' AND effective ~ '^-?(0|[1-9][0-9]{0,17})([.][0-9]{1,9})?$'))
+                    ), '{}'::jsonb) AS public_rules,
                     EXTRACT(EPOCH FROM launch_at)::BIGINT AS launch_at,
                     (launch_at > statement_timestamp()) IS TRUE AS launch_pending,
                     preregistration_open, invitation_only, show_selector_when_single,
@@ -779,7 +868,7 @@ async fn universe_rows<C: GenericClient + Sync>(
              -- Number 0 stands for the universes on other shards.
              WHERE id > 0 AND ($1::BIGINT IS NULL OR id = $1)
              ORDER BY id",
-            &[&id],
+            &[&id, &REGISTRATION_RULES],
         )
         .await
         .map_err(|error| error.to_string())?;
@@ -792,6 +881,7 @@ async fn universe_rows<C: GenericClient + Sync>(
                 approval_required: row.get("approval_required"),
                 signup_announcement: row.get("signup_announcement"),
                 paid_boosts: row.get("paid_boosts"),
+                public_rules: row.get("public_rules"),
                 season: row.get("season"),
                 registration_open: row.get("registration_open"),
                 launch_at: row.get("launch_at"),
