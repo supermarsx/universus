@@ -131,6 +131,132 @@ async fn profile_art_is_plain_text_and_only_the_owner_can_change_it() {
 }
 
 #[tokio::test]
+async fn badge_migration_preserves_existing_picks_and_new_defaults() {
+    let db = TestDatabase::create_empty().await;
+    db.migrate_through(384).await;
+    run(
+        &db,
+        "INSERT INTO users (id, universe_id, username, email, password_hash) VALUES
+                (601,1,'Owner','owner@example.test','!test!'),
+                (602,1,'Viewer','viewer@example.test','!test!');
+              INSERT INTO user_badges(user_id,badge_id,display_slot)
+              VALUES(601,1,2),(601,2,1),(601,3,NULL),(602,3,NULL)",
+    )
+    .await;
+    db.migrate().await;
+    let database = db.database();
+    for (owner, viewer, mode, visible) in [
+        (601, 602, "selected", vec![2, 1]),
+        (602, 601, "auto", vec![3]),
+    ] {
+        assert_eq!(
+            database
+                .own_account(owner)
+                .await
+                .unwrap()
+                .unwrap()
+                .badge_visibility,
+            mode
+        );
+        let profile = database
+            .player_profile(1, owner, viewer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            profile.badges.iter().map(|b| b.id).collect::<Vec<_>>(),
+            visible
+        );
+    }
+}
+
+#[tokio::test]
+async fn badge_visibility_is_consistent_across_profiles_and_chat() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    run(
+        &db,
+        &format!(
+            "
+        INSERT INTO user_badges(user_id,badge_id)
+        SELECT {id},id FROM badges WHERE code IN ('cadet','admiral','voyager');
+        INSERT INTO user_achievements(user_id,achievement_id,points,unlocked_at)
+        SELECT {id},a.id,10,now() FROM achievements a JOIN badges b ON b.id=a.badge_id
+        WHERE b.code IN ('cadet','admiral','voyager');",
+            id = ada.id
+        ),
+    )
+    .await;
+    let profile = format!("/api/users/{}/profile", ada.id);
+    let mine = format!("/api/achievements/user/{}/badges", ada.id);
+    let shown = "/api/achievements/badges/shown";
+    let database = db.database();
+    let check = |mode: &'static str, count: usize| {
+        let app = &app;
+        let ada = &ada;
+        let ben = &ben;
+        let profile = &profile;
+        let database = &database;
+        async move {
+            assert_eq!(
+                read(app, "/api/users/me", ada).await["badgeVisibility"],
+                mode
+            );
+            let player = read(app, profile, ben).await["data"].clone();
+            let mentions = database.chat_mentions(ben.id, "ad").await.unwrap();
+            for badges in [&player["badges"], &mentions[0]["badges"]] {
+                assert_eq!(badges.as_array().unwrap().len(), count);
+                assert!(!badges.to_string().contains("voyager"));
+                if mode == "selected" {
+                    assert_eq!(badges[0]["code"], "admiral");
+                }
+            }
+            assert_eq!(
+                player["recentAchievements"].as_array().unwrap().len(),
+                count
+            );
+            assert!(!player["recentAchievements"]
+                .to_string()
+                .contains("secret_expedition"));
+        }
+    };
+    check("auto", 2).await;
+    let badges = read(&app, &mine, &ada).await["data"].clone();
+    let badge = |code: &str| {
+        badges
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["code"] == code)
+            .unwrap()
+    };
+    assert_eq!(badge("voyager")["public"], false);
+    assert_eq!(badge("admiral")["visibility"], "auto");
+    let save = |choice: Value| call(&app, "PUT", shown, &ada, Some(choice));
+    assert_eq!(
+        save(json!({"badgeIds":[badge("admiral")["id"]]})).await.0,
+        StatusCode::OK
+    );
+    check("selected", 1).await;
+    for choice in [
+        json!({}),
+        json!({"visibility":"selected"}),
+        json!({"visibility":"unknown"}),
+        json!({"visibility":"selected","badgeIds":[badge("voyager")["id"]]}),
+        json!({"visibility":"auto","badgeIds":[badge("admiral")["id"]]}),
+    ] {
+        assert_eq!(save(choice).await.0, StatusCode::BAD_REQUEST);
+    }
+    check("selected", 1).await;
+    assert_eq!(save(json!({"visibility":"none"})).await.0, StatusCode::OK);
+    check("none", 0).await;
+    assert_eq!(save(json!({"visibility":"auto"})).await.0, StatusCode::OK);
+    check("auto", 2).await;
+}
+
+#[tokio::test]
 async fn profile_intel_is_opt_in_and_only_shows_the_viewers_own_scans() {
     let db = TestDatabase::create().await;
     let app = router(&db);
@@ -159,7 +285,7 @@ async fn profile_intel_is_opt_in_and_only_shows_the_viewers_own_scans() {
     let plain = read(&app, &uri, &ben).await["data"].clone();
     assert!(plain.get("spyReports").is_none());
     let recent = plain["recentAchievements"].as_array().unwrap();
-    assert_eq!(recent.len(), 5);
+    assert_eq!(recent.len(), 6);
     assert_eq!(
         recent[0],
         json!({"code":"profile_6","name":"Awards","points":23,"unlockedAt":1704067200})
@@ -283,7 +409,7 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
     database.process_achievements().await.unwrap();
 
     let list = read(&app, "/api/achievements", &ben).await["data"].clone();
-    assert_eq!(list.as_array().unwrap().len(), 136);
+    assert_eq!(list.as_array().unwrap().len(), 160);
     assert!(!list.to_string().contains("48 hours"));
     assert_eq!(
         list[0]["reward"],

@@ -30,9 +30,10 @@ async fn do_things(world: &World, stat: &str, from: i64, to: i64) {
              WHERE template.command_id = 'template'"
         )
     };
+    // Zero-hold launches from the fleets_sent cases stay outbound.
     let finish = "UPDATE fleets SET status = 'completed', terminal_at = now(),
                   arrival_resolved_at = now() WHERE status = 'outbound'
-                  AND mission_type = 'expedition'";
+                  AND mission_type = 'expedition' AND hold_seconds > 0";
     let battle = |attacker: i32, defender: i32, winner: &str| {
         format!(
             "INSERT INTO combat_reports (universe_id, attacker_id, defender_id, planet_galaxy,
@@ -205,7 +206,7 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
         .achievement_catalogue_for_staff()
         .await
         .unwrap();
-    assert_eq!(catalogue.len(), 136);
+    assert_eq!(catalogue.len(), 160);
     let me = world.attacker.user_id;
     let mut paid_kinds = BTreeSet::new();
     for entry in &catalogue {
@@ -473,6 +474,45 @@ async fn mines_produce_and_deliveries_do_not() {
     assert!(world.number(&produced("crystal")).await < 10_000);
 }
 
+#[tokio::test]
+async fn achievement_rates_count_each_eligible_player_in_this_universe_once() {
+    let world = World::create().await;
+    let me = world.attacker.user_id;
+    let db = &world.database;
+    let public = db.achievement_catalogue().await.unwrap();
+    assert!(public.iter().all(|row| row.completion.is_none()));
+    let entry = public.iter().find(|row| !row.is_secret).unwrap().id;
+    let counts = || async {
+        db.achievements_of(me)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == entry)
+            .unwrap()
+            .completion
+    };
+    assert_eq!(counts().await, Some((0, 3)));
+    world.client.batch_execute(&format!(
+        "INSERT INTO universes (name, speed, registration_open) VALUES ('Far', 1, TRUE);
+         INSERT INTO users (username, email, password_hash, universe_id)
+             SELECT 'Visitor', 'visitor@example.test', 'x', id FROM universes WHERE name = 'Far';
+         INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+             SELECT id, universe_id, 'Colony', 2, 1, 1 FROM users WHERE username IN ('Raider', 'Visitor');
+         INSERT INTO user_achievements (user_id, achievement_id, unlocked_at)
+             SELECT id, {entry}, CASE WHEN username <> 'Settler' THEN now() END FROM users
+             WHERE username IN ('Raider', 'Visitor', 'Settler', 'Bystander');
+         UPDATE users SET vacation_mode = TRUE WHERE username = 'Raider';
+         UPDATE users SET is_bot = TRUE, show_bot_badge = FALSE WHERE username = 'Bystander';"
+    )).await.unwrap();
+    assert_eq!(counts().await, Some((1, 2)));
+    world
+        .client
+        .batch_execute("UPDATE users SET is_banned = TRUE WHERE username = 'Raider'")
+        .await
+        .unwrap();
+    assert_eq!(counts().await, Some((0, 1)));
+}
+
 /// ACH-004 and ACH-006.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_secret_stays_secret_until_it_is_earned() {
@@ -485,6 +525,7 @@ async fn a_secret_stays_secret_until_it_is_earned() {
     ] {
         let secret = list.iter().find(|row| row.is_secret).unwrap();
         assert_eq!(secret.name, "Secret");
+        assert_eq!(secret.completion, None);
         let shown = format!("{secret:?}");
         assert!(
             !shown.contains("expedition") && !shown.contains("Silence"),
@@ -520,6 +561,13 @@ async fn a_secret_stays_secret_until_it_is_earned() {
         Ok(None)
     );
     let mine = database.achievements_of(me).await.unwrap();
+    assert_eq!(
+        mine.iter()
+            .find(|row| row.id == secret.id)
+            .unwrap()
+            .completion,
+        Some((1, 3))
+    );
     assert!(mine.iter().any(|row| row.name == "The Long Silence"));
     let others = database
         .achievements_of(world.defender.user_id)
@@ -549,7 +597,9 @@ async fn a_player_shows_up_to_three_own_badges() {
             .map(|badge| badge.id)
             .collect::<Vec<_>>()
     };
-    assert_eq!(shown().await, Vec::<i32>::new());
+    let mut automatic = shown().await;
+    automatic.sort();
+    assert_eq!(automatic, [1, 2, 3, 4]);
     assert_eq!(
         database.show_badges(me, &[4, 1, 2]).await,
         Ok(BadgeChoice::Saved)

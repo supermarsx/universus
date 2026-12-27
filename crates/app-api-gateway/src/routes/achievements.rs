@@ -194,7 +194,12 @@ async fn user_badges_handler(Extension(db): Db, Path(user_id): Path<String>) -> 
             Ok(rows
                 .iter()
                 .filter(|row| row.earned_at_unix.is_some())
-                .map(badge_json)
+                .map(|row| {
+                    let mut badge = badge_json(row);
+                    badge["visibility"] = json!(row.visibility);
+                    badge["public"] = json!(row.public);
+                    badge
+                })
                 .collect())
         }
         .await,
@@ -219,7 +224,8 @@ async fn user_rewards_handler(Extension(db): Db, Path(user_id): Path<String>) ->
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ShownBadges {
-    badge_ids: Vec<i32>,
+    visibility: Option<String>,
+    badge_ids: Option<Vec<i32>>,
 }
 
 async fn show_badges_handler(
@@ -233,8 +239,15 @@ async fn show_badges_handler(
     answer(
         async {
             let (database, user_id, _) = player(&user.user_id, db).await?;
-            match found(database.show_badges(user_id, &choice.badge_ids).await)? {
-                BadgeChoice::Saved => Ok(json!({"badgeIds": choice.badge_ids})),
+            let visibility = match (choice.visibility.as_deref(), choice.badge_ids.as_deref()) {
+                (Some(mode), _) => mode,
+                (None, Some([])) => "none",
+                (None, Some(_)) => "selected",
+                (None, None) => return Err(Rejection::from(bad_request("Missing badge choice"))),
+            };
+            let ids = choice.badge_ids.unwrap_or_default();
+            match found(database.set_badge_visibility(user_id, visibility, &ids).await)? {
+                BadgeChoice::Saved => Ok(json!({"badgeIds": ids, "visibility": visibility})),
                 BadgeChoice::Invalid => Err(Rejection::from(bad_request(
                     "Choose up to three different badges",
                 ))),
@@ -450,8 +463,26 @@ fn number(value: &str) -> Result<i32, Rejection> {
 }
 
 /// `name` and `description` are English; clients translate by `code`.
+fn percentage(amount: i64, total: i64) -> Option<f64> {
+    (total > 0).then(|| {
+        let scaled = i128::from(amount.clamp(0, total)) * 10_000;
+        let basis_points = (scaled + i128::from(total / 2)) / i128::from(total);
+        basis_points as f64 / 100.0
+    })
+}
+
+fn rarity(rate: f64) -> &'static str {
+    match rate {
+        x if x < 1.0 => "legendary",
+        x if x < 5.0 => "epic",
+        x if x < 15.0 => "rare",
+        x if x < 40.0 => "uncommon",
+        _ => "common",
+    }
+}
+
 fn achievement_json(row: &AchievementRow) -> Value {
-    json!({
+    let mut entry = json!({
         "id": row.id,
         "code": row.code,
         "name": row.name,
@@ -467,7 +498,21 @@ fn achievement_json(row: &AchievementRow) -> Value {
         "unlockedAt": row.unlocked_at_unix,
         "badge": row.badge_code,
         "reward": reward_json(row),
-    })
+    });
+    if let Some((completed, eligible)) = row.completion {
+        let rate = percentage(completed, eligible);
+        let progress = if row.unlocked_at_unix.is_some() {
+            100.0
+        } else {
+            percentage(row.progress.unwrap_or(0), row.threshold.unwrap_or(0)).unwrap_or(0.0)
+        };
+        entry["progressPercent"] = json!(progress);
+        entry["completedPlayers"] = json!(completed);
+        entry["eligiblePlayers"] = json!(eligible);
+        entry["completionPercent"] = json!(rate);
+        entry["rarity"] = json!(rate.map(rarity));
+    }
+    entry
 }
 
 fn reward_json(row: &AchievementRow) -> Value {
@@ -522,4 +567,28 @@ fn standing_json(row: &SeasonStandingRow) -> Value {
         "darkMatter": row.reward_dark_matter,
         "cosmetic": row.reward_cosmetic,
     })
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+
+    #[test]
+    fn rates_and_rarity_have_finite_bounds() {
+        assert_eq!(percentage(0, 0), None);
+        assert_eq!(percentage(2, 3), Some(66.67));
+        assert_eq!(percentage(i64::MAX, i64::MAX), Some(100.0));
+        assert_eq!(percentage(4, 3), Some(100.0));
+        for (rate, expected) in [
+            (0.0, "legendary"),
+            (0.99, "legendary"),
+            (1.0, "epic"),
+            (5.0, "rare"),
+            (15.0, "uncommon"),
+            (40.0, "common"),
+            (100.0, "common"),
+        ] {
+            assert_eq!(rarity(rate), expected);
+        }
+    }
 }

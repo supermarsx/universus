@@ -689,7 +689,8 @@ mod tests {
             }
         }
         // Names of keys, headers and browser functions.
-        const NAMES: [&str; 18] = [
+        const NAMES: [&str; 19] = [
+            "Tab",
             "Id",
             // Outside the address of the staff site nothing tells that there is one.
             "Not found",

@@ -23,6 +23,7 @@ use serde_json::json;
 use tokio_postgres::{Row, Transaction};
 
 use crate::admin::is_own_price;
+use crate::leaderboard::ELIGIBLE_PLAYER;
 use crate::{
     end_modifier, notify, post_dark_matter, start_modifier, Database, DbResult, ModifierEffect,
     ModifierScope, NotificationInput,
@@ -39,7 +40,9 @@ pub struct BadgeRow {
     pub name: String,
     pub description: String,
     pub earned_at_unix: Option<i64>,
-    /// 1 to 3 if the player shows it on the profile.
+    pub public: bool,
+    pub visibility: Option<String>,
+    /// 1 to 3 for badges the player chose by hand.
     pub display_slot: Option<i16>,
 }
 
@@ -71,6 +74,8 @@ pub struct AchievementRow {
     pub statistic: Option<String>,
     pub threshold: Option<i64>,
     pub progress: Option<i64>,
+    /// Universe unlocks and eligible players, withheld for hidden or unscoped entries.
+    pub completion: Option<(i64, i64)>,
     pub badge_code: Option<String>,
     pub reward: Option<AchievementReward>,
     pub unlocked_at_unix: Option<i64>,
@@ -147,7 +152,22 @@ impl Database {
         let client = self.pool.get().await.map_err(text)?;
         let rows = client
             .query(
-                "SELECT entry.id, entry.code, entry.name, entry.description, entry.category,
+                &format!(
+                    "WITH eligible AS MATERIALIZED (
+                     SELECT player.id
+                     FROM users AS viewer
+                     JOIN users AS player ON player.universe_id = viewer.universe_id
+                     WHERE viewer.id = $1 AND NOT $2 AND {ELIGIBLE_PLAYER}
+                 ), completions AS (
+                     SELECT earned.achievement_id, COUNT(*) AS completed_players
+                     FROM eligible
+                     JOIN user_achievements AS earned ON earned.user_id = eligible.id
+                     WHERE $1::INTEGER IS NOT NULL AND NOT $2 AND earned.unlocked_at IS NOT NULL
+                     GROUP BY earned.achievement_id
+                 )
+                 SELECT entry.id, entry.code, entry.name, entry.description, entry.category,
+                        (SELECT COUNT(*) FROM eligible) AS eligible_players,
+                        COALESCE(completions.completed_players, 0) AS completed_players,
                         entry.tier, COALESCE(mine.points, entry.points) AS points,
                         entry.is_secret, entry.is_active, entry.stat, entry.threshold,
                         COALESCE(done.value, 0) AS value, badges.code AS badge_code,
@@ -155,6 +175,7 @@ impl Database {
                         rewards.duration_hours,
                         EXTRACT(EPOCH FROM mine.unlocked_at)::BIGINT AS unlocked_at
                  FROM achievements AS entry
+                 LEFT JOIN completions ON completions.achievement_id = entry.id
                  LEFT JOIN badges ON badges.id = entry.badge_id
                  LEFT JOIN rewards ON rewards.id = entry.reward_id
                  LEFT JOIN user_achievements AS mine
@@ -163,7 +184,8 @@ impl Database {
                  LEFT JOIN player_statistics AS done
                      ON done.user_id = $1 AND done.stat = entry.stat
                  WHERE $2 OR entry.is_active OR mine.unlocked_at IS NOT NULL
-                 ORDER BY entry.sort_order, entry.id",
+                 ORDER BY entry.sort_order, entry.id"
+                ),
                 &[&user_id, &staff],
             )
             .await
@@ -221,12 +243,11 @@ impl Database {
                 // The badge of a secret achievement would give it away.
                 "SELECT badges.id, badges.code, badges.name, badges.description,
                         EXTRACT(EPOCH FROM mine.earned_at)::BIGINT AS earned_at,
-                        mine.display_slot
+                        mine.display_slot, badge_is_public(badges.id) AS public_badge,
+                        (SELECT badge_visibility FROM users WHERE id=$1) AS badge_visibility
                  FROM badges
                  LEFT JOIN user_badges AS mine ON mine.badge_id = badges.id AND mine.user_id = $1
-                 WHERE $2 OR mine.user_id IS NOT NULL OR NOT EXISTS (
-                     SELECT 1 FROM achievements
-                     WHERE achievements.badge_id = badges.id AND achievements.is_secret)
+                 WHERE $2 OR mine.user_id IS NOT NULL OR badge_is_public(badges.id)
                  ORDER BY badges.id",
                 &[&user_id, &staff],
             )
@@ -237,19 +258,31 @@ impl Database {
 
     /// Choose the badges on the profile, in this order (ACH-007).
     pub async fn show_badges(&self, user_id: i32, badges: &[i32]) -> DbResult<BadgeChoice> {
-        if check_shown_badges(badges).is_err() {
+        let mode = if badges.is_empty() { "none" } else { "selected" };
+        self.set_badge_visibility(user_id, mode, badges).await
+    }
+
+    pub async fn set_badge_visibility(
+        &self,
+        user_id: i32,
+        visibility: &str,
+        badges: &[i32],
+    ) -> DbResult<BadgeChoice> {
+        if !matches!(visibility, "auto" | "none" | "selected")
+            || (visibility == "selected") == badges.is_empty()
+            || check_shown_badges(badges).is_err()
+        {
             return Ok(BadgeChoice::Invalid);
         }
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = client.transaction().await.map_err(text)?;
-        // One choice at a time.
-        transaction
-            .query(
-                "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
-                &[&user_id],
-            )
-            .await
-            .map_err(text)?;
+        // Serialize the mode and the slots. An invalid selection rolls back both.
+        if transaction.execute(
+            "UPDATE users SET badge_visibility=$2 WHERE id=$1 AND privacy_erased_at IS NULL",
+            &[&user_id, &visibility],
+        ).await.map_err(text)? != 1 {
+            return Ok(BadgeChoice::Invalid);
+        }
         transaction
             .execute(
                 "UPDATE user_badges SET display_slot = NULL
@@ -262,7 +295,8 @@ impl Database {
             .execute(
                 "UPDATE user_badges SET display_slot = chosen.slot::SMALLINT
                  FROM unnest($2::INTEGER[]) WITH ORDINALITY AS chosen (badge_id, slot)
-                 WHERE user_badges.user_id = $1 AND user_badges.badge_id = chosen.badge_id",
+                 WHERE user_badges.user_id = $1 AND user_badges.badge_id = chosen.badge_id
+                   AND badge_is_public(chosen.badge_id)",
                 &[&user_id, &badges],
             )
             .await
@@ -861,6 +895,7 @@ fn achievement_row(row: &Row, for_player: bool, for_staff: bool) -> AchievementR
             statistic: None,
             threshold: None,
             progress: None,
+            completion: None,
             badge_code: None,
             reward: None,
             unlocked_at_unix: None,
@@ -879,6 +914,8 @@ fn achievement_row(row: &Row, for_player: bool, for_staff: bool) -> AchievementR
         is_active: row.get("is_active"),
         statistic: row.get("stat"),
         threshold,
+        completion: (for_player && !for_staff)
+            .then(|| (row.get("completed_players"), row.get("eligible_players"))),
         progress: threshold.filter(|_| for_player).map(|threshold| {
             if unlocked_at_unix.is_some() {
                 threshold
@@ -900,6 +937,8 @@ pub(crate) fn badge_row(row: &Row) -> BadgeRow {
         description: row.get("description"),
         earned_at_unix: row.get("earned_at"),
         display_slot: row.get("display_slot"),
+        public: row.get("public_badge"),
+        visibility: row.get("badge_visibility"),
     }
 }
 

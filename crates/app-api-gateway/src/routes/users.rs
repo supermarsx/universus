@@ -69,6 +69,7 @@ async fn me_handler(
     let mut answer = json!({
         "id": account.id,
         "universeId": account.universe_id,
+        "badgeVisibility": account.badge_visibility,
         "username": account.username,
         "avatar": account.avatar,
         "email": email,

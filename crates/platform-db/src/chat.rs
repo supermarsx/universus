@@ -258,8 +258,8 @@ impl Database {
              )
              SELECT jsonb_build_object('id',m.id,'username',m.username,'rank',board.rank,'allianceTag',a.tag,
                 'avatar',(SELECT cosmetic_code FROM player_cosmetics WHERE user_id=m.id AND kind='avatar' AND worn),
-                'badges',COALESCE((SELECT jsonb_agg(jsonb_build_object('code',b.code,'name',b.name,'description',b.description) ORDER BY d.display_slot)
-                   FROM user_badges d JOIN badges b ON b.id=d.badge_id WHERE d.user_id=m.id AND d.display_slot IS NOT NULL),'[]'::jsonb))
+                'badges',COALESCE((SELECT jsonb_agg(jsonb_build_object('code',b.code,'name',b.name,'description',b.description) ORDER BY d.display_slot,d.earned_at DESC,b.id)
+                   FROM shown_player_badges(m.id) d JOIN badges b ON b.id=d.badge_id),'[]'::jsonb))
              FROM matches m LEFT JOIN board ON board.user_id=m.id
              LEFT JOIN alliance_members am ON am.user_id=m.id LEFT JOIN alliances a ON a.id=am.alliance_id
              ORDER BY lower(m.username),m.id", &[&user,&prefix.to_ascii_lowercase()]).await?;

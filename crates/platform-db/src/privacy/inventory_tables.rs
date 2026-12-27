@@ -2370,7 +2370,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             "profile",
             "SELECT jsonb_build_object(
                 'id', id, 'universeId', universe_id, 'username', username, 'bio', bio, 'email', email,
-                'phoneNumber', phone_number, 'language', language, 'createdAt', created_at,
+                'phoneNumber', phone_number, 'language', language, 'badgeVisibility', badge_visibility, 'createdAt', created_at,
                 'lastLogin', COALESCE(last_login_at, last_login), 'lastAddress',
                 COALESCE(last_login_ip, last_ip), 'countryCode', country_code,
                 'referralSource', referral_source, 'accountStatus', account_status,
@@ -2393,7 +2393,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             ),
         ])
         .account()
-        .codes(&["account_status", "registration_review"]),
+        .codes(&["account_status", "registration_review", "badge_visibility"]),
     // SH2
     table("service_leases", "Which instance does a job.").codes(&["name", "holder"]),
     table("worker_heartbeats", "Which instances run.").months(Category::System, "seen_at").codes(&["service", "instance"]),

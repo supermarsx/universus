@@ -270,9 +270,8 @@ impl Database {
                 "SELECT COALESCE(dark_matter, 0) AS dark_matter, email, COALESCE(email_verified,FALSE) AS email_verified, is_bot,
                         EXTRACT(EPOCH FROM last_login)::BIGINT AS last_login,
                         COALESCE((SELECT jsonb_agg(jsonb_build_object('code', b.code, 'name', b.name,
-                            'description', b.description) ORDER BY m.display_slot)
-                            FROM user_badges m JOIN badges b ON b.id = m.badge_id
-                            WHERE m.user_id = $1 AND m.display_slot IS NOT NULL), '[]'::jsonb) AS shown_badges,
+                            'description', b.description) ORDER BY m.display_slot,m.earned_at DESC,b.id)
+                            FROM shown_player_badges($1) m JOIN badges b ON b.id = m.badge_id), '[]'::jsonb) AS shown_badges,
                         (SELECT COUNT(*) FROM fleets
                          WHERE user_id = $1
                            AND status IN ('outbound', 'holding', 'returning')) AS fleets,

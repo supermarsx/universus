@@ -15,6 +15,19 @@ use tokio_postgres::{IsolationLevel, Row, Transaction};
 use crate::achievements::badge_row;
 use crate::{BadgeRow, Database, DbResult};
 
+/// Shared population for personal position and universe achievement rates.
+/// Requires `users AS player`; the caller scopes that player to the viewer's universe.
+pub(crate) const ELIGIBLE_PLAYER: &str = "COALESCE(player.account_status, 'active') = 'active'
+     AND player.deleted_at IS NULL AND NOT player.is_banned
+     AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
+     AND NOT player.privacy_restriction_active AND NOT player.is_bot
+     AND NOT EXISTS (SELECT 1 FROM generated_bots WHERE user_id = player.id)
+     AND NOT EXISTS (SELECT 1 FROM account_suspensions AS ban
+         WHERE ban.user_id = player.id AND ban.is_active
+           AND ban.lifted_at IS NULL AND ban.expires_at IS NULL)
+     AND EXISTS (SELECT 1 FROM planets AS planet
+         WHERE planet.user_id = player.id AND planet.universe_id = player.universe_id)";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RankingQuery {
     pub universe_id: i64,
@@ -112,13 +125,14 @@ pub struct PlayerProfileRow {
     pub achievement_points: i64,
     pub achievements_earned: i64,
     pub recent_achievements: Vec<serde_json::Value>,
-    /// Up to three, chosen by the player.
+    /// All public badges, a hand-picked set, or none.
     pub badges: Vec<BadgeRow>,
 }
 
 /// The player's own account, for `/api/users/me`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnAccountRow {
+    pub badge_visibility: String,
     pub id: i32,
     pub universe_id: i64,
     pub username: String,
@@ -191,16 +205,7 @@ impl Database {
                      JOIN users AS player ON player.universe_id = viewer.universe_id
                      LEFT JOIN player_scores AS score ON score.user_id = player.id
                      WHERE viewer.id = $1
-                       AND COALESCE(player.account_status, 'active') = 'active'
-                       AND player.deleted_at IS NULL AND NOT player.is_banned
-                       AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
-                       AND NOT player.privacy_restriction_active AND NOT player.is_bot
-                       AND NOT EXISTS (SELECT 1 FROM generated_bots WHERE user_id = player.id)
-                       AND NOT EXISTS (SELECT 1 FROM account_suspensions AS ban
-                           WHERE ban.user_id = player.id AND ban.is_active
-                             AND ban.lifted_at IS NULL AND ban.expires_at IS NULL)
-                       AND EXISTS (SELECT 1 FROM planets AS planet
-                           WHERE planet.user_id = player.id AND planet.universe_id = player.universe_id)
+                       AND {ELIGIBLE_PLAYER}
                      HAVING BOOL_OR(player.id = $1)"
                 ),
                 &[&user_id],
@@ -394,7 +399,9 @@ impl Database {
                               FROM user_achievements mine JOIN achievements a ON a.id=mine.achievement_id
                               WHERE mine.user_id=account.id AND mine.unlocked_at IS NOT NULL
                                 AND a.is_active AND NOT a.is_secret
-                              ORDER BY mine.unlocked_at DESC, a.id DESC LIMIT 5) AS recent
+                                AND (account.badge_visibility='auto' OR (account.badge_visibility='selected'
+                                    AND a.badge_id IN (SELECT badge_id FROM shown_player_badges(account.id))))
+                              ORDER BY mine.unlocked_at DESC, a.id DESC) AS recent
                  FROM users AS account
                  LEFT JOIN alliance_members AS member ON member.user_id = account.id
                  LEFT JOIN alliances AS alliance
@@ -421,10 +428,10 @@ impl Database {
         let badges = transaction
             .query(
                 "SELECT badges.id, badges.code, badges.name, badges.description,
-                        EXTRACT(EPOCH FROM mine.earned_at)::BIGINT AS earned_at, mine.display_slot
-                 FROM user_badges AS mine JOIN badges ON badges.id = mine.badge_id
-                 WHERE mine.user_id = $1 AND mine.display_slot IS NOT NULL
-                 ORDER BY mine.display_slot",
+                        EXTRACT(EPOCH FROM mine.earned_at)::BIGINT AS earned_at, mine.display_slot,
+                        TRUE AS public_badge, NULL::TEXT AS badge_visibility
+                 FROM shown_player_badges($1) AS mine JOIN badges ON badges.id = mine.badge_id
+                 ORDER BY mine.display_slot, mine.earned_at DESC, badges.id",
                 &[&user_id],
             )
             .await
@@ -469,7 +476,7 @@ impl Database {
         let client = self.pool.get().await.map_err(text)?;
         let row = client
             .query_opt(
-                "SELECT account.id, account.universe_id, account.username, account.email,
+                "SELECT account.id, account.universe_id, account.username, account.email, account.badge_visibility,
                     (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar,
                         COALESCE(account.dark_matter, 0)::BIGINT AS dark_matter,
@@ -481,6 +488,7 @@ impl Database {
             .await
             .map_err(text)?;
         Ok(row.map(|row| OwnAccountRow {
+            badge_visibility: row.get("badge_visibility"),
             id: row.get("id"),
             universe_id: row.get("universe_id"),
             username: row.get("username"),

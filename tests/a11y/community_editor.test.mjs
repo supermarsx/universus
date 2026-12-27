@@ -78,3 +78,36 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   assert.equal(await page.js('document.querySelectorAll("[data-edit-bio], img").length'), 0);
 });
+
+test('achievement rates, public visibility and manual selections', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  await page.size(320, 720);
+  await page.js(`(async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+    const texts = ${JSON.stringify(words)}, t = (key, values = {}) => (texts[key] || key).replaceAll('{percent}', values.percent);
+    const formatNumber = String, escapeHtml = String, numeric = Number, named = (_, fallback) => fallback;
+    const validateForm = form => form.checkValidity(), withButtonLock = (_, f) => f(), feedback = () => {};
+    const jsonBody = JSON.stringify, api = async (path, opts) => window.orders.push({path, ...opts});
+    window.orders = [];
+    ${scripts}
+    const language = 'en-US', rarityChip = String, badgePicture = () => '', refuse = (el,msg) => el.disabled = !!msg;
+    const badges = [1,2,3,4,5].map(id => ({ id,public:id!==5,code:'badge'+id,name:'Gold',description:'Shiny' }));
+    $('#root').innerHTML = badgeSettings(undefined, badges) + completionRate({code:'first',rarity:'rare',completedPlayers:1,eligiblePlayers:10});
+    wireBadgeSettings($('#badge-form'));
+  })()`);
+  assert.equal(await page.js('document.querySelector(".achievement-rate").textContent.trim()'), 'rare 10% of players');
+  assert.equal(await page.js('document.querySelector("select").value'), 'auto');
+  assert.equal(await page.js('document.querySelector("[data-selection]").hidden'), true);
+  await page.js(`window.switchMode = mode => {const pick = document.querySelector("select"); pick.value = mode; pick.dispatchEvent(new Event('change',{bubbles:true}));},switchMode("selected")`);
+  assert.equal(await page.js('document.querySelector("button[type=submit]").disabled'), true);
+  assert.equal(await page.js('document.querySelectorAll("input").length'), 4);
+  await page.js('document.querySelectorAll("input").forEach(input=>input.click()),document.querySelector("form").requestSubmit()');
+  for (const mode of ['none','auto']) await page.js(`switchMode("${mode}"),document.querySelector("form").requestSubmit()`);
+  assert.deepEqual(await page.js('orders.map(o=> JSON.parse(o.body))'), [
+    {visibility:'selected',badgeIds:[1,2,3]}, {visibility:'none',badgeIds:[]}, {visibility:'auto',badgeIds:[]}
+  ]);
+  assert.deepEqual(page.errors, []);
+});

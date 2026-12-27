@@ -156,6 +156,7 @@
   "commerce.effect_line.defence": "Defesas {amount}% mais fortes",
   "commerce.effect_line.ad_free": "Sem publicidade em todas as páginas",
   "commerce.effect_other": "{name}: {amount}",
+  "commerce.rarity.uncommon": "Pouco comum",
   "commerce.rarity.common": "Comum",
   "commerce.rarity.rare": "Raro",
   "commerce.rarity.epic": "Épico",

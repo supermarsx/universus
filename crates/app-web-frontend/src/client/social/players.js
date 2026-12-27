@@ -19,9 +19,11 @@
 
   function recentMilestones(items) {
     if (!items?.length) return '';
-    return `<h3>${escapeHtml(t('social.profile.recent'))}</h3><ul class="profile-milestones">${items.map(item =>
+    const rows = entries => `<ul class="profile-milestones">${entries.map(item =>
       `<li>${goalPicture(item)}<div><strong>${escapeHtml(achievementName(item))}</strong><small>${momentOf(item.unlockedAt)}</small></div>
         <span>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</span></li>`).join('')}</ul>`;
+    return `<h3>${escapeHtml(t('social.profile.recent'))}</h3>${rows(items.slice(0, 5))}
+      ${items.length > 5 ? `<details class="profile-history"><summary>${escapeHtml(t('social.profile.older'))} · ${formatNumber(items.length - 5)}</summary>${rows(items.slice(5))}</details>` : ''}`;
   }
 
   function profileReports(reports) {
@@ -56,7 +58,7 @@
       const wornLabels = cosmetics.filter(item => item.kind !== 'badge');
       root.innerHTML = `
         <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}</h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
-          <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" ${block ? 'data-unblock' : 'data-block'}>${escapeHtml(block ? t('social.block.undo') : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
+          <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" ${block ? 'data-unblock' : 'data-block'}>${escapeHtml(block ? t('social.block.undo') : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
         ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio>${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
           <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div></section>` : ''}
         ${isMe ? '' : profileReports(player.spyReports)}
@@ -110,11 +112,22 @@
       : t('social.reward.booster', { effect: effectName(reward.effect), percent: numeric(reward.percent), hours: numeric(reward.hours) });
   }
 
+  function completionRate(item) {
+    if (!item.code || !item.eligiblePlayers || !item.rarity) return '';
+    const rate = item.completedPlayers / item.eligiblePlayers;
+    const percent = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 2 });
+    const value = rate > 0 && rate < 0.0001 ? '<' + percent.format(0.0001)
+      : rate < 1 && rate > 0.9999 ? '>' + percent.format(0.9999) : percent.format(rate);
+    const about = t('social.achievements.population', { earned: formatNumber(item.completedPlayers), total: formatNumber(item.eligiblePlayers) });
+    return `<span class="achievement-rate" tabindex="0" data-tip="${escapeHtml(about)}">
+      ${rarityChip(item.rarity)} ${escapeHtml(t('social.achievements.rate', { percent: value }))}</span>`;
+  }
+
   function achievementItem(item) {
     const goal = numeric(item.threshold);
     const progress = Math.min(numeric(item.progress), goal);
     const reward = rewardText(item.reward) || (item.badge ? t('social.badges') + ' · ' + badgeName({ code: item.badge, name: item.name }) : '');
-    return `<li class="achievement${item.unlocked ? ' is-earned' : ''}">${goalPicture(item)}<div><h3>${escapeHtml(achievementName(item))}</h3><p>${escapeHtml(achievementAbout(item))}</p>${item.unlocked ? `<small>${escapeHtml(t('social.achievements.earned_at'))} ${momentOf(item.unlockedAt)}</small>` : goal ? `<progress max="${goal}" value="${progress}" aria-label="${escapeHtml(t('social.achievements.progress_of', { name: achievementName(item) }))}"></progress><small>${escapeHtml(t('gameplay.of', { amount: progress, total: goal }))}</small>` : ''}</div><div class="achievement-worth">${item.points ? `<strong>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</strong>` : ''}${reward ? `<small>${escapeHtml(reward)}</small>` : ''}</div></li>`;
+    return `<li class="achievement${item.unlocked ? ' is-earned' : ''}">${goalPicture(item)}<div><h3>${escapeHtml(achievementName(item))}</h3><p>${escapeHtml(achievementAbout(item))}</p>${item.unlocked ? `<small>${escapeHtml(t('social.achievements.earned_at'))} ${momentOf(item.unlockedAt)}</small>` : goal ? `<progress max="${goal}" value="${progress}" aria-label="${escapeHtml(t('social.achievements.progress_of', { name: achievementName(item) }))}"></progress><small>${escapeHtml(t('gameplay.of', { amount: progress, total: goal }))}</small>` : ''}${completionRate(item)}</div><div class="achievement-worth">${item.points ? `<strong>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</strong>` : ''}${reward ? `<small>${escapeHtml(reward)}</small>` : ''}</div></li>`;
   }
 
   // Show the next reachable rank for each track. Build the other ranks
@@ -189,11 +202,47 @@
     update();
   }
 
+  function badgeSettings(visibility, badges) {
+    const choices = badges.filter(badge => badge.public !== false);
+    const modes = [['auto', t('social.badges_auto')], ['selected', t('social.badges_selected')], ['none', t('social.badges_hide')]];
+    return `<form method="post" id="badge-form" class="badge-form" novalidate>
+      <label>${escapeHtml(t('social.badges_visibility'))}
+        <select name="visibility">${modes.map(([mode, label]) => `<option value="${mode}"${mode === visibility ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+      </label>
+      <div data-selection${visibility === 'selected' ? '' : ' hidden'}>
+        ${choices.length ? `<p>${escapeHtml(t('social.badges_text'))}</p><ul class="badge-choice">${choices.map(badge =>
+          `<li><label class="field-check"><input type="checkbox" name="badge" value="${escapeHtml(badge.id)}"${badge.displaySlot ? ' checked' : ''}>${badgePicture(badge)}<span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></label></li>`).join('')}</ul>` : emptyState(t('social.badges_none'))}
+      </div>
+      <p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.badges_save'))}</button>
+    </form>`;
+  }
+
+  function wireBadgeSettings(form) {
+    const mode = form.elements.visibility;
+    const picked = () => $$('[name="badge"]:checked', form);
+    const limit = () => {
+      const manual = mode.value === 'selected';
+      const count = picked().length;
+      $('[data-selection]', form).hidden = !manual;
+      $('[type="submit"]', form).disabled = manual && (count < 1 || count > 3);
+      $$('[name="badge"]', form).forEach(box => refuse(box, count >= 3 && !box.checked ? t('tooltips.badge_limit') : ''));
+    };
+    form.addEventListener('change', () => { feedback(form, ''); limit(); });
+    limit();
+    whenSent(form, async () => {
+      const visibility = mode.value;
+      const badgeIds = visibility === 'selected' ? picked().map(box => numeric(box.value)) : [];
+      if (visibility === 'selected' && (badgeIds.length < 1 || badgeIds.length > 3)) return;
+      await api('/api/achievements/badges/shown', { method: 'PUT', body: jsonBody({ visibility, badgeIds }) });
+      feedback(form, t('social.badges_saved'));
+    });
+  }
+
   async function loadAchievements(root) {
     const reload = () => loadAchievements(root);
     loading(root, t('gameplay.loading'));
     try {
-      const me = await api('/api/users/me');
+      const me = await api('/api/users/me', { fresh: true });
       const [list, badges, ladders, fame] = await Promise.all([
         api(`/api/achievements/user/${id(me.id)}/achievements`), api(`/api/achievements/user/${id(me.id)}/badges`), api('/api/achievements/ladders'), api('/api/achievements/hall-of-fame')
       ]);
@@ -207,7 +256,7 @@
       const running = ladders.find((season) => season.isRunning) || ladders[0];
       root.innerHTML = `<div data-check-in role="status" tabindex="-1"></div>${tabStrip(t('page.achievements'), tabs, chosen)}
         ${tabPanel('goals', chosen, `<section class="panel achievement-sum"><p class="big-number">${escapeHtml(t('social.achievements.points', { count: earned.reduce((total, item) => total + numeric(item.points), 0) }))}</p><p>${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}</p><progress max="${list.length}" value="${earned.length}" aria-label="${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}"></progress></section>${groups.map((group) => `<section class="panel"><h2>${escapeHtml(group ? named(`social.achievement_group.${group}`, group) : t('social.achievements.secret'))}</h2><ul class="achievement-list">${goalList(list.filter((item) => item.category === group), tracks)}</ul></section>`).join('')}`)}
-        ${tabPanel('badges', chosen, `<section class="panel">${panelHead(t('social.badges'))}${badges.length ? `<p>${escapeHtml(t('social.badges_text'))}</p><form method="post" id="badge-form" class="badge-form" novalidate><ul class="badge-choice">${badges.map((badge) => `<li><label class="field-check"><input type="checkbox" name="badge" value="${escapeHtml(badge.id)}"${badge.displaySlot ? ' checked' : ''}>${badgePicture(badge)}<span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></label></li>`).join('')}</ul><p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.badges_save'))}</button></form>` : emptyState(t('social.badges_none'))}</section>`)}
+        ${tabPanel('badges', chosen, `<section class="panel">${panelHead(t('social.badges'))}${badgeSettings(me.badgeVisibility || 'auto', badges)}</section>`)}
         ${tabPanel('seasons', chosen, `<div data-season-transfer></div><section class="panel">${panelHead(t('social.seasons'))}${ladders.length ? `<div class="season-pick">${choiceHtml({ fieldId: 'season', name: 'season', label: t('social.season'), value: running.id, options: ladders.map((season) => [season.id, season.name]) })}</div><div id="season-table"></div>` : emptyState(t('social.seasons_none'))}</section>`)}
         ${tabPanel('fame', chosen, fame.length ? fame.map(({ season, winners }) => `<section class="panel"><h2>${escapeHtml(season.name)}</h2><p class="field-hint">${momentOf(season.startsAt)} – ${momentOf(season.endsAt)}</p><ol class="winner-list">${winners.map((winner) => `<li><span class="rank-badge">${formatNumber(winner.rank)}</span>${playerLink(winner.userId, winner.name)}<strong>${formatNumber(winner.score)}</strong></li>`).join('')}</ol></section>`).join('') : `<section class="panel">${emptyState(t('social.fame_none'))}</section>`)}`;
       $$('[data-career]', root).forEach(details => details.addEventListener('toggle', () => {
@@ -216,16 +265,7 @@
       keepTab(root);
       showCheckIn(root);
       const form = $('#badge-form', root);
-      if (form) {
-        // At most three are shown, so a fourth cannot be ticked.
-        const limit = () => { const full = $$(':checked', form).length >= 3; $$('[name="badge"]', form).forEach((box) => refuse(box, full && !box.checked ? t('tooltips.badge_limit') : '')); };
-        form.addEventListener('change', limit);
-        limit();
-        whenSent(form, async () => {
-          await api('/api/achievements/badges/shown', { method: 'PUT', body: jsonBody({ badgeIds: $$(':checked', form).map((box) => numeric(box.value)) }) });
-          feedback(form, t('social.badges_saved'));
-        });
-      }
+      if (form) wireBadgeSettings(form);
       if (typeof showPrizeTransfer === 'function') showPrizeTransfer(root);
       const pick = $('#season', root);
       if (pick) {
