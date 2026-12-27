@@ -151,6 +151,24 @@ pub(super) fn research_quote(
     })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct UnitLimits {
+    max_per_order: i64,
+    max_waiting_orders: i64,
+    on_vacation: bool,
+}
+
+impl UnitLimits {
+    pub(super) fn new(context: &GameplayOrderContext, seconds: Option<i64>) -> Self {
+        Self {
+            max_per_order: seconds.map_or(0, |time| context.max_unit_order(time)),
+            max_waiting_orders: context.economy.max_waiting_unit_orders,
+            on_vacation: context.on_vacation,
+        }
+    }
+}
+
 pub(super) fn unit_quote(
     user_id: &str,
     context: &GameplayOrderContext,
@@ -529,6 +547,9 @@ mod tests {
         let faster = unit(&state, Unit::Deathstar, 1).unwrap().input;
         near(faster.duration_seconds, ship.duration_seconds as f64 / 2.0);
         state.economy.max_units_per_order = 3;
+        assert_eq!(UnitLimits::new(&state, Some(1)).max_per_order, 3);
+        assert_eq!(UnitLimits::new(&state, None).max_per_order, 0);
+        assert_eq!(UnitLimits::new(&state, Some(200_000_000)).max_per_order, 1);
         assert_eq!(
             unit(&state, Unit::SmallCargo, 4),
             Err(CatalogError::InvalidQuantity { max: 3 })

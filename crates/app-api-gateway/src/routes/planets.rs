@@ -189,6 +189,7 @@ struct BuildingCatalogItem {
     levels: Vec<platform_db::BuildingLevel>,
     demolition_enabled: bool,
     demolition_busy: bool,
+    upgrade_busy: bool,
     queue_limit: i32,
     queue_bonus: i32,
     demolition_seconds: i64,
@@ -657,7 +658,7 @@ async fn get_building_catalog_handler(
         Err(_) => return repository_unavailable(),
     };
     let context = &catalog_context.orders;
-    let Ok((demolition_enabled, demolition_busy, queue_limit, queue_bonus)) = database
+    let Ok(controls) = database
         .gameplay_building_controls(&user.user_id, &planet_id, None)
         .await
     else {
@@ -672,11 +673,12 @@ async fn get_building_catalog_handler(
             match building_quote(&user.user_id, context, building) {
                 Ok(quote) => BuildingCatalogItem {
                     levels: catalog_context.levels(building),
-                    demolition_enabled,
-                    demolition_busy,
-                    queue_limit,
-                    queue_bonus,
-                    demolition_seconds: if demolition_enabled && current_level > 0 {
+                    demolition_enabled: controls.demolition_enabled,
+                    demolition_busy: controls.demolition_busy(),
+                    upgrade_busy: controls.upgrade_busy(building),
+                    queue_limit: controls.queue_limit,
+                    queue_bonus: controls.queue_bonus,
+                    demolition_seconds: if controls.demolition_enabled && current_level > 0 {
                         platform_db::quotes::demolition_seconds(context, building)
                             .unwrap_or_default()
                     } else {
@@ -692,11 +694,12 @@ async fn get_building_catalog_handler(
                 },
                 Err(error) => BuildingCatalogItem {
                     levels: catalog_context.levels(building),
-                    demolition_enabled,
-                    demolition_busy,
-                    queue_limit,
-                    queue_bonus,
-                    demolition_seconds: if demolition_enabled && current_level > 0 {
+                    demolition_enabled: controls.demolition_enabled,
+                    demolition_busy: controls.demolition_busy(),
+                    upgrade_busy: controls.upgrade_busy(building),
+                    queue_limit: controls.queue_limit,
+                    queue_bonus: controls.queue_bonus,
+                    demolition_seconds: if controls.demolition_enabled && current_level > 0 {
                         platform_db::quotes::demolition_seconds(context, building)
                             .unwrap_or_default()
                     } else {

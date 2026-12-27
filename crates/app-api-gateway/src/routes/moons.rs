@@ -109,6 +109,7 @@ struct MoonBuildingPayload {
     levels: Vec<platform_db::BuildingLevel>,
     demolition_enabled: bool,
     demolition_busy: bool,
+    upgrade_busy: bool,
     queue_limit: i32,
     queue_bonus: i32,
     demolition_seconds: i64,
@@ -238,6 +239,8 @@ struct PricePayload {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MoonUnitPayload {
+    #[serde(flatten)]
+    limits: super::gameplay::UnitLimits,
     ship_type: String,
     class: UnitClass,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -597,7 +600,7 @@ async fn buildings(
     let Some(database) = database else {
         return unavailable();
     };
-    let Ok((demolition_enabled, demolition_busy, queue_limit, queue_bonus)) = database
+    let Ok(controls) = database
         .gameplay_building_controls(&user.user_id, "", Some(&moon_id))
         .await
     else {
@@ -614,11 +617,12 @@ async fn buildings(
                 };
                 MoonBuildingPayload {
                     levels: context.levels(building),
-                    demolition_enabled,
-                    demolition_busy,
-                    queue_limit,
-                    queue_bonus,
-                    demolition_seconds: if demolition_enabled && current_level > 0 {
+                    demolition_enabled: controls.demolition_enabled,
+                    demolition_busy: controls.demolition_busy(),
+                    upgrade_busy: controls.upgrade_busy(building),
+                    queue_limit: controls.queue_limit,
+                    queue_bonus: controls.queue_bonus,
+                    demolition_seconds: if controls.demolition_enabled && current_level > 0 {
                         platform_db::quotes::demolition_seconds(&context.orders, building)
                             .unwrap_or_default()
                     } else {
@@ -757,6 +761,10 @@ async fn units(
                 .into_iter()
                 .filter(|option| buildable_on_moon(option.unit))
                 .map(|option| MoonUnitPayload {
+                    limits: super::gameplay::UnitLimits::new(
+                        &context.orders,
+                        Some(option.build_time_seconds),
+                    ),
                     ship_type: camel_case(option.unit.key()),
                     class: option.unit.class(),
                     max_per_moon: option.unit.spec().max_per_location,

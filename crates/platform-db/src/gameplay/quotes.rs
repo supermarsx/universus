@@ -15,6 +15,15 @@ use super::*;
 
 const MAX_ORDER_SECONDS: i64 = 10 * 365 * 24 * 60 * 60;
 
+impl GameplayOrderContext {
+    /// Maximum batch that fits both the universe limit and the order duration.
+    pub fn max_unit_order(&self, seconds_per_unit: i64) -> i64 {
+        self.economy
+            .max_units_per_order
+            .min(MAX_ORDER_SECONDS / seconds_per_unit.max(1))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitOption {
     pub unit: Unit,

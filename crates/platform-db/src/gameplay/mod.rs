@@ -35,6 +35,7 @@ pub(crate) mod vacation;
 pub use abandon::*;
 pub use buildings::*;
 pub use commands::{OrderAnswer, OrderCommand, OrderPlace};
+pub use demolition::GameplayBuildingControls;
 pub use levels::*;
 pub use moon::*;
 pub use outlook::{EnergyOutlook, EnergyWay, MineOutput, NextLevel};

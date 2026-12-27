@@ -69,6 +69,8 @@ impl UnitStats {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BuildOption {
+    #[serde(flatten)]
+    limits: super::gameplay::UnitLimits,
     ship_type: String,
     class: UnitClass,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,10 +92,12 @@ impl BuildOption {
         unit: Unit,
         build_time_seconds: Option<i64>,
         modifiers: &UnitModifiers,
+        context: &GameplayOrderContext,
     ) -> Result<Self, String> {
         let spec = unit.spec();
         Ok(Self {
             stats: UnitStats::new(unit, modifiers)?,
+            limits: super::gameplay::UnitLimits::new(context, build_time_seconds),
             base_stats: UnitStats::new(unit, &UnitModifiers::base())?,
             ship_type: camel_case(unit.key()),
             class: unit.class(),
@@ -280,10 +284,17 @@ async fn build_options_handler(
     let locked = Unit::ALL
         .iter()
         .filter(|unit| query.locked && open.iter().all(|option| option.unit != **unit))
-        .map(|unit| BuildOption::new(*unit, None, &modifiers));
+        .map(|unit| BuildOption::new(*unit, None, &modifiers, &context));
     match open
         .iter()
-        .map(|option| BuildOption::new(option.unit, Some(option.build_time_seconds), &modifiers))
+        .map(|option| {
+            BuildOption::new(
+                option.unit,
+                Some(option.build_time_seconds),
+                &modifiers,
+                &context,
+            )
+        })
         .chain(locked)
         .collect::<Result<Vec<_>, _>>()
     {

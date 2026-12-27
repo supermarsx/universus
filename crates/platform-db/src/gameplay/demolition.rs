@@ -23,18 +23,53 @@ fn refusal(key: &str) -> Error {
     Error::Conflict(key.to_owned())
 }
 
+/// A live order blocks demolition everywhere on this site, but only the
+/// facility it uses is blocked for construction (BLD-010).
+struct Work {
+    construction: bool,
+    shipyard: bool,
+    laboratory: bool,
+}
+
+impl Work {
+    fn any(&self) -> bool {
+        self.construction || self.shipyard || self.laboratory
+    }
+}
+
+pub struct GameplayBuildingControls {
+    pub demolition_enabled: bool,
+    pub queue_limit: i32,
+    pub queue_bonus: i32,
+    work: Work,
+}
+
+impl GameplayBuildingControls {
+    pub fn demolition_busy(&self) -> bool {
+        self.work.any()
+    }
+
+    pub fn upgrade_busy(&self, building: Building) -> bool {
+        match building {
+            Building::ResearchLab => self.work.laboratory,
+            Building::Shipyard => self.work.shipyard,
+            _ => false,
+        }
+    }
+}
+
 /// One statement for the catalogue and for the authoritative check under lock.
-async fn busy(
+async fn activity(
     client: &(impl tokio_postgres::GenericClient + Sync),
     site: Site,
     user_id: i32,
     except: Option<i32>,
-) -> Result<bool, Error> {
+) -> Result<Work, Error> {
     let research = match site {
         Site::Planet(_) => {
             "EXISTS (SELECT 1 FROM research_queue WHERE user_id = $2
-            AND (planet_id = $1 OR $1 = ANY(linked_planet_ids))
-            AND status IN ('queued', 'processing', 'waiting'))"
+            AND ((planet_id = $1 AND status IN ('queued', 'processing', 'waiting'))
+              OR ($1 = ANY(linked_planet_ids) AND status IN ('queued', 'processing'))))"
         }
         Site::Moon(_) => "FALSE",
     };
@@ -48,9 +83,10 @@ async fn busy(
             &format!(
                 "SELECT EXISTS (SELECT 1 FROM construction_queue WHERE {here} AND id IS DISTINCT FROM $3
                            AND status IN ('queued', 'processing', 'waiting'))
-             OR EXISTS (SELECT 1 FROM shipyard_queue WHERE {here}
+                 AS construction,
+                 EXISTS (SELECT 1 FROM shipyard_queue WHERE {here}
                            AND status IN ('queued', 'processing', 'waiting'))
-             OR {research}
+                 AS shipyard, {research} AS laboratory
          FROM {table} WHERE id = $1 AND user_id = $2 {alive}",
                 here = site.orders(),
                 table = site.table()
@@ -59,7 +95,11 @@ async fn busy(
         )
         .await
         .map_err(map_write_db_error)?
-        .map(|row| row.get(0))
+        .map(|row| Work {
+            construction: row.get("construction"),
+            shipyard: row.get("shipyard"),
+            laboratory: row.get("laboratory"),
+        })
         .ok_or(Error::NotFound)
 }
 
@@ -72,10 +112,10 @@ impl Database {
         planet_id: &str,
         moon_id: Option<&str>,
     ) -> DbResult<(bool, bool)> {
-        let (enabled, working, _, _) = self
+        let controls = self
             .gameplay_building_controls(user_id, planet_id, moon_id)
             .await?;
-        Ok((enabled, working))
+        Ok((controls.demolition_enabled, controls.demolition_busy()))
     }
 
     /// Demolition policy, activity, total construction capacity and included bonus.
@@ -84,7 +124,7 @@ impl Database {
         user_id: &str,
         planet_id: &str,
         moon_id: Option<&str>,
-    ) -> DbResult<(bool, bool, i32, i32)> {
+    ) -> DbResult<GameplayBuildingControls> {
         let id = |s: &str| s.parse::<i32>().map_err(|e| e.to_string());
         let user_id = id(user_id)?;
         let site = match moon_id {
@@ -95,19 +135,19 @@ impl Database {
         let rules = load_balance_for_user(&**client, user_id)
             .await
             .map_err(|error| error.to_string())?;
-        let working = busy(&**client, site, user_id, None)
+        let work = activity(&**client, site, user_id, None)
             .await
             .map_err(|error| format!("{error:?}"))?;
         let bonus = crate::premium_bonuses(&**client, user_id)
             .await
             .map_err(|error| error.to_string())?
             .building_queue;
-        Ok((
-            rules.building_demolition_enabled,
-            working,
-            rules.economy.max_building_queue + bonus,
-            bonus,
-        ))
+        Ok(GameplayBuildingControls {
+            demolition_enabled: rules.building_demolition_enabled,
+            work,
+            queue_limit: rules.economy.max_building_queue + bonus,
+            queue_bonus: bonus,
+        })
     }
 
     /// Reserve the building slot without changing the level or charging stock.
@@ -269,7 +309,7 @@ async fn check(
     if !rules.building_demolition_enabled {
         return Err(refusal("demolition_disabled"));
     }
-    if busy(&**transaction, site, user_id, except).await? {
+    if activity(&**transaction, site, user_id, except).await?.any() {
         return Err(refusal("demolition_busy"));
     }
     let context = match site {

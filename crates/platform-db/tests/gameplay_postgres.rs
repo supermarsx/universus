@@ -2001,6 +2001,13 @@ async fn a_facility_in_use_cannot_be_upgraded() {
         .await
         .unwrap();
     database.gameplay_enqueue_research(&research).await.unwrap();
+    let controls = database
+        .gameplay_building_controls(&player.user, &player.planet, None)
+        .await
+        .unwrap();
+    assert!(controls.upgrade_busy(Building::ResearchLab));
+    assert!(controls.upgrade_busy(Building::Shipyard));
+    assert!(!controls.upgrade_busy(Building::MetalMine));
     conflict(
         database
             .gameplay_enqueue_building(&upgrade("shipyard"))
@@ -2021,6 +2028,13 @@ async fn a_facility_in_use_cannot_be_upgraded() {
         )
         .await
         .unwrap();
+    let controls = database
+        .gameplay_building_controls(&player.user, &player.planet, None)
+        .await
+        .unwrap();
+    assert!(controls.demolition_busy());
+    assert!(controls.upgrade_busy(Building::ResearchLab));
+    assert!(!controls.upgrade_busy(Building::Shipyard));
     database
         .gameplay_enqueue_building(&upgrade("shipyard"))
         .await
@@ -2651,6 +2665,14 @@ async fn linked_laboratories_take_part_in_research() {
         .await,
         format!("{{{}}}", far.planet_id)
     );
+    for (colony, used) in [(&player, true), (&far, true), (&small, false)] {
+        let controls = database
+            .gameplay_building_controls(&player.user, &colony.planet, None)
+            .await
+            .unwrap();
+        assert_eq!(controls.upgrade_busy(Building::ResearchLab), used);
+        assert!(!controls.upgrade_busy(Building::Shipyard));
+    }
     assert_conflict(far.build(&database, "research_lab", 7, 100).await, "");
     // The third laboratory is not used. While it is upgraded it cannot be.
     small
@@ -2666,6 +2688,11 @@ async fn linked_laboratories_take_part_in_research() {
         )
         .await
         .unwrap();
+    assert!(!database
+        .gameplay_building_controls(&player.user, &far.planet, None)
+        .await
+        .unwrap()
+        .upgrade_busy(Building::ResearchLab));
     far.build(&database, "research_lab", 7, 100).await.unwrap();
     assert_eq!(level().await, 8, "both others are being upgraded");
 }
