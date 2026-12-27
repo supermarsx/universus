@@ -86,4 +86,5 @@
     noticeAlerts.start();
     visits.start();
     floatingChat.start();
+    keyboardNavigation.start();
   });

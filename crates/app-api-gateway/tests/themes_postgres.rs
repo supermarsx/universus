@@ -373,12 +373,18 @@ async fn a_theme_is_free_or_owned() {
     let (_, answer) = put(&app, &player, CHOICE, json!({"highContrast": true})).await;
     assert_eq!(answer["themeKey"], "ember");
     let look = get(&app, &player, CURRENT).await;
+    let shortcuts = json!({"overview":"o","buildings":"b","research":"r","shipyard":"s","fleet":"f",
+                           "galaxy":"g","messages":"m","alliance":"a","chat":"c","leaderboard":"l",
+        "defences":"d","missiles":"i","moons":"u","reports":"p","simulator":"t","notifications":"n",
+        "marketplace":"k","achievements":"h","players":"y","shop":"w","matrix-shop":"x","vacation":"v"});
     assert_eq!(
         look,
         json!({"style": "ember", "themeMode": "dark", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
                "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatUnread":true,
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,"showShopNotice":true,
+               "keyboardNavigation":false,"keyboardNavigationAllowed":true,"keyboardInherited":true,
+               "keyboardDefaults":shortcuts,"keyboardKeys":shortcuts,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true})
     );
     // UIX-027: "as my device" is an answer, too, and nobody asks again.
@@ -698,4 +704,108 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
             assert_eq!(badge().await, None);
         }
     }
+}
+
+#[tokio::test]
+async fn keyboard_navigation_is_opt_in_and_resets_to_live_universe_defaults() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Pilot", "player").await;
+    let second = sign_in(&db, "Observer", "player").await;
+    let database = db.database();
+    let defaults = get(&app, &player, CURRENT).await;
+    assert_eq!(defaults["keyboardNavigation"], false);
+    assert_eq!(defaults["keyboardNavigationAllowed"], true);
+    assert_eq!(defaults["keyboardInherited"], true);
+    let mut keys = defaults["keyboardKeys"].clone();
+    assert_eq!(keys["overview"], "o");
+    assert_eq!(keys.as_object().unwrap().len(), 22);
+    assert_eq!(keys["matrix-shop"], "x");
+    keys["matrix-shop"] = json!("");
+    keys["reports"] = json!("");
+    keys["overview"] = json!("3");
+    let (status, saved) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"keyboardNavigation":true,"keyboardKeys":keys}),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["keyboardInherited"], false);
+    assert_eq!(saved["keyboardKeys"], keys);
+    for invalid in ["r", "R", " ", "ctrl", "#"] {
+        let mut bad = keys.clone();
+        bad["overview"] = json!(invalid);
+        assert!(database
+            .set_setting(
+                "navigation.keyboard_keys",
+                &bad.to_string(),
+                player.id,
+                None
+            )
+            .await
+            .is_err());
+        assert_eq!(
+            put(
+                &app,
+                &player,
+                CHOICE,
+                json!({"keyboardNavigation":false,"keyboardKeys":bad})
+            )
+            .await,
+            (400, json!("unknown_choice"))
+        );
+    }
+    assert_eq!(
+        put(
+            &app,
+            &player,
+            CHOICE,
+            json!({"keyboardKeys":{"custom":"x"}})
+        )
+        .await
+        .0,
+        400
+    );
+    database
+        .set_setting("navigation.keyboard_enabled", "false", player.id, None)
+        .await
+        .unwrap();
+    keys["overview"] = json!("e");
+    database
+        .set_setting(
+            "navigation.keyboard_keys",
+            &keys.to_string(),
+            player.id,
+            None,
+        )
+        .await
+        .unwrap();
+    let (_, saved) = put(&app, &player, CHOICE, json!({"themeKey":"polar"})).await;
+    assert_eq!(saved["keyboardNavigationAllowed"], false);
+    assert_eq!(saved["keyboardNavigation"], true);
+    assert_eq!(saved["keyboardKeys"]["overview"], "3");
+    let untouched = get(&app, &second, CHOICE).await;
+    assert_eq!(untouched["keyboardNavigation"], false);
+    assert_eq!(untouched["keyboardKeys"], keys);
+    let scope = database.universe_settings(1).await.unwrap();
+    for key in ["navigation.keyboard_enabled", "navigation.keyboard_keys"] {
+        assert!(scope.iter().any(|entry| entry.key == key));
+    }
+    keys["overview"] = json!("z");
+    db.client().await.execute("UPDATE universes SET game_settings=game_settings || jsonb_build_object('navigation.keyboard_enabled','true','navigation.keyboard_keys',$1::text) WHERE id=1",&[&keys.to_string()]).await.unwrap();
+    let current = get(&router(&db), &player, CURRENT).await;
+    assert_eq!(current["keyboardNavigationAllowed"], true);
+    assert_eq!(current["keyboardDefaults"], keys);
+    assert_eq!(current["keyboardKeys"]["overview"], "3");
+    let (_, reset) = put(&app, &player, CHOICE, json!({"keyboardKeys":{}})).await;
+    assert_eq!(reset["keyboardKeys"], keys);
+    assert_eq!(reset["keyboardInherited"], true);
+    assert_eq!(reset["keyboardNavigation"], true);
+    db.client().await.execute("UPDATE universes SET game_settings=game_settings - 'navigation.keyboard_keys' WHERE id=1",&[]).await.unwrap();
+    assert_eq!(
+        get(&app, &player, CURRENT).await["keyboardKeys"]["overview"],
+        "e"
+    );
 }

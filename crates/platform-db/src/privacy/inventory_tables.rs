@@ -2199,7 +2199,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .account(),
     table("theme_preferences", "Appearance, chat, message privacy and staff badge preferences.")
         .people(&["user_id"])
-        .personal(&["custom_css"])
+        .personal(&["custom_css", "keyboard_keys"])
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()

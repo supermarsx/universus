@@ -460,6 +460,7 @@ impl BalanceValues {
 struct SettingRule {
     data_type: String,
     notification_preset: bool,
+    keyboard_keys: bool,
     paid_boosts: bool,
     bonus_dates: bool,
     legal_document: bool,
@@ -507,6 +508,7 @@ impl SettingRule {
             data_type: row.get("data_type"),
             paid_boosts: row.get::<_, &str>("parameter_key") == "gameplay.paid_boosts",
             bonus_dates: row.get::<_, &str>("parameter_key") == "gameplay.daily_bonus_dates",
+            keyboard_keys: row.get::<_, &str>("parameter_key") == "navigation.keyboard_keys",
             notification_preset: row.get::<_, &str>("parameter_key")
                 == "notifications.default_preset",
             legal_document: matches!(
@@ -558,6 +560,12 @@ impl SettingRule {
                 "all" | "none" | "boosters" | "officers" | "no_packs" => Ok(value.to_string()),
                 _ => Err("unknown paid boosts policy".into()),
             },
+            "string" if self.keyboard_keys => {
+                serde_json::from_str::<serde_json::Value>(value).ok()
+                    .filter(crate::themes::valid_keyboard_keys)
+                    .map(|keys| keys.to_string())
+                    .ok_or_else(|| "Use distinct lowercase letters or digits, or leave destinations blank".to_string())
+            }
             "string" if self.notification_preset => {
                 if crate::notifications::PRESETS.contains(&value) {
                     Ok(value.to_string())
@@ -1159,6 +1167,7 @@ mod tests {
             paid_boosts: false,
             bonus_dates: false,
             notification_preset: false,
+            keyboard_keys: false,
             legal_document: false,
             is_integer,
             min_milli: min,

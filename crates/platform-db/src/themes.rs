@@ -4,10 +4,37 @@
 //! player owns and wears (COS-001). What is worn wins, so that the shop and this
 //! page never disagree.
 
-use tokio_postgres::Row;
-
 use crate::cosmetics::lock_player;
 use crate::{Database, PremiumShopError};
+use serde_json::{json, Value};
+use tokio_postgres::Row;
+
+fn default_keyboard_keys() -> Value {
+    json!({"overview":"o","buildings":"b","research":"r","shipyard":"s","fleet":"f",
+           "galaxy":"g","messages":"m","alliance":"a","chat":"c","leaderboard":"l",
+           "defences":"d","missiles":"i","moons":"u","reports":"p","simulator":"t","notifications":"n",
+           "marketplace":"k","achievements":"h","players":"y","shop":"w","matrix-shop":"x","vacation":"v"})
+}
+
+/// Both admin defaults and private maps must name each supported page exactly once.
+pub(crate) fn valid_keyboard_keys(keys: &Value) -> bool {
+    let Some(map) = keys.as_object() else {
+        return false;
+    };
+    let defaults = default_keyboard_keys();
+    let mut taken = std::collections::HashSet::new();
+    map.len() == defaults.as_object().unwrap().len()
+        && map.iter().all(|(page, key)| {
+            defaults.get(page).is_some()
+                && key.as_str().is_some_and(|s| {
+                    s.is_empty()
+                        || s.len() == 1
+                            && s.bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                            && taken.insert(s.as_bytes()[0])
+                })
+        })
+}
 
 /// Themes that everybody has. The first is what an account starts with.
 pub const FREE_THEMES: [&str; 8] = [
@@ -62,6 +89,11 @@ pub const BACKDROPS: [&str; 4] = ["auto", "normal", "weak", "off"];
 pub struct PlayerLook {
     /// One of [`FREE_THEMES`], or an owned cosmetic or its light variant.
     pub theme: String,
+    pub keyboard_navigation: bool,
+    pub keyboard_navigation_allowed: bool,
+    pub keyboard_keys: Value,
+    pub keyboard_defaults: Value,
+    pub keyboard_inherited: bool,
     /// One of [`THEME_MODES`].
     pub theme_mode: String,
     /// Which palette of the site that is.
@@ -108,6 +140,8 @@ pub struct OwnedTheme {
 pub struct LookChange {
     pub chat_dock: Option<[i16; 2]>,
     pub theme: Option<String>,
+    pub keyboard_navigation: Option<bool>,
+    pub keyboard_keys: Option<Value>,
     pub theme_mode: Option<String>,
     /// Any value answers the question of [`PlayerLook::motion_asked`] as well.
     pub motion: Option<String>,
@@ -132,6 +166,11 @@ pub struct LookChange {
 fn read(row: Option<Row>) -> PlayerLook {
     let Some(row) = row else {
         return PlayerLook {
+            keyboard_navigation: false,
+            keyboard_navigation_allowed: false,
+            keyboard_keys: default_keyboard_keys(),
+            keyboard_defaults: default_keyboard_keys(),
+            keyboard_inherited: true,
             theme: FREE_THEMES[0].to_string(),
             theme_mode: "dark".into(),
             style: FREE_THEMES[0].to_string(),
@@ -179,8 +218,21 @@ fn read(row: Option<Row>) -> PlayerLook {
                 "dark".into()
             }
         });
+    let keyboard_defaults = row
+        .get::<_, Option<&str>>("keyboard_defaults")
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .filter(valid_keyboard_keys)
+        .unwrap_or_else(default_keyboard_keys);
+    let custom = row
+        .get::<_, Option<Value>>("keyboard_keys")
+        .filter(valid_keyboard_keys);
     PlayerLook {
         theme,
+        keyboard_navigation: row.get("keyboard_navigation"),
+        keyboard_navigation_allowed: row.get("keyboard_navigation_allowed"),
+        keyboard_inherited: custom.is_none(),
+        keyboard_keys: custom.unwrap_or_else(|| keyboard_defaults.clone()),
+        keyboard_defaults,
         theme_mode,
         style: light
             .map(String::from)
@@ -260,6 +312,13 @@ impl Database {
                         COALESCE(look.high_contrast, FALSE) AS high_contrast,
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
+                        COALESCE(look.keyboard_navigation, FALSE) AS keyboard_navigation,
+                        look.keyboard_keys,
+                        COALESCE(scope.game_settings ->> 'navigation.keyboard_enabled',
+                            (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.keyboard_enabled' AND retired_at IS NULL),
+                            'false') = 'true' AS keyboard_navigation_allowed,
+                        COALESCE(scope.game_settings ->> 'navigation.keyboard_keys',
+                            (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.keyboard_keys' AND retired_at IS NULL)) AS keyboard_defaults,
                         look.floating_chat, look.chat_position, look.chat_dock_x, look.chat_dock_y, look.chat_unread, look.chat_auto_scroll,
                         COALESCE(look.dm_privacy, 'everyone') AS dm_privacy,
                         COALESCE(look.show_staff_badge, FALSE) AS show_staff_badge,
@@ -331,6 +390,11 @@ impl Database {
         user_id: i32,
         change: &LookChange,
     ) -> Result<PlayerLook, PremiumShopError> {
+        if change.keyboard_keys.as_ref().is_some_and(|keys| {
+            !keys.as_object().is_some_and(|m| m.is_empty()) && !valid_keyboard_keys(keys)
+        }) {
+            return Err(PremiumShopError::Invalid("look"));
+        }
         if let Some(point) = change.chat_dock {
             if change.chat_position.is_some() || point.iter().any(|axis| !(0..=1000).contains(axis))
             {
@@ -408,7 +472,7 @@ impl Database {
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
-                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice)
+                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
@@ -418,8 +482,11 @@ impl Database {
                          COALESCE($14::TEXT, 'everyone'), COALESCE($15::BOOLEAN, FALSE),
                          CASE WHEN NOT $17::BOOLEAN THEN $16::BOOLEAN END, $18::TEXT,
                          $17 OR COALESCE($19::BOOLEAN, TRUE), $20::SMALLINT, $21::SMALLINT,
-                         $17 OR COALESCE($22::BOOLEAN, TRUE))
+                         $17 OR COALESCE($22::BOOLEAN, TRUE),
+                         COALESCE($23::BOOLEAN, FALSE), COALESCE($24::JSONB, '{}'::JSONB))
                  ON CONFLICT (user_id) DO UPDATE SET
+                    keyboard_navigation = COALESCE($23, theme_preferences.keyboard_navigation),
+                    keyboard_keys = COALESCE($24, theme_preferences.keyboard_keys),
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
                     theme_mode = COALESCE($18, theme_preferences.theme_mode),
                     motion = COALESCE($3::TEXT, theme_preferences.motion),
@@ -466,6 +533,8 @@ impl Database {
                     &change.chat_dock.map(|p|p[0]),
                     &change.chat_dock.map(|p|p[1]),
                     &change.show_shop_notice,
+                    &change.keyboard_navigation,
+                    &change.keyboard_keys,
                 ],
             )
             .await?;

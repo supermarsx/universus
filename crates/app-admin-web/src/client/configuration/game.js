@@ -19,6 +19,7 @@
   const settingValue = (setting, value) => {
     if (setting?.key === 'gameplay.paid_boosts') return boostPolicyLabel(value);
     if (value === null || value === undefined) return t('configuration.settings.hidden_value');
+    if (setting?.key === 'navigation.keyboard_keys') return keyboardSummary(value);
     if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
     if (value === '') return t('configuration.none');
@@ -42,6 +43,7 @@
       : setting.minValue !== null ? t('configuration.settings.from', { min: settingValue(setting, setting.minValue) })
         : setting.maxValue !== null ? t('configuration.settings.up_to', { max: settingValue(setting, setting.maxValue) }) : '';
     const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
+    if (setting.key === 'navigation.keyboard_keys') return { ...base, type: 'keyboard', hint, original: setting.value };
     if (setting.key === 'gameplay.paid_boosts') return { ...base, type: 'choice', hint,
       options: boostPolicies.map(value => [value, boostPolicyLabel(value)]) };
     if (setting.key === 'notifications.default_preset') return { ...base, type: 'choice', hint,
@@ -74,12 +76,12 @@
       throw new Error(t('configuration.settings.unavailable'));
     }
     for (const group of answer.categories || []) {
-      if (!['acs', 'account_age', 'inactivity'].includes(group.category)) continue;
+      if (!['acs', 'account_age', 'inactivity', 'navigation'].includes(group.category)) continue;
       group.displayName = t(`configuration.settings.${group.category}`);
       group.description = t(`configuration.settings.${group.category}_hint`);
     }
     for (const setting of answer.settings) {
-      if (['acs', 'account_age', 'inactivity'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
+      if (['acs', 'account_age', 'inactivity', 'navigation'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);
@@ -236,7 +238,7 @@
       ['growth', ['resources', 'economy', 'buildings', 'research']],
       ['conflict', ['ships', 'fleet', 'combat', 'defense', 'acs']],
       ['world', ['universe', 'gameplay', 'alliances', 'events', 'leaderboards']],
-      ['people', ['account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal']],
+      ['people', ['navigation', 'account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal']],
       ['other', []]
     ];
     return groups.map(([name, keys]) => ({

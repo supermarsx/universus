@@ -20,6 +20,8 @@ fn keys() -> Vec<&'static str> {
             crate::account_age::CHAT,
             crate::account_age::ATTACK,
             "notifications.default_preset",
+            "navigation.keyboard_enabled",
+            "navigation.keyboard_keys",
             "gameplay.paid_boosts",
             "gameplay.gift_code_days",
             "gameplay.daily_reward_enabled",

@@ -149,6 +149,11 @@ async fn current_theme_handler(
     Ok(success(json!({
         "style": look.style,
         "themeMode": look.theme_mode,
+        "keyboardNavigation": look.keyboard_navigation,
+        "keyboardNavigationAllowed": look.keyboard_navigation_allowed,
+        "keyboardKeys": look.keyboard_keys,
+        "keyboardDefaults": look.keyboard_defaults,
+        "keyboardInherited": look.keyboard_inherited,
         "highContrast": look.high_contrast,
         "motion": look.motion,
         "motionAsked": look.motion_asked,
@@ -193,6 +198,11 @@ async fn preferences(
         "themeKey": look.theme,
         "chatDock": look.chat_dock,
         "themeMode": look.theme_mode,
+        "keyboardNavigation": look.keyboard_navigation,
+        "keyboardNavigationAllowed": look.keyboard_navigation_allowed,
+        "keyboardKeys": look.keyboard_keys,
+        "keyboardDefaults": look.keyboard_defaults,
+        "keyboardInherited": look.keyboard_inherited,
         "motion": look.motion,
         "motionAsked": look.motion_asked,
         // For a page of the version before that is still open.
@@ -234,6 +244,8 @@ async fn get_preferences_handler(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateThemePreferencesRequest {
     theme_key: Option<String>,
+    keyboard_navigation: Option<bool>,
+    keyboard_keys: Option<Value>,
     theme_mode: Option<String>,
     motion: Option<String>,
     /// From a page of the version before that is still open.
@@ -273,6 +285,8 @@ async fn update_preferences_handler(
             user_id,
             &LookChange {
                 theme: input.theme_key,
+                keyboard_navigation: input.keyboard_navigation,
+                keyboard_keys: input.keyboard_keys,
                 theme_mode: input.theme_mode,
                 motion: input.motion.or_else(|| {
                     let reduced = input.reduce_motion?;

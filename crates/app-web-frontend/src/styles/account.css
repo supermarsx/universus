@@ -251,3 +251,24 @@ legend h2 { color: var(--text); }
 .account-picker > div button { background: transparent; border-color: transparent; }
 .account-picker > div button:is(:hover, :focus-visible, [aria-pressed=true]) { color: var(--sun-bright); background: var(--hover); border-color: var(--line-strong); }
 select:disabled + .account-picker { opacity: .6; pointer-events: none; }
+
+#keyboard-navigation .stacked-form { margin-top: 1rem; }
+#keyboard-navigation:has([data-keyboard]:not(:checked)) .stacked-form > :is(.field-hint, .keyboard-grid, .button-row) { display: none; }
+.keyboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .55rem 1rem; }
+.keyboard-grid label {
+  display: flex; justify-content: space-between; align-items: center; gap: .7rem;
+  padding: .25rem .5rem; border-radius: var(--radius); background: var(--tint);
+}
+.keyboard-grid input {
+  width: 3rem; text-align: center; text-transform: uppercase;
+  font-variant-numeric: tabular-nums; font-weight: 650;
+}
+@media (min-width: 78.01rem) {
+  .rail a.nav-link[data-hotkey] span { min-width: 0; overflow-wrap: anywhere; }
+  .rail a.nav-link[data-hotkey]::after {
+    content: attr(data-hotkey); margin-inline-start: auto; flex: none;
+    min-width: 1.35rem; padding: .15rem; text-align: center;
+    font-weight: 650; font-size: .75rem; border: 1px solid var(--line-strong);
+    border-radius: .3rem; background: var(--deck); color: var(--text);
+  }
+}
