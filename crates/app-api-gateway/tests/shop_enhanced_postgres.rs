@@ -290,6 +290,8 @@ async fn from_the_code_to_the_worn_cosmetic() {
 
     // The booster on sale, in the shop as it was.
     let view = get(&app, &buyer, "/api/shop").await;
+    assert!(view["travel"]["universeSpeed"].as_i64().unwrap() > 0);
+    assert!(view["travel"]["fleetSpeedMilli"].as_i64().unwrap() > 0);
     let item = find(&view["items"], "booster-research");
     assert_eq!(
         (&item["price"], &item["regularPrice"], &item["stockLeft"]),

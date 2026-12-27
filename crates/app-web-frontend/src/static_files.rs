@@ -81,6 +81,7 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "art/shop-premium.webp" => "shop-premium.webp",
         "art/profile-flags.webp" => "profile-flags.webp",
         "art/shop-beams.webp" => "shop-beams.webp",
+        "art/service-pins.webp" => "service-pins.webp",
         "art/shop-pins.webp" => "shop-pins.webp",
         "art/shop-legends.webp" => "shop-legends.webp",
         "art/shop-avatars.webp" => "shop-avatars.webp",

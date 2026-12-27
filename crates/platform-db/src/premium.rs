@@ -459,6 +459,8 @@ pub struct PremiumEffectRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PremiumShopView {
+    /// Base travel factors for one-way shop estimates, before premium effects.
+    pub travel: Option<(i32, i32)>,
     pub paid_boosts: String,
     pub requires_two_factor: bool,
     pub needs_two_factor: bool,
@@ -552,7 +554,9 @@ impl Database {
         let client = self.premium_client().await?;
         let player = client
             .query_opt(
-                "SELECT dark_matter, paid_boosts_policy(universe_id) FROM users WHERE id = $1",
+                "SELECT p.dark_matter, paid_boosts_policy(p.universe_id), p.universe_id,
+                        u.speed, u.fleet_speed_multiplier_milli
+                 FROM users p JOIN universes u ON u.id = p.universe_id WHERE p.id = $1",
                 &[&user_id],
             )
             .await?
@@ -608,7 +612,26 @@ impl Database {
             }
         }
         let (requires_two_factor, needs_two_factor) = purchase_policy(&**client, user_id).await?;
+        // An unavailable estimate must not block reading the shop.
+        let travel = if items.iter().any(|item| item.code == "booster-fleet-speed") {
+            let universe = crate::UniverseFlightSettings {
+                speed: player.get("speed"),
+                fleet_speed_multiplier_milli: player.get("fleet_speed_multiplier_milli"),
+            };
+            crate::config::load_balance_for(&**client, Some(player.get("universe_id")))
+                .await
+                .ok()
+                .map(|settings| {
+                    (
+                        universe.speed,
+                        universe.combined_fleet_speed_milli(settings.fleet.speed_multiplier_milli),
+                    )
+                })
+        } else {
+            None
+        };
         Ok(PremiumShopView {
+            travel,
             paid_boosts,
             requires_two_factor,
             needs_two_factor,

@@ -160,6 +160,9 @@ async fn shop_handler(
     Ok(success(json!({
         "balance": view.balance,
         "paidBoosts": view.paid_boosts,
+        "travel": view.travel.map(|(speed, milli)| json!({
+            "universeSpeed": speed, "fleetSpeedMilli": milli
+        })),
         "requiresTwoFactor": view.requires_two_factor,
         "needsTwoFactor": view.needs_two_factor,
         "items": view.items.iter().map(|item| {

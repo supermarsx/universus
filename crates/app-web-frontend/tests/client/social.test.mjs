@@ -298,7 +298,7 @@ test('all shop products have a fixed square tile independent of sort order or lo
   for (const [sheet, list] of Object.entries(products)) {
     list.forEach((code, index) => {
       const tile = shopArt(code);
-      const expected = code === 'matrix-badge' ? 'shop-pins shop-x0 shop-y0' : code === 'matrix-cruiser' ? 'shop-legends shop-x0 shop-y3' : `shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}`;
+      const expected = code === 'signal-badge' ? 'shop-pins shop-x2 shop-y1' : code === 'matrix-badge' ? 'shop-pins shop-x0 shop-y2' : code === 'matrix-cruiser' ? 'shop-legends shop-x0 shop-y3' : `shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}`;
       assert.ok(tile.includes(expected), code);
       assert.match(tile, /aria-hidden="true"/);
       assert.doesNotMatch(tile, /style=|<img/);
@@ -882,4 +882,48 @@ test('the public profile flag is optional, localized and limited to the local at
   assert.match(choices, /value=""\>No flag/);
   assert.match(choices, /value="PT" selected>Portugal/);
   assert.equal(choices.match(/<option /g).length, 250);
+});
+
+test('shop estimates use stationed units, gross energy, raid rules and actual job quotes', () => {
+  const { premiumExamples } = functions(['gameplay/shared.js', 'commerce/shared.js', 'commerce/shop.js'], ['premiumExamples'], {
+    unixOf: Number, serverNow: () => 100000, formatDuration: seconds => seconds + 's'
+  });
+  const planet = { id: 8, name: 'Home <img>', metal: 900000, crystal: 10, deuterium: 0,
+    defences: { rocketLauncher: 7 }, ships: { smallCargo: 41, cruiser: 19, solarSatellite: 500 },
+    resources: { energy: { supply: 350, demand: 420, net: -70 }, raidPercent: 50,
+      productionPerHour: { metal: 130, deuterium: -10 },
+      productionBreakdown: { baseMetalPerHour: 30, fusionFuelPerHour: 30 } } };
+  const shop = { effects: [], travel: { universeSpeed: 2, fleetSpeedMilli: 1250 }, preview: {
+    planets: [planet], units: [{shipType:'rocketLauncher',stats:{attack:80,shield:20,hull:200}},
+      {shipType:'smallCargo',stats:{speed:5000}}, {shipType:'cruiser',stats:{speed:27000}}],
+    levels: [{techId:'computerTechnology', level:6}],
+    buildings: [{ buildingType:'metalMine', nextLevel:9, quote:{timeSeconds:7200}, queueLimit:8 }],
+    research: [{techId:'laserTechnology', nextLevel:7, planetId:8, timeSeconds:600}]
+  } };
+  const view = (effects, group = 'bonus') => premiumExamples({effects, group}, planet, shop);
+  const engineer = view({energy:10, defence:10});
+  assert.match(engineer, /Home &lt;img>/);
+  assert.match(engineer, /<td>350<\/td><td>385/);
+  assert.match(engineer, /<td>-70<\/td><td>-35/);
+  assert.match(engineer, /<td>560<\/td><td>616/);
+  const admiral = view({fleet_slots:2, ship_losses:5});
+  assert.match(admiral, /<td>7<\/td><td>9/);
+  assert.match(admiral, /<td>59<\/td><td>57/);
+  assert.match(view({protection:50}), /<td>450000<\/td><td>600030/);
+  const time = pct => Math.round((10 + 3500 * Math.sqrt(27950 / 5000)) / (2 * 1.25 * (1 + pct / 100)));
+  assert.ok(view({fleet_speed:30}).includes(`<td>${time(0)}s</td><td>${time(30)}s`));
+  assert.match(view({building_queue:2}), /<td>8<\/td><td>10/);
+  assert.match(view({building_time:20}), /<td>7200s<\/td><td>6000s/);
+  assert.match(view({research_time:25}), /<td>600s<\/td><td>480s/);
+  assert.match(view({metal:20}), /<td>130<\/td><td>150/);
+  assert.match(view({deuterium:20}), /<td>-10<\/td><td>-6/);
+  shop.effects = [{group:'bonus',effects:{energy:10, metal:10,protection:50},startsAt:90,endsAt:110},
+    {group:'future',effects:{metal:100},startsAt:101,endsAt:500}];
+  assert.match(view({energy:10}), /<td>350<\/td><td>350[\s\S]*No extra strength/);
+  assert.match(view({protection:50}), /<td>600030<\/td><td>600030/);
+  assert.match(view({metal:20}), /<td>130<\/td><td>139/);
+  planet.defences = {}; planet.ships = {};
+  assert.match(view({defence:10}), /Example with one rocket launcher/);
+  assert.match(view({ship_losses:5}), /<td>100<\/td><td>95/);
+  assert.match(view({fleet_speed:30}), /Example/);
 });

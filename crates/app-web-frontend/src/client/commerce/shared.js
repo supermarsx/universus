@@ -40,8 +40,9 @@
       codes.forEach((code, index) => tiles.set(code,
         `<span aria-hidden="true" class="art shop-art shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}"></span>`));
     }
-    ['matrix-badge', 'cargo-cult-badge', 'moon-cheese-badge', 'space-pirate-badge', 'galaxy-brain-badge', 'im-rich-badge'].forEach((code, index) => {
-      tiles.set(code, `<span aria-hidden="true" class="art shop-art shop-pins shop-x${index % 3} shop-y${Math.floor(index / 3)}"></span>`);
+    ['signal-badge', null, 'matrix-badge', 'cargo-cult-badge', 'moon-cheese-badge', 'space-pirate-badge', 'galaxy-brain-badge', 'im-rich-badge'].forEach((code, index) => {
+      const tile = index + 6;
+      if (code) tiles.set(code, `<span aria-hidden="true" class="art shop-art shop-pins shop-x${tile % 4} shop-y${Math.floor(tile / 4)}"></span>`);
     });
     ['fleet-pink', 'defense-pink', 'dome-pink', 'fleet-green', 'defense-green', 'dome-green'].forEach((code, index) => {
       tiles.set(code, `<span aria-hidden="true" class="art shop-art shop-beams shop-x${index % 3} shop-y${Math.floor(index / 3)}"></span>`);

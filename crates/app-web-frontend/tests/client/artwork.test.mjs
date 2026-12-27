@@ -13,7 +13,10 @@ test('each seeded achievement has its own tile and a hidden goal stays hidden', 
   const badge = new Function(script + 'return badgePicture;')();
   const awards = [...seed.matchAll(/\('([a-z_]+)',[^\n]*\n[^\n]*, '([a-z_]+)'\)/g)];
   assert.equal(awards.length, 16);
-  for (const [, goal, code] of awards) assert.equal(badge({ code }), picture({ code: goal }), code);
+  const medals = awards.map(([, , code]) => badge({ code }));
+  assert.equal(new Set(medals).size, 16);
+  for (const medal of medals) assert.match(medal, /service-pin/);
+  assert.match(badge({ code: 'career_arsenal_4' }), /career-pin col-0 row-1/);
   assert.equal(badge({ code: 'career_architect_3' }), picture({ code: 'architect' }));
   const tiles = codes.map((code) => picture({ code }));
   assert.equal(new Set(tiles).size, codes.length);

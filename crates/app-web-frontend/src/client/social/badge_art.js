@@ -17,19 +17,23 @@
     return `<span aria-hidden="true" class="goal-picture sheet-${index < 16 ? 'a' : 'b'} col-${index % 4} row-${Math.floor(index / 4) % 4}"></span>`;
   }
 
-  // Some award codes predate the achievement that grants them.
+  // Medal photographs are separate from the achievement illustrations.
+  const medalCodes = [
+    'cadet', 'admiral', 'industrialist', 'magnate',
+    'architect', 'scholar', 'merchant', 'pioneer',
+    'moonwalker', 'voyager', 'spymaster', 'warlord',
+    'guardian', 'conqueror', 'diplomat', 'laureate',
+    'career_pathfinder_4', 'career_eyes_in_the_dark_4', 'career_battle_hardened_4',
+    'career_first_war_won_4', 'career_arsenal_4', 'career_metal_empire_4'
+  ];
   function badgePicture(badge) {
     if (badge.code?.endsWith('-badge') && typeof shopArt === 'function') {
       const pin = shopArt(badge.code, 'cosmetic');
       if (pin.includes('shop-pins')) return pin.replace('shop-art ', 'shop-art goal-picture ');
     }
-    const source = {
-      cadet: 'first_fleet', admiral: 'fleet_admiral', industrialist: 'million_metal',
-      magnate: 'metal_empire', pioneer: 'star_empire', moonwalker: 'moonrise',
-      voyager: 'secret_expedition', warlord: 'battle_hardened', guardian: 'iron_wall',
-      diplomat: 'alliance_diplomat', laureate: 'season_podium'
-    };
-    return goalPicture({ code: source[badge.code] || badge.code });
+    const index = medalCodes.indexOf(badge.code);
+    if (index < 0) return goalPicture(badge);
+    return `<span aria-hidden="true" class="goal-picture ${index < 16 ? 'service-pin' : 'career-pin'} col-${index % 4} row-${Math.floor((index % 16) / 4)}"></span>`;
   }
 
   function badgeToken(picture, name, about) {

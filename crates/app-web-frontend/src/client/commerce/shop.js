@@ -54,6 +54,7 @@
       wireOlder($('#panel-history', root), '[data-older]', () => $('#ledger', root), (before) => api(`/api/shop/dark-matter?before=${id(before)}`), ledgerRow, LEDGER_PAGE);
       startCountdowns(root, soon(reloadView));
       finish(root);
+      void loadShopExamples(root, shop, home);
       const [packs, list] = [$('#pack-offer', root), $('#order-list', root)];
       const [offer, orders] = await payments;
       packs.innerHTML = offer.ok ? packList(offer.value) : `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(offer.error)}</p></section>`;
@@ -71,9 +72,176 @@
     commander: 'o-commander', admiral: 'o-admiral', engineer: 'o-engineer', geologist: 'o-geologist', technocrat: 'o-technocrat'
   };
 
+  // One shared set of read-only quotes per shop view. The catalog and checkout
+  // remain usable while the extra quotes load or if an endpoint is unavailable.
+  async function loadShopExamples(root, shop, home) {
+    const { planet, planets } = home;
+    const hosts = $$('[data-shop-example]', root);
+    if (!hosts.length) return;
+    const has = key => shop.items.some(item => item.effects?.[key] > 0);
+    const read = async (needed, path) => {
+      if (!needed) return [];
+      const result = await captureApi(path);
+      return result.ok && Array.isArray(result.value) ? result.value : [];
+    };
+    const pid = id(planet.id);
+    const [units, levels, buildings, research] = await Promise.all([
+      read(has('defence') || has('fleet_speed'), `/api/shipyard/${pid}/build-options?locked=true`),
+      read(has('fleet_slots'), '/api/research'),
+      read(has('building_queue') || has('building_time'), `/api/planets/${pid}/buildings`),
+      read(has('research_time'), '/api/research/costs')
+    ]);
+    if (!hosts[0].isConnected) return;
+    shop.preview = { units, levels, buildings, research, planets };
+    for (const host of hosts) {
+      const item = shop.items.find(item => item.code === host.dataset.shopExample);
+      if (!item) continue;
+      host.innerHTML = premiumExamples(item, planet, shop);
+      for (const copy of $$('dialog.shop-details [data-shop-example]')) {
+        if (copy.dataset.shopExample === item.code) copy.innerHTML = host.innerHTML;
+      }
+    }
+  }
+
+  // Premium effects use the strongest value per group. Renewals extend time.
+  function shopBonus(item, effects, key) {
+    const groups = new Map();
+    for (const active of effects) {
+      const group = active.group || active.item;
+      groups.set(group, Math.max(groups.get(group) || 0, numeric(active.effects?.[key])));
+    }
+    const before = [...groups.values()].reduce((sum, n) => sum + n, 0);
+    const extra = Math.max(0, numeric(item.effects[key]) - (groups.get(item.group || item.code) || 0));
+    return { before, after: before + extra, extra, ratio: 1 + extra / (100 + before) };
+  }
+
+  function colonyExamples(item, planet, shop) {
+    const { units, levels, buildings, research, planets } = shop.preview;
+    const e = item.effects;
+    const active = (shop.effects || []).filter(effect => unixOf(effect.startsAt) * 1000 <= serverNow() && unixOf(effect.endsAt) * 1000 > serverNow());
+    const bonus = key => shopBonus(item, active, key);
+    const text = key => t(`commerce.preview.${key}`);
+    const rows = [];
+    const amounts = (label, before, after, sample = false) => rows.push([label, formatNumber(before), formatNumber(after), sample]);
+    const resources = planet.resources || {};
+    const materials = ['metal', 'crystal', 'deuterium'];
+    let title = planet.name;
+    let note = '';
+    if (e.energy || e.defence) {
+      const supply = numeric(resources.energy?.supply);
+      if (e.energy) {
+        const base = resources.energy?.supply == null ? 1000 : supply;
+        const after = Math.floor(base * bonus('energy').ratio + 1e-8);
+        amounts(t('gameplay.levels.energySupply'), base, after, resources.energy?.supply == null);
+        if (resources.energy?.net != null) {
+          const net = numeric(resources.energy.net);
+          amounts(text('balance'), net, net + after - base);
+        }
+      }
+      if (e.defence) {
+        const stats = new Map(units.map(unit => [ruleKey(unit.shipType), unit.stats]));
+        const owned = presentUnits(planet.defences).filter(([key]) => stats.has(key));
+        const team = owned.length ? owned : [['rocket_launcher', 1]];
+        const count = team.reduce((sum, [, n]) => sum + n, 0);
+        const ratio = bonus('defence').ratio;
+        for (const [field, key] of [['attack','attack'], ['shield','shield'], ['hull','hp']]) {
+          const base = team.reduce((sum, [type, n]) => sum + n * numeric(stats.get(type)?.[field]), 0);
+          if (base > 0) amounts(t('gameplay.spec.' + key), base, Math.floor(base * ratio + 1e-8), !owned.length);
+        }
+        note = owned.length ? t('commerce.preview.defences', { count: formatNumber(count) })
+          : stats.has('rocket_launcher') ? text('launcher') : '';
+      }
+    } else if (e.fleet_slots || e.ship_losses) {
+      if (e.fleet_slots) {
+        const tech = levels.find(row => ruleKey(row.techId) === 'computer_technology');
+        const slots = bonus('fleet_slots');
+        const base = tech ? 1 + numeric(tech.level) : 5;
+        amounts(text('slots'), base + slots.before, base + slots.after, !tech);
+      }
+      if (e.ship_losses) {
+        const ships = presentUnits(planet.ships).filter(([key]) => FLYING.includes(key));
+        const count = ships.reduce((total, [, n]) => total + n, 0);
+        // Illustrate a severe battle while ensuring one mobile survivor.
+        const losses = count > 1 ? ships.map(([, n], i) => n - (i === 0 ? 1 : 0)) : [100];
+        const lost = percent => losses.reduce((sum, n) => sum + n - Math.floor(n * Math.min(10000, Math.round(percent * 100)) / 10000), 0);
+        const rate = bonus('ship_losses');
+        amounts(text('losses'), lost(rate.before), lost(rate.after), count <= 1);
+        note = count > 1 ? t('commerce.preview.survivor', { count: formatNumber(count) }) : text('sampleLoss');
+      }
+    } else if (e.protection) {
+      const rate = bonus('protection');
+      const known = Number.isFinite(resources.raidPercent);
+      const share = Math.round((known ? resources.raidPercent : 50) * 100);
+      const safe = (amount, pct) => amount - Math.floor(amount * Math.floor(share / (1 + pct / 100)) / 10000);
+      const stocked = materials.some(key => numeric(planet[key]) > 0);
+      for (const key of materials) {
+        const amount = stocked ? Math.max(0, Math.floor(numeric(planet[key]))) : 10000;
+        amounts(effectName(key), safe(amount, rate.before), safe(amount, rate.after), !known || !stocked);
+      }
+      note = text('safe');
+    } else if (e.fleet_speed) {
+      const held = new Map(presentUnits(planet.ships));
+      const mobile = units.filter(unit => unit.stats?.speed > 0 && held.has(ruleKey(unit.shipType)))
+        .sort((a,b) => a.stats.speed - b.stats.speed);
+      const slowest = mobile[0] || units.find(unit => ruleKey(unit.shipType) === 'light_fighter');
+      const speed = slowest?.stats?.speed || 12500;
+      const travel = shop.travel;
+      const rate = bonus('fleet_speed');
+      // game-fleet movement: adjacent system, full throttle, no hold.
+      const duration = percent => {
+        const milli = Math.floor((travel?.fleetSpeedMilli || 1000) * (1 + percent / 100));
+        return formatDuration(Math.max(1, Math.round((10 + 3500 * Math.sqrt(27950 / speed)) * 1000 / ((travel?.universeSpeed || 1) * milli))));
+      };
+      rows.push([unitName(slowest?.shipType || 'light_fighter'), duration(rate.before), duration(rate.after), !mobile.length || !travel]);
+      note = text('flight');
+    } else if (e.building_queue) {
+      const current = buildings.find(b => b.queueLimit > 0)?.queueLimit;
+      const base = current || 3 + bonus('building_queue').before;
+      amounts(text('queue'), base, base + bonus('building_queue').extra, !current);
+    } else if (e.building_time || e.research_time) {
+      const build = !!e.building_time;
+      const rate = bonus(build ? 'building_time' : 'research_time');
+      const options = (build ? buildings : research).map(row => ({
+        row, seconds: numeric(build ? row.quote?.timeSeconds : row.timeSeconds)
+      })).filter(job => job.seconds > 0).sort((a,b) => b.seconds - a.seconds).slice(0, 3);
+      if (!build && options.length) title = planets.find(p => String(p.id) === String(options[0].row.planetId))?.name || t('page.research');
+      for (const {row, seconds} of options) {
+        const name = build ? buildingName(row.buildingType) : techName(row.techId);
+        rows.push([name + ' · ' + formatNumber(row.nextLevel), formatDuration(seconds), formatDuration(Math.ceil(seconds / rate.ratio))]);
+      }
+      if (!options.length) {
+        for (const seconds of [900, 3600, 28800]) {
+          rows.push([t('gameplay.duration'), formatDuration(seconds), formatDuration(Math.ceil(seconds / rate.ratio)), true]);
+        }
+      }
+      note = text('next');
+    } else if (materials.some(key => e[key] > 0)) {
+      const parts = resources.productionBreakdown || {};
+      for (const key of materials.filter(key => e[key] > 0)) {
+        const current = resources.forecast?.perHour?.[key] ?? resources.productionPerHour?.[key];
+        if (!Number.isFinite(current)) continue;
+        const fixed = key === 'deuterium' ? -numeric(parts.fusionFuelPerHour) : numeric(parts[key === 'metal' ? 'baseMetalPerHour' : 'baseCrystalPerHour']);
+        const output = Math.max(0, current - fixed);
+        amounts(effectName(key), Math.floor(current), Math.floor(current + output * (bonus(key).ratio - 1) + 1e-8));
+      }
+      note = text('hour');
+    }
+    if (!rows.length) return '';
+    const renewal = Object.keys(e).every(key => !bonus(key).extra);
+    const head = ['metric', 'now', 'after'].map(key => `<th scope="col">${escapeHtml(text(key))}</th>`).join('');
+    return `<table class="premium-examples premium-comparison"><caption>${escapeHtml(title)} · ${escapeHtml(text('estimate'))}</caption>
+      <thead><tr>${head}</tr></thead><tbody>${rows.map(([name, before, after, sample]) =>
+        `<tr><th scope="row">${escapeHtml(name)}${sample ? `<small>${escapeHtml(text('sample'))}</small>` : ''}</th><td>${escapeHtml(before)}</td><td>${escapeHtml(after)}</td></tr>`).join('')}</tbody></table>
+      ${note || renewal ? `<small class="premium-context">${escapeHtml([note, renewal && text('renew')].filter(Boolean).join(' '))}</small>` : ''}`;
+  }
+
   // Match GameplayOrderContext::building_seconds/research_seconds and
   // whole_seconds. A working speed bonus is not a percentage off the clock.
-  function premiumExamples(item, planet) {
+  function premiumExamples(item, planet, shop) {
+    if (shop?.preview && item.effects && item.category !== 'resource_pack') {
+      const actual = colonyExamples(item, planet, shop);
+      if (actual) return actual;
+    }
     const effects = item.effects || {};
     const pack = item.category === 'resource_pack';
     if (pack && !planet) return '';
@@ -124,7 +292,8 @@
     const about = named(`commerce.product.${isPack ? 'resource_pack' : item.group}`, item.description || '');
     const active = shop.effects?.some((effect) => effect.item === item.code && unixOf(effect.startsAt) * 1000 <= serverNow() && unixOf(effect.endsAt) * 1000 > serverNow());
     const benefits = isPack ? costList(item.effects) : `<ul class="premium-perks">${effectLines(item.effects).map(line => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`;
-    const examples = premiumExamples(item, planet);
+    const examples = isPack ? premiumExamples(item, planet) : item.group === 'ad_free' ? ''
+      : `<div data-shop-example="${escapeHtml(item.code)}"><small class="premium-context">${escapeHtml(t('gameplay.loading'))}</small></div>`;
     const sale = saleNote({ regular: item.regularPrice ? darkMatterText(item.regularPrice) : '', endsAt: item.saleEndsAt, stockLeft: item.stockLeft });
     const waiting = isWaiting ? `<p class="order-reason">${icon('clock')}<span>${escapeHtml(t('commerce.again_in'))} ${countdown(unixOf(next))}</span></p>` : '';
     return orderCard({

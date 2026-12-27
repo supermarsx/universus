@@ -1556,3 +1556,46 @@ async fn cosmetics_from_the_old_tables_are_carried_over() {
         1
     );
 }
+
+#[tokio::test]
+async fn holiday_portraits_follow_short_annual_utc_windows() {
+    let bazaar = Bazaar::open().await;
+    assert_eq!(
+        bazaar
+            .number(
+                "SELECT count(*) FROM (VALUES
+         ('2026-12-23 23:59:59+00',false,false),
+         ('2026-12-24 00:00:00+00',true,false),
+         ('2026-12-26 23:59:59+00',true,false),
+         ('2026-12-27 00:00:00+00',false,false),
+         ('2026-12-30 23:59:59+00',false,false),
+         ('2026-12-31 00:00:00+00',false,true),
+         ('2027-01-02 23:59:59+00',false,true),
+         ('2027-01-03 00:00:00+00',false,false),
+         ('2027-12-25 01:00:00+02',true,false)
+         ) AS moments(moment,santa,newyear)
+         WHERE portrait_available('santa-avatar',moment::timestamptz) IS DISTINCT FROM santa
+            OR portrait_available('newyear-avatar',moment::timestamptz) IS DISTINCT FROM newyear"
+            )
+            .await,
+        0
+    );
+    let player = bazaar.player("Visitor").await;
+    bazaar.give(player, 2000).await;
+    let before = balance(&bazaar.client, player).await;
+    // The holidays never overlap, so a direct off-season request can be checked on any day.
+    let closed = if bazaar
+        .number("SELECT portrait_available('santa-avatar')::int::bigint")
+        .await
+        == 1
+    {
+        "newyear-avatar"
+    } else {
+        "santa-avatar"
+    };
+    assert!(bazaar
+        .buy(player, "not-in-season", closed, 500, None)
+        .await
+        .is_err());
+    assert_eq!(balance(&bazaar.client, player).await, before);
+}

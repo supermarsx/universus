@@ -92,3 +92,38 @@ test('return shortcuts are limited to the matching credited order and a local pr
   assert.equal(topUpPack({providers:[],packs:[]},1),null);
   assert.equal(topUpPack({providers:[{}],packs:[{darkMatter:50,prices:[]}]},1),null);
 });
+
+test('planet estimates update cards and open details together and fit a phone', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  await page.size(320, 740);
+  const gameplay = read('src/client/gameplay/shared.js');
+  const styles = css.replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
+  const catalog = Object.assign({}, words, JSON.parse(read('locales/en-US/gameplay.json')));
+  await page.js(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(styles)};
+    const language = "en-US", texts = ${JSON.stringify(catalog)}, t = key => texts[key] || key;
+    const $$ = (s, root=document) => [...root.querySelectorAll(s)], numeric = Number;
+    const formatNumber = n => n.toLocaleString('en-US'), escapeHtml = String, formatDuration = String;
+    const captureApi = async path => {
+      if (path.includes('/shipyard/7/')) return {ok:true, value:[{shipType:'rocketLauncher', stats:{attack:80,shield:20,hull:200}}]};
+      return {ok:false};
+    };
+    ${gameplay}
+    ${read('src/client/commerce/shared.js')}
+    ${read('src/client/commerce/shop.js')}
+    const planet = {id:7, name:'New Terra', metal:987654321, crystal:50000, deuterium:400,
+      resources:{energy:{supply:4200, net:100},raidPercent:50}, defences:{rocket_launcher:50}};
+    const shop = {items:[{code:'engineer',effects:{energy:10,defence:10}},
+      {code:'protection',effects:{protection:50}}, {code:'admiral',effects:{fleet_slots:2, ship_losses:5}}]};
+    document.body.innerHTML='<main><div data-shop-example="engineer"></div><div data-shop-example="protection"></div><div data-shop-example="admiral"></div></main><dialog open class="shop-details"><div data-shop-example="engineer"></div></dialog>';
+    await loadShopExamples(document.querySelector('main'),shop,{planet,planets:[planet]});
+  })()`);
+  assert.match(await page.js('document.querySelector("main table").textContent'), /4,200.*4,620/s);
+  assert.match(await page.js('document.querySelector("dialog table").textContent'), /4,000.*4,400/s);
+  assert.match(await page.js('document.querySelector("[data-shop-example=admiral]").textContent'), /Example/);
+  assert.equal(await page.js('document.querySelectorAll("main table").length'), 3);
+  assert(await page.js('document.documentElement.scrollWidth <= innerWidth'));
+  assert.deepEqual(page.errors, []);
+});
