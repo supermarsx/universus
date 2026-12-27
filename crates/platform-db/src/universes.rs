@@ -841,6 +841,7 @@ async fn universe_rows<C: GenericClient + Sync>(
     client: &C,
     id: Option<i64>,
 ) -> DbResult<Vec<UniverseRow>> {
+    // Number 0 stands for the universes on other shards.
     let rows = client
         .query(
             "SELECT id, name, speed, registration_open AND season_access(id,0)<>'ended' AS registration_open, approval_required, signup_announcement, state, seed,
@@ -865,7 +866,6 @@ async fn universe_rows<C: GenericClient + Sync>(
                      WHERE users.universe_id = universes.id
                        AND users.privacy_erased_at IS NULL) AS player_count
              FROM universes
-             -- Number 0 stands for the universes on other shards.
              WHERE id > 0 AND ($1::BIGINT IS NULL OR id = $1)
              ORDER BY id",
             &[&id, &REGISTRATION_RULES],
