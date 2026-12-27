@@ -206,7 +206,8 @@ test('technology badges show base bonuses, next capacity milestones and actual r
   ]);
   assert.match(researchBenefits('laser_technology', 3, nodes), /Level 6/);
   assert.deepEqual(tips.at(-1).rows.map(row => row[1]), ['Level 3', 'Level 6']);
-  assert.match(researchBenefits('laser_technology', 7, nodes), /Required by/);
+  assert.match(researchBenefits('laser_technology', 7, nodes), /Unlocks.*Level 6.*\+1/);
+  assert.doesNotMatch(researchBenefits('laser_technology', 3, nodes), />Effects</);
 });
 
 test('locked cards explain each outstanding facility and research level', () => {

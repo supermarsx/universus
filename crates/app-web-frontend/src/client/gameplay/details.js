@@ -196,7 +196,7 @@
     };
     dialog.insertAdjacentHTML('beforeend', `<h3 tabindex="-1" class="unlock-heading">${icon('tech-tree')}${escapeHtml(t('gameplay.research.tree'))}</h3>
       ${prerequisiteTable(nodes.get(key).requirements)}
-      ${section(direct, 'gameplay.research.required_by', true)}${section(later, 'gameplay.research.indirect', false)}
+      ${section(direct, 'gameplay.research.unlocks', true)}${section(later, 'gameplay.research.indirect', false)}
       <a class="tree-target" href="/research?for=${encodeURIComponent(key)}">${escapeHtml(t('gameplay.research.tree') + ' · ' + nodeName(nodes.get(key)))}</a>`);
     if (focus) {
       const heading = $('.unlock-heading', dialog);

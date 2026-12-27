@@ -14,12 +14,13 @@
   // selected universe's tree, including technologies with no numeric bonus.
   function researchBenefits(key, level, nodes) {
     const badges = [];
+    const unlocks = [];
     const percent = new Intl.NumberFormat(language, { style: 'percent' });
     const name = techName(key);
     const at = (value) => t('gameplay.level', { level: value });
     const add = (symbol, label, rows, note = '', unlock = false) => {
       const card = tipCard({ icon: symbol, title: name, text: described(`gameplay.tech_about.${ruleKey(key)}`), rows, note });
-      badges.push(`<button type="button" class="tip-word research-benefit${unlock ? ' is-unlock' : ''}"${card}>${icon(symbol)}<span>${escapeHtml(label)}</span></button>`);
+      (unlock ? unlocks : badges).push(`<button type="button" class="tip-word research-benefit${unlock ? ' is-unlock' : ''}"${card}>${icon(symbol)}<span>${escapeHtml(label)}</span></button>`);
     };
     const compare = (value) => [[at(level), value(level)], [at(level + 1), value(level + 1), 'good']];
     const gain = {
@@ -57,12 +58,15 @@
     const { direct } = buildingUnlocks(nodes, key);
     if (direct.length) {
       const next = direct.find(({ need }) => numeric(need.level) > level);
-      const label = next ? `${at(numeric(next.need.level))} · ${nodeName(next.node)}` : t('gameplay.research.required_by') + ' · ' + formatNumber(direct.length);
+      const shown = next || direct.at(-1);
+      const label = `${at(numeric(shown.need.level))} · ${nodeName(shown.node)}` +
+        (direct.length > 1 ? '  +' + formatNumber(direct.length - 1) : '');
       const rows = direct.map(({ node, need }) => [nodeName(node), at(numeric(need.level)), need.met ? 'good' : '']);
       add('tech-tree', label, rows, t('gameplay.benefit.unlock'), true);
     }
-    if (!badges.length) add('research', name, []);
-    return `<div class="effects research-benefits"><span class="order-caption">${escapeHtml(t('gameplay.effects'))}</span>${badges.join('')}</div>`;
+    if (!badges.length && !unlocks.length) add('research', name, []);
+    const row = (caption, items) => items.length ? `<div class="benefit-row"><span class="order-caption">${escapeHtml(caption)}</span>${items.join('')}</div>` : '';
+    return `<div class="effects research-benefits">${row(t('gameplay.effects'), badges)}${row(t('gameplay.research.unlocks'), unlocks)}</div>`;
   }
 
   async function loadResearch(root) {

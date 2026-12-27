@@ -325,7 +325,7 @@
   "gameplay.research.advanced": "Investigación avanzada",
   "gameplay.research.list": "Tecnologías",
   "gameplay.research.indirect": "Desbloqueos indirectos",
-  "gameplay.research.required_by": "Necesario para",
+  "gameplay.research.unlocks": "Desbloquea",
   "gameplay.research.tree": "Árbol tecnológico",
   "gameplay.research.queue": "Laboratorio",
   "gameplay.research.queue_empty": "El laboratorio está libre. Elige una tecnología más abajo.",

@@ -47,6 +47,7 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
     assert.ok(result[0].includes(expected), result[0]);
     if (selector === '.need-badge') {
       assert.equal(await page.js("document.querySelectorAll('.need-badge').length"), 1);
+      assert.ok(await page.js(`[...document.querySelectorAll('.need-level,.need-count')].every(e=>Math.abs(e.getBoundingClientRect().height-28.8)<1)`));
       assert.match(result[0], /Laser technology/);
     }
     assert.deepEqual(result.slice(1), [true, 'tip']);
@@ -64,20 +65,20 @@ test('the affordability countdown sits directly below costs and stays compact at
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const escapeHtml = s => String(s).replaceAll('"','&quot;'), thingLink = String, icon = () => '<i class="icon"></i>';
-    const t = key => ({'gameplay.levels.cost':'Cost', 'gameplay.effects':'Effects'})[key];
+    const t = key => ({'forecast.enough_in':'Enough in','gameplay.levels.cost':'Cost', 'gameplay.effects':'Effects'})[key];
     const costList = () => '<ul class="cost"><li>1,100</li><li>750</li><li>150</li></ul>';
     const tipLive = () => '', $ = (s, root) => root.querySelector(s);
     ${shared.slice(shared.indexOf('  function orderCard'), shared.indexOf('  const levelChip'))}
     ${forecast.slice(forecast.indexOf('  const waitMark'), forecast.indexOf('  /** A moon has'))}
     document.body.innerHTML = '<ul>' + orderCard({symbol:'test',title:'Mine',cost:{},stock:{},forecasts:'Speed'}) + '</ul>';
     const mark = document.querySelector('[data-mark]');
-    drawMark(mark, {icons:['wait'],text:'Enough in 2h 16m',label:'Enough in 2h 16m'});
+    drawMark(mark, {icons:['wait'],text:'2h 16m',label:'Enough in 2h 16m'});
     window.clearMark = () => drawMark(mark, {});
   })()`);
   const result = await page.js(`(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect();
     const cost = rect('.order-prices'), mark = rect('.order-prices ~ .order-wait .wait-mark');
-    return [Math.abs(mark.left - cost.left) < 1, Math.abs(mark.top - cost.bottom - 6) < 1,
+    return [Math.abs(rect('.wait-caption').left - cost.left) < 1 && mark.left > rect('.wait-caption').right, Math.abs(mark.top - cost.bottom - 6) < 1,
       mark.height < 30, mark.right <= innerWidth, rect('.order-line').top > mark.bottom];
   })()`);
   assert.deepEqual(result, [true, true, true, true, true]);
@@ -97,7 +98,7 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + shell + read('src/styles/resource_pictures.css'))};
     const pictures = ${JSON.stringify(pictures)}, art = { resourceUrl: name => pictures[name] || '' };
-    const texts = { ...${read('locales/en-US/shell.json')}, ...${read('locales/en-US/gameplay.json')} };
+    const texts = { ...${read('locales/en-US/shell.json')}, ...${read('locales/en-US/forecast.json')}, ...${read('locales/en-US/gameplay.json')} };
     const language = 'en-US', signedOutHandlers = new Set(), numeric = Number, serverNow = Date.now;
     const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
     const t = (key, vars = {}) => (texts[key] || key).replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
@@ -124,7 +125,7 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
       queueList([{ title: 'Metal mine', detail: 'Level 11', remaining: 6330, total: 7200, action: '<button class="secondary compact-button">Cancel</button>' }]) +
       '<ul class="order-grid">' + scene('Metal mine', 'metal_mine', { metal: 34000, crystal: 8110, deuterium: 75 }) +
       scene('Shipyard', 'shipyard', { metal: 123456789012, crystal: 1234567890, deuterium: 12345678 }) + '</ul>';
-    document.querySelectorAll('[data-mark]').forEach(mark => drawMark(mark, {icons:['wait'],text:'Enough in 2h 16m',label:'Enough in 2h 16m'}));
+    document.querySelectorAll('[data-mark]').forEach(mark => drawMark(mark, {icons:['wait'],text:'2h 16m',label:'Enough in 2h 16m'}));
     $('.queue-time').tabIndex = 0;
     $('.queue-time').dataset.tipLive = 'end';
     await Promise.all([...document.images].map(img => img.decode()));
@@ -157,6 +158,10 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
         }
       }
       if (document.documentElement.scrollWidth > innerWidth) bad.push('page overflow');
+      const style = sel => getComputedStyle(document.querySelector(sel));
+      for (const prop of ['height','paddingInline','borderRadius','backgroundColor','fontSize','fontWeight']) {
+        if (style('.wait-mark')[prop] !== style('.order-time')[prop]) bad.push('different timer ' + prop);
+      }
       const tones = ['.wait-mark', '.order-time', '.queue-time'].map(sel => getComputedStyle(document.querySelector(sel)).color);
       if (new Set(tones).size !== 3) bad.push('ambiguous clocks');
       return bad;

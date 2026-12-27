@@ -319,7 +319,7 @@
   "gameplay.research.advanced": "Advanced research",
   "gameplay.research.list": "Technologies",
   "gameplay.research.indirect": "Indirect unlocks",
-  "gameplay.research.required_by": "Required by",
+  "gameplay.research.unlocks": "Unlocks",
   "gameplay.research.tree": "Tech tree",
   "gameplay.research.queue": "Laboratory",
   "gameplay.research.queue_empty": "The laboratory is free. Choose a technology below.",
