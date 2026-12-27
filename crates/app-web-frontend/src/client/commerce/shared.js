@@ -23,6 +23,12 @@
         'memester-avatar', 'catpilot-avatar', 'voidwhale-avatar', 'solaris-avatar',
         'archivist-avatar', 'spore-avatar', 'eclipse-avatar'
       ],
+      legends: [
+        'blackhole-avatar', 'fighter-avatar', 'ocean-avatar', 'commander-avatar',
+        'uwu-avatar', 'lonely-avatar', 'boss-avatar', 'fans-avatar',
+        'santa-avatar', 'mother-avatar', 'father-avatar', 'newyear-avatar',
+        'matrix-cruiser'
+      ],
       matter: [
         'ad-free', 'dm-500', 'dm-2500', 'dm-6500',
         'dm-15000', ':pack', ':booster', ':officer',

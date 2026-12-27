@@ -190,6 +190,7 @@ impl Database {
                      FROM cosmetics LEFT JOIN player_cosmetics AS owned
                        ON owned.cosmetic_code = cosmetics.code AND owned.user_id = $1
                      WHERE cosmetics.active AND cosmetics.price IS NOT NULL
+                       AND portrait_available(cosmetics.code)
                      ORDER BY cosmetics.position, cosmetics.code"
                 ),
                 &[&user_id],
@@ -375,7 +376,7 @@ impl Database {
         let cosmetic = transaction
             .query_opt(
                 &format!(
-                    "SELECT {COSMETIC_COLUMNS} FROM cosmetics WHERE code = $1 AND active FOR SHARE"
+                    "SELECT {COSMETIC_COLUMNS} FROM cosmetics WHERE code = $1 AND active AND portrait_available(code) FOR SHARE"
                 ),
                 &[&input.code],
             )

@@ -1,4 +1,5 @@
 :root {
+  --shop-legends: url(static:shop-legends.webp);
   --shop-avatars: url(static:shop-avatars.webp);
   --shop-premium: url(static:shop-premium.webp);
   --shop-matrix: url(static:shop-matrix.webp);
