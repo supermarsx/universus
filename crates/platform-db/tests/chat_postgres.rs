@@ -882,3 +882,45 @@ async fn chat_history_window_precedes_paging_and_reply_validation() {
         Err(ChatError::LineNotFound)
     ));
 }
+
+#[tokio::test]
+async fn global_mentions_are_private_deduped_and_respect_blocks() {
+    let world = World::new().await;
+    let (anna, ben) = (world.player("Anna").await, world.player("Ben").await);
+    let global = world.channel(anna, ChatChannelKind::Global).await.unwrap();
+    world.no_pause().await;
+    let db = &world.database;
+    assert_eq!(db.chat_mentions(anna, "BE").await.unwrap()[0]["id"], ben);
+    assert!(db.chat_mentions(anna, "%_").await.is_err());
+    let count = || async {
+        db.list_notifications(ben, false, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|n| n.type_name == "chat_mention")
+            .count()
+    };
+    for _ in 0..2 {
+        db.send_chat_line(anna, global, "mention-one", "@Ben, @ben and @Anna")
+            .await
+            .unwrap();
+    }
+    assert_eq!(count().await, 1);
+    assert!(!db
+        .list_notifications(anna, false, 50)
+        .await
+        .unwrap()
+        .iter()
+        .any(|n| n.type_name == "chat_mention"));
+    world
+        .send(anna, global, "test@ben @@Ben @Ben-else")
+        .await
+        .unwrap();
+    assert_eq!(count().await, 1);
+    db.block_player(ben, BlockTarget::Id(anna), BlockScope::Chat, None)
+        .await
+        .unwrap();
+    assert!(db.chat_mentions(anna, "be").await.unwrap().is_empty());
+    world.send(anna, global, "@Ben hello").await.unwrap();
+    assert_eq!(count().await, 1);
+}

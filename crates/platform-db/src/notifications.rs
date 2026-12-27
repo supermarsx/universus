@@ -52,6 +52,7 @@ pub const NOTICE_EVENTS: &[&str] = &[
     "attack_turned_back",
     "building_adjusted",
     "building_complete",
+    "chat_mention",
     "chat_muted",
     "chat_unmuted",
     "circular",

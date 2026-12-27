@@ -20,6 +20,7 @@ use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/chat/mentions", ActorPolicy::Player),
     rule!("GET", "/api/chat/channels", ActorPolicy::Player),
     rule!(
         "GET",
@@ -50,6 +51,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
+        .route("/api/chat/mentions", get(mentions_handler))
         .route("/api/chat/channels", get(channels_handler))
         .route("/api/chat/channels/:channel_id/lines", get(history_handler))
         .route("/api/chat/channels/:channel_id/lines", post(send_handler))
@@ -141,6 +143,25 @@ struct ReactionRequest {
 struct ReportRequest {
     reason: String,
     note: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MentionSearch {
+    prefix: String,
+}
+
+async fn mentions_handler(
+    AuthUser(user): AuthUser,
+    Query(search): Query<MentionSearch>,
+    Extension(database): Db,
+) -> Handled {
+    let (user_id, database) = caller(&user, database)?;
+    Ok(success(
+        database
+            .chat_mentions(user_id, &search.prefix)
+            .await
+            .map_err(refuse)?,
+    ))
 }
 
 async fn channels_handler(AuthUser(user): AuthUser, Extension(database): Db) -> Handled {

@@ -197,7 +197,75 @@ async fn line_reactions<C: GenericClient + Sync>(
 const SENT_AT: &str =
     "to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sent_at";
 
+// Keep mention boundaries in sync with the browser. Work only on the filtered
+// line and bound the number of distinct targets regardless of message length.
+fn mention_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+    for (offset, _) in text.match_indices('@') {
+        if text[..offset]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c == '@' || part(c))
+        {
+            continue;
+        }
+        let name = text[offset + 1..]
+            .split(|c| !part(c))
+            .next()
+            .unwrap_or_default();
+        if name.is_ascii() && (3..=32).contains(&name.len()) {
+            let lower = name.to_ascii_lowercase();
+            if !names.contains(&lower) {
+                names.push(lower);
+            }
+            if names.len() == 5 {
+                break;
+            }
+        }
+    }
+    names
+}
+
 impl Database {
+    pub async fn chat_mentions(
+        &self,
+        user: i32,
+        prefix: &str,
+    ) -> ChatResult<Vec<serde_json::Value>> {
+        if !(2..=32).contains(&prefix.len())
+            || !prefix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err(ChatError::Invalid("Invalid player prefix".into()));
+        }
+        let rows = self.pool.get().await?.query(
+            "WITH matches AS MATERIALIZED (
+                SELECT u.id, u.username, u.universe_id FROM users me JOIN users u ON u.universe_id=me.universe_id
+                WHERE me.id=$1 AND me.privacy_erased_at IS NULL AND NOT me.is_banned
+                  AND NOT me.privacy_restriction_active AND u.id<>me.id AND NOT u.is_bot
+                  AND u.deleted_at IS NULL AND u.privacy_erased_at IS NULL AND NOT u.privacy_erasure_pending
+                  AND NOT u.privacy_restriction_active AND NOT u.is_banned
+                  AND starts_with(lower(u.username), $2)
+                  AND NOT player_has_blocked(me.id,u.id,'chat')
+                  AND NOT player_has_blocked(u.id,me.id,'chat')
+                ORDER BY lower(u.username),u.id LIMIT 5
+             ), board AS (
+                SELECT s.user_id, ROW_NUMBER() OVER (ORDER BY s.total_score DESC, s.total_reached_at, s.user_id) AS rank
+                FROM leaderboard_accounts a JOIN player_scores s ON s.user_id=a.user_id
+                WHERE a.universe_id=(SELECT universe_id FROM matches LIMIT 1)
+             )
+             SELECT jsonb_build_object('id',m.id,'username',m.username,'rank',board.rank,'allianceTag',a.tag,
+                'avatar',(SELECT cosmetic_code FROM player_cosmetics WHERE user_id=m.id AND kind='avatar' AND worn),
+                'badges',COALESCE((SELECT jsonb_agg(jsonb_build_object('code',b.code,'name',b.name,'description',b.description) ORDER BY d.display_slot)
+                   FROM user_badges d JOIN badges b ON b.id=d.badge_id WHERE d.user_id=m.id AND d.display_slot IS NOT NULL),'[]'::jsonb))
+             FROM matches m LEFT JOIN board ON board.user_id=m.id
+             LEFT JOIN alliance_members am ON am.user_id=m.id LEFT JOIN alliances a ON a.id=am.alliance_id
+             ORDER BY lower(m.username),m.id", &[&user,&prefix.to_ascii_lowercase()]).await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// The channels this player can use now, the universe's first.
     pub async fn chat_channels(&self, user_id: i32) -> ChatResult<Vec<ChatChannelRow>> {
         let client = self.pool.get().await?;
@@ -384,6 +452,32 @@ impl Database {
                     &[&account.get::<_, i64>("universe_id"), &line.id, &user_id],
                 )
                 .await?;
+        }
+        if channel.kind == ChatChannelKind::Global {
+            let names = mention_names(&line.text);
+            if !names.is_empty() {
+                let targets = transaction.query(
+                    "SELECT id FROM users WHERE universe_id=$1 AND id<>$2
+                      AND lower(username)=ANY($3::text[]) AND NOT is_bot AND NOT is_banned
+                      AND deleted_at IS NULL AND privacy_erased_at IS NULL
+                      AND NOT privacy_erasure_pending AND NOT privacy_restriction_active
+                      AND chat_channel_is_open_to($4,id)
+                      AND NOT player_has_blocked(id,$2,'chat') AND NOT player_has_blocked($2,id,'chat')
+                     ORDER BY id LIMIT 5",
+                    &[&account.get::<_,i64>("universe_id"), &user_id, &names, &channel_id]).await?;
+                for target in targets {
+                    let notice = crate::NotificationInput {
+                        metadata: Some(
+                            serde_json::json!({"event":"chat_mention", "fromUserId":user_id,
+                            "lineId":line.id, "channelId":channel_id}),
+                        ),
+                        ..crate::NotificationInput::of(target.get("id"), "chat_mention")
+                    };
+                    crate::notify(&transaction, &notice)
+                        .await
+                        .map_err(|error| ChatError::Database(error.to_string()))?;
+                }
+            }
         }
         transaction.commit().await?;
         Ok(ChatSendResult {

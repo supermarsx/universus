@@ -33,6 +33,10 @@ async fn lines_are_sent_read_and_reported() {
     let db = TestDatabase::create().await;
     let app = router(&db);
     let (anna, ben) = (verified(&db, "Anna").await, verified(&db, "Ben").await);
+    let matches = ok(&app, "GET", "/api/chat/mentions?prefix=Be", &anna, None).await;
+    assert_eq!(matches[0]["username"], "Ben");
+    assert!(matches[0]["badges"].is_array());
+    assert!(matches[0].get("email").is_none());
     let channels = ok(&app, "GET", "/api/chat/channels", &anna, None).await;
     let kinds = channels
         .as_array()
