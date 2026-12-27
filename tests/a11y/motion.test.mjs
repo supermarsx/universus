@@ -57,6 +57,7 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
     const t = (key, values) => key + (values?.amount ?? ''), icon = name => '<i class="icon i-' + name + '"></i>';
     const escapeHtml = String, numeric = Number, formatNumber = String;
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    ${source('client/tooltip.js').split('\n').find(line => line.includes('const tipText ='))}
     ${costs}
     document.body.innerHTML = ${JSON.stringify(effects + choices)} + costList({ metal: 60, crystal: 15 }, { metal: 55, crystal: 15 });
     ${source('client/motion_setting.js')}
@@ -98,6 +99,7 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
         others: all('[aria-pressed=false],[aria-selected=false]').map(line),
         tabs: all('.tab.active,.colony-choice,.segmented span').map(line),
         warning: all('.cost .i-warning').length,
+        tip: document.querySelector('.cost .is-short')?.dataset.tip,
         shortage: document.querySelector('.cost .is-short .sr-only:last-child')?.textContent
       };
     })()`);
@@ -105,6 +107,7 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
     assert.deepEqual(result.others, Array(4).fill('none'));
     if (value === 'active') assert.deepEqual(result.tabs, Array(3).fill('underline'));
     assert.equal(result.warning, 1);
+    assert.ok(result.tip.endsWith('shell.cost.missing5'));
     assert.equal(result.shortage, 'shell.cost.missing5');
   }
 });

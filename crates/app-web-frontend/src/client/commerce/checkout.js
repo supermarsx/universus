@@ -11,7 +11,7 @@
     return `<section class="order-section"><h2>${escapeHtml(t('commerce.tab.buy'))}</h2>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}<p>${escapeHtml(t('commerce.buy.about'))}${offer.supportsGifts ? ' ' + escapeHtml(t('commerce.pack_gift.options')) : ''}</p><ul class="order-grid">${offer.packs.map((pack) => orderCard({
       symbol: 'darkMatter', portrait: shopArt(pack.code, 'pack'), title: darkMatterText(pack.darkMatter), about: t('commerce.buy.once'), key: pack.code,
       body: `<ul class="money-list">${pack.prices.map(price).join('')}</ul>`,
-      action: `${offer.supportsGifts ? `<button type="button" class="secondary" data-gift-pack data-pack="${escapeHtml(pack.code)}">${icon('gift')}${escapeHtml(t('commerce.pack_gift.send'))}</button>` : ''}<button type="button" data-pack="${escapeHtml(pack.code)}" aria-label="${escapeHtml(t('commerce.buy.choose_named', { name: darkMatterText(pack.darkMatter) }))}">${escapeHtml(t('commerce.buy.choose'))}</button>`
+      action: `${offer.supportsGifts ? `<button type="button" class="secondary" data-gift-pack data-pack="${escapeHtml(pack.code)}">${icon('darkMatter')}${escapeHtml(t('commerce.pack_gift.send'))}</button>` : ''}<button type="button" data-pack="${escapeHtml(pack.code)}" aria-label="${escapeHtml(t('commerce.buy.choose_named', { name: darkMatterText(pack.darkMatter) }))}">${escapeHtml(t('commerce.buy.choose'))}</button>`
     })).join('')}</ul></section>`;
   }
 
