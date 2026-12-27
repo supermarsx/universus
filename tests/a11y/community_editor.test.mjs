@@ -21,7 +21,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
     const language = 'en-US', texts = ${JSON.stringify(words)}, t = key => texts[key] || key, formatNumber = String, id = String;
     const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     const icon = () => '', playerName = escapeHtml, emptyState = String, dataTable = () => '', SCORE_KINDS = [], scoreName = String;
-    const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, feedback = () => {}, notify = () => {};
+    const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, feedback = (form, message) => { form.querySelector('.form-feedback').textContent = message; }, notify = () => {};
     const numeric = Number, validateForm = form => form.checkValidity(), withButtonLock = (_, f) => f(), openDialog = d => d.showModal();
     const jsonBody = JSON.stringify, query = () => new URLSearchParams(window.search || '');
     window.lookups = []; window.orders = [];
@@ -41,6 +41,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
         recentAchievements:[{code:'new',name:'Default name',names:{'en-US':'Explorer <img>'},points:10,unlockedAt:12}],
         spyReports:[{id:73,createdAt:15,targetKind:'moon',galaxy:1,system:207,position:6}]
       };
+      if (opts && window.refuse) throw new Error('Try again');
       if (opts) { orders.push({path, ...opts}); return JSON.parse(opts.body); }
       return {id:7,username:'Joe',badges:[],bio:${JSON.stringify(original)}};
     };
@@ -52,7 +53,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   await page.js('document.querySelector("[data-edit-bio]").click()');
   assert.equal(await page.js('document.querySelector("textarea").value'), original);
-  assert.equal(await page.js('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth'), true);
+  assert.equal(await page.js('document.querySelector("#profile-editor").scrollWidth <= document.querySelector("#profile-editor").clientWidth'), true);
   await page.js(`window.area = document.querySelector('textarea'), area.setSelectionRange(area.value.length - 2, area.value.length),
     document.querySelector('[data-insert-ref="player"]').click()`);
   assert.deepEqual(await page.js('lookups'), []);
@@ -64,18 +65,34 @@ test('public bios preserve artwork, preview internal references on demand and sa
   await page.js(`window.change = s => { area.value = s; area.dispatchEvent(new Event('input')); },
     change(String.fromCodePoint(128640).repeat(5000))`);
   assert.equal(await page.js('area.checkValidity() && document.querySelector("[data-community-output]").hidden'), true);
-  await page.js('change(area.value + "x"), document.querySelector("dialog form").requestSubmit()');
+  await page.js('change(area.value + "x"), document.querySelector("#profile-editor").requestSubmit()');
   assert.deepEqual(await page.js('orders'), []);
   assert.equal(await page.js('document.querySelector("select[name=flag]").value'), '');
-  await page.js('document.querySelector("select[name=flag]").value = "PT"');
-  await page.js(`change(${JSON.stringify(expected)}), document.querySelector('dialog form').requestSubmit()`);
+  await page.js('window.picker = document.querySelector("select[name=flag]"), picker.value = "PT", picker.dispatchEvent(new Event("change"))');
+  assert.equal(await page.js('document.querySelector("[data-flag-preview] .profile-flag").title'), 'Portugal');
+  await page.js(`window.refuse=true, change(${JSON.stringify(expected)}), document.querySelector('#profile-editor button[type=submit]').click()`);
+  assert.equal(await page.js('document.querySelector("#profile-editor .form-feedback").textContent'), 'Try again');
+  assert.equal(await page.js('!area.disabled && !picker.disabled && picker.value === "PT"'), true);
+  assert.equal(await page.js('area.value'), expected);
+  await page.js('window.refuse=false');
+  await page.js(`change(${JSON.stringify(expected)}), document.querySelector('#profile-editor').requestSubmit()`);
   assert.deepEqual(await page.js('orders'), [{path:'/api/users/me/bio',method:'PUT',body:JSON.stringify({bio:expected,flag:'PT'})}]);
   assert.equal(await page.js('document.querySelector(".profile-flag").getAttribute("aria-label")'), 'Portugal');
   assert.equal(await page.js('document.querySelector("[data-bio] a").textContent'), '@Mira');
   assert.equal(await page.js('document.querySelectorAll(".profile-intel").length'), 0);
+  await page.js('document.querySelector("[data-edit-bio]").click()');
+  assert.equal(await page.js('document.querySelector("dialog")'), null);
+  assert.equal(await page.js('document.querySelector("select[name=flag]").value'), 'PT');
+  await page.js('document.querySelector("textarea").value="discard", document.querySelector("[data-cancel-bio]").click()');
+  await page.js('document.querySelector("[data-edit-bio]").click()');
+  assert.equal(await page.js('document.querySelector("textarea").value'), expected);
+  await page.js('document.querySelector("select[name=flag]").value="", document.querySelector("#profile-editor").requestSubmit()');
+  assert.equal(await page.js('orders.length'), 2);
+  assert.equal(await page.js('document.querySelector(".profile-flag")'), null);
   await page.js('window.search = "id=8", load()');
   assert.equal(await page.js('document.querySelector(".profile-rank a").textContent'), '#62');
   assert.equal(await page.js('document.querySelector(".profile-rank a").getAttribute("href")'), '/leaderboard?category=total&page=2');
+  assert.equal(await page.js('document.querySelector(".profile-milestones small")'), null);
   assert.equal(await page.js('document.querySelector(".profile-milestones strong").textContent'), 'Explorer <img>');
   assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".profile-intel li a"),a=>a.getAttribute("href"))'), ['/galaxy?at=1:207:6','/reports?spy=73','/simulator?spy=73']);
   assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));

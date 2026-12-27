@@ -26,7 +26,7 @@ try {
     const apiPrefix='', numeric=Number, formatNumber=String, formatDateTime=String, jsonBody=JSON.stringify;
     const can=role=>window.rights.includes(role);
     window.rights=['user:read','user:warn','user:personal'];
-    const rows=[{id:7,shardId:'north',username:'<img>',universeId:1,totalScore:22,canViewGame:true},
+    const rows=[{id:7,shardId:'north',username:'<img>',universeId:1,leaderboardRank:3,totalScore:22,canViewGame:true},
       {id:7,shardId:'south',username:'A'.repeat(50),universeId:2,totalScore:42}];
     const listed=r=>({ rows:r }), loading=()=>{}, finish=()=>{}, missingShards=()=>'', failure=(_,e)=>{throw e;};
     const registerView=()=>{}, withButtonLock=(_,f)=>f(), notify=e=>{throw Error(e.text)}, done=()=>{};
@@ -52,6 +52,7 @@ try {
     ${components.slice(components.indexOf('function dataTable('),components.indexOf('  // Give fast views'))}
     ${common.slice(common.indexOf('const DAY ='),common.indexOf('  function act('))}
     ${common.slice(common.indexOf('function wireActions('),common.indexOf('  /** Tabs.'))}
+    ${read('src/client/people/gifts.js')}
     ${read('src/client/people/players.js')}
     ${components.split('\n').find(line => line.includes('const statusChip ='))}
     ${playerDetail.slice(playerDetail.indexOf('  function playerActions'), playerDetail.indexOf('  function personalOf'))}
@@ -62,6 +63,8 @@ try {
   const fits = 'document.documentElement.scrollWidth <= innerWidth';
   assert(await tab.js(fits));
   await tab.js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  assert.match(await tab.js('document.querySelector("[data-sort=leaderboard]").textContent'), /Leaderboard/);
+  assert.equal(await tab.js('document.querySelector("tbody tr td:nth-child(2)").textContent.trim()'), '#3');
   await tab.click('[data-pick]');
   assert(await tab.js('document.querySelector("[data-select-page]").indeterminate'));
   await tab.click('[data-select-page]');
@@ -84,7 +87,7 @@ try {
   }
   await tab.js('window.large=true,rights=["user:read","user:warn"],draw()');
   assert.equal(await tab.js('document.querySelectorAll("tbody tr").length'),50);
-  await tab.click('[data-sort=id]');
+  await tab.click('[data-sort=leaderboard]');
   assert(await tab.until('document.querySelector("[data-pick]")?.dataset.pick==="100000"'));
   await tab.click('[data-pick]');
   const scroll = dest => tab.js(`(()=>{const p=document.querySelector('.player-window');p.scrollTop=${dest};return true})()`);

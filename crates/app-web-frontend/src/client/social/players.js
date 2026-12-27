@@ -42,7 +42,7 @@
   function recentMilestones(items) {
     if (!items?.length) return '';
     const rows = entries => `<ul class="profile-milestones">${entries.map(item =>
-      `<li>${goalPicture(item)}<div><strong>${escapeHtml(achievementName(item))}</strong><small>${momentOf(item.unlockedAt)}</small></div>
+      `<li>${goalPicture(item)}<div><strong>${escapeHtml(achievementName(item))}</strong></div>
         <span>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</span></li>`).join('')}</ul>`;
     return `<h3>${escapeHtml(t('social.profile.recent'))}</h3>${rows(items.slice(0, 5))}
       ${items.length > 5 ? `<details class="profile-history"><summary>${escapeHtml(t('social.profile.older'))} · ${formatNumber(items.length - 5)}</summary>${rows(items.slice(5))}</details>` : ''}`;
@@ -58,6 +58,56 @@
         <div class="button-row"><a class="button secondary compact-button" href="/reports?spy=${id(report.id)}">${icon('m-espionage')}${escapeHtml(t('gameplay.fleet.open_spy'))}</a>
         <a class="button secondary compact-button" href="/simulator?spy=${id(report.id)}">${escapeHtml(t('page.simulator'))}</a></div>
       </li>`).join('')}</ul></section>`;
+  }
+
+  function wireProfileEditor(root, player) {
+    const open = $('[data-edit-bio]', root);
+    const form = $('#profile-editor', root);
+    const output = $('[data-bio]', root);
+    const close = () => {
+      form.hidden = true;
+      form.replaceChildren();
+      output.hidden = open.hidden = false;
+      open.focus({ preventScroll: true });
+    };
+    open.addEventListener('click', () => {
+      form.innerHTML = `<div class="profile-flag-field">${flagChooser(player.flag)}
+          <span data-flag-preview>${profileFlag(player.flag)}</span></div>
+        ${communityEditor('player-bio', 'bio', t('social.profile.bio'), player.bio)}
+        <p class="form-feedback" role="status"></p><div class="button-row">
+        <button type="button" class="secondary" data-cancel-bio>${escapeHtml(t('shell.cancel'))}</button>
+        <button type="submit">${escapeHtml(t('social.save'))}</button></div>`;
+      output.hidden = open.hidden = true;
+      form.hidden = false;
+      wireCommunityEditors(form);
+      form.elements.flag.addEventListener('change', () => {
+        $('[data-flag-preview]', form).innerHTML = profileFlag(form.elements.flag.value);
+      });
+      $('[data-cancel-bio]', form).addEventListener('click', close);
+      form.elements.bio.focus({ preventScroll: true });
+    });
+    let busy = false;
+    whenSent(form, async fields => {
+      if (busy || form.hidden) return;
+      const flag = fields.flag.value;
+      const body = jsonBody({ bio: fields.bio.value, flag });
+      busy = true;
+      const controls = Array.from(fields).filter(field => !field.disabled);
+      controls.forEach(field => { field.disabled = true; });
+      try {
+        const saved = await api('/api/users/me/bio', { method: 'PUT', body });
+        player.flag = flag;
+        player.bio = saved.bio;
+        $('[data-profile-flag]', root).innerHTML = profileFlag(flag);
+        output.innerHTML = player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'));
+        wireCommunityText(output);
+        close();
+        notify({ tone: 'good', id: 'order', text: t('social.saved') });
+      } finally {
+        controls.forEach(field => { field.disabled = false; });
+        busy = false;
+      }
+    });
   }
 
   async function loadPlayer(root) {
@@ -81,8 +131,8 @@
       root.innerHTML = `
         <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}<span data-profile-flag>${profileFlag(player.flag)}</span></h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
-        ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio>${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
-          <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div></section>` : ''}
+        ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio aria-controls="profile-editor">${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
+          <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div>${isMe ? '<form id="profile-editor" method="post" hidden novalidate></form>' : ''}</section>` : ''}
         ${isMe ? '' : profileReports(player.spyReports)}
         <div class="columns"><section class="panel">${panelHead(t('social.profile.standing'))}${dataTable({
           caption: t('social.profile.standing_caption'), rows: SCORE_KINDS, empty: '', columns: [
@@ -93,21 +143,7 @@
         })}</section>
         <section class="panel">${panelHead(t('page.achievements'))}<p class="big-number">${escapeHtml(t('social.achievements.points', { count: numeric(player.achievementPoints) }))}</p><p>${escapeHtml(t('social.profile.earned', { count: numeric(player.achievementsEarned) }))}</p>${recentMilestones(player.recentAchievements)}<h3>${escapeHtml(t('social.badges'))}</h3>${player.badges.length ? badgeTiles(player.badges) : emptyState(t('social.profile.no_badges'))}</section></div>`;
       wireCommunityText(root);
-      if (isMe) $('[data-edit-bio]', root).addEventListener('click', () => formDialog({
-        title: t('social.profile.edit_bio'), submit: t('social.save'),
-        fields: flagChooser(player.flag) + communityEditor('player-bio', 'bio', t('social.profile.bio'), player.bio),
-        opened: wireCommunityEditors,
-        task: async fields => {
-          const saved = await api('/api/users/me/bio', { method: 'PUT', body: jsonBody({ bio: fields.bio.value, flag: fields.flag.value }) });
-          player.flag = fields.flag.value;
-          $('[data-profile-flag]', root).innerHTML = profileFlag(player.flag);
-          player.bio = saved.bio;
-          const output = $('[data-bio]', root);
-          output.innerHTML = player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'));
-          wireCommunityText(output);
-          return t('social.saved');
-        }
-      }));
+      if (isMe) wireProfileEditor(root, player);
       $('[data-block]', root)?.addEventListener('click', () => openBlock(player.username, reload, block || player.id));
       $('[data-report]', root)?.addEventListener('click', () => openReport({ title: t('social.report.name_title', { name: player.username }), address: '/api/player-reports', target: { kind: 'player_name', targetId: player.id } }));
       finish(root);

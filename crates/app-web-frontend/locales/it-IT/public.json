@@ -54,6 +54,7 @@
   "public.passkey.options": "Il browser non ha potuto leggere la richiesta di passkey. Aggiorna la pagina e ricomincia.",
   "public.passkey.not_allowed": "Il browser non ha completato la verifica. La richiesta potrebbe essere stata chiusa o bloccata oppure il tempo è scaduto. Tieni attiva questa scheda e scegli un gestore di passkey o una chiave di sicurezza con PIN o verifica biometrica.",
   "public.passkey.device": "Il browser o l’autenticatore non supporta la verifica richiesta. Prova con un browser aggiornato o una chiave di sicurezza con PIN.",
+  "public.passkey.unavailable": "Le passkey non sono disponibili su questo sito.",
   "public.passkey.failed": "Il browser non ha completato la richiesta di passkey. Prova un altro autenticatore o usa il codice di verifica.",
   "public.passkey.rejected": "Verifica della passkey non riuscita. Usa un codice dell’app o di riserva.",
   "public.login.use_backup": "Usa un codice di riserva",

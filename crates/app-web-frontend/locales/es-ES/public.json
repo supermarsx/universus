@@ -54,6 +54,7 @@
   "public.passkey.options": "El navegador no pudo leer la solicitud de clave de acceso. Actualiza la página y vuelve a empezar.",
   "public.passkey.not_allowed": "El navegador no completó la verificación. Puede que la solicitud se cerrara, caducara o se bloqueara. Mantén esta pestaña activa y elige un proveedor de claves de acceso o una llave de seguridad compatible con PIN o biometría.",
   "public.passkey.device": "El navegador o el autenticador no admite la verificación solicitada. Prueba con un navegador actualizado o una llave de seguridad con PIN.",
+  "public.passkey.unavailable": "Las claves de acceso no están disponibles en este sitio.",
   "public.passkey.failed": "El navegador no completó la solicitud de clave de acceso. Prueba otro autenticador o usa tu código de verificación.",
   "public.passkey.rejected": "No se pudo verificar la llave de acceso. Usa un código de la aplicación o de reserva.",
   "public.login.use_backup": "Usar un código de reserva",

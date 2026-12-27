@@ -158,6 +158,7 @@ fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>, personal: bool
         "canViewGame": eligible.contains(&player.id),
         "allianceTag": player.alliance_tag,
         "totalScore": player.total_score,
+        "leaderboardRank": player.leaderboard_rank,
         "banned": player.is_banned,
         "isBot": player.is_bot,
         "onVacation": player.on_vacation,

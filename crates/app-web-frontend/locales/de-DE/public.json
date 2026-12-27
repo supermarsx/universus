@@ -54,6 +54,7 @@
   "public.passkey.options": "Der Browser konnte die Passkey-Anfrage nicht lesen. Lade die Seite neu und versuche es erneut.",
   "public.passkey.not_allowed": "Der Browser hat die Prüfung nicht abgeschlossen. Die Anfrage wurde möglicherweise geschlossen oder blockiert oder die Zeit ist abgelaufen. Lass diesen Tab aktiv und wähle einen Passkey-Anbieter oder Sicherheitsschlüssel mit PIN oder Biometrie.",
   "public.passkey.device": "Dieser Browser oder Authentifikator unterstützt die erforderliche Prüfung nicht. Versuche es mit einem aktuellen Browser oder einem Sicherheitsschlüssel mit PIN.",
+  "public.passkey.unavailable": "Passkeys sind auf dieser Seite nicht verfügbar.",
   "public.passkey.failed": "Der Browser konnte die Passkey-Anfrage nicht abschließen. Verwende einen anderen Authentifikator oder deinen Bestätigungscode.",
   "public.passkey.rejected": "Passkey konnte nicht bestätigt werden. Verwende einen App- oder Ersatzcode.",
   "public.login.use_backup": "Ersatzcode verwenden",

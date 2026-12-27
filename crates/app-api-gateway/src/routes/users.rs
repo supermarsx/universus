@@ -9,7 +9,6 @@ use game_leaderboard::Board;
 use platform_db::{Database, PlayerProfileRow, PlayerStanding};
 use serde_json::{json, Value};
 
-use super::achievements::badge_json;
 use super::leaderboard::{
     by_category, player, ranking, scores_json, unavailable, RankingParameters,
 };
@@ -223,7 +222,10 @@ fn profile_json(profile: &PlayerProfileRow) -> Value {
         "achievementPoints": profile.achievement_points,
         "achievementsEarned": profile.achievements_earned,
         "recentAchievements":profile.recent_achievements,
-        "badges": profile.badges.iter().map(badge_json).collect::<Vec<_>>(),
+        "badges": profile.badges.iter().map(|badge| json!({
+            "id": badge.id, "code": badge.code, "name": badge.name,
+            "description": badge.description, "displaySlot": badge.display_slot
+        })).collect::<Vec<_>>(),
     });
     if let Some(flag) = &profile.profile_flag {
         answer["flag"] = json!(flag);

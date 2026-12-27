@@ -47,7 +47,7 @@
     const list = info.keys.map(({ name }, index) => `<li><bdi>${escapeHtml(name)}</bdi>
         <button type="button" class="secondary compact-button" data-remove-key="${index}" aria-label="${label('account.passkey.remove_named', { name })}">${label('account.passkey.remove')}</button></li>`).join('');
     const canAdd = info.available && supportsPasskeys(true);
-    const add = !canAdd ? `<p class="field-hint">${label('account.passkey.unsupported')}</p>`
+    const add = !canAdd ? `<p class="field-hint">${label(info.available ? 'account.passkey.unsupported' : 'public.passkey.unavailable')}</p>`
       : info.keys.length >= 10 ? `<p class="field-hint">${label('account.passkey.limit')}</p>`
         : `<form method="post" class="stacked-form narrow-form" novalidate>
             ${accountField({ id: 'key-name', label: t('account.passkey.name'), attributes: 'type="text" name="keyName" required maxlength="64" autocomplete="off"' })}

@@ -54,6 +54,7 @@
   "public.passkey.options": "Le navigateur n’a pas pu lire la demande de clé d’accès. Actualisez la page et recommencez.",
   "public.passkey.not_allowed": "Le navigateur n’a pas terminé la vérification. La demande a pu être fermée ou bloquée, ou le délai a expiré. Gardez cet onglet actif et choisissez un fournisseur de clés d’accès ou une clé de sécurité compatible avec un code PIN ou la biométrie.",
   "public.passkey.device": "Ce navigateur ou cet authentificateur ne prend pas en charge la vérification demandée. Essayez un navigateur à jour ou une clé de sécurité avec code PIN.",
+  "public.passkey.unavailable": "Les clés d’accès ne sont pas disponibles sur ce site.",
   "public.passkey.failed": "Le navigateur n’a pas pu traiter la demande de clé d’accès. Essayez un autre authentificateur ou utilisez votre code de vérification.",
   "public.passkey.rejected": "La vérification de la clé a échoué. Utilisez un code de l’application ou un code de secours.",
   "public.login.use_backup": "Utiliser un code de secours",

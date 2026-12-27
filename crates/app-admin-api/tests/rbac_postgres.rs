@@ -883,6 +883,26 @@ async fn player_pages_keep_personal_sort_private_and_use_an_id_tie_breaker() {
     let staff = site.staff("Zeta", "mod").await;
     let a = site.account("Ada").await;
     let b = site.account("Beryl").await;
+    site.sql
+        .execute(
+            "INSERT INTO player_scores (user_id,total_score) VALUES ($1,10),($2,20)
+         ON CONFLICT (user_id) DO UPDATE SET total_score=EXCLUDED.total_score",
+            &[&a, &b],
+        )
+        .await
+        .unwrap();
+    for (query, expected, rank) in [
+        ("sort=leaderboard", b, 1),
+        ("sort=leaderboard&direction=desc", a, 2),
+        ("search=Ada", a, 2),
+    ] {
+        let path = format!("GET /api/admin/users?{query}&limit=1");
+        let (status, body) = site.call(&path, &staff, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let row = &body["data"]["players"][0];
+        assert_eq!(row["id"], expected, "{body}");
+        assert_eq!(row["leaderboardRank"], rank, "{body}");
+    }
     for (query, expected) in [
         ("sort=inactivity", StatusCode::FORBIDDEN),
         ("inactivity=long", StatusCode::FORBIDDEN),
@@ -967,6 +987,7 @@ async fn player_pages_at_100000_accounts() {
         "id",
         "username",
         "universe",
+        "leaderboard",
         "alliance",
         "score",
         "registered",

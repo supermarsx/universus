@@ -70,7 +70,7 @@
   function playerColumns(several) {
     return [
       ['username', t('people.name'), row => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}${row.isBot ? ' ' + statusChip(t('people.bot')) : ''}${playerPresence(row)}</div></div>`],
-      ['id', t('people.id'), row => String(Number(row.id))],
+      ['leaderboard', t('people.leaderboard'), row => row.leaderboardRank ? '#' + formatNumber(row.leaderboardRank) : nothing],
       ['universe', t('people.universe'), row => String(Number(row.universeId))],
       ['score', t('people.score'), row => formatNumber(row.totalScore)],
       ['alliance', t('people.alliance'), row => row.allianceTag ? written(row.allianceTag) : nothing],
@@ -162,7 +162,7 @@
       bar.innerHTML = chosen.size ? `<strong role="status">${say('people.several.chosen', { count: chosen.size })}</strong>${button('none', t('people.several.none'))}<div class="row-actions">${can('user:warn') ? button('warn', t('people.warn')) : ''}${can('user:ban') ? button('block', t('people.ban'), { tone: 'danger' }) : ''}</div>` : '';
     };
     const columns = playerColumns(several);
-    let sort = columns.some(([key]) => key === before.sort) ? before.sort : 'id';
+    let sort = columns.some(([key]) => key === before.sort) ? before.sort : 'leaderboard';
     let direction = before.direction === 'desc' ? 'desc' : 'asc';
     let revision = 0;
     let applied;
@@ -305,7 +305,7 @@
     form.addEventListener('submit', event => { event.preventDefault(); apply(); });
     $('[data-clear-search]', form).addEventListener('click', () => {
       $$('input,select', form).forEach(field => { field.value = ''; });
-      sort = 'id';
+      sort = 'leaderboard';
       direction = 'asc';
       form.elements.search.focus();
       apply();

@@ -29,6 +29,7 @@ pub struct PlayerSummary {
     pub universe_id: i64,
     pub alliance_tag: Option<String>,
     pub total_score: i64,
+    pub leaderboard_rank: Option<i64>,
     pub is_banned: bool,
     pub is_bot: bool,
     pub on_vacation: bool,
@@ -94,6 +95,8 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
         "universe" => PLAYER_KEY_UNIVERSE,
         "alliance" => PLAYER_KEY_ALLIANCE,
         "score" => PLAYER_KEY_SCORE,
+        "leaderboard" if descending => "COALESCE(board.place, 0)",
+        "leaderboard" => "COALESCE(board.place, 9223372036854775807)",
         "registered" => PLAYER_KEY_DATE,
         "state" => PLAYER_KEY_STATE,
         "warnings" => PLAYER_KEY_WARNINGS,
@@ -110,11 +113,34 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
     // inline so the cursor uses the same visibility filters and snapshot as the
     // page. Unreferenced unique joins drop out of the plan. Materialize at most
     // one page before computing warning counts and the inactivity policy.
+    // Rank before applying staff search filters. For other sorts join the
+    // board only after paging, so the cursor need not rank candidates twice.
+    let board_join = "LEFT JOIN board ON board.user_id = u.id";
+    let (candidate_join, page_join, place) = if sort == "leaderboard" {
+        (
+            board_join,
+            "",
+            if descending {
+                "NULLIF(page.ordering, 0)"
+            } else {
+                "NULLIF(page.ordering, 9223372036854775807)"
+            },
+        )
+    } else {
+        ("", board_join, "board.place")
+    };
     let online_seconds = super::figures::ONLINE_SECONDS;
     Ok(format!(
         "WITH policy AS (
             SELECT jsonb_object_agg(substr(parameter_key, length('auth.inactivity_') + 1), current_value) AS rules
             FROM config_parameters WHERE starts_with(parameter_key, 'auth.inactivity_')
+         ), board AS (
+            SELECT ranked.user_id, ROW_NUMBER() OVER (
+                PARTITION BY ranked.universe_id
+                ORDER BY score.total_score DESC, score.total_reached_at, score.user_id
+            ) AS place
+            FROM leaderboard_accounts ranked JOIN player_scores score ON score.user_id = ranked.user_id
+            WHERE $1::BIGINT[] IS NULL OR ranked.universe_id = ANY($1)
          ), reviewed AS NOT MATERIALIZED (
             SELECT person.*,
                 account_inactivity_at(person, (SELECT rules FROM policy), sessions.last_used,
@@ -131,6 +157,7 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
          ), candidates AS NOT MATERIALIZED (
             SELECT u.id, {player_key} AS ordering
             FROM reviewed u
+            {candidate_join}
             LEFT JOIN alliances a ON a.id = u.alliance_id
             LEFT JOIN player_scores s ON s.user_id = u.id
             LEFT JOIN (SELECT user_id, COUNT(*) AS amount FROM user_blocks
@@ -151,6 +178,7 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
             ORDER BY ordering {direction}, id {direction} LIMIT $7
          )
          SELECT u.id, u.username, u.universe_id, u.is_bot, a.tag AS alliance_tag,
+                {place} AS leaderboard_rank,
                 COALESCE(s.total_score, 0)::BIGINT AS score,
                 COALESCE(u.is_banned, false) AS is_banned,
                 COALESCE(u.vacation_mode, false) AS vacation_mode,
@@ -165,6 +193,7 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
                     WHEN 'registered' THEN ((EXTRACT(EPOCH FROM COALESCE(u.created_at, 'epoch')) * 1000000)::BIGINT)::TEXT
                     ELSE page.ordering::TEXT END AS sort_key
          FROM page JOIN users u ON u.id = page.id
+         {page_join}
          LEFT JOIN LATERAL (
             SELECT MAX(last_used_at) AS last_seen,
                    COALESCE(BOOL_OR(revoked_at IS NULL AND expires_at > now()
@@ -186,6 +215,7 @@ fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
         universe_id: row.get("universe_id"),
         alliance_tag: row.get("alliance_tag"),
         total_score: row.get("score"),
+        leaderboard_rank: row.get("leaderboard_rank"),
         is_banned: row.get("is_banned"),
         is_bot: row.get("is_bot"),
         on_vacation: row.get("vacation_mode"),

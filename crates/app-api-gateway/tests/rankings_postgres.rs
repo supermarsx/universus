@@ -295,9 +295,14 @@ async fn profile_intel_is_opt_in_and_only_shows_the_viewers_own_scans() {
     assert_eq!(recent.len(), 6);
     assert_eq!(
         recent[0],
-        json!({"code":"profile_6","name":"Awards","points":23,"unlockedAt":1704067200})
+        json!({"code":"profile_6","name":"Awards","points":23})
     );
     let private = read(&app, &detail, &ben).await["data"].clone();
+    assert!(private["recentAchievements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item.get("unlockedAt").is_none()));
     let scans = private["spyReports"].as_array().unwrap();
     assert_eq!(scans.len(), 10);
     let id = scans[0]["id"].as_i64().unwrap();
@@ -471,6 +476,7 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let profile = read(&app, &format!("/api/users/{}/profile", ada.id), &ben).await;
     assert_eq!(profile["data"]["badges"][0]["code"], "cadet");
+    assert!(profile["data"]["badges"][0].get("earnedAt").is_none());
     assert_eq!(profile["data"]["achievementPoints"], 10);
 
     // Players cannot report progress, and staff cannot grant twice.

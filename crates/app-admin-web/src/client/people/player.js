@@ -323,7 +323,7 @@
           ${playerPresence(row, true)}
           ${awards ? `<div class="profile-awards">${awards}</div>` : ''}
           ${own ? `<p class="callout">${say('people.own')}</p>` : ''}
-          ${facts([[t('people.id'), escapeHtml(String(row.id))], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
+          ${facts([[t('people.leaderboard'), row.leaderboardRank ? '#' + escapeHtml(formatNumber(row.leaderboardRank)) : nothing], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
         </section>
         ${tools}${playerChecks(row)}
         <section class="panel">${tabbed(t('people.parts'), [
