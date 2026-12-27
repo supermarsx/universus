@@ -249,6 +249,28 @@
     return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${hint || tipText(`${label} · ${values}`)}>${icon(resource)}<span class="sr-only">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
   }
 
+  // Match the time forecast's level. Queued upgrades start at the level
+  // immediately preceding the quoted target, not at today's smaller store.
+  function storageBadge(item, key, plan) {
+    const resource = { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' }[key];
+    if (!resource || !item.levels?.length) return '';
+    const current = numeric(item.currentLevel);
+    const target = plan?.queued === false ? current + 1 : numeric(item.nextLevel);
+    const capacity = level => item.levels.find(row => numeric(row.level) === level)?.effects?.storage;
+    const before = capacity(target - 1);
+    const after = capacity(target);
+    if (target <= current || !Number.isFinite(before) || !Number.isFinite(after)) return '';
+    const title = buildingName(key);
+    const rows = [
+      [t('gameplay.level', { level: target - 1 }), formatNumber(before)],
+      [t('gameplay.level', { level: target }), formatNumber(after)],
+      [t('gameplay.levels.storage'), signed(after - before), 'total']
+    ];
+    const label = [title, ...rows.map(([name, value]) => name + ' ' + value)].join(' · ');
+    const hint = tipCard({ title, icon: resource, rows });
+    return `<button type="button" class="forecast-badge" aria-label="${escapeHtml(label)}"${hint}>${icon(resource)}<span>${escapeHtml(formatCompact(before))} → ${escapeHtml(formatCompact(after))}</span></button>`;
+  }
+
   /** Works for planets and moons. A moon has no `energy`. */
   function buildingCard(item, stock, { nodes, energy = null, output, plan = null, queueSize = 0, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
@@ -269,7 +291,7 @@
       forecastBadge(resource, label, before, after, deficit, comparison?.hint));
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join(''), body: levels, action
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + storageBadge(item, key, comparison ? plan : null), body: levels, action
     });
   }
 
