@@ -50,3 +50,49 @@ test('system star follows the map on hover, keyboard focus and touch', async t =
   assert.match(await page.js('document.querySelector("#tip").innerText'), /orange star/);
   assert.deepEqual(page.errors, []);
 });
+
+test('visible orbit, actions and sun follow a colonization and departure in place', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(1024, 800);
+  await page.js(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<form id="galaxy-controls"><input name="galaxy"><input name="system"></form>' +
+      '<div class="map-frame">${map.match(/<canvas id="system-map".*?<\/button>/)[0]}</div>' +
+      ['galaxy-prev','galaxy-next','galaxy-own','star-choice','panel-colonies','galaxy-status','system-list','slot-choice'].map(id => '<div id="'+id+'"></div>').join('');
+    const texts = ${read('locales/en-US/gameplay.json')};
+    const language='en-US', numeric=n=>Number(n)||0, t=k=>typeof texts[k]==='string'?texts[k]:k;
+    const escapeHtml=String, icon=()=>'', moves=()=>false, globe=()=>'', worldTip=()=>'', worldName=()=>'', BOT_MARK=' [BOT]';
+    const $=(key,root=document)=>root.querySelector(key), $$=(key,root=document)=>[...root.querySelectorAll(key)];
+    const wireTabs=()=>{}, playerName=String, daytime={ look:()=> 'day' }, safeAssetPath=()=>null;
+    const tipText=()=>'';
+    const dataTable=({rows,columns})=>rows.map(r=>columns.map(c=>c.html(r)).join('')).join('');
+    const realtime={on(fn){window.news=fn; return ()=>{};}}, windowHistory={replaceState(){}};
+    const galaxies=[{galaxy:1,systems:3,stars:'GGG'}];
+    window.slots=[];
+    const api=async path=>path==='/api/galaxy'?galaxies:{galaxy:1,system:2,positions:3,slots:window.slots,
+      star:{letter:'G',kelvin:5900,radius:1,orbits:[.1,1,2]}};
+    ${read('src/client/gameplay/shared.js')}
+    ${map.slice(0,map.indexOf('  /** Numbers from 0 to 1')).replace('window.history.replaceState','windowHistory.replaceState')}
+    const starCanvas=()=>({draw(){},stop(){}});
+    const system=galaxyPage(document.body,{planets:[],moons:[],galaxies,rules:{},here:{galaxy:1,system:2,position:1}});
+    await system.open();
+    system.watch();
+    const field=$('[name=system]');
+    field.focus();
+    field.value='3';
+    window.slots=[{position:1,planetName:'Haven',occupant:'Tessa'}];
+  })()`);
+  const chosen = 'document.querySelector("#slot-choice")';
+  const inhabited = 'JSON.parse(document.querySelector(".system-sun").dataset.tipCard).rows[2][1]';
+  assert(await page.until(chosen + '.innerText.includes("Haven")', 8000));
+  assert.equal(await page.js(inhabited), '1 / 3');
+  assert.ok(await page.js(chosen + '.querySelector("a[href*=attack]") !== null'));
+  assert.ok(await page.js("document.activeElement.value === '3'"));
+  await page.js('(() => {window.slots=[];news({data:{eventType:"planet.moved"}})})()');
+  assert(await page.until(chosen + '.querySelector("a[href*=colonize]") !== null', 2000));
+  assert.equal(await page.js(inhabited), '0 / 3');
+  assert.ok(await page.js("document.activeElement.value === '3'"));
+  assert.deepEqual(page.errors, []);
+});
