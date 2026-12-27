@@ -142,12 +142,12 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
 .order-head h3 { margin: 0; }
 .order-head > span { flex: none; }
 .order-about { color: var(--muted); font-size: var(--text-s); }
-.order-pay { align-self: start; display: grid; gap: var(--space-2); margin-block-start: var(--space-1); }
+.order-pay { align-self: start; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 1rem; margin-block-start: var(--space-1); }
 /* A figure that becomes enough changes neither its width nor the line. */
 .order-pay .cost { column-gap: 1.2rem; }
 .order-pay .cost .is-short { position: relative; font-weight: inherit; }
 .order-pay .cost .is-short > .icon + .sr-only ~ .icon { position: absolute; inset-inline-start: calc(100% + .1rem); width: .75rem; height: .75rem; color: inherit; }
-.order-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 1.75rem; font-size: .875rem; }
+.order-line { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 1.75rem; font-size: .875rem; }
 .order-time { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); }
 .order-time .icon { width: 1rem; height: 1rem; }
 .order-action { align-self: end; margin-block-start: var(--space-2); }
@@ -163,7 +163,7 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
 .wait-mark .icon { color: var(--ice); }
 .is-stuck .wait-mark .icon { color: var(--warn); }
 .wait-mark .icon + .icon { width: .85rem; height: .85rem; margin-inline-start: -.2rem; }
-.order-line [hidden], .storage-line [hidden] { display: none; }
+.order-pay [hidden], .storage-line [hidden] { display: none; }
 .storage-line .wait-mark { min-width: 0; margin-inline-start: -.35rem; color: inherit; font-size: inherit; }
 
 /* One storage: name, how full, and when it is full or empty. */
@@ -655,7 +655,19 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .card-tree strong, .card-tree a { display: block; margin-block-start: .5rem; }
 .card-tree .requirements { margin-block: .35rem; }
 .order-line.with-forecasts { flex-wrap: wrap; justify-content: flex-start; gap: .35rem; }
-.with-forecasts .order-wait { margin-inline-start: auto; }
+/* Reserve touch space outside the visible countdown pill. */
+.order-pay > .order-wait { margin: 0; gap: .25rem; }
+.order-pay > .order-wait:has([data-mark][hidden] + [hidden]) { display: none; }
+.order-wait .wait-mark {
+  position: relative; min-height: 1.45rem; margin: 0; padding: .12rem .45rem;
+  font-size: .75rem; line-height: 1.15; gap: .22rem; color: var(--ice);
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  background: color-mix(in srgb, currentColor 7%, transparent); border-radius: 999px;
+}
+.order-wait .wait-mark::before { content: ""; position: absolute; inset: calc((100% - 2.75rem) / 2) 0; }
+.order-wait .wait-mark .icon { width: .875rem; height: .875rem; }
+.order-wait.is-stuck .wait-mark { color: var(--warn); }
+.order-wait .wait-mark:is(:hover, :focus-visible) { border-color: currentColor; }
 :is(.order-line, .thing-window) .forecast-badge {
   display: inline-flex; align-items: center; gap: .28rem; max-width: 100%; min-height: 1.65rem;
   padding: .12rem .42rem; border: 1px solid var(--line); border-radius: var(--radius);

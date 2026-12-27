@@ -4,8 +4,10 @@ import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens', 'base', 'components', 'gameplay', 'tooltip'].map(file => read('src/styles/' + file + '.css')).join('\n');
+const css = ['tokens', 'base', 'components', 'gameplay', 'tooltip'].map(file => read('src/styles/' + file + '.css')).join('\n')
+  .replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
 const shared = read('src/client/gameplay/shared.js');
+const forecast = read('src/client/gameplay/forecast.js');
 const buildings = read('src/client/gameplay/buildings.js');
 
 test('requirements and storage badges open on tap and fit a narrow screen', async t => {
@@ -51,4 +53,33 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
     await page.key('Escape');
     assert.equal(await page.js("document.querySelector('[aria-describedby]') === null"), true);
   }
+});
+
+test('the affordability countdown sits with costs and stays compact at phone widths', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(360, 760, true);
+  await page.js(`(() => {
+    document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const escapeHtml = s => String(s).replaceAll('"','&quot;'), thingLink = String, icon = () => '<i class="icon"></i>';
+    const costList = () => '<ul class="cost"><li>1,100</li><li>750</li><li>150</li></ul>';
+    const tipLive = () => '', $ = (s, root) => root.querySelector(s);
+    ${shared.slice(shared.indexOf('  function orderCard'), shared.indexOf('  const levelChip'))}
+    ${forecast.slice(forecast.indexOf('  const waitMark'), forecast.indexOf('  /** A moon has'))}
+    document.body.innerHTML = '<ul>' + orderCard({symbol:'test',title:'Mine',cost:{},stock:{},forecasts:'Speed'}) + '</ul>';
+    const mark = document.querySelector('[data-mark]');
+    drawMark(mark, {icons:['wait'],text:'2h 16m',label:'Enough in 2h 16m'});
+    window.clearMark = () => drawMark(mark, {});
+  })()`);
+  const result = await page.js(`(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const cost = rect('.cost'), mark = rect('.cost + .order-wait .wait-mark');
+    return [mark.left > cost.right, Math.abs(mark.top + mark.height / 2 - cost.top - cost.height / 2) < 2,
+      mark.height < 30, mark.right <= innerWidth, rect('.order-line').top > mark.bottom];
+  })()`);
+  assert.deepEqual(result, [true, true, true, true, true]);
+  assert.ok(await page.js("clearMark(),document.querySelector('.order-wait').offsetWidth === 0"));
+  assert.deepEqual(page.errors, []);
 });
