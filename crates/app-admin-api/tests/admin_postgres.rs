@@ -1181,6 +1181,7 @@ async fn act_001_personal_data_is_for_those_who_may_see_it_and_viewing_is_record
         assert_eq!(player["personal"].is_object(), personal);
         assert_eq!(player["darkMatterLedger"].is_array(), ledger);
         assert_eq!(player.to_string().contains("example.test"), personal);
+        assert!(player["badges"].is_array());
         assert_eq!(player["personal"]["verification"].is_object(), personal);
         assert!(!player.to_string().contains("argon2"));
         let entry = site.audited().await;

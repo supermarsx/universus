@@ -49,6 +49,7 @@ pub struct PlayerDetail {
     pub fleets_in_flight: i64,
     pub roles: Vec<String>,
     /// Stock and units of every planet and moon, as last settled.
+    pub shown_badges: Value,
     pub planets: Vec<Value>,
     pub moons: Vec<Value>,
     /// Levels by name.
@@ -261,6 +262,10 @@ impl Database {
             .query_one(
                 "SELECT COALESCE(dark_matter, 0) AS dark_matter, email, COALESCE(email_verified,FALSE) AS email_verified, is_bot,
                         EXTRACT(EPOCH FROM last_login)::BIGINT AS last_login,
+                        COALESCE((SELECT jsonb_agg(jsonb_build_object('code', b.code, 'name', b.name,
+                            'description', b.description) ORDER BY m.display_slot)
+                            FROM user_badges m JOIN badges b ON b.id = m.badge_id
+                            WHERE m.user_id = $1 AND m.display_slot IS NOT NULL), '[]'::jsonb) AS shown_badges,
                         (SELECT COUNT(*) FROM fleets
                          WHERE user_id = $1
                            AND status IN ('outbound', 'holding', 'returning')) AS fleets,
@@ -354,6 +359,7 @@ impl Database {
             dark_matter: account.get("dark_matter"),
             fleets_in_flight: account.get("fleets"),
             roles: account.get("roles"),
+            shown_badges: account.get("shown_badges"),
             planets: next(),
             moons: next(),
             bans: next(),

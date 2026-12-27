@@ -818,7 +818,7 @@ test('daily check-in previews, bonus and redeemed state keep one explicit claim 
 });
 
 test('expanded Architect goals show I before II once, separate from the level 15 milestone', () => {
-  const { goalList, toggleCareer } = functions(['social/players.js'], ['goalList', 'toggleCareer'], {
+  const { goalList, toggleCareer } = functions(['social/badge_art.js', 'social/players.js'], ['goalList', 'toggleCareer'], {
     momentOf: () => 'today', $: (_, details) => details.html
   });
   const tracks = [];

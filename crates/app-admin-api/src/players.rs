@@ -224,6 +224,7 @@ async fn detail(
                 ("darkMatter", json!(player.dark_matter)),
                 ("fleetsInFlight", json!(player.fleets_in_flight)),
                 ("roles", json!(player.roles)),
+                ("badges", player.shown_badges),
                 ("planets", json!(player.planets)),
                 ("moons", json!(player.moons)),
                 ("research", player.research),

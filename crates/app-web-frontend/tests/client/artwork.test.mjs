@@ -5,11 +5,16 @@ import assert from 'node:assert/strict';
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
 
 test('each seeded achievement has its own tile and a hidden goal stays hidden', () => {
-  const script = read('../../src/client/social/players.js');
-  const picture = new Function('icon', script.slice(script.indexOf('const goalPictures'), script.indexOf('function achievementItem')) + 'return goalPicture;')((name) => name);
+  const script = read('../../src/client/social/badge_art.js');
+  const picture = new Function('icon', script + 'return goalPicture;')((name) => name);
   const seed = read('../../../../database/sql/steps/161_achievements.sql').split('CREATE TEMPORARY TABLE catalogue_entry')[1].split(') AS entry')[0];
   const codes = [...seed.matchAll(/^\s*\('([a-z_]+)',/gm)].map((match) => match[1]);
   assert.equal(codes.length, 32);
+  const badge = new Function(script + 'return badgePicture;')();
+  const awards = [...seed.matchAll(/\('([a-z_]+)',[^\n]*\n[^\n]*, '([a-z_]+)'\)/g)];
+  assert.equal(awards.length, 16);
+  for (const [, goal, code] of awards) assert.equal(badge({ code }), picture({ code: goal }), code);
+  assert.equal(badge({ code: 'career_architect_3' }), picture({ code: 'architect' }));
   const tiles = codes.map((code) => picture({ code }));
   assert.equal(new Set(tiles).size, codes.length);
   for (const tile of tiles) assert.match(tile, /sheet-[ab] col-[0-3] row-[0-3]/);
