@@ -26,6 +26,16 @@ You sign in with the account you play with. The site also asks for the code of y
 - Everything you do is in the audit log under your name, and so is opening personal data. Write reasons that a stranger can understand; the player may get to read some of them.
 - You cannot act on your own player account, nor on staff of your rank or above.
 
+## Reviewing a player
+
+Check the universe and player number before taking action. The row beneath the name shows account status, staff roles and the badges the player chose to display. **Player actions** groups the controls available to you by account access, moderation and payments.
+
+**Verifications** is available to staff who may open personal data. It shows the current email and phone verification dates, authenticator enrollment and latest passkey enrollment. These dates describe setup. They do not establish when someone last used a factor. A verified contact with no historical timestamp shows **Date unavailable**. For a manual email verification, a superadmin must confirm control of the current address independently and record the reason.
+
+Use **Research** to correct a technology level. Choosing zero removes that research. Check the current level and the intended result before confirming. Corrections wait until the research queue is clear. A reduction can also be refused if fleets or production are active, or if the new astrophysics level would leave the player with too many colonies.
+
+For a construction order, match the world name and coordinates before choosing a building. Queueing work uses the player's resources and queue limits. Cancelling follows the gameplay refund rules. Changing a completed building's level is a separate action.
+
 ## Pages
 
 You see only the pages that your roles allow.
