@@ -66,24 +66,22 @@
   const requirementName = (requirement) => (texts[`gameplay.tech.${ruleKey(requirement.id)}`] ? techName(requirement.id) : buildingName(requirement.id));
   const requirementText = (item) => t('gameplay.requirement', { name: requirementName(item), level: numeric(item.level), current: numeric(item.currentLevel) });
   function requirementList(requirements, { onlyMissing = false } = {}) {
-    const shown = requirements.filter((item) => !onlyMissing || !item.met);
-    if (!shown.length) return '';
-    return `<ul class="requirements">${shown.map((item) => {
-      if (item.met) return `<li class="is-met">${icon('check')}<span>${escapeHtml(requirementText(item))}</span></li>`;
-      const name = requirementName(item);
-      const tech = Boolean(texts[`gameplay.tech.${ruleKey(item.id)}`]);
+    const missing = requirements.filter(item => !item.met);
+    const complete = onlyMissing ? '' : requirements.filter(item => item.met).map(item =>
+      `<li class="is-met">${icon('check')}<span>${escapeHtml(requirementText(item))}</span></li>`).join('');
+    if (!missing.length) return complete ? `<ul class="requirements">${complete}</ul>` : '';
+    const title = t('gameplay.missing_requirements');
+    const rows = missing.flatMap(item => {
       const current = numeric(item.currentLevel);
       const level = numeric(item.level);
-      const tip = tipCard({
-        icon: 'lock', title: name,
-        text: tech ? aboutTech(item.id) : aboutBuilding(item.id),
-        rows: [[t('gameplay.levels.current'), String(current)],
-          [t('gameplay.required_level'), String(level)],
-          [t('gameplay.level_gap'), String(Math.max(0, level - current)), 'warn']],
-        note: t(tech ? 'gameplay.research_level' : 'gameplay.build_level', { level: current + 1 })
-      });
-      return `<li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(requirementText(item))}"${tip}>${icon('lock')}<span>${escapeHtml(name)}</span><bdi>${current} / ${level}</bdi></button></li>`;
-    }).join('')}</ul>`;
+      const next = texts[`gameplay.tech.${ruleKey(item.id)}`] ? 'gameplay.research_level' : 'gameplay.build_level';
+      return [[requirementName(item), `${current} → ${level}`, 'warn'],
+        [t(next, { level: current + 1 }), t('gameplay.level_gap') + ' · ' + Math.max(0, level - current)]];
+    });
+    const text = t('gameplay.levels.current') + ' → ' + t('gameplay.required_level');
+    const tip = tipCard({ icon: 'lock', title, text, rows });
+    const label = [title, ...missing.map(requirementText)].join(' · ');
+    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(title)}</span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */

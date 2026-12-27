@@ -26,7 +26,7 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
     ${shared.slice(0, shared.indexOf('  const FLYING'))}
     ${shared.slice(shared.indexOf('  const requirementName'), shared.indexOf('  /** One thing that can be ordered'))}
     ${buildings.slice(buildings.indexOf('  function improvementBadge'), buildings.indexOf('  /** Works for planets and moons.', buildings.indexOf('  function improvementBadge')))}
-    document.body.innerHTML = requirementList([{ id: 'researchLab', level: 4, currentLevel: 1, met: false }]) +
+    document.body.innerHTML = requirementList([{ id: 'researchLab', level: 4, currentLevel: 1, met: false }, { id: 'laser_technology', level: 2, currentLevel: 0, met: false }]) +
       improvementBadge({ currentLevel: 0, nextLevel: 1, levels: [{level:0,effects:{storage:10000}}, {level:1,effects:{storage:20000}}] }, 'metal_storage');
   })()`);
   for (const [selector, expected] of [['.need-badge', 'Build level 2'], ['.forecast-badge', '+10000']]) {
@@ -43,6 +43,10 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
       return [tip.innerText, box.left >= 0 && box.right <= innerWidth, button.getAttribute('aria-describedby')];
     })()`);
     assert.ok(result[0].includes(expected), result[0]);
+    if (selector === '.need-badge') {
+      assert.equal(await page.js("document.querySelectorAll('.need-badge').length"), 1);
+      assert.match(result[0], /Laser technology/);
+    }
     assert.deepEqual(result.slice(1), [true, 'tip']);
     await page.key('Escape');
     assert.equal(await page.js("document.querySelector('[aria-describedby]') === null"), true);

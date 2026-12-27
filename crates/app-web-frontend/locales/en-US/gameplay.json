@@ -64,6 +64,7 @@
   "gameplay.amount_of": "{amount} {name}",
   "gameplay.count_of": "{amount} × {name}",
   "gameplay.to_level": "{name} to level {level}",
+  "gameplay.missing_requirements": "Missing requirements",
   "gameplay.required_level": "Required level",
   "gameplay.level_gap": "Levels left",
   "gameplay.requirement": "{name} level {level} (now {current})",

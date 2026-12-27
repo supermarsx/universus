@@ -165,12 +165,12 @@ test('locked cards explain each outstanding facility and research level', () => 
     { id: 'laser_technology', currentLevel: 0, level: 2, met: false },
     { id: 'metal_mine', currentLevel: 4, level: 1, met: true }];
   const html = requirementList(needs, { onlyMissing: true });
-  assert.equal(html.match(/need-badge/g).length, 2);
-  assert.match(html, /Research laboratory.*1 \/ 4/);
-  assert.match(html, /Laser technology.*0 \/ 2/);
-  assert.equal(tips[0].rows[2][1], '3');
-  assert.match(tips[0].note, /Build level 2/);
-  assert.match(tips[1].note, /Research level 1/);
-  assert.ok(tips.every(tip => tip.text.length > 10));
+  assert.equal(html.match(/need-badge/g).length, 1);
+  assert.match(html, /Missing requirements.*<bdi>2/);
+  assert.equal(tips.length, 1);
+  assert.deepEqual(tips[0].rows, [
+    ['Research laboratory', '1 → 4', 'warn'], ['Build level 2', 'Levels left · 3'],
+    ['Laser technology', '0 → 2', 'warn'], ['Research level 1', 'Levels left · 2']
+  ]);
   assert.equal(requirementList([needs[2]], { onlyMissing: true }), '');
 });
