@@ -99,32 +99,6 @@ struct SettingsQuery {
     category: Option<String>,
 }
 
-// Read only the fixed scanner series on the internal metrics port. No raw
-// request data, client addresses or arbitrary metric names reach the browser.
-async fn scanner_counts() -> Option<Value> {
-    let url = std::env::var("PLAYER_METRICS_INTERNAL_URL").ok()?;
-    let response = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(2))
-        .build()
-        .ok()?
-        .get(url)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let body = response.text().await.ok()?;
-    let mut result = json!({});
-    for kind in ["path", "agent", "anonymous", "denied", "blocks"] {
-        let prefix = format!("universus_scanner_events_total{{kind=\"{kind}\"}} ");
-        let count = body.lines().find_map(|line| line.strip_prefix(&prefix))?;
-        result[kind] = json!(count.trim().parse::<u64>().ok()?);
-    }
-    Some(result)
-}
-
 async fn settings(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
@@ -174,7 +148,7 @@ async fn settings(
                 && staff.access.scope(Permission::SecurityManage)
                     == Some(platform_db::StaffScope::Everywhere)
             {
-                answer["scanner"] = json!(scanner_counts().await);
+                answer["scanner"] = json!(crate::site_address::scanner_counts());
             }
             ok(answer)
         }

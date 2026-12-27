@@ -518,7 +518,6 @@ services:
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       # Asked every 30 seconds whether they are ready, for the alert SiteNotReady.
       PLAYER_SITE_INTERNAL_URL: http://rust-web-frontend:3005
-      PLAYER_METRICS_INTERNAL_URL: http://rust-web-frontend:9464/metrics
       ADMIN_SITE_INTERNAL_URL: http://rust-admin-web:3006
       RUST_LOG: info
       PORT: 3001

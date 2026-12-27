@@ -31,6 +31,36 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/api/admin/security/site-address/rotation", post(rotate))
 }
 
+// The player web process also runs on the shared proxy network, where its
+// metrics listener is disabled. Publish only this fixed snapshot during the
+// existing internal policy poll. Telemetry never drives enforcement or access.
+type Snapshot = (std::time::Instant, [u64; 5]);
+static LAST: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
+static REPORTS: platform_observability::metrics::Counter =
+    platform_observability::metrics::Counter::new(
+        "universus_scanner_reports_total",
+        "Aggregate scanner reports received",
+        &[],
+    );
+
+fn parse_counts(raw: &str) -> Option<[u64; 5]> {
+    let mut fields = raw.split(',');
+    let mut counts = [0; 5];
+    for count in &mut counts {
+        *count = fields.next()?.parse().ok()?;
+    }
+    fields.next().is_none().then_some(counts)
+}
+
+pub(crate) fn scanner_counts() -> Option<serde_json::Value> {
+    let (at, [path, agent, anonymous, denied, blocks]) = (*LAST.lock().ok()?)?;
+    (at.elapsed().as_secs() < 90).then(|| {
+        json!({
+            "path":path, "agent":agent, "anonymous":anonymous, "denied":denied, "blocks":blocks
+        })
+    })
+}
+
 pub(crate) async fn digest(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -39,6 +69,15 @@ pub(crate) async fn digest(
         let Ok(rows) = state.database.settings(Some("scanner_guard")).await else {
             return error(StatusCode::SERVICE_UNAVAILABLE, "settings_unavailable");
         };
+        if let Some(counts) = headers
+            .get("x-scanner-counts")
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_counts)
+        {
+            *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((std::time::Instant::now(), counts));
+            REPORTS.add(&[], 1);
+        }
         let policy: std::collections::BTreeMap<_, _> = rows
             .into_iter()
             .filter(|row| !row.is_secret && row.key.starts_with("security.scanner_"))
@@ -90,4 +129,18 @@ pub async fn sign_out_elsewhere(router: &ShardRouter) -> Result<(), StaffError> 
         shard.database().end_admin_site_sessions().await?;
     }
     Ok(())
+}
+
+#[test]
+fn aggregate_snapshot_is_exact_and_expires() {
+    assert_eq!(parse_counts("1,2,3,4,5"), Some([1, 2, 3, 4, 5]));
+    for bad in ["1,2,3,4", "1,2,3,4,5,6", "1,-2,3,4,5", "1,2,3,4,agent"] {
+        assert!(parse_counts(bad).is_none());
+    }
+    let now = std::time::Instant::now();
+    *LAST.lock().unwrap() = Some((now, [1, 2, 3, 4, 5]));
+    assert_eq!(scanner_counts().unwrap()["blocks"], 5);
+    *LAST.lock().unwrap() = Some((now - std::time::Duration::from_secs(91), [0; 5]));
+    assert!(scanner_counts().is_none());
+    *LAST.lock().unwrap() = None;
 }

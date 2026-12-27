@@ -174,6 +174,11 @@ impl Counter {
             .with(labels, |value| value.fetch_add(amount, Relaxed));
     }
 
+    /// Current count for one known series, without rendering the registry.
+    pub fn value(&self, labels: &[&str]) -> u64 {
+        self.0.with(labels, |value| value.load(Relaxed))
+    }
+
     /// Of all labels together.
     pub fn total(&self) -> u64 {
         let mut total = 0;

@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const SIGNALS: [&str; 5] = ["path", "agent", "anonymous", "denied", "blocks"];
 static EVENTS: Counter = Counter::new(
     "universus_scanner_events_total",
     "player_request_screening_total",
@@ -192,7 +193,7 @@ pub(super) struct Guard {
 }
 impl Guard {
     pub fn new(state: Arc<AppState>) -> Arc<Self> {
-        for label in ["path", "agent", "anonymous", "blocks", "denied"] {
+        for label in SIGNALS {
             EVENTS.add(&[label], 0);
         }
         let guard = Arc::new(Self {
@@ -219,6 +220,12 @@ impl Guard {
                     if let Ok(reply) = client
                         .get(&url)
                         .header("x-scanner-policy", "1")
+                        .header(
+                            "x-scanner-counts",
+                            SIGNALS
+                                .map(|kind| EVENTS.value(&[kind]).to_string())
+                                .join(","),
+                        )
                         .send()
                         .await
                     {
