@@ -4,6 +4,8 @@
   "configuration.guard.anonymous": "Agente ausente",
   "configuration.guard.blocks": "Bloqueos temporales",
   "configuration.guard.denied": "Solicitudes rechazadas",
+  "configuration.settings.gift_code_days": "Validez de los códigos de regalo (días)",
+  "configuration.settings.gift_code_days_hint": "Para códigos de regalo de materia oscura nuevos y de sustitución. Los plazos existentes se mantienen.",
   "configuration.settings.daily_reward_enabled": "Recompensa diaria",
   "configuration.settings.daily_reward_enabled_hint": "Permite recoger una recompensa por día UTC en Logros. Desactivar esta opción también desactiva las bonificaciones.",
   "configuration.settings.daily_reward_dm": "Materia oscura diaria",

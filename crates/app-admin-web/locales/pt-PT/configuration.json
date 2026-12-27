@@ -4,6 +4,8 @@
   "configuration.guard.anonymous": "Agente em falta",
   "configuration.guard.blocks": "Bloqueios temporários",
   "configuration.guard.denied": "Pedidos recusados",
+  "configuration.settings.gift_code_days": "Validade dos códigos de oferta (dias)",
+  "configuration.settings.gift_code_days_hint": "Para códigos de oferta de matéria negra novos e de substituição. Os prazos existentes mantêm-se.",
   "configuration.settings.daily_reward_enabled": "Recompensa diária",
   "configuration.settings.daily_reward_enabled_hint": "Permite receber uma recompensa por dia UTC nas conquistas. Desativar esta opção também desativa os bónus.",
   "configuration.settings.daily_reward_dm": "Matéria escura diária",

@@ -498,7 +498,8 @@ test('gift codes require a confirmed paid order and disappear on close without e
   const field = { value: '', select() {} };
   const { issueGiftCode } = functions(['commerce/checkout.js'], ['issueGiftCode'], {
     confirmAction: async () => confirmed,
-    send: async (...args) => { sent.push(args); return { code }; },
+    send: async (...args) => { sent.push(args); return { code, expiresAt: 12345 }; },
+    serverNow: () => 0, momentOf: (value) => String(value),
     window: { addEventListener() {}, removeEventListener() {} },
     document: { createElement: () => dialog, body: { append() {} } },
     $: (selector) => selector === 'textarea' ? field : { addEventListener() {} },
@@ -515,8 +516,21 @@ test('gift codes require a confirmed paid order and disappear on close without e
   assert.deepEqual(sent, [['/api/payments/orders/45/gift-code', {}]]);
   assert.equal(field.value, code);
   assert.ok(!dialog.innerHTML.includes(code));
+  assert.match(dialog.innerHTML, /commerce.pack_gift.redeem_by 12345/);
   closed();
   assert.equal(field.value, '');
+});
+
+test('expired codes show a renewal hint while legacy and claimed gifts have no deadline', () => {
+  const { deliveryNote, codeReady } = functions(['commerce/checkout.js'], ['deliveryNote', 'codeReady'], {
+    serverNow: () => 12345000, momentOf: String, t: (key) => key
+  });
+  const order = { giftCode: true, status: 'paid', credited: 0 };
+  assert.doesNotMatch(deliveryNote(order), /deadline/);
+  const expired = { ...order, giftExpiresAt: 12345 };
+  assert.match(deliveryNote(expired), /commerce.pack_gift.expired 12345/);
+  assert.equal(codeReady(expired), true);
+  assert.doesNotMatch(deliveryNote({ ...expired, giftRedeemed: true }), /deadline/);
 });
 
 test('redeeming a gift submits only the trimmed code and clears the field on success', async () => {

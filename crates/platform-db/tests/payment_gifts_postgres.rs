@@ -92,11 +92,58 @@ async fn paid_code_rotates_once_and_refunds_the_actual_recipient() {
     assert!(paid.gift_code && !paid.gift_redeemed && paid.paid_at_unix.is_some());
     assert_eq!(paid.credited, 0);
     assert!(db.issue_payment_gift_code(a, id).await.is_err());
+    let expiring = issue().await.unwrap();
+    let deadline = db
+        .payment_order(shop.user_id, id)
+        .await
+        .unwrap()
+        .gift_expires_at
+        .unwrap();
+    shop.client.execute("UPDATE universes SET game_settings=game_settings || '{\"gameplay.gift_code_days\":\"2\"}'::jsonb WHERE id=(SELECT universe_id FROM payment_gifts WHERE order_id=$1)", &[&id]).await.unwrap();
+    assert_eq!(db.payment_gift_days(shop.user_id).await.unwrap(), 2);
+    assert_eq!(
+        db.payment_order(shop.user_id, id)
+            .await
+            .unwrap()
+            .gift_expires_at,
+        Some(deadline)
+    );
+    shop.client
+        .execute(
+            "UPDATE payment_gifts SET code_expires_at=now() WHERE order_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        db.redeem_payment_gift(a, &expiring).await,
+        Err(PurchaseError::Refused("gift_code_invalid"))
+    ));
+    assert_eq!(balance(&shop.client, a).await, start);
     let old = issue().await.unwrap();
+    let left: i64 = shop
+        .client
+        .query_one(
+            "SELECT EXTRACT(EPOCH FROM code_expires_at-now())::bigint
+             FROM payment_gifts WHERE order_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!((172740..=172800).contains(&left));
     let code = issue().await.unwrap();
     assert_eq!(code.len(), 48);
     assert!(db.redeem_payment_gift(a, &old).await.is_err());
     assert!(db.redeem_payment_gift(shop.user_id, &code).await.is_err());
+    // A code issued before migration 378 has no deadline. It remains single-use.
+    shop.client
+        .execute(
+            "UPDATE payment_gifts SET code_expires_at=NULL WHERE order_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap();
     let (first, second) = tokio::join!(
         db.redeem_payment_gift(a, &code),
         db.redeem_payment_gift(b, &code)

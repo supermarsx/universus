@@ -207,6 +207,7 @@ fn order_json(order: &PaymentOrderRow) -> Value {
         "credited": order.credited,
         "giftTo": order.gift_to,
         "giftCode": order.gift_code,
+        "giftExpiresAt": order.gift_expires_at,
         "giftDirect": order.gift_direct,
         "giftRedeemed": order.gift_redeemed,
         "createdAt": order.created_at_unix,
@@ -223,13 +224,16 @@ async fn offer_handler(
     Extension(database): Extension<Option<Database>>,
     configured: Configured,
 ) -> Handled {
-    player(&user)?;
-    let offer = connected(database)?
+    let id = player(&user)?;
+    let database = connected(database)?;
+    let gift_days = database.payment_gift_days(id).await.map_err(failed)?;
+    let offer = database
         .payment_offer(&gateways(configured))
         .await
         .map_err(failed)?;
     Ok(success(json!({
         "supportsGifts": true,
+        "giftCodeDays": gift_days,
         "packs": offer.packs.iter().map(|pack| json!({
             "code": pack.code,
             "darkMatter": pack.dark_matter,
@@ -348,11 +352,11 @@ async fn issue_code_handler(
     Extension(database): Extension<Option<Database>>,
     Path(order): Path<i64>,
 ) -> Handled {
-    let code = connected(database)?
-        .issue_payment_gift_code(player(&user)?, order)
+    let (code, expires_at) = connected(database)?
+        .issue_payment_gift_with_deadline(player(&user)?, order)
         .await
         .map_err(failed)?;
-    let mut response = success(json!({"code":code}));
+    let mut response = success(json!({"code":code,"expiresAt":expires_at}));
     response.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),

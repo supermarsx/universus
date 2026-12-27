@@ -188,6 +188,7 @@ pub struct PaymentOrderRow {
     pub credited: i32,
     pub gift_to: Option<String>,
     pub gift_code: bool,
+    pub gift_expires_at: Option<i64>,
     pub gift_direct: bool,
     pub gift_redeemed: bool,
     pub attention: Value,
@@ -200,6 +201,8 @@ const ORDER_COLUMNS: &str = "id, reference, universe_id, user_id, pack_code, dar
     COALESCE(terms->>'giftMode'='direct',false) AS gift_direct,
     (SELECT u.username FROM payment_gifts g JOIN users u ON u.id=g.recipient_id
       WHERE g.order_id=payment_orders.id AND g.mode='direct' AND u.privacy_erased_at IS NULL) AS gift_to,
+    (SELECT EXTRACT(EPOCH FROM g.code_expires_at)::BIGINT FROM payment_gifts g
+       WHERE g.order_id=payment_orders.id AND g.code_hash IS NOT NULL) AS gift_expires_at,
     EXISTS(SELECT FROM payment_gifts g WHERE g.order_id=payment_orders.id AND g.mode='code') AS gift_code,
     EXISTS(SELECT FROM payment_gifts g WHERE g.order_id=payment_orders.id AND g.redeemed_at IS NOT NULL) AS gift_redeemed,
     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_unix,
@@ -223,6 +226,7 @@ impl PaymentOrderRow {
             credited: row.get("credited"),
             gift_to: row.get("gift_to"),
             gift_code: row.get("gift_code"),
+            gift_expires_at: row.get("gift_expires_at"),
             gift_direct: row.get("gift_direct"),
             gift_redeemed: row.get("gift_redeemed"),
             attention: row.get("attention"),

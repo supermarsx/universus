@@ -107,13 +107,48 @@ pub(super) async fn recipient(
     Ok(recipient)
 }
 
+async fn validity_days(
+    db: &impl tokio_postgres::GenericClient,
+    user_id: i32,
+) -> Result<i32, PurchaseError> {
+    let days: String = db
+        .query_one(
+            "SELECT COALESCE(u.game_settings->>c.parameter_key, c.current_value)
+         FROM users p JOIN universes u ON u.id=p.universe_id CROSS JOIN config_parameters c
+         WHERE p.id=$1 AND c.parameter_key='gameplay.gift_code_days' AND c.retired_at IS NULL",
+            &[&user_id],
+        )
+        .await?
+        .get(0);
+    days.parse::<i32>()
+        .ok()
+        .filter(|n| (1..=3650).contains(n))
+        .ok_or(UNAVAILABLE)
+}
+
 impl Database {
+    pub async fn payment_gift_days(&self, user_id: i32) -> Result<i32, PurchaseError> {
+        let client = self.payment_client().await?;
+        validity_days(&**client, user_id).await
+    }
+
     /// The only disclosure of a bearer code. Repeating this replaces the old code.
     pub async fn issue_payment_gift_code(
         &self,
         user_id: i32,
         order_id: i64,
     ) -> Result<String, PurchaseError> {
+        Ok(self
+            .issue_payment_gift_with_deadline(user_id, order_id)
+            .await?
+            .0)
+    }
+
+    pub async fn issue_payment_gift_with_deadline(
+        &self,
+        user_id: i32,
+        order_id: i64,
+    ) -> Result<(String, i64), PurchaseError> {
         let mut client = self.payment_client().await?;
         let tx = client.transaction().await?;
         require_purchase_factor(&tx, user_id).await?;
@@ -135,23 +170,23 @@ impl Database {
         let code: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let hash = Sha256::digest(code.as_bytes()).to_vec();
         let universe: i64 = row.get("universe_id");
-        let changed = tx
-            .execute(
-                "UPDATE payment_gifts SET code_hash=$2
-             WHERE order_id=$1 AND mode='code' AND recipient_id IS NULL AND universe_id=$3",
-                &[&order_id, &hash, &universe],
+        let days = validity_days(&*tx, user_id).await?;
+        let deadline = tx
+            .query_opt(
+                "UPDATE payment_gifts SET code_hash=$2,
+                    code_expires_at=date_trunc('second',clock_timestamp()) + $4::INTEGER * INTERVAL '24 hours'
+             WHERE order_id=$1 AND mode='code' AND recipient_id IS NULL AND universe_id=$3
+             RETURNING EXTRACT(EPOCH FROM code_expires_at)::BIGINT",
+                &[&order_id, &hash, &universe, &days],
             )
-            .await?;
-        if changed != 1 {
-            return Err(UNAVAILABLE);
-        }
+            .await?.ok_or(UNAVAILABLE)?.get(0);
         tx.execute(
             "UPDATE payment_orders SET updated_at=clock_timestamp() WHERE id=$1",
             &[&order_id],
         )
         .await?;
         tx.commit().await?;
-        Ok(code)
+        Ok((code, deadline))
     }
 
     pub async fn redeem_payment_gift(
@@ -193,6 +228,7 @@ impl Database {
                  SET recipient_id=$3, redeemed_at=clock_timestamp(), code_hash=NULL
                  FROM users u
                  WHERE g.order_id=$1 AND g.mode='code' AND g.code_hash=$2
+                   AND (g.code_expires_at IS NULL OR g.code_expires_at > clock_timestamp())
                    AND g.recipient_id IS NULL AND u.id=$3 AND u.universe_id=g.universe_id
                    AND NOT u.is_bot AND NOT u.is_banned
                    AND NOT u.privacy_erasure_pending AND u.privacy_erased_at IS NULL",

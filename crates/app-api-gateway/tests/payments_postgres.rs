@@ -223,6 +223,7 @@ async fn paid_gifts_keep_bearer_codes_out_of_order_history() {
     let orders = "/api/payments/orders";
     let (_, offer) = call(&app, "GET", "/api/payments/offer", &buyer, None).await;
     assert_eq!(offer["data"]["supportsGifts"], true);
+    assert_eq!(offer["data"]["giftCodeDays"], 30);
     let mut input = order("gift-pack1");
     input["giftCode"] = true.into();
     let (status, result) = call(&app, "POST", orders, &buyer, Some(input)).await;
@@ -239,6 +240,11 @@ async fn paid_gifts_keep_bearer_codes_out_of_order_history() {
     let (_, history) = call(&app, "GET", orders, &buyer, None).await;
     assert!(!history.to_string().contains(code));
     assert_eq!(history["data"][0]["giftCode"], true);
+    assert!(issued["data"]["expiresAt"].is_i64());
+    assert_eq!(
+        history["data"][0]["giftExpiresAt"],
+        issued["data"]["expiresAt"]
+    );
     assert_eq!(history["data"][0]["credited"], 0);
     let claim = json!({"code":format!(" {} ",code.to_uppercase())});
     for expected in [StatusCode::OK, StatusCode::CONFLICT] {

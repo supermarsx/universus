@@ -4,6 +4,8 @@
   "configuration.guard.anonymous": "Missing agent",
   "configuration.guard.blocks": "Temporary blocks",
   "configuration.guard.denied": "Requests denied",
+  "configuration.settings.gift_code_days": "Gift code validity (days)",
+  "configuration.settings.gift_code_days_hint": "Applies to new and replacement Dark Matter gift codes. Existing deadlines stay unchanged.",
   "configuration.settings.daily_reward_enabled": "Daily check-in",
   "configuration.settings.daily_reward_enabled_hint": "Allow one claim per UTC day on Achievements. Switching this off also disables bonuses.",
   "configuration.settings.daily_reward_dm": "Daily Dark Matter",

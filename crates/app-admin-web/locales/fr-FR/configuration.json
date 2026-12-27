@@ -4,6 +4,8 @@
   "configuration.guard.anonymous": "Agent absent",
   "configuration.guard.blocks": "Blocages temporaires",
   "configuration.guard.denied": "Requêtes refusées",
+  "configuration.settings.gift_code_days": "Validité des codes cadeaux (jours)",
+  "configuration.settings.gift_code_days_hint": "Pour les nouveaux codes cadeaux de matière noire et leurs remplacements. Les dates existantes restent inchangées.",
   "configuration.settings.daily_reward_enabled": "Récompense quotidienne",
   "configuration.settings.daily_reward_enabled_hint": "Autorise une récompense par jour UTC dans les succès. Désactiver cette option coupe aussi les bonus.",
   "configuration.settings.daily_reward_dm": "Matière noire quotidienne",

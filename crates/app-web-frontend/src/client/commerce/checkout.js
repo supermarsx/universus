@@ -41,7 +41,7 @@
         <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(pack.code, 'pack'), darkMatterNamed(pack.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.total'))}</dt><dd data-total aria-live="polite">${manyCurrencies ? escapeHtml(t('commerce.checkout.choose_currency')) : escapeHtml(money(pack.prices[0]))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.seller'))}</dt><dd>${seller.length ? seller.map((line) => `<span dir="auto">${escapeHtml(line)}</span>`).join('') : escapeHtml(t('commerce.checkout.no_seller'))}</dd></div></dl><p class="field-hint">${escapeHtml(t('commerce.checkout.tax'))}</p>
         ${offer.supportsGifts ? `${choiceHtml({ fieldId: 'buy-delivery', name: 'delivery', label: t('commerce.pack_gift.delivery'), value: gift ? 'player' : 'self', options: [['self', t('commerce.pack_gift.self')], ['player', t('commerce.pack_gift.player')], ['code', t('commerce.pack_gift.code')]] })}
         <div data-recipient hidden>${fieldHtml({ fieldId: 'buy-recipient', name: 'recipient', label: t('commerce.pack_gift.recipient'), max: 50, hint: t('commerce.pack_gift.player_warning'), more: 'disabled autocomplete="off" autocapitalize="off" spellcheck="false"' })}</div>
-        <p data-code-note class="callout" hidden>${escapeHtml(t('commerce.pack_gift.code_warning'))}</p>` : ''}
+        <p data-code-note class="callout" hidden>${escapeHtml(t('commerce.pack_gift.code_warning'))}${offer.giftCodeDays ? ' ' + escapeHtml(t('commerce.pack_gift.validity', { days: offer.giftCodeDays })) : ''}</p>` : ''}
         ${manyCurrencies ? choiceHtml({ fieldId: 'buy-currency', name: 'currency', label: t('commerce.checkout.currency'), empty: t('social.choose'), options: pack.prices.map((price) => [price.currency, `${price.currency} – ${money(price)}`]) }) : `<input type="hidden" name="currency" value="${escapeHtml(pack.prices[0].currency)}">`}
         ${choiceHtml({ fieldId: 'buy-provider', name: 'provider', label: t('commerce.checkout.provider'), empty: t('social.choose'), options: offer.providers.map((provider) => [provider.provider, provider.isTest ? t('commerce.checkout.provider_test', { name: providerName(provider.provider) }) : providerName(provider.provider)]) })}
         ${choiceHtml({ fieldId: 'buy-country', name: 'country', label: t('commerce.checkout.country'), empty: t('social.choose'), options: countries(offer.allowedCountries) })}
@@ -130,8 +130,14 @@
   }
   const orderStatus = (order) => named(`commerce.order_state.${orderState(order)}`, order.status);
 
+  function giftDeadline(expiresAt) {
+    if (!expiresAt) return '';
+    const label = expiresAt * 1000 <= serverNow() ? t('commerce.pack_gift.expired') : t('commerce.pack_gift.redeem_by');
+    return `<span data-gift-deadline>${escapeHtml(label)} ${momentOf(expiresAt)}</span>`;
+  }
+
   function deliveryNote(order) {
-    if (order.giftCode) return escapeHtml(t('commerce.pack_gift.code'));
+    if (order.giftCode) return escapeHtml(t('commerce.pack_gift.code')) + (order.giftExpiresAt && codeReady(order) ? ' · ' + giftDeadline(order.giftExpiresAt) : '');
     if (order.giftDirect && !order.giftTo) return escapeHtml(t('commerce.pack_gift.player'));
     if (order.giftTo) return `${escapeHtml(t('commerce.gift.you_to'))} <bdi>${escapeHtml(order.giftTo)}</bdi>`;
     return '';
@@ -157,11 +163,14 @@
       text: t('commerce.pack_gift.rotate_warning'), danger: true
     }) || !root.isConnected) return;
     try {
-      const { code } = await send(`/api/payments/orders/${id(order.id)}/gift-code`, {});
+      const { code, expiresAt } = await send(`/api/payments/orders/${id(order.id)}/gift-code`, {});
       if (!root.isConnected) return;
+      const deadline = giftDeadline(expiresAt);
+      const note = $('[data-gift-delivery]', root);
+      if (note && expiresAt) note.innerHTML = deliveryNote({ ...order, giftExpiresAt: expiresAt });
       const dialog = document.createElement('dialog');
       dialog.setAttribute('aria-labelledby', 'issued-title');
-      dialog.innerHTML = `<h2 id="issued-title">${escapeHtml(t('commerce.pack_gift.code'))}</h2><p id="issued-warning">${escapeHtml(t('commerce.pack_gift.secret'))}</p>
+      dialog.innerHTML = `<h2 id="issued-title">${escapeHtml(t('commerce.pack_gift.code'))}</h2><p id="issued-warning">${escapeHtml(t('commerce.pack_gift.secret'))} ${deadline}</p>
         <textarea readonly rows="3" dir="ltr" autocomplete="off" spellcheck="false" aria-labelledby="issued-title" aria-describedby="issued-warning"></textarea>
         <p role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.close'))}</button><button type="button" data-copy-pack>${escapeHtml(t('account.copy'))}</button></div>`;
       const field = $('textarea', dialog);
@@ -224,7 +233,7 @@
       const reversed = delivery && ['refunded', 'partly_refunded', 'disputed', 'chargeback_lost'].includes(state);
       root.innerHTML = `<p class="back-link"><a href="/shop?tab=history">${escapeHtml(t('commerce.order.back'))}</a></p>
         <section class="panel order-page" data-state="${escapeHtml(state)}">${order.isTest ? testMark() : ''}<div role="status"><h2>${escapeHtml(orderStatus(order))}</h2><p>${escapeHtml(!reversed && texts[about] ? t(about, { amount: darkMatterText(order.darkMatter) }) : '')}</p></div>${isWaiting && !back ? `<p class="loading-line"><span class="spinner" aria-hidden="true"></span>${escapeHtml(t('commerce.order.checking'))}</p>` : ''}
-        ${delivery ? `<p>${delivery}</p>` : ''}
+        ${delivery ? `<p data-gift-delivery>${delivery}</p>` : ''}
         ${canIssue || (canPay && isWaiting) ? purchaseNotice(shop) : ''}
         <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(order.pack, 'pack'), darkMatterNamed(order.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.price'))}</dt><dd>${escapeHtml(money(order.price))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.provider'))}</dt><dd>${escapeHtml(providerName(order.provider))}</dd></div><div><dt>${escapeHtml(t('commerce.order.date'))}</dt><dd>${momentOf(order.createdAt)}</dd></div><div><dt>${escapeHtml(t('commerce.order.number'))}</dt><dd><code>${escapeHtml(order.reference)}</code></dd></div></dl>
         <div class="button-row">${canIssue ? `<button type="button" data-issue-pack${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.pack_gift.issue'))}</button>` : ''}${['created', 'pending'].includes(state) && canPay ? `<button type="button" data-pay${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.order.pay'))}</button><button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${state === 'review' ? `<button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${ORDER_OVER.includes(order.status) ? `<a class="button" href="/shop">${escapeHtml(t('commerce.order.to_shop'))}</a>` : ''}</div></section>`;

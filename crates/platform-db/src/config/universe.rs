@@ -21,6 +21,7 @@ fn keys() -> Vec<&'static str> {
             crate::account_age::ATTACK,
             "notifications.default_preset",
             "gameplay.paid_boosts",
+            "gameplay.gift_code_days",
             "gameplay.daily_reward_enabled",
             "gameplay.daily_reward_dm",
             "gameplay.daily_bonus_dm",
