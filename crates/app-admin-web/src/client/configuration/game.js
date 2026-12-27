@@ -685,7 +685,8 @@
       !row.season && can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}&amp;tab=gameplay">${escapeHtml(t('configuration.boosts.name'))}</a>` : '',
       can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
     ));
-    return back + identity + access + settings + universeSeason(row, button);
+    const events = !mergedInto && canManagePlayerEvents() ? section(t('configuration.timed.title'), `<a class="button secondary" href="${escapeHtml(apiPrefix)}/seasons?universe=${Number(id)}&amp;tab=events">${escapeHtml(t('configuration.timed.open'))}</a>`, { text: t('configuration.timed.help') }) : '';
+    return back + identity + events + access + settings + universeSeason(row, button);
   }
 
   // Keep the shared editor's comparison, confirmation, reason and command ID.

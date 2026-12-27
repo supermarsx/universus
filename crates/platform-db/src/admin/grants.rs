@@ -102,10 +102,12 @@ impl StaffChange {
             | Self::RefundOrder { .. } => Worth::Player,
             Self::Reward(change) => match change {
                 GameRewardChange::Give { .. } => Worth::Player,
-                GameRewardChange::Achievement { .. } | GameRewardChange::CreateSeason(_) => {
-                    Worth::Price
+                GameRewardChange::Achievement { .. }
+                | GameRewardChange::CreateEvent(_)
+                | GameRewardChange::CreateSeason(_) => Worth::Price,
+                GameRewardChange::CancelEvent { .. } | GameRewardChange::CancelSeason { .. } => {
+                    Worth::Nothing
                 }
-                GameRewardChange::CancelSeason { .. } => Worth::Nothing,
             },
             // The one who asked is looked at as well, when it is decided.
             Self::DecideGrant { .. } => Worth::Player,

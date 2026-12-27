@@ -29,6 +29,12 @@ pub const POLICIES: &[RouteAuthorization] = &[
     // These name players.
     rule!("GET", "/api/achievements/hall-of-fame", ActorPolicy::Player),
     rule!("GET", "/api/achievements/ladders", ActorPolicy::Player),
+    rule!("GET", "/api/achievements/events", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/achievements/events/:id/claim",
+        ActorPolicy::Player
+    ),
     rule!("GET", "/api/achievements/check-in", ActorPolicy::Player),
     rule!("POST", "/api/achievements/check-in", ActorPolicy::Player),
     rule!("GET", "/api/achievements/ladders/:id", ActorPolicy::Player),
@@ -89,6 +95,8 @@ pub fn router() -> Router {
             "/api/achievements/check-in",
             get(check_in).post(claim_check_in),
         )
+        .route("/api/achievements/events", get(timed_events))
+        .route("/api/achievements/events/:id/claim", post(claim_event))
         .route("/api/achievements/ladders/:id", get(season_handler))
         .route("/api/achievements/hall-of-fame", get(hall_of_fame_handler))
         .route(
@@ -243,6 +251,40 @@ async fn show_badges_handler(
 #[serde(deny_unknown_fields)]
 struct Day {
     day: String,
+}
+
+async fn timed_events(AuthUser(user): AuthUser, Extension(db): Db) -> Response {
+    answer(
+        async {
+            let (database, id, _) = player(&user.user_id, db).await?;
+            found(database.timed_events_for_player(id).await)
+        }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimEvent {}
+
+async fn claim_event(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    Path(event): Path<String>,
+    payload: Result<Json<ClaimEvent>, JsonRejection>,
+) -> Response {
+    if payload.is_err() {
+        return bad_request("Invalid claim");
+    }
+    answer(
+        async {
+            let (database, id, _) = player(&user.user_id, db).await?;
+            found(database.claim_timed_event(id, number(&event)?).await)?.ok_or_else(|| {
+                Rejection::from(crate::response::conflict("Event reward unavailable"))
+            })
+        }
+        .await,
+    )
 }
 
 async fn check_in(AuthUser(user): AuthUser, Extension(db): Db) -> Response {

@@ -647,3 +647,12 @@ html[data-motion="full"] .chat-popup { animation: chat-open .16s ease-out; }
 .chat-form .chat-trade-bar button { min-width: 2rem; min-height: 2rem; padding: .3rem .45rem; }
 .chat-trade-bar [data-trade="auto"] { margin-inline-start: auto; }
 .chat-line .chat-listing { display: inline-flex; gap: .3rem; align-items: center; vertical-align: middle; }
+
+.player-event { overflow-wrap: anywhere; min-width: 0; }
+.player-event + .player-event { border-top: 1px solid var(--line); margin-block-start: 1rem; padding-block-start: 1rem; }
+.player-event .panel-heading { flex-wrap: wrap; gap: .5rem; }
+.player-event h3 { margin: 0; min-width: 0; }
+.player-event p { white-space: pre-wrap; margin-block: .5rem; }
+.event-schedule { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; font-size: var(--text-s); color: var(--muted); }
+.event-schedule strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.player-event .button-row { margin-block-start: .65rem; }

@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+
+const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+const scripts = ['common', 'player_events', 'seasons', 'game'].map(name => read('src/client/configuration/' + name + '.js'));
+const universe = { id: 5, name: 'Fifth' };
+const now = Date.UTC(2029, 0, 1) / 1000;
+const sample = { id: 88, universeId: 5, title: '<title>', message: '<script>', startsAt: now, endsAt: now + 60, playerIds: [9], claims: 7, rewardDm: 40 };
+
+function setup(permissions = ['game:events', 'admin:manage'], events = [sample]) {
+  const calls = [];
+  const clock = { now: () => now * 1000 };
+  const env = {
+    can: key => permissions.includes(key), clock, formatDuration: String, formatNumber: String,
+    t: key => key, escapeHtml: text => String(text).replaceAll('<', '&lt;'), FIELD_TYPES: {}, SEASON_TONES: {},
+    section: (heading, table) => heading + table, actions: String, actButton: String, statusChip: String,
+    dataTable: ({ rows, columns }) => rows.flatMap(row => columns.map(c => (c.html || c.value)(row))).join(' '),
+    staffApi: async (path, options) => { calls.push({ path, ...options }); return { events }; },
+    loadPanel: async (target, read, show) => show(await read(), 'revision-5', () => {}),
+    wireActions: (target, actions) => { target.actions = actions; }, changeSomething: options => options
+  };
+  const universeOf = scripts[0].split('\n').find(line => line.includes('const universeOf ='));
+  const load = new Function(...Object.keys(env), universeOf + '\n' + scripts[1] + '\nreturn {playerEventIds, playerEventEditor, showPlayerEvents, playerEventState};');
+  return { ...load(...Object.values(env)), clock, calls, utc: env.FIELD_TYPES.eventUtc };
+}
+
+test('explicit audience, UTC scheduling, maximum duration and scoped player IDs', () => {
+  const { playerEventEditor, playerEventIds, utc } = setup();
+  const editor = playerEventEditor(universe);
+  const checkDate = editor.fields.find(field => field.name === 'startsAt').check;
+  const startsAt = utc.read({}, { value: '2029-01-02T09:30' });
+  assert.equal(startsAt, Date.UTC(2029, 0, 2, 9, 30) / 1000);
+  assert.equal(checkDate(startsAt), '');
+  assert.ok(checkDate(now - 1) && checkDate(now + 366 * 86400));
+  const values = { title: 'New', message: 'Hello', when: 'later', startsAt, duration: 'custom', minutes: 43200, rewardDm: 1000, audience: 'ids', playerIds: '1, 2\n345' };
+  const { body, path } = editor.request(values);
+  assert.equal(path, '/api/admin/events');
+  assert.deepEqual(body, { title: 'New', message: 'Hello', universeId: 5, startsAt, endsAt: startsAt + 30 * 86400, rewardDm: 1000, playerIds: [1, 2, 345] });
+  for (const bad of ['', ' ', '0', '-1', '1e3', '2,2', '1.2', '2147483648', '3,x', Array.from({ length: 101 }, (_, i) => i + 1).join(',')]) {
+    assert.equal(playerEventIds(bad), null);
+    assert.throws(() => editor.request({ ...values, playerIds: bad }));
+  }
+});
+
+test('immediate events use server time and preserve times across retries', () => {
+  const { playerEventEditor, clock } = setup();
+  const editor = playerEventEditor(universe);
+  const values = { ...editor.values, title: 'New', message: 'Hello', audience: 'all', playerIds: '54', duration: 60 };
+  assert.throws(() => editor.request({ ...values, audience: null }));
+  const body = editor.request(values).body;
+  assert.equal(body.startsAt, now);
+  assert.equal(body.endsAt, now + 3600);
+  assert.deepEqual(body.playerIds, []);
+  clock.now = () => (now + 5) * 1000;
+  assert.deepEqual(editor.request(values).body, body);
+  editor.preview(values);
+  assert.equal(editor.request(values).body.startsAt, now + 5);
+});
+
+test('both permissions are required and mismatched universes fail closed', async () => {
+  for (const permissions of [[], ['game:events'], ['admin:manage']]) {
+    const { showPlayerEvents, calls } = setup(permissions);
+    await showPlayerEvents({}, universe);
+    assert.equal(calls.length, 0);
+  }
+  await assert.rejects(setup(undefined, [{ ...sample, universeId: 8 }]).showPlayerEvents({}, universe));
+});
+
+test('statuses, claim counts, escaped copy and cancellation use the selected universe', async () => {
+  const { showPlayerEvents, playerEventState, calls } = setup();
+  assert.equal(playerEventState(sample, now - 1), 'scheduled');
+  assert.equal(playerEventState(sample, now), 'running');
+  assert.equal(playerEventState(sample, now + 60), 'closed');
+  assert.equal(playerEventState({ ...sample, cancelled: true }), 'cancelled');
+  const target = {};
+  await showPlayerEvents(target, universe);
+  assert.deepEqual(calls, [{ path: '/api/admin/events?universeId=5', headers: { 'X-Universus-Universe': '5' } }]);
+  assert.match(target.innerHTML, /&lt;script>/);
+  assert.match(target.innerHTML, /40 7 cancel-event/);
+  const cancel = target.actions['cancel-event']('88');
+  assert.equal(cancel.command, true);
+  assert.equal(cancel.danger, true);
+  assert.deepEqual(cancel.shard, calls[0].headers);
+  assert.deepEqual(cancel.request(), { path: '/api/admin/events/88/cancel', body: { universeId: 5 } });
+});
+
+test('all event labels are available in all admin languages and scripts share a scope', () => {
+  new Function(scripts.join('\n'));
+  const keys = new Set(scripts.join('\n').match(/configuration\.timed\.[a-z_]+/g));
+  for (const language of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
+    const locale = JSON.parse(read('locales/' + language + '/configuration.json'));
+    for (const key of keys) assert.ok(locale[key], language + ' ' + key);
+  }
+});

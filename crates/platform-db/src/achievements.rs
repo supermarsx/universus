@@ -8,6 +8,7 @@
 //! that exists once.
 
 mod check_in;
+mod timed;
 mod prizes;
 mod seasons;
 

@@ -9,6 +9,18 @@ New ones are made, opened, closed and merged on the page "Universes" of the admi
 - **Maintenance** closes one universe while the others go on. Players read the notice, fleets wait, and what became due follows afterwards.
 - **Closing registration** lets nobody new in; those who are there play on.
 
+### Timed player events
+
+Open a universe in Admin and choose **Manage events**, or open **Seasons → Player events**. You need both `game:events` and `admin:manage` for the chosen universe.
+
+1. Choose **New event** and write a title and announcement. Everyone in the audience sees the same text, so keep private details out of it.
+2. Start now or choose a UTC time up to 365 days ahead. Select a duration or enter 1 to 43,200 minutes. Approval time counts against the scheduled window.
+3. Choose everyone in this universe or enter up to 100 distinct player IDs from it. Create a separate event for each universe.
+4. Leave Dark Matter at zero for an announcement. A reward of 1 to 1,000 Dark Matter is available once per eligible player. Universe-wide rewards go through grant approval. The requester, approver and their households cannot collect the reward.
+5. Check the audience and dates before confirming. The list shows the status and claim count. Cancel to stop new claims immediately. Previously credited rewards stay in the ledger.
+
+Players see upcoming and active events on Overview. A visible Overview checks for changes every 45 seconds. The server verifies the time and audience again on every claim. Event claims are independent of daily check-ins.
+
 ## Several databases
 
 Do this when one database server is not enough; see [Capacity](capacity.md). To try it on one machine, `docker compose --profile second-shard up` starts a second server.

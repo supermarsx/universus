@@ -20,7 +20,125 @@
        <a href="/shop?tab=buy">${escapeHtml(t('commerce.tab.buy'))}</a></div>` : ''}</section>`;
   }
 
+  function eventOverview(events, now, readOnly) {
+    return events.map(event => {
+      const starts = event.startsAt * 1000, ends = event.endsAt * 1000;
+      if (!(starts < ends && now < ends)) return '';
+      const active = now >= starts;
+      const limit = active ? ends : starts;
+      const label = active ? t('social.events.ends') : t('social.events.starts');
+      const claim = t('social.check_in.claim');
+      const action = event.claimed ? statusChip(t('social.events.claimed'), 'good')
+        : active && !readOnly ? `<button type="button" class="compact-button" data-claim-event="${escapeHtml(event.id)}" aria-label="${escapeHtml(claim + ' · ' + event.title)}">${escapeHtml(claim)}</button>` : '';
+      return `<article class="player-event">
+        <div class="panel-heading"><h3 dir="auto">${escapeHtml(event.title)}</h3>
+          ${statusChip(active ? t('social.events.active') : t('social.events.upcoming'), active ? 'good' : 'info')}</div>
+        <p dir="auto">${escapeHtml(event.message)}</p>
+        <div class="event-schedule"><span>${momentOf(event.startsAt)} – ${momentOf(event.endsAt)}</span>
+          <strong>${escapeHtml(label)} <span data-event-until="${limit}">${escapeHtml(formatDuration(Math.ceil((limit - now) / 1000)))}</span></strong></div>
+        ${event.rewardDm > 0 ? `<div class="button-row">${darkMatter(event.rewardDm)}${action}</div>` : ''}
+      </article>`;
+    }).join('');
+  }
+
+  function watchPlayerEvents(root) {
+    const target = $('[data-player-events]', root);
+    const list = $('[data-event-list]', target);
+    const path = '/api/achievements/events';
+    const readOnly = Boolean(meta('staff-view'));
+    let events = [], revision = 0, timer, stopped = false, rendered, claiming = false;
+    const live = () => !stopped && target.isConnected;
+    const stop = root._stopEvents = () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+    function draw() {
+      const now = serverNow();
+      events = events.filter(event => event.endsAt * 1000 > now);
+      const signature = JSON.stringify(events.map(event => [event, event.startsAt * 1000 <= now]));
+      if (signature !== rendered) {
+        const focused = list.contains(document.activeElement);
+        const wanted = focused && document.activeElement.dataset.claimEvent;
+        list.innerHTML = eventOverview(events, now, readOnly);
+        target.hidden = !list.innerHTML;
+        if (focused && !target.hidden) {
+          ($$('[data-claim-event]', list).find(button => button.dataset.claimEvent === wanted) || target).focus({ preventScroll: true });
+        }
+        rendered = signature;
+      }
+    }
+
+    // Poll only this optional panel. A new phase gets an immediate fresh read
+    // even if the previous poll failed or the tab slept through the boundary.
+    let pollAt = 0;
+    function tick() {
+      clearTimeout(timer);
+      if (!live()) return stop();
+      if (document.hidden) return;
+      const now = serverNow();
+      let delay = pollAt - now;
+      for (const node of $$('[data-event-until]', list)) {
+        const left = Number(node.dataset.eventUntil) - now;
+        if (left <= 0) { draw(); return refresh(); }
+        node.textContent = formatDuration(Math.ceil(left / 1000));
+        delay = Math.min(delay, 1000, left);
+      }
+      if (delay <= 0) return refresh();
+      timer = setTimeout(tick, delay);
+    }
+    async function refresh() {
+      clearTimeout(timer);
+      if (!live()) return stop();
+      if (document.hidden || claiming) return;
+      const turn = ++revision;
+      draw();
+      pollAt = serverNow() + 45000;
+      tick();
+      const answer = await captureApi(path, { fresh: true });
+      if (!live() || turn !== revision || !answer.ok) return;
+      events = answer.value.events;
+      draw();
+      tick();
+    }
+
+    list.addEventListener('click', event => {
+      const button = event.target.closest('[data-claim-event]');
+      if (!button || claiming || readOnly || !live()) return;
+      const item = events.find(row => String(row.id) === button.dataset.claimEvent);
+      if (!item || item.claimed || item.rewardDm <= 0 || serverNow() < item.startsAt * 1000 || serverNow() >= item.endsAt * 1000) return refresh();
+      withButtonLock(button, async () => {
+        claiming = true;
+        revision++;
+        try {
+          const answer = await send(path + '/' + id(item.id) + '/claim', {});
+          if (!live()) return;
+          item.claimed = answer.claimed;
+          draw();
+          shell.refresh();
+          notify({ tone: 'good', text: answer.credited
+            ? t('social.events.received', { amount: formatNumber(answer.rewardDm) })
+            : t('social.events.claimed') });
+        } catch (error) {
+          if (!live()) return;
+          if (error.status === 409) {
+            events = events.filter(row => row !== item);
+            draw();
+            notify({ tone: 'danger', text: t('social.events.inactive') });
+          } else tellRefusal(error);
+        } finally {
+          claiming = false;
+          if (live()) refresh();
+        }
+      });
+    });
+    document.addEventListener('visibilitychange', refresh);
+    whenLeft(root, stop);
+    refresh();
+  }
+
   async function loadOverview(root) {
+    root._stopEvents?.();
     const reload = () => loadOverview(root);
     loading(root, t('gameplay.loading'));
     try {
@@ -44,6 +162,7 @@
         <div class="play-columns">
           <div class="play-main">
             ${incomingPanel(attacks)}
+            <section class="panel" data-player-events hidden tabindex="-1"><h2>${escapeHtml(t('social.events.title'))}</h2><div data-event-list></div></section>
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.fleets'))}</h2><a href="/fleet">${escapeHtml(t('gameplay.overview.send_fleet'))}</a></div>${under.length ? movementList(under.slice(0, 6), rules) : emptyState(t('gameplay.overview.no_fleets'))}</section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.work'))}</h2>${workList(builds, research, units)}</section>
             ${saved.length ? `<section class="panel" id="space-dock"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.dock.title'))}</h2><button type="button" id="claim-dock">${escapeHtml(t('gameplay.dock.claim'))}</button></div><p>${escapeHtml(t('gameplay.dock.text', { time: formatDuration(dock.expiresInSeconds) }))}</p>${unitTiles(dock.ships, '')}</section>` : ''}
@@ -64,6 +183,7 @@
           await reload();
         } catch (error) { notify({tone:'danger',text:error.message}); }
       }));
+      watchPlayerEvents(root);
       homeworld.start(root, { at: planet, kind: 'planet', moon, fleets, attacks, builds, units });
       $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick)));
       const claim = $('#claim-dock', root);

@@ -1242,6 +1242,20 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["category"]),
     table("score_checks", "The daily recount of points.").months(Category::System, "finished_at")
         .codes(&["players"]),
+    table("timed_player_events", "Scheduled announcements and rewards for a universe or selected players.")
+        .people(&["player_ids"])
+        .held("SELECT unnest(row_of.player_ids)")
+        .staff(&["created_by", "approved_by", "cancelled_by"])
+        .personal(&["title", "message"])
+        .rows("timedEvents", "$1 = ANY(player_ids) OR $1 IN (created_by,approved_by,cancelled_by)",
+            &["player_ids", "created_by", "approved_by", "cancelled_by"])
+        // Never empty a targeted list. An empty array would open the reward to everyone.
+        .erase(&[
+            Erase::Delete("$1 = ANY(player_ids) AND cardinality(array_remove(player_ids,$1)) = 0"),
+            Erase::Change("player_ids = array_remove(player_ids,$1)", "$1 = ANY(player_ids)"),
+            Erase::Kept("Staff numbers on rewards remain for accountability and duplicate payment checks."),
+        ])
+        .months(Category::GameHistory, "ends_at"),
     table("player_events", "What counts for achievements.")
         .people(&["user_id"])
         .rows("progressEvents", MINE, &[])
@@ -1290,6 +1304,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .keep_with("users"),
     table("ladder_entries", "Places in competitions.")
         .people(&["user_id"])
+        .codes(&["reward_cosmetic"])
         .rows("ladderEntries", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .keep_with("ladders"),

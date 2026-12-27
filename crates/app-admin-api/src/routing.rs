@@ -202,7 +202,6 @@ const FIGURE_KEYS: &[&str] = &["day", "month", "feature", "days", "campaignId", 
 /// about one shard has to name it: the first may have another person or thing
 /// with the same number.
 const FROM_THE_FIRST: &[&str] = &[
-    "/api/admin/events",
     "/api/admin/monitoring",
     "/api/admin/revision",
     "/api/admin/status",
@@ -694,8 +693,16 @@ mod tests {
         for (method, path, expected) in [
             (Method::GET, "/api/admin/chat/channels", Reach::List),
             (Method::POST, "/api/admin/chat/channels", Reach::One),
-            (Method::GET, "/api/admin/chat/channels/101/lines", Reach::One),
-            (Method::POST, "/api/admin/chat/channels/101/lines", Reach::One),
+            (
+                Method::GET,
+                "/api/admin/chat/channels/101/lines",
+                Reach::One,
+            ),
+            (
+                Method::POST,
+                "/api/admin/chat/channels/101/lines",
+                Reach::One,
+            ),
             (Method::GET, "/api/admin/session", Reach::Home),
             (Method::DELETE, "/api/admin/mcp/tokens/5", Reach::Home),
             (Method::GET, "/api/admin/mcp/requests/5", Reach::Home),

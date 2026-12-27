@@ -263,3 +263,85 @@ async fn seasons_are_created_once_and_score_checks_are_shown() {
                "recountedResources": 0})
     );
 }
+
+#[tokio::test]
+async fn timed_player_events_require_authority_valid_targets_and_grant_approval() {
+    let db = TestDatabase::create().await;
+    let app = app_admin_api::build_router(AppState::new(db.database()));
+    let sql = db.client().await;
+    let (boss_id, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (_, gm) = sign_in(&db, "Master", Some("game_master")).await;
+    let (pilot, _) = sign_in(&db, "Pilot", None).await;
+    let create = "POST /api/admin/events";
+    let list = "GET /api/admin/events?universeId=1";
+    let input = json!({"universeId":1,"title":"Homecoming","message":"Welcome home",
+        "startsAt":now(),"endsAt":now()+3600,"rewardDm":50,"playerIds":[pilot],
+        "commandId":"event-create-1","reason":"Launch celebration"});
+    assert_eq!(call(&app, create, &gm, input.clone()).await.0, 403);
+    assert_eq!(call(&app, list, &gm, Value::Null).await.0, 403);
+    for (field, value) in [
+        ("rewardDm", json!(1001)),
+        ("playerIds", json!([pilot, pilot])),
+        ("playerIds", json!([9999999])),
+        ("endsAt", json!(0)),
+        ("title", json!(" ")),
+    ] {
+        let mut bad = input.clone();
+        bad[field] = value;
+        assert_eq!(call(&app, create, &boss, bad).await.0, 400, "{field}");
+    }
+    let mut own = input.clone();
+    own["playerIds"] = json!([boss_id]);
+    assert_eq!(call(&app, create, &boss, own).await.0, 403);
+    let (status, result) = call(&app, create, &boss, input.clone()).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(
+        call(&app, create, &boss, input.clone()).await.1["data"],
+        result["data"]
+    );
+    let one = result["data"]["id"].as_i64().unwrap();
+    let mut all = input.clone();
+    all["commandId"] = json!("event-create-all");
+    all["playerIds"] = json!([]);
+    let (status, waiting) = call(&app, create, &boss, all.clone()).await;
+    assert_eq!(status, 200, "{waiting}");
+    assert_eq!(waiting["data"]["waiting"], true);
+    let data = call(&app, list, &boss, Value::Null).await.1;
+    assert_eq!(data["data"]["events"], json!([result["data"]]));
+    sql.execute("INSERT INTO dark_matter_ledger(universe_id,user_id,kind,amount,reference) VALUES (1,$1,'player_event',50,$2)",&[&pilot,&one.to_string()]).await.unwrap();
+    let cancel = format!("POST /api/admin/events/{one}/cancel");
+    let request = json!({"universeId":1,"commandId":"cancel-event-1","reason":"End event"});
+    let (status, cancelled) = call(&app, &cancel, &boss, request).await;
+    assert_eq!(status, 200, "{cancelled}");
+    let data = call(&app, list, &boss, Value::Null).await.1;
+    assert_eq!(data["data"]["events"][0]["claims"], 1);
+    assert_eq!(data["data"]["events"][0]["cancelled"], true);
+    all["commandId"] = json!("announcement-1");
+    all["rewardDm"] = json!(0);
+    assert_eq!(
+        call(&app, create, &boss, all).await.1["data"]["rewardDm"],
+        0
+    );
+    assert_eq!(sql.query_one("SELECT COUNT(*) FROM staff_audit_log WHERE action='player_event.cancel' AND reason='End event'", &[]).await.unwrap().get::<_,i64>(0),1);
+    let (reviewer_id, reviewer) = sign_in(&db, "Reviewer", Some("superadmin")).await;
+    let decision = format!(
+        "POST /api/admin/grants/{}/decision",
+        waiting["data"]["grantId"]
+    );
+    let approval =
+        json!({"commandId":"event-approve-1","reason":"Confirmed launch","approve":true});
+    assert_eq!(call(&app, &decision, &boss, approval.clone()).await.0, 409);
+    let (status, approved) = call(&app, &decision, &reviewer, approval).await;
+    assert_eq!(status, 200, "{approved}");
+    assert_eq!(
+        sql.query_one(
+            "SELECT count(*) FROM timed_player_events WHERE created_by=$1 AND approved_by=$2
+         AND player_ids='{}' AND reward_dm=50 AND cancelled_at IS NULL",
+            &[&boss_id, &reviewer_id]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        1
+    );
+}

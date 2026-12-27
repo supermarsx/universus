@@ -227,6 +227,7 @@
   "commerce.ledger_kind.promotion": "Aktionscode",
   "commerce.ledger_kind.registration": "Willkommen",
   "commerce.ledger_kind.achievement": "Erfolg",
+  "commerce.ledger_kind.player_event": "Ereignisbelohnung",
   "commerce.ledger_kind.daily_check_in": "Tägliche Belohnung",
   "commerce.ledger_kind.season": "Saisonbelohnung",
   "commerce.ledger_kind.expedition": "Expedition",

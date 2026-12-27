@@ -9,7 +9,12 @@
       const open = universes.filter(({ mergedInto }) => !mergedInto);
       if (!open.length) { root.innerHTML = section(t('configuration.bots.universe'), `<p>${escapeHtml(t('configuration.bots.no_universe'))}</p>`); return; }
       const wanted = new URLSearchParams(window.location.search).get('universe');
-      const first = open.find(({ id }) => String(id) === wanted) || open[0];
+      const chosen = open.find(({ id }) => String(id) === wanted);
+      if (wanted && !chosen && new URLSearchParams(window.location.search).get('tab') === 'events') {
+        root.innerHTML = section(t('configuration.timed.title'), `<p role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`);
+        return;
+      }
+      const first = chosen || open[0];
       root.innerHTML = `<div class="toolbar"><label for="one-universe">${escapeHtml(t('configuration.bots.universe'))}<select id="one-universe">${open.map(({ id, name }) => `<option value="${escapeHtml(id)}"${id === first.id ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select></label></div><div data-panel></div>`;
       const show = (universe) => load($('[data-panel]', root), universe, shards.length > 1 ? shardOf(universe) : {});
       $('#one-universe', root).addEventListener('change', (event) => {
@@ -28,6 +33,14 @@
   const SEASON_TONES = { scheduled: 'info', running: 'good', closed: '', cancelled: 'warn' };
 
   registerView('seasons', (root) => perUniverse(root, (target, universe, on) => {
+    if (!canManagePlayerEvents()) return showCompetitionSeasons(target, universe, on);
+    return tabbedView(target, universe.name, [
+      { name: 'seasons', title: t('configuration.seasons.title'), load: panel => showCompetitionSeasons(panel, universe, on) },
+      { name: 'events', title: t('configuration.timed.title'), load: panel => showPlayerEvents(panel, universe) }
+    ], { universe: universe.id });
+  }));
+
+  function showCompetitionSeasons(target, universe, on) {
     const route = `/api/admin/seasons/${universe.id}`;
     let cosmetics = [];
     const read = async () => {
@@ -94,7 +107,7 @@
         }
       });
     });
-  }));
+  }
 
   // Nothing is changed here: the check only reports (RNK-010).
   registerView('score-checks', (root) => perUniverse(root, (target, universe, on) => {

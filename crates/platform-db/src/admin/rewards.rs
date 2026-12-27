@@ -11,7 +11,7 @@ use tokio_postgres::types::Json;
 use tokio_postgres::Row;
 
 use super::grants::{set_price, Amount};
-use super::{Done, Work};
+use super::{events, Done, TimedPlayerEvent, Work};
 use crate::achievements::{give_achievement, give_badge, give_reward, reward_of};
 use crate::rbac::GIFT_NOT_POSSIBLE;
 use crate::{AchievementReward, ModifierEffect, StaffError, StaffTarget};
@@ -68,6 +68,11 @@ pub enum GameRewardChange {
         id: i32,
         change: AchievementChange,
     },
+    CreateEvent(TimedPlayerEvent),
+    CancelEvent {
+        universe_id: i64,
+        id: i32,
+    },
     CreateSeason(SeasonInput),
     /// Ends a season without a ranking or rewards. A closed one stays.
     CancelSeason {
@@ -85,6 +90,8 @@ impl GameRewardChange {
                 Gift::Reward(_) => "player.reward",
             },
             Self::Achievement { .. } => "achievement.change",
+            Self::CreateEvent(_) => "player_event.create",
+            Self::CancelEvent { .. } => "player_event.cancel",
             Self::CreateSeason(_) => "season.create",
             Self::CancelSeason { .. } => "season.cancel",
         }
@@ -103,6 +110,18 @@ impl GameRewardChange {
         match self {
             Self::Give { .. } => None,
             Self::Achievement { id, .. } => Some(StaffTarget::platform("achievement", id)),
+            Self::CreateEvent(input) => Some(StaffTarget::in_universe(
+                input.universe_id,
+                "player_event",
+                "new",
+                None,
+            )),
+            Self::CancelEvent { universe_id, id } => Some(StaffTarget::in_universe(
+                *universe_id,
+                "player_event",
+                id,
+                None,
+            )),
             Self::CreateSeason(input) => Some(StaffTarget::in_universe(
                 input.universe_id,
                 "season",
@@ -175,6 +194,8 @@ impl GameRewardChange {
                     .then(|| Amount::for_everybody((*new).into()))
                     .flatten()
             }
+            Self::CreateEvent(input) => input.amount(work).await?,
+            Self::CancelEvent { .. } => None,
             Self::CreateSeason(input) => {
                 if !season_rewards_are_valid(&input.rewards) {
                     return Err(StaffError::Invalid("rewards"));
@@ -191,6 +212,8 @@ impl GameRewardChange {
         match self {
             Self::Give { user_id, gift } => give(work, *user_id, *gift).await,
             Self::Achievement { id, change } => change_achievement(work, *id, change).await,
+            Self::CreateEvent(input) => input.create(work).await,
+            Self::CancelEvent { universe_id, id } => events::cancel(work, *universe_id, *id).await,
             Self::CreateSeason(input) => create_season(work, input).await,
             Self::CancelSeason {
                 universe_id,

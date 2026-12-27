@@ -1,7 +1,7 @@
 //! The catalogue of achievements, seasons and the nightly check of scores
 //! (ACH-008, ACH-011, RNK-010).
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
@@ -24,6 +24,9 @@ const MANAGE: AdminPolicy = AdminPolicy::destructive(Permission::GameEvents);
 const MONITOR: AdminPolicy = AdminPolicy::requires(Permission::MonitoringRead);
 
 pub const POLICIES: &[RoutePolicy] = &[
+    RoutePolicy::new("GET", "/api/admin/events", READ),
+    RoutePolicy::new("POST", "/api/admin/events", MANAGE),
+    RoutePolicy::new("POST", "/api/admin/events/:id/cancel", MANAGE),
     RoutePolicy::new("GET", "/api/admin/achievements", READ),
     RoutePolicy::new("PATCH", "/api/admin/achievements/:id", MANAGE),
     RoutePolicy::new("GET", "/api/admin/seasons/:universe_id", READ),
@@ -34,6 +37,8 @@ pub const POLICIES: &[RoutePolicy] = &[
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/api/admin/events", get(list_events).post(create_event))
+        .route("/api/admin/events/:id/cancel", post(cancel_event))
         .route("/api/admin/achievements", get(catalogue))
         .route("/api/admin/achievements/:id", patch(change_achievement))
         .route(
@@ -318,6 +323,68 @@ async fn score_checks(
                     .collect::<Vec<_>>(),
             }))
         }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EventScope {
+    universe_id: i64,
+}
+
+fn check_event_scope(staff: &Staff, universe_id: i64) -> Result<(), StaffError> {
+    check_universe(staff, Permission::GameEvents, universe_id)?;
+    check_universe(staff, Permission::AdminManage, universe_id)
+}
+
+async fn list_events(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Query(scope): Query<EventScope>,
+) -> Response {
+    answer(
+        async {
+            check_event_scope(&staff, scope.universe_id)?;
+            Ok(json!({"events":state.database.timed_events_for_staff(scope.universe_id).await?}))
+        }
+        .await,
+    )
+}
+
+async fn create_event(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Json(body): Json<Value>,
+) -> Response {
+    answer(
+        change(
+            &state.database,
+            &staff.actor,
+            body,
+            |input: platform_db::TimedPlayerEvent| {
+                check_event_scope(&staff, input.universe_id)?;
+                Ok(StaffChange::Reward(GameRewardChange::CreateEvent(input)))
+            },
+        )
+        .await,
+    )
+}
+
+async fn cancel_event(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    answer(
+        change(&state.database, &staff.actor, body, |scope: EventScope| {
+            check_event_scope(&staff, scope.universe_id)?;
+            Ok(StaffChange::Reward(GameRewardChange::CancelEvent {
+                universe_id: scope.universe_id,
+                id,
+            }))
+        })
         .await,
     )
 }
