@@ -108,9 +108,10 @@ async fn purchases_require_proof_in_the_current_session_only_when_enabled() {
     assert_eq!(status, StatusCode::OK, "{sent}");
     let answer = format!("/api/shop/gifts/{}", sent["data"]["giftId"]);
     let badge = json!({"commandId":"command-3","cosmetic":"matrix-badge","price":500});
+    // Both buyers must qualify for the badge before the session proof check.
     sql.execute(
-        "INSERT INTO matrix_progress(user_id,source,points) VALUES ($1,'earlier',120)",
-        &[&buyer.id],
+        "INSERT INTO matrix_progress(user_id,source,points) VALUES ($1,'earlier',120), ($2,'earlier',120)",
+        &[&buyer.id, &other.id],
     )
     .await
     .unwrap();
