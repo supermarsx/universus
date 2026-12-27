@@ -17,7 +17,7 @@ Between two lines you wait a moment: 3 seconds in Everyone, 5 in Trade and Help.
 
 ## Blocking
 
-With Block you no longer see what a player writes. You choose whether that counts for the chat, for messages or for both. The player is not told. If you block both, trades, gifts and invitations between you stop too. A block does not stop attacks, and circulars of your alliance still reach you. You can block up to 500 players.
+With Mute you no longer see what a player writes. You choose whether that counts for the chat, for messages or for both. The player is not told. If you block both, trades, gifts and invitations between you stop too. A block does not stop attacks, and circulars of your alliance still reach you. You can block up to 500 players.
 
 ## Reporting
 

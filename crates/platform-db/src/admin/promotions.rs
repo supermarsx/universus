@@ -564,6 +564,7 @@ fn is_slug(text: &str) -> bool {
 fn staff_json(cosmetic: &Cosmetic) -> Value {
     let mut shown = cosmetic.as_json();
     shown["active"] = cosmetic.active.into();
+    shown["stockUsed"] = cosmetic.stock_used.into();
     shown
 }
 
@@ -595,6 +596,11 @@ async fn save_cosmetic(work: &Work<'_>, new: &Cosmetic) -> Result<Done, StaffErr
                 .is_none_or(|level| (1..=10).contains(&level)),
             "matrixLevel",
         ),
+        (
+            new.stock_limit
+                .is_none_or(|cap| new.kind == "avatar" && (1..=1_000_000_000).contains(&cap)),
+            "stockLimit",
+        ),
     ] {
         if !is_valid {
             return Err(StaffError::Invalid(name));
@@ -613,18 +619,26 @@ async fn save_cosmetic(work: &Work<'_>, new: &Cosmetic) -> Result<Done, StaffErr
     if old.as_ref().is_some_and(|old| old.kind != new.kind) {
         return Err(StaffError::Conflict("kind_is_fixed"));
     }
-    work.transaction
-        .execute(
-            "INSERT INTO cosmetics
+    let issued = old.as_ref().map_or(0, |item| item.stock_used);
+    if new.stock_limit.is_some_and(|cap| i64::from(cap) < issued) {
+        return Err(StaffError::Invalid("stockLimit"));
+    }
+    let saved = work
+        .transaction
+        .query_one(
+            &format!(
+                "INSERT INTO cosmetics
                 (code, kind, rarity, name, description, style, target, price, matrix_level,
-                 active, position)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                 active, stock_limit, position)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                      (SELECT COALESCE(MAX(position), 0) + 1 FROM cosmetics))
              ON CONFLICT (code) DO UPDATE SET rarity = EXCLUDED.rarity, name = EXCLUDED.name,
                  description = EXCLUDED.description, style = EXCLUDED.style,
                  target = EXCLUDED.target, price = EXCLUDED.price,
                  matrix_level = EXCLUDED.matrix_level, active = EXCLUDED.active,
-                 updated_at = now()",
+                 stock_limit = EXCLUDED.stock_limit, updated_at = now()
+             RETURNING {COSMETIC_COLUMNS}"
+            ),
             &[
                 &new.code,
                 &new.kind,
@@ -636,6 +650,7 @@ async fn save_cosmetic(work: &Work<'_>, new: &Cosmetic) -> Result<Done, StaffErr
                 &new.price,
                 &new.matrix_level,
                 &new.active,
+                &new.stock_limit,
             ],
         )
         .await?;
@@ -643,6 +658,9 @@ async fn save_cosmetic(work: &Work<'_>, new: &Cosmetic) -> Result<Done, StaffErr
         new.price
             .is_some_and(|price| old.price.is_none_or(|old| price < old))
             || new.matrix_level < old.matrix_level
+            || old
+                .stock_limit
+                .is_some_and(|cap| new.stock_limit.is_none_or(|next| next > cap))
             || (new.active && !old.active)
     });
     if is_better {
@@ -650,7 +668,7 @@ async fn save_cosmetic(work: &Work<'_>, new: &Cosmetic) -> Result<Done, StaffErr
     }
     Ok(Done::new(
         old.as_ref().map_or(Value::Null, staff_json),
-        staff_json(new),
+        staff_json(&Cosmetic::read(&saved)),
     ))
 }
 

@@ -401,12 +401,96 @@ async fn the_stock_of_a_sale_never_goes_below_zero() {
         .unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn limited_avatars_have_one_supply_for_purchases_and_awards() {
+    let bazaar = Bazaar::open().await;
+    let players = bazaar.players(20).await;
+    bazaar
+        .sql("UPDATE cosmetics SET stock_limit = 3 WHERE code = 'comet-avatar'")
+        .await;
+    bazaar
+        .code("EDITION", "kind, reward_code", "'cosmetic', 'comet-avatar'")
+        .await;
+    let first = bazaar
+        .redeem(players[0], "command-1", "EDITION")
+        .await
+        .unwrap();
+    assert_eq!(
+        bazaar
+            .redeem(players[0], "command-1", "EDITION")
+            .await
+            .unwrap(),
+        first
+    );
+
+    let results = futures_join(
+        players[1..]
+            .iter()
+            .map(|player| bazaar.buy(*player, "command-2", "comet-avatar", 300, None)),
+    )
+    .await;
+    assert_eq!(
+        results.iter().filter(|r| r.is_ok()).count(),
+        2,
+        "{results:?}"
+    );
+    let mut late = None;
+    for (&player, result) in players[1..].iter().zip(results) {
+        if result.is_ok() {
+            assert_eq!(
+                bazaar
+                    .buy(player, "command-2", "comet-avatar", 300, None)
+                    .await,
+                result
+            );
+            assert_eq!(balance(&bazaar.client, player).await, START - 300);
+        } else {
+            assert_eq!(result, Err(refused("cosmetic_sold_out")));
+            assert_eq!(balance(&bazaar.client, player).await, START);
+            late = Some(player);
+        }
+    }
+    let late = late.unwrap();
+    assert_eq!(
+        bazaar.redeem(late, "command-3", "EDITION").await,
+        Err(refused("cosmetic_sold_out"))
+    );
+    assert_eq!(
+        bazaar
+            .number("SELECT COUNT(*) FROM player_cosmetics WHERE cosmetic_code = 'comet-avatar'")
+            .await,
+        3
+    );
+    assert_eq!(
+        bazaar
+            .number("SELECT stock_used FROM cosmetics WHERE code = 'comet-avatar'")
+            .await,
+        3
+    );
+    // Administrative restock adds one copy. A rejected redemption consumed no use.
+    bazaar
+        .sql("UPDATE cosmetics SET stock_limit = 4 WHERE code = 'comet-avatar'")
+        .await;
+    bazaar.redeem(late, "command-3", "EDITION").await.unwrap();
+    assert_eq!(
+        bazaar
+            .number("SELECT stock_used FROM cosmetics WHERE code = 'comet-avatar'")
+            .await,
+        4
+    );
+}
+
 /// COS-007: the server's time decides, and what the page showed before is not
 /// a price any more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sale_price_counts_only_in_its_window() {
     let bazaar = Bazaar::open().await;
     let player = bazaar.player("Buyer").await;
+    bazaar
+        .sql(&format!(
+            "INSERT INTO matrix_progress(user_id,source,points) VALUES ({player},'earlier',120)"
+        ))
+        .await;
     bazaar.give(player, 20_000).await;
     bazaar.sale("item", "booster-research", 600, None).await;
     bazaar.sale("cosmetic", "matrix-badge", 200, None).await;
@@ -737,6 +821,103 @@ async fn cosmetics_are_owned_once_and_seen_by_others() {
 }
 
 #[tokio::test]
+async fn matrix_shop_badges_follow_entitlements_and_keep_independent_awards() {
+    let bazaar = Bazaar::open().await;
+    let buyer = bazaar.player("Buyer").await;
+    let other = bazaar.player("Other").await;
+    bazaar.give(buyer, 40_000).await;
+    let catalogue = bazaar.database.cosmetic_shop(buyer).await.unwrap();
+    let items = [
+        ("cargo-cult-badge", 1, 250),
+        ("moon-cheese-badge", 2, 400),
+        ("matrix-badge", 3, 500),
+        ("space-pirate-badge", 4, 900),
+        ("galaxy-brain-badge", 6, 1800),
+        ("im-rich-badge", 10, 25000),
+    ];
+    for (code, level, price) in items {
+        let offer = catalogue
+            .iter()
+            .find(|row| row.cosmetic.code == code)
+            .unwrap();
+        assert_eq!(offer.cosmetic.kind, "badge");
+        assert_eq!(offer.cosmetic.style, code);
+        assert_eq!(offer.cosmetic.matrix_level, Some(level));
+        assert_eq!(offer.cosmetic.price, Some(price));
+        assert!(!offer.unlocked);
+        assert_eq!(
+            bazaar.buy(buyer, code, code, price, None).await,
+            Err(refused("matrix_level_too_low"))
+        );
+    }
+    bazaar
+        .sql(&format!(
+            "INSERT INTO matrix_progress(user_id,source,points) VALUES ({buyer},'earlier',2500);
+         INSERT INTO user_badges(user_id,badge_id,display_slot)
+         SELECT {buyer},id,1 FROM badges WHERE code='cargo-cult-badge'"
+        ))
+        .await;
+    for (code, _, price) in items {
+        let receipt = bazaar.buy(buyer, code, code, price, None).await.unwrap();
+        assert_eq!(
+            bazaar.buy(buyer, code, code, price, None).await.unwrap(),
+            receipt
+        );
+    }
+    let badges = bazaar.database.badges_of(Some(buyer)).await.unwrap();
+    let gifts = bazaar.database.gifts_for(other).await.unwrap();
+    for (code, _, _) in items {
+        let badge = badges.iter().find(|item| item.code == code).unwrap();
+        assert!(badge.earned_at_unix.is_some() && badge.public);
+        assert!(!gifts.badges.iter().any(|entry| entry.id == badge.id));
+        assert_eq!(
+            bazaar.database.grant_badge(other, badge.id).await.unwrap(),
+            None
+        );
+    }
+    // Staff, promotion and season grants all insert the entitlement directly.
+    bazaar
+        .code(
+            "PIRATE",
+            "kind, reward_code",
+            "'cosmetic', 'space-pirate-badge'",
+        )
+        .await;
+    bazaar.redeem(other, "pirate-code", "PIRATE").await.unwrap();
+    let visible = |player: i32, code: &str| {
+        format!(
+        "SELECT COUNT(*) FROM shown_player_badges({player}) u JOIN badges b ON b.id=u.badge_id WHERE b.code='{code}'"
+    )
+    };
+    assert_eq!(
+        bazaar.number(&visible(other, "space-pirate-badge")).await,
+        1
+    );
+    bazaar.sql(&format!(
+        "DELETE FROM player_cosmetics WHERE user_id={buyer} AND cosmetic_code='cargo-cult-badge';
+         UPDATE player_cosmetics SET user_id={other} WHERE user_id={buyer} AND cosmetic_code='im-rich-badge'"
+    )).await;
+    assert_eq!(bazaar.number(&visible(buyer, "cargo-cult-badge")).await, 1);
+    assert_eq!(bazaar.number(&visible(buyer, "im-rich-badge")).await, 0);
+    assert_eq!(bazaar.number(&visible(other, "im-rich-badge")).await, 1);
+    bazaar
+        .sql("UPDATE cosmetics SET matrix_level=7 WHERE code='matrix-badge'")
+        .await;
+    bazaar
+        .sql(include_str!(
+            "../../../database/sql/steps/398_matrix_shop_badges.sql"
+        ))
+        .await;
+    assert_eq!(
+        bazaar
+            .number("SELECT matrix_level::BIGINT FROM cosmetics WHERE code='matrix-badge'")
+            .await,
+        7
+    );
+    assert_eq!(bazaar.number(&format!("SELECT COUNT(*) FROM user_badges WHERE user_id={buyer} AND display_slot=1 AND NOT from_cosmetic")).await,1);
+}
+
+#[tokio::test]
 async fn matrix_portraits_are_purchased_once_and_persist_when_switched_or_delisted() {
     let bazaar = Bazaar::open().await;
     let (owner, viewer) = (bazaar.player("Owner").await, bazaar.player("Viewer").await);
@@ -925,6 +1106,8 @@ async fn cosmetics_change_nothing_in_the_game() {
             "position",
             "price",
             "rarity",
+            "stock_limit",
+            "stock_used",
             "style",
             "target",
             "updated_at"
@@ -1262,6 +1445,11 @@ async fn a_merge_of_universes_keeps_what_players_own() {
     let local = bazaar.number(&id("Local")).await as i32;
     bazaar.give(mover, 5_000).await;
     bazaar
+        .sql(&format!(
+            "INSERT INTO matrix_progress(user_id,source,points) VALUES ({mover},'earlier',120)"
+        ))
+        .await;
+    bazaar
         .code(
             "ONCE",
             "kind, area, percent, max_uses",
@@ -1346,6 +1534,8 @@ async fn cosmetics_from_the_old_tables_are_carried_over() {
         include_str!("../../../database/sql/steps/181_promotions_and_sales.sql"),
         include_str!("../../../database/sql/steps/182_matrix_track.sql"),
         include_str!("../../../database/sql/steps/240_shop_prices_and_refunds.sql"),
+        include_str!("../../../database/sql/steps/397_avatar_stock.sql"),
+        include_str!("../../../database/sql/steps/398_matrix_shop_badges.sql"),
     ] {
         bazaar.sql(sql).await;
     }
@@ -1355,4 +1545,13 @@ async fn cosmetics_from_the_old_tables_are_carried_over() {
     );
     let progress = bazaar.database.matrix_progress(player).await.unwrap();
     assert_eq!((progress.points, progress.level), (60, 2));
+    assert_eq!(
+        bazaar
+            .number(&format!(
+        "SELECT COUNT(*) FROM shown_player_badges({player}) u JOIN badges b ON b.id=u.badge_id
+         WHERE b.code='matrix-badge'"
+    ))
+            .await,
+        1
+    );
 }

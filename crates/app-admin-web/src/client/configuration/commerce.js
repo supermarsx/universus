@@ -231,12 +231,32 @@
   const GRANT_TONES = { waiting: 'warn', refused: 'danger', done: 'good', approved: 'good' };
 
   /** What kind of gift it is, and which achievement, badge or reward. */
-  const grantKind = ({ action, entry }) => `${wordFor('configuration.given.action', action)}${entry ? `: ${entryName(action === 'player.badge' ? 'badge' : 'achievement', { code: entry })}` : ''}`;
+  function grantKind({ action, entry, change }) {
+    const label = wordFor('configuration.given.action', action);
+    if (change?.Reward?.SetEventEnabled) return t('configuration.timed.enable');
+    if (change?.Reward?.CreateEvent) return t('configuration.timed.create');
+    const gift = change?.ShopGrant;
+    if (gift) {
+      const name = gift.cosmetic ? t('configuration.shop.category.cosmetic') : wordFor('name.item', gift.code.replaceAll('-', '_'));
+      const item = gift.snapshot;
+      const effects = Object.entries(item?.effects || {}).map(entry => effectText(item, entry));
+      return [label, name, item?.name, gift.code,
+        item?.durationHours && t('configuration.hours', { count: item.durationHours }),
+        ...effects, gift.planet_id && `${t('people.planet')} #${gift.planet_id}`].filter(Boolean).join(' · ');
+    }
+    return entry ? `${label}: ${entryName(action === 'player.badge' ? 'badge' : 'achievement', { code: entry })}` : label;
+  }
 
   /** Who gets it, or what everybody can earn it with. */
-  function grantFor({ player, change, action, entry }) {
+  function grantFor({ player, change, action, entry, universeId }) {
+    if (change?.ShopGrant) {
+      return [player?.name, `#${change.ShopGrant.user_id}`, universeId && `${t('people.universe')} #${universeId}`].filter(Boolean).join(' · ');
+    }
     if (player) return player.name || `#${player.id}`;
     const { Code: code, Reward: reward } = change || {};
+    const event = reward?.CreateEvent || reward?.SetEventEnabled;
+    if (event) return [t('people.universe') + ' #' + universeId, event.title || '#' + event.id,
+      event.endsAt && eventUtc(event.endsAt), event.playerIds?.join(', ')].filter(Boolean).join(' · ');
     const season = reward?.CreateSeason;
     return code ? `${t('configuration.code')}: ${code.code}`
       : season ? `${t('configuration.given.season')}: ${season.name}`
@@ -429,6 +449,15 @@
   const kindOptions = () => COSMETIC_KINDS.map((kind) => [kind, t(`configuration.shop.kind.${kind}`)]);
   const newButton = (allowed, act, label) => allowed ? `<button type="button" class="secondary compact-button" data-act="${act}">${icon('plus')}${escapeHtml(label)}</button>` : '';
 
+  function avatarStock(item) {
+    if (item.kind !== 'avatar') return '–';
+    const used = t('configuration.shop.distributed', { amount: formatNumber(item.stockUsed ?? 0) });
+    const left = item.stockLimit == null ? escapeHtml(t('configuration.unlimited'))
+      : item.stockRemaining === 0 ? statusChip(t('configuration.shop.out_of_stock'), 'warn')
+        : escapeHtml(t('configuration.shop.remaining', { amount: formatNumber(item.stockRemaining) }));
+    return `${left}<span class="row-note">${escapeHtml(used)}${item.stockLimit == null ? '' : ' / ' + escapeHtml(formatNumber(item.stockLimit))}</span>`;
+  }
+
   function showCosmetics(target) {
     return loadPanel(target, readPromotions, ({ cosmetics }, seen, reload) => {
       const allowed = can('shop:config');
@@ -437,12 +466,13 @@
         { label: t('configuration.shop.kind'), value: (one) => t(`configuration.shop.kind.${one.kind}`) },
         { label: t('configuration.shop.rarity'), value: (one) => t(`configuration.shop.rarity.${one.rarity}`) },
         { label: t('configuration.shop.price'), number: true, html: (one) => one.price ? matterPicture(one.price) : '–' },
+        { label: t('configuration.shop.avatar_stock'), html: avatarStock },
         { label: t('configuration.shop.matrix_level'), number: true, value: (one) => one.matrixLevel ? formatNumber(one.matrixLevel) : '–' },
         { label: t('configuration.payments.state'), html: (one) => onSale(one.active) },
         ...(allowed ? [{ label: t('configuration.actions'), html: (one) => actButton('edit', one.code, t('configuration.change'), one.name) }] : [])
       ] }), { text: t('configuration.shop.cosmetics_text'), action: newButton(allowed, 'create', t('configuration.shop.new_cosmetic')) });
-      const pick = ({ kind, rarity, name, description, style, target: worn, price, matrixLevel, active }) => ({ kind, rarity, name, description: description || null, style, target: worn ?? null, price: price ?? null, matrixLevel: matrixLevel ?? null, active });
-      const fields = (isNew) => [
+      const pick = ({ kind, rarity, name, description, style, target: worn, price, matrixLevel, stockLimit, active }) => ({ kind, rarity, name, description: description || null, style, target: worn ?? null, price: price ?? null, matrixLevel: matrixLevel ?? null, stockLimit: stockLimit ?? null, active });
+      const fields = (isNew, item) => [
         ...(isNew ? [{ name: 'code', label: t('configuration.code'), max: 60, hint: t('configuration.shop.slug_hint'), check: (code) => freeCode(code, cosmetics) }, { name: 'kind', label: t('configuration.shop.kind'), type: 'choice', options: kindOptions() }] : []),
         { name: 'name', label: t('configuration.name'), max: 80 },
         { name: 'description', label: t('configuration.description'), type: 'area', max: 300, optional: true },
@@ -451,6 +481,13 @@
         { name: 'target', label: t('configuration.shop.target'), max: 40, optional: true, hint: t('configuration.shop.target_hint') },
         { name: 'price', label: t('configuration.shop.price_dm'), type: 'whole', min: 1, max: 1000000, optional: true, none: t('configuration.payments.not_sold') },
         { name: 'matrixLevel', label: t('configuration.shop.matrix_level'), type: 'whole', min: 1, max: 10, optional: true },
+        ...(isNew || item.kind === 'avatar' ? [{
+          name: 'stockLimit', label: t('configuration.shop.stock_limit'), type: 'whole',
+          min: Math.max(item?.stockUsed ?? 0, 1), max: 1000000000, optional: true,
+          ...(isNew ? { onlyIf: ['kind', 'avatar'] } : {}),
+          none: t('configuration.unlimited'),
+          hint: t('configuration.shop.stock_hint', { amount: formatNumber(item?.stockUsed ?? 0) })
+        }] : []),
         { name: 'active', label: t('configuration.shop.offered'), type: 'check' }
       ];
       const save = (known) => ({ code, ...values }) => ({ path: `/api/admin/promotions/cosmetics/${encodeURIComponent(known || code)}`, method: 'PUT', body: { ...values, description: values.description || '' } });
@@ -459,7 +496,7 @@
         edit: (code) => {
           const cosmetic = cosmetics.find((one) => one.code === code);
           return changeSomething({
-            title: `${t('configuration.change')}: ${cosmetic.name}`, seen, command: true, reload, fields: fields(false), values: pick(cosmetic),
+            title: `${t('configuration.change')}: ${cosmetic.name}`, seen, command: true, reload, fields: fields(false, cosmetic), values: pick(cosmetic),
             request: (values) => save(code)({ kind: cosmetic.kind, ...values }),
             current: async () => pick((await readPromotions()).cosmetics.find((one) => one.code === code))
           });

@@ -1,4 +1,17 @@
 {
+  "commerce.cosmetic.cargo_cult_badge.name": "Culto a la carga",
+  "commerce.cosmetic.cargo_cult_badge.about": "Los cargueros volverán. Deja las luces de aterrizaje encendidas.",
+  "commerce.cosmetic.moon_cheese_badge.name": "Queso lunar",
+  "commerce.cosmetic.moon_cheese_badge.about": "Un pequeño bocado para el piloto, una cuña gigante para la tripulación.",
+  "commerce.cosmetic.space_pirate_badge.name": "Pirata espacial",
+  "commerce.cosmetic.space_pirate_badge.about": "El parche es opcional. El botín es obligatorio.",
+  "commerce.cosmetic.galaxy_brain_badge.name": "Mente galáctica",
+  "commerce.cosmetic.galaxy_brain_badge.about": "Ya está planeando los próximos tres universos.",
+  "commerce.cosmetic.im_rich_badge.name": "Soy rico",
+  "commerce.cosmetic.im_rich_badge.about": "Tanta Materia Oscura y me compré una insignia.",
+  "commerce.sold_out": "Agotado",
+  "commerce.limited": "Quedan {left} de {total}",
+  "commerce.error.cosmetic_sold_out": "Agotado",
   "commerce.shop_notice": "Mostrar las reglas de la tienda del universo",
   "commerce.examples.officer": "Ejemplo sin otras bonificaciones",
   "commerce.once": "Cerrar esta vez",
@@ -495,5 +508,12 @@
   "commerce.matrix.ready": "Disponible para reclamar",
   "commerce.matrix.complete": "Todos los niveles alcanzados",
   "commerce.matrix.cosmetic": "Puedes equipar este cosmético desde tu colección. Solo cambia el aspecto.",
-  "commerce.matrix.booster": "Este potenciador se activa al reclamarlo."
+  "commerce.matrix.booster": "Este potenciador se activa al reclamarlo.",
+  "commerce.topup.short": "Te faltan {amount}",
+  "commerce.topup.cover": "Tras recargar y comprar el artículo, te quedarían {amount}.",
+  "commerce.topup.partial": "Este es el paquete más grande. Aún te faltarían {amount}.",
+  "commerce.topup.review": "Revisa por separado el pago con dinero real. El artículo solo se comprará cuando lo confirmes.",
+  "commerce.topup.open": "Revisar el paquete y el pago",
+  "commerce.topup.back": "Volver al artículo",
+  "commerce.topup.recheck": "Comprueba el precio actual y vuelve a aplicar el código promocional antes de comprar."
 }

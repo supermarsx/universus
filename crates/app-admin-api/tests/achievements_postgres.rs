@@ -347,6 +347,92 @@ async fn timed_player_events_require_authority_valid_targets_and_grant_approval(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timed_player_event_presets_gate_claims_and_keep_the_same_ledger_key() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let app = app_admin_api::build_router(AppState::new(db.database()));
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (reviewer_id, reviewer) = sign_in(&db, "Reviewer", Some("superadmin")).await;
+    let (pilot, _) = sign_in(&db, "Pilot", None).await;
+    let input = json!({"universeId":1,"title":"Homecoming","message":"Welcome home",
+        "startsAt":now()-1,"endsAt":now()+3600,"rewardDm":50,"playerIds":[],"enabled":false,
+        "commandId":"preset-create-1","reason":"Prepare launch"});
+    let (status, result) = call(&app, "POST /api/admin/events", &boss, input).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["data"]["enabled"], false);
+    let event = result["data"]["id"].as_i64().unwrap() as i32;
+    let toggle = format!("POST /api/admin/events/{event}/enabled");
+    let switch = |enabled: bool, i: i32| {
+        json!({"universeId":1,"enabled":enabled,
+        "commandId":format!("switch-event-{i}"),"reason":"Schedule launch"})
+    };
+    assert_eq!(
+        database.timed_events_for_player(pilot).await.unwrap()["events"],
+        json!([])
+    );
+    assert!(database
+        .claim_timed_event(pilot, event)
+        .await
+        .unwrap()
+        .is_none());
+    // Two independent approvals may be requested, but the older one cannot override a pause.
+    let request = |grant: &Value| {
+        format!(
+            "POST /api/admin/grants/{}/decision",
+            grant["data"]["grantId"]
+        )
+    };
+    let approve = |i: i32| json!({"commandId":format!("approve-event-{i}"),"reason":"Review launch","approve":true});
+    let (_, older) = call(&app, &toggle, &boss, switch(true, 1)).await;
+    assert_eq!(older["data"]["waiting"], true, "{older}");
+    for i in [2, 4] {
+        let (_, queued) = call(&app, &toggle, &boss, switch(true, i)).await;
+        assert_eq!(queued["data"]["waiting"], true, "{queued}");
+        assert!(database
+            .claim_timed_event(pilot, event)
+            .await
+            .unwrap()
+            .is_none());
+        let (status, result) = call(&app, &request(&queued), &reviewer, approve(i)).await;
+        assert_eq!(status, 200, "{result}");
+        assert!(database
+            .claim_timed_event(reviewer_id, event)
+            .await
+            .unwrap()
+            .is_none());
+        let claimed = database
+            .claim_timed_event(pilot, event)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed["credited"], i == 2);
+        if i == 2 {
+            assert_eq!(call(&app, &toggle, &boss, switch(false, 3)).await.0, 200);
+            assert_eq!(
+                call(&app, &request(&older), &reviewer, approve(1)).await.0,
+                409
+            );
+        }
+    }
+    let list = database.timed_events_for_staff(1).await.unwrap();
+    assert_eq!(list[0]["claims"], 1);
+    assert_eq!(list[0]["enabled"], true);
+    let cancel = format!("POST /api/admin/events/{event}/cancel");
+    assert_eq!(
+        call(
+            &app,
+            &cancel,
+            &boss,
+            json!({"universeId":1,"commandId":"preset-cancel-1","reason":"End event"})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(call(&app, &toggle, &boss, switch(true, 5)).await.0, 409);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn achievement_editor_and_atomic_bulk_changes() {
     let db = TestDatabase::create().await;
     let app = app_admin_api::build_router(AppState::new(db.database()));

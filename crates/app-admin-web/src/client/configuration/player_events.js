@@ -18,6 +18,7 @@
   function playerEventState(event, now = playerEventNow()) {
     if (event.cancelled) return 'cancelled';
     if (now >= event.endsAt) return 'closed';
+    if (event.enabled === false) return 'disabled';
     return now >= event.startsAt ? 'running' : 'scheduled';
   }
 
@@ -30,6 +31,7 @@
       title: `${t('configuration.timed.create')} · ${universe.name} #${universeId}`,
       text: t('configuration.timed.help'), confirm: t('configuration.timed.create'), isNew: true,
       fields: [
+        { name: 'enabled', label: t('configuration.timed.enabled'), type: 'check', hint: t('configuration.timed.toggle_hint') },
         { name: 'title', label: t('configuration.name'), max: 100, check: required },
         { name: 'message', label: t('configuration.universes.notice'), type: 'area', max: 2000, rows: 4, check: required },
         { name: 'when', label: t('configuration.starts'), type: 'choice', options: [['now', t('configuration.conflict.now')], ['later', t('configuration.timed.later')]] },
@@ -43,7 +45,7 @@
           hint: t('configuration.timed.id_hint'), check: text => playerEventIds(text) ? '' : t('configuration.timed.id_hint') },
         { name: 'rewardDm', label: t('people.dark_matter'), type: 'whole', min: 0, max: 1000, hint: t('configuration.timed.reward') }
       ],
-      values: { when: 'now', duration: 1440, rewardDm: 0 },
+      values: { enabled: true, when: 'now', duration: 1440, rewardDm: 0 },
       preview: values => {
         submitted = null;
         const end = values.startsAt && eventUtc(values.startsAt + (values.minutes || values.duration) * 60);
@@ -55,7 +57,7 @@
         const endsAt = startsAt + (duration === 'custom' ? minutes : duration) * 60;
         const ids = audience === 'ids' ? playerEventIds(playerIds) : audience === 'all' ? [] : null;
         if (!ids) throw new Error(t('configuration.timed.id_hint'));
-        submitted ||= { universeId, title, message, startsAt, endsAt, rewardDm, playerIds: ids };
+        submitted ||= { universeId, title, message, startsAt, endsAt, rewardDm, playerIds: ids, enabled: values.enabled !== false };
         return { path: '/api/admin/events', body: submitted };
       }
     };
@@ -73,6 +75,7 @@
     return loadPanel(target, read, (events, seen, reload) => {
       const options = { seen, seenOnShard: true, shard, command: true, reload };
       const state = event => t(`configuration.seasons.state.${playerEventState(event)}`);
+      const toggleLabel = event => t(event.enabled === false ? 'configuration.timed.enable' : 'configuration.timed.disable');
       const cancellable = event => !event.cancelled && event.endsAt > playerEventNow();
       const heading = `${t('configuration.timed.title')} · ${universe.name} #${universeId}`;
       const audience = event => event.playerIds.length ? event.playerIds.join(', ') : t('configuration.timed.all');
@@ -84,7 +87,7 @@
           { label: t('configuration.timed.audience'), html: event => event.playerIds.length ? `<details><summary>${escapeHtml(t('configuration.timed.ids'))} (${event.playerIds.length})</summary><span class="long-text">${escapeHtml(audience(event))}</span></details>` : escapeHtml(audience(event)) },
           { label: t('people.dark_matter'), value: event => formatNumber(event.rewardDm), number: true },
           { label: t('configuration.timed.claims'), value: event => formatNumber(event.claims), number: true },
-          { label: t('configuration.actions'), html: event => cancellable(event) ? actButton('cancel-event', event.id, t('configuration.timed.cancel'), event.title, 'danger') : '-' }
+          { label: t('configuration.actions'), html: event => cancellable(event) ? actions(actButton('toggle-event', event.id, toggleLabel(event), event.title), actButton('cancel-event', event.id, t('configuration.timed.cancel'), event.title, 'danger')) : '-' }
         ]
       }), {
         text: t('configuration.timed.help'),
@@ -93,6 +96,20 @@
       wireActions(target, {
         'refresh-events': reload,
         'new-event': () => changeSomething({ ...options, ...playerEventEditor(universe) }),
+        'toggle-event': id => {
+          const event = events.find(item => String(item.id) === id);
+          if (!event || !cancellable(event)) return reload();
+          const enabled = event.enabled === false;
+          return changeSomething({
+            ...options, title: `${toggleLabel(event)} · ${universe.name} #${universeId} · ${event.title} #${event.id}`,
+            text: t('configuration.timed.toggle_hint'), confirm: toggleLabel(event),
+            rows: [[t('configuration.payments.state'), state(event), state({ ...event, enabled })],
+              [t('configuration.timed.audience'), '', audience(event)],
+              [t('people.dark_matter'), '', formatNumber(event.rewardDm)],
+              [t('configuration.ends'), '', eventUtc(event.endsAt)]],
+            request: () => ({ path: `/api/admin/events/${event.id}/enabled`, body: { universeId, enabled } })
+          });
+        },
         'cancel-event': id => {
           const event = events.find(item => String(item.id) === id);
           if (!event || !cancellable(event)) return reload();

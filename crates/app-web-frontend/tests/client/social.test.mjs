@@ -298,7 +298,7 @@ test('all shop products have a fixed square tile independent of sort order or lo
   for (const [sheet, list] of Object.entries(products)) {
     list.forEach((code, index) => {
       const tile = shopArt(code);
-      const expected = code === 'matrix-cruiser' ? 'shop-legends shop-x0 shop-y3' : `shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}`;
+      const expected = code === 'matrix-badge' ? 'shop-pins shop-x0 shop-y0' : code === 'matrix-cruiser' ? 'shop-legends shop-x0 shop-y3' : `shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}`;
       assert.ok(tile.includes(expected), code);
       assert.match(tile, /aria-hidden="true"/);
       assert.doesNotMatch(tile, /style=|<img/);

@@ -95,7 +95,8 @@
       ]),
       group(t('people.controls.payments'), [
         can('payments:refund') && button('dark-matter', t('people.dark_matter')),
-        can('payments:refund') && button('gift', t('people.gift'))
+        can('payments:refund') && button('gift', t('people.gift')),
+        mayGiveShopItem() && button('shop-grant', t('people.shop.title'))
       ])
     ].join('');
     return groups ? section(t('people.controls.title'), `<div class="player-actions">${groups}</div>`) : '';
@@ -378,6 +379,13 @@
           body: ({ values }) => ({ amount: Number(values.amount.value) })
         }), t('people.changed')),
         gift: async () => after(await giveSomething(row), t('people.gift.done')),
+        'shop-grant': async () => {
+          const request = await giveShopItem(row);
+          if (!request) return;
+          if (request.waiting) notify({ tone: 'warn', text: t('people.shop.waiting') });
+          else done(t('people.gift.done'));
+          await load();
+        },
         resources: async (pressed) => after(await changeResources(row, site(pressed), pressed.dataset.value), t('people.changed')),
         units: async (pressed) => after(await changeUnits(row, site(pressed), pressed.dataset.value), t('people.changed')),
         'queue-building': async (pressed) => after(await queueBuilding(row, site(pressed), pressed.dataset.value), t('people.changed')),

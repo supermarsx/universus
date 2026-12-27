@@ -48,3 +48,74 @@
     });
   }
 
+
+  // A grant requests exactly one active catalogue item at its reviewed price.
+  const mayGiveShopItem = () => can('payments:refund') && (can('payments:read') || can('shop:analytics'));
+  const shopGiftTitle = item => item.cosmetic ? item.name || pretty(item.code)
+    : named('name.item', item.code.replaceAll('-', '_'));
+  const shopGiftType = item => item.cosmetic ? named('configuration.shop.kind', item.kind)
+    : named('configuration.shop.category', item.category);
+  const shopGiftPrice = item => `${formatNumber(item.price)} ${t('shell.resource.dark_matter')}`;
+  function shopGiftSummary(item, planet) {
+    const effects = item.cosmetic ? [t('people.shop.permanent')] : Object.entries(item.effects || {}).map(([key, value]) => {
+      const label = item.category === 'resource_pack' ? named('shell.resource', key) : named('configuration.shop.effect', key);
+      return key === 'ad_free' ? label : `${label} ${formatNumber(value)}`;
+    });
+    return [shopGiftTitle(item), item.code, shopGiftPrice(item),
+      item.durationHours && t('configuration.hours', { count: item.durationHours }),
+      ...effects, planet && `${planet.name} ${place(planet)}`].filter(Boolean).join(' · ');
+  }
+
+  async function giveShopItem(row) {
+    if (!mayGiveShopItem() || row.id === ownId) return null;
+    const shardId = row.shardId ?? pageShard();
+    const [shop, matrix] = await Promise.all([
+      can('payments:read') ? rowApi('/api/admin/payments/settings', {}, shardId) : { items: [] },
+      can('shop:analytics') ? rowApi('/api/admin/promotions', {}, shardId) : { cosmetics: [] }
+    ]);
+    const planets = row.planets || [];
+    const items = [
+      ...shop.items.filter(item => ['officer', 'booster'].includes(item.category) || (item.category === 'resource_pack' && planets.length))
+        .map(item => ({ ...item, cosmetic: false })),
+      ...matrix.cosmetics.filter(item => item.stockRemaining !== 0).map(item => ({ ...item, cosmetic: true }))
+    ].filter(item => item.active && Number.isSafeInteger(item.price) && item.price > 0);
+    if (!items.length) throw new Error(t('people.shop.empty'));
+    const chosen = values => items[values.entry.value];
+    const destination = values => chosen(values)?.category === 'resource_pack'
+      ? planets.find(site => String(site.id) === values.planet.value) : null;
+    const choose = ['', t('people.gift.choose')];
+    return change(`/api/admin/users/${row.id}/shop-grant`, {
+      shardId,
+      title: t('people.shop.title'),
+      target: `${player(row.id, row.username, shardId)} #${Number(row.id)} · ${say('people.universe')} #${Number(row.universeId)}`,
+      fields: [
+        { name: 'entry', label: t('configuration.shop.item'), required: true, hint: t('people.shop.review'),
+          options: [choose, ...items.map((item, index) => [String(index), `${shopGiftType(item)} · ${shopGiftTitle(item)} · ${shopGiftPrice(item)}`])] },
+        { name: 'planet', label: t('people.planet'), required: true, attributes: 'disabled',
+          options: [choose, ...planets.map(site => [site.id, `${site.name} ${place(site)}`])] }
+      ],
+      wire(form) {
+        const { entry, planet } = form.elements;
+        const show = () => {
+          const pack = chosen(form.elements)?.category === 'resource_pack';
+          planet.closest('.field').hidden = !pack;
+          planet.disabled = !pack;
+          planet.value = '';
+        };
+        entry.addEventListener('change', show);
+        show();
+      },
+      effect: ({ elements }) => {
+        const item = chosen(elements);
+        return item ? shopGiftSummary(item, destination(elements)) : '';
+      },
+      confirm: t('people.shop.request'),
+      tone: '',
+      body: ({ values }) => {
+        const item = chosen(values);
+        const site = destination(values);
+        if (!item || (item.category === 'resource_pack' && !site)) throw new Error(t('people.gift.choose'));
+        return { code: item.code, cosmetic: item.cosmetic, planetId: site?.id ?? null, expectedPrice: item.price };
+      }
+    });
+  }

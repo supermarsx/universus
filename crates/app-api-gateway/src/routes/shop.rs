@@ -120,6 +120,7 @@ pub(super) fn failed(error: PremiumShopError) -> Rejection {
                 "not_as_a_gift" => "This cannot be a gift",
                 "too_many_gifts" => "Too many gifts are waiting for an answer",
                 "already_owned" => "You own this already",
+                "cosmetic_sold_out" => "This avatar is sold out",
                 "matrix_level_too_low" => "Your Matrix level is too low for this",
                 "level_not_reached" => "This level is not reached yet",
                 "own_price" => OWN_PRICE,

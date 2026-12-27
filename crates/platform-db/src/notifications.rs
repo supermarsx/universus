@@ -114,6 +114,7 @@ pub const NOTICE_EVENTS: &[&str] = &[
     "resources_adjusted",
     "season_reward",
     "shipyard_complete",
+    "shop_granted",
     "shop_refund",
     "target_moon_gone",
     "trade_completed",

@@ -85,6 +85,12 @@ pub enum GameRewardChange {
         active: bool,
     },
     CreateEvent(TimedPlayerEvent),
+    SetEventEnabled {
+        universe_id: i64,
+        id: i32,
+        enabled: bool,
+        revision: Option<i32>,
+    },
     CancelEvent {
         universe_id: i64,
         id: i32,
@@ -107,6 +113,8 @@ impl GameRewardChange {
             },
             Self::Achievement { .. } | Self::SetAchievementsActive { .. } => "achievement.change",
             Self::CreateEvent(_) => "player_event.create",
+            Self::SetEventEnabled { enabled: true, .. } => "player_event.enable",
+            Self::SetEventEnabled { enabled: false, .. } => "player_event.disable",
             Self::CancelEvent { .. } => "player_event.cancel",
             Self::CreateSeason(_) => "season.create",
             Self::CancelSeason { .. } => "season.cancel",
@@ -135,7 +143,10 @@ impl GameRewardChange {
                 "new",
                 None,
             )),
-            Self::CancelEvent { universe_id, id } => Some(StaffTarget::in_universe(
+            Self::SetEventEnabled {
+                universe_id, id, ..
+            }
+            | Self::CancelEvent { universe_id, id } => Some(StaffTarget::in_universe(
                 *universe_id,
                 "player_event",
                 id,
@@ -223,6 +234,12 @@ impl GameRewardChange {
             }
             Self::SetAchievementsActive { .. } => None,
             Self::CreateEvent(input) => input.amount(work).await?,
+            Self::SetEventEnabled {
+                universe_id,
+                id,
+                enabled,
+                ..
+            } => events::activation_amount(work, *universe_id, *id, *enabled).await?,
             Self::CancelEvent { .. } => None,
             Self::CreateSeason(input) => {
                 if !season_rewards_are_valid(&input.rewards) {
@@ -242,6 +259,12 @@ impl GameRewardChange {
             Self::Achievement { id, change } => change_achievement(work, *id, change).await,
             Self::SetAchievementsActive { ids, active } => set_active(work, ids, *active).await,
             Self::CreateEvent(input) => input.create(work).await,
+            Self::SetEventEnabled {
+                universe_id,
+                id,
+                enabled,
+                revision,
+            } => events::set_enabled(work, *universe_id, *id, *enabled, *revision).await,
             Self::CancelEvent { universe_id, id } => events::cancel(work, *universe_id, *id).await,
             Self::CreateSeason(input) => create_season(work, input).await,
             Self::CancelSeason {

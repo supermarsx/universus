@@ -251,7 +251,8 @@ impl Database {
                         (SELECT badge_visibility FROM users WHERE id=$1) AS badge_visibility
                  FROM badges
                  LEFT JOIN user_badges AS mine ON mine.badge_id = badges.id AND mine.user_id = $1
-                 WHERE $2 OR mine.user_id IS NOT NULL OR badge_is_public(badges.id)
+                 WHERE ($2 OR mine.user_id IS NOT NULL OR badge_is_public(badges.id))
+                   AND (NOT $2 OR NOT matrix_shop_badge(badges.code))
                  ORDER BY badges.id",
                 &[&user_id, &staff],
             )
@@ -697,8 +698,12 @@ pub(crate) async fn give_badge(
     if lock_account(transaction, user_id).await?.is_none() {
         return Ok(None);
     }
+    // Paid profile badges must use the reviewed shop grant, including its Matrix gate.
     let known = transaction
-        .query_opt("SELECT id FROM badges WHERE id = $1", &[&badge_id])
+        .query_opt(
+            "SELECT id FROM badges WHERE id = $1 AND NOT matrix_shop_badge(code)",
+            &[&badge_id],
+        )
         .await
         .map_err(text)?;
     if known.is_none() {

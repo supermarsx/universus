@@ -29,7 +29,7 @@
    * Everything a buyer must know before being sent to the payment page: what,
    * how much, from whom, and under which terms. Nothing is ticked beforehand.
    */
-  function openCheckout(offer, pack, gift = false) {
+  function openCheckout(offer, pack, gift = false, returnItem = null) {
     const keys = orderKeys();
     const manyCurrencies = pack.prices.length > 1;
     let found = null; // A code that was tried: { code, prices }.
@@ -94,6 +94,7 @@
           locale: language, ...(code ? { promoCode: code } : {}), shownAmountMinor: total.minor
         }));
         keys.done();
+        rememberTopUp(answer.order, returnItem);
         $('[type="submit"]', form).disabled = true;
         if (!answer.redirectUrl || !await visitDestination(answer.redirectUrl)) window.location.assign(`/shop?order=${id(answer.order.id)}`);
       }
@@ -109,6 +110,31 @@
       const digits = new Intl.NumberFormat('en', { style: 'currency', currency: price.currency }).resolvedOptions().maximumFractionDigits;
       return { minor, text: reduced ? money({ currency: price.currency, amount: minor / 10 ** digits }) : money(price), regular: reduced && minor < numeric(price.amountMinor) ? money(price) : '' };
     }
+  }
+
+
+  // A single tab-local pointer for the payment redirect. Never persist codes
+  // entered by the player, gift recipients, amounts or a destination URL.
+  const TOP_UP_RETURN = 'universus.shop-return';
+  function rememberTopUp(order, item) {
+    if (!order?.reference || !item) return;
+    try {
+      sessionStorage.setItem(TOP_UP_RETURN, JSON.stringify({
+        order: order.reference, item: item.code, cosmetic: item.cosmetic
+      }));
+    } catch { /* A return shortcut is optional. */ }
+  }
+
+  function topUpReturn(order) {
+    if (orderState(order) !== 'paid' || !order.credited) return '';
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(TOP_UP_RETURN)); }
+    catch { return ''; }
+    if (!saved || saved.order !== order.reference || typeof saved.item !== 'string'
+      || !/^[a-z0-9_-]{1,60}$/i.test(saved.item)) return '';
+    const path = saved.cosmetic ? '/matrix-shop?tab=cosmetics' : '/shop?tab=items';
+    return `<p class="topup-return"><a class="button" href="${path}&amp;resume=${id(saved.item)}">${escapeHtml(t('commerce.topup.back'))}</a>
+      <span class="field-hint">${escapeHtml(t('commerce.topup.recheck'))}</span></p>`;
   }
 
   // --- One order, and the way back from the payment page -----------------------------------
@@ -236,6 +262,7 @@
         ${delivery ? `<p data-gift-delivery>${delivery}</p>` : ''}
         ${canIssue || (canPay && isWaiting) ? purchaseNotice(shop) : ''}
         <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(order.pack, 'pack'), darkMatterNamed(order.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.price'))}</dt><dd>${escapeHtml(money(order.price))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.provider'))}</dt><dd>${escapeHtml(providerName(order.provider))}</dd></div><div><dt>${escapeHtml(t('commerce.order.date'))}</dt><dd>${momentOf(order.createdAt)}</dd></div><div><dt>${escapeHtml(t('commerce.order.number'))}</dt><dd><code>${escapeHtml(order.reference)}</code></dd></div></dl>
+        ${topUpReturn(order)}
         <p><a href="/returns">${escapeHtml(t('page.returns'))}</a></p>
         <div class="button-row">${canIssue ? `<button type="button" data-issue-pack${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.pack_gift.issue'))}</button>` : ''}${['created', 'pending'].includes(state) && canPay ? `<button type="button" data-pay${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.order.pay'))}</button><button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${state === 'review' ? `<button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${ORDER_OVER.includes(order.status) ? `<a class="button" href="/shop">${escapeHtml(t('commerce.order.to_shop'))}</a>` : ''}</div></section>`;
       const issue = $('[data-issue-pack]', root);

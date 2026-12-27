@@ -469,7 +469,7 @@ pub struct PremiumShopView {
     pub sales: Vec<RunningSale>,
     /// Everything bought that has not ended, also what starts later.
     pub effects: Vec<PremiumEffectRow>,
-    /// Resource packs bought in the last 24 hours, and when each can be bought
+    /// Resource packs delivered in the last 24 hours, and when each can be bought
     /// again.
     pub resource_packs: Vec<(String, i64)>,
 }
@@ -582,9 +582,16 @@ impl Database {
                 "SELECT purchase.item_code,
                         EXTRACT(EPOCH FROM MAX(purchase.created_at) + INTERVAL '24 hours')
                             ::BIGINT AS again
-                 FROM premium_purchases AS purchase
-                 WHERE purchase.user_id = $1 AND purchase.item->>'category' = 'resource_pack'
-                   AND purchase.created_at > clock_timestamp() - INTERVAL '24 hours'
+                 FROM (
+                    SELECT item_code, created_at FROM premium_purchases
+                    WHERE user_id = $1 AND item->>'category' = 'resource_pack'
+                      AND created_at > clock_timestamp() - INTERVAL '24 hours'
+                    UNION ALL
+                    SELECT change->'ShopGrant'->>'code', decided_at FROM staff_grants
+                    WHERE player_id = $1 AND action = 'player.shop_grant' AND status = 'approved'
+                      AND decided_at > now() - INTERVAL '24 hours'
+                      AND change #>> '{ShopGrant,snapshot,category}' = 'resource_pack'
+                 ) AS purchase
                  GROUP BY purchase.item_code ORDER BY purchase.item_code",
                 &[&user_id],
             )
@@ -698,16 +705,7 @@ impl Database {
         if !email_is_verified(&*transaction, user_id).await? {
             return Err(PremiumShopError::EmailUnverified);
         }
-        let item = transaction
-            .query_opt(
-                &format!(
-                    "SELECT {ITEM_COLUMNS} FROM premium_items WHERE code = $1 AND active FOR SHARE"
-                ),
-                &[&input.item_code],
-            )
-            .await?
-            .ok_or(PremiumShopError::NotFound("item"))
-            .and_then(|row| PremiumItem::read(&row))?;
+        let item = locked_shop_item(&transaction, &input.item_code).await?;
         ensure_allowed(&transaction, &players, item.category).await?;
         let priced = Priced {
             target: SaleTarget::Item,
@@ -772,7 +770,7 @@ impl Database {
                 .await?
                 .into();
         } else if let Some(planet) = planet {
-            deliver_pack(&transaction, user_id, planet, purchase_id, &item).await?;
+            deliver_pack(&transaction, user_id, planet, Some(purchase_id), &item).await?;
             answer["planetId"] = planet.into();
         } else {
             answer["endsAt"] = start_effect(&transaction, user_id, Some(purchase_id), &item)
@@ -922,18 +920,120 @@ async fn closed_to_deliveries(
     }
 }
 
+async fn locked_shop_item(
+    transaction: &Transaction<'_>,
+    code: &str,
+) -> Result<PremiumItem, PremiumShopError> {
+    transaction
+        .query_opt(
+            &format!(
+                "SELECT {ITEM_COLUMNS} FROM premium_items WHERE code = $1 AND active FOR SHARE"
+            ),
+            &[&code],
+        )
+        .await?
+        .ok_or(PremiumShopError::NotFound("item"))
+        .and_then(|row| PremiumItem::read(&row))
+}
+
+/// Deliver in the approving staff transaction. No purchase, payment, transferable
+/// prize or refund entitlement is created. The caller owns approval and replay checks.
+pub(crate) async fn staff_shop_grant(
+    tx: &crate::cached::Transaction<'_>,
+    user_id: i32,
+    code: &str,
+    cosmetic: bool,
+    planet_id: Option<i32>,
+    expected_price: i32,
+) -> Result<Value, PremiumShopError> {
+    if expected_price <= 0 {
+        return Err(PremiumShopError::Invalid("price"));
+    }
+    if planet_id.is_some_and(|id| cosmetic || id <= 0) {
+        return Err(PremiumShopError::Invalid("planet_id"));
+    }
+    // Same lock order as a purchase, including settlement under the previous
+    // production modifiers before a resource pack is credited.
+    if let Some(error) = closed_to_deliveries(tx, user_id).await? {
+        return Err(error);
+    }
+    if let Some(planet) = planet_id {
+        lock_planet(tx, user_id, planet, None).await?;
+    }
+    let player = tx
+        .query_opt(
+            "SELECT email_verified FROM users
+         WHERE id = $1 AND NOT is_banned AND NOT is_bot AND account_status = 'active'
+           AND NOT privacy_erasure_pending AND NOT privacy_restriction_active
+           AND privacy_erased_at IS NULL AND COALESCE(registration_review, 'approved') = 'approved'
+           AND NOT EXISTS (SELECT 1 FROM privacy_held_accounts WHERE user_id = users.id)
+         FOR NO KEY UPDATE OF users",
+            &[&user_id],
+        )
+        .await?
+        .ok_or(PremiumShopError::NotFound("player"))?;
+    if !player.get::<_, bool>("email_verified") {
+        return Err(PremiumShopError::EmailUnverified);
+    }
+    let mut result = json!({"code": code, "cosmetic": cosmetic, "price": expected_price});
+    if cosmetic {
+        let (offer, price) = crate::cosmetics::shop_cosmetic(tx, user_id, code).await?;
+        if price != expected_price {
+            return Err(PremiumShopError::Conflict("price_changed"));
+        }
+        crate::promotions::refuse_own_price(tx, user_id, "cosmetic", code).await?;
+        if !crate::cosmetics::give_cosmetic(
+            tx,
+            user_id,
+            code,
+            "promotion",
+            &format!("staff:{code}"),
+        )
+        .await?
+        {
+            return Err(PremiumShopError::Conflict("already_owned"));
+        }
+        result["item"] = offer.snapshot();
+    } else {
+        let item = locked_shop_item(tx, code).await?;
+        ensure_allowed(tx, &[user_id], item.category).await?;
+        if item.price != expected_price {
+            return Err(PremiumShopError::Conflict("price_changed"));
+        }
+        if (item.category == PremiumCategory::ResourcePack) != planet_id.is_some() {
+            return Err(PremiumShopError::Invalid("planet_id"));
+        }
+        crate::promotions::refuse_own_price(tx, user_id, "item", code).await?;
+        result["item"] = item.as_json();
+        if let Some(planet) = planet_id {
+            deliver_pack(tx, user_id, planet, None, &item).await?;
+            result["planetId"] = planet.into();
+        } else {
+            result["endsAt"] = apply_effect(tx, user_id, None, &item).await?.into();
+        }
+    }
+    Ok(result)
+}
+
 async fn deliver_pack(
     transaction: &crate::cached::Transaction<'_>,
     user_id: i32,
     planet_id: i32,
-    purchase_id: i64,
+    purchase_id: Option<i64>,
     item: &PremiumItem,
 ) -> Result<(), PremiumShopError> {
     let bought = transaction
         .query_opt(
             "SELECT 1 FROM premium_purchases
-             WHERE user_id = $1 AND item_code = $2 AND id <> $3
-               AND created_at > clock_timestamp() - INTERVAL '24 hours' LIMIT 1",
+             WHERE user_id = $1 AND item_code = $2 AND id IS DISTINCT FROM $3::BIGINT
+               AND created_at > clock_timestamp() - INTERVAL '24 hours'
+             UNION ALL
+             SELECT 1 FROM staff_grants
+             WHERE player_id = $1 AND action = 'player.shop_grant' AND status = 'approved'
+               AND decided_at > now() - INTERVAL '24 hours'
+               AND change->'ShopGrant'->>'code' = $2
+               AND change->'ShopGrant'->>'cosmetic' = 'false'
+             LIMIT 1",
             &[&user_id, &item.code, &purchase_id],
         )
         .await?;
@@ -953,6 +1053,17 @@ pub(crate) async fn start_effect(
     item: &PremiumItem,
 ) -> Result<i64, PremiumShopError> {
     require_purchase_factor(transaction, user_id).await?;
+    apply_effect(transaction, user_id, purchase_id, item).await
+}
+
+// Player purchases enter via start_effect. Staff delivery is separately
+// authorized and must never borrow a player's session or purchase proof.
+async fn apply_effect(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    purchase_id: Option<i64>,
+    item: &PremiumItem,
+) -> Result<i64, PremiumShopError> {
     let (Some(group), Some(hours)) = (&item.group, item.duration_hours) else {
         return Err(PremiumShopError::Database(format!(
             "{} has no duration",

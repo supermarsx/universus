@@ -398,6 +398,10 @@ async fn pay(
             &season_id.to_string(),
         )
         .await
+        .or_else(|error| match error {
+            crate::PremiumShopError::Conflict("cosmetic_sold_out") => Ok(false),
+            other => Err(other),
+        })
         .map_err(text)?;
         if granted {
             transaction

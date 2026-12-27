@@ -21,6 +21,31 @@
     return `<li><button type="button" class="report-row message-line${message.unread ? ' is-unread' : ''}" data-message="${escapeHtml(message.id)}"><span class="order-icon">${icon(MESSAGE_ICONS[message.kind] || 'messages')}</span><span class="report-text"><strong dir="auto">${escapeHtml(messageSubject(message))}</strong><small>${text ? `${escapeHtml(text)} ` : ''}${who}${message.unread ? ` · <span class="unread-word">${escapeHtml(t('social.messages.unread'))}</span>` : ''}</small></span><small>${escapeHtml(shortOf(message.sentAt))}</small></button></li>`;
   }
 
+  async function messagePrivacy(panel) {
+    const path = '/api/themes/user/preferences';
+    const choices = [['everyone', t('account.look.dm.everyone')], ['alliance', t('account.look.dm.alliance')], ['nobody', t('account.look.dm.nobody')]];
+    try {
+      let { dmPrivacy } = await api(path);
+      if (!panel.isConnected) return;
+      panel.innerHTML = choiceHtml({ fieldId: 'message-privacy', name: 'dmPrivacy', label: t('account.look.dm'),
+        options: choices, value: dmPrivacy })
+        + `<p class="field-hint" id="message-privacy-hint">${escapeHtml(t('account.look.dm_hint'))}</p>`;
+      const picker = $('#message-privacy', panel);
+      picker.setAttribute('aria-describedby', 'message-privacy-hint');
+      picker.addEventListener('change', async () => {
+        if (picker.disabled) return;
+        picker.disabled = true;
+        try {
+          const saved = await api(path, { method: 'PUT', body: jsonBody({ dmPrivacy: picker.value }) });
+          dmPrivacy = saved.dmPrivacy;
+          notify({ tone: 'good', id: 'account', text: t('account.saved') });
+        } catch (error) { tellRefusal(error); }
+        finally { picker.value = dmPrivacy; picker.disabled = false; }
+      });
+      finish(panel);
+    } catch (error) { failure(panel, error, () => messagePrivacy(panel)); }
+  }
+
   async function loadMessages(root) {
     const wanted = query();
     const state = { box: 'inbox', kind: MESSAGE_KINDS.includes(wanted.get('kind')) ? wanted.get('kind') : '' };
@@ -33,7 +58,7 @@
         <div class="mail-tools"><fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('social.messages.folder'))}</legend>${['', ...MESSAGE_KINDS].map((kind) => `<label><input type="radio" name="kind" value="${kind}"${kind === state.kind ? ' checked' : ''}><span>${escapeHtml(t(`social.messages.kind_${kind || 'all'}`))} <span class="count-badge" data-unread="${kind}" hidden></span></span></label>`).join('')}</fieldset><button type="button" class="secondary compact-button" data-read-all>${escapeHtml(t('social.messages.read_all'))}</button></div>
         <div class="mail-layout"><section class="panel" aria-label="${escapeHtml(t('social.messages.list'))}"><div id="message-list"></div></section><section class="panel mail-open" id="message-detail" aria-label="${escapeHtml(t('social.messages.open'))}" tabindex="-1">${emptyState(t('social.messages.none_open'))}</section></div>
       </div>
-      <div id="panel-blocked" role="tabpanel" aria-labelledby="tab-blocked"${chosen === 'blocked' ? '' : ' hidden'}><section class="panel" id="block-list"></section></div>`;
+      <div id="panel-blocked" role="tabpanel" aria-labelledby="tab-blocked"${chosen === 'blocked' ? '' : ' hidden'}><section class="panel stacked-form" id="dm-settings"></section><section class="panel" id="block-list"></section></div>`;
     state.box = chosen === 'outbox' ? 'outbox' : 'inbox';
     const list = $('#message-list', root);
     const detail = $('#message-detail', root);
@@ -110,7 +135,7 @@
       detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}</p><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}<div class="button-row">${actions}</div></article>`;
       $('[data-answer]', detail)?.addEventListener('click', () => write(other.name, /^re:/i.test(item.subject) ? item.subject : t('social.messages.re', { subject: item.subject }).slice(0, 100)));
       $('[data-report]', detail)?.addEventListener('click', () => openReport({ title: t('social.report.message_title'), address: `/api/messages/${id(item.id)}/report` }));
-      $('[data-block]', detail)?.addEventListener('click', () => openBlock(other.name, () => { drawBlocks(); draw(); }));
+      $('[data-block]', detail)?.addEventListener('click', () => openBlock(other.name, () => { drawBlocks(); draw(); }, other.player));
       wireDeeds(detail, '[data-delete]', async () => {
         const sure = await confirmAction({ title: t('social.messages.delete_title'), text: t('social.messages.delete_text'), confirm: t('social.messages.delete'), danger: true });
         if (!sure) return '';
@@ -145,14 +170,20 @@
     }
 
     async function drawBlocks() {
+      messagePrivacy($('#dm-settings', root));
       const target = $('#block-list', root);
       loading(target, t('gameplay.loading'));
       try {
         const blocks = await api('/api/player-blocks');
         const scopes = Object.fromEntries(BLOCK_SCOPES());
-        target.innerHTML = `${panelHead(t('social.block.list'), blocks.length)}<p>${escapeHtml(t('social.block.text'))}</p><form method="post" id="block-form" class="rename-form" novalidate>${fieldHtml({ fieldId: 'block-name', name: 'username', label: t('social.block.name'), max: 50, more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}<button type="submit" class="secondary">${escapeHtml(t('social.block.open'))}</button><p class="form-feedback" role="status"></p></form>${blocks.length ? `<ul class="plain-list">${blocks.map((block) => `<li><span>${playerLink(block.blockedUserId, block.username)} <small>${escapeHtml(scopes[block.scope] ?? block.scope)}</small></span><button type="button" class="secondary compact-button" data-unblock="${escapeHtml(block.blockedUserId)}" data-name="${escapeHtml(block.username)}">${escapeHtml(t('social.block.undo'))}</button></li>`).join('')}</ul>` : emptyState(t('social.block.none'))}`;
+        target.innerHTML = `${panelHead(t('social.block.list'), blocks.length)}<p>${escapeHtml(t('social.block.text'))}</p><form method="post" id="block-form" class="rename-form" novalidate>${fieldHtml({ fieldId: 'block-name', name: 'username', label: t('social.block.name'), max: 50, more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}<button type="submit" class="secondary">${escapeHtml(t('social.block.open'))}</button><p class="form-feedback" role="status"></p></form>${blocks.length ? `<ul class="plain-list">${blocks.map((block) => `<li><span>${playerLink(block.blockedUserId, block.username)} <button type="button" class="secondary compact-button" data-edit-mute="${escapeHtml(block.blockedUserId)}">${escapeHtml(t('social.block.edit', { scope: scopes[block.scope] ?? block.scope }))}</button></span><button type="button" class="secondary compact-button" data-unblock="${escapeHtml(block.blockedUserId)}" data-name="${escapeHtml(block.username)}">${escapeHtml(t('social.block.undo'))}</button></li>`).join('')}</ul>` : emptyState(t('social.block.none'))}`;
         whenSent($('#block-form', target), async (fields) => openBlock(fields.username.value.trim(), drawBlocks));
-        wireDeeds(target, '[data-unblock]', async (button) => { await unblock(button.dataset.unblock); return t('social.block.undone', { name: button.dataset.name }); }, drawBlocks);
+        const byId = new Map(blocks.map(block => [String(block.blockedUserId), block]));
+        $$('[data-edit-mute]', target).forEach(button => button.addEventListener('click', () => {
+          const block = byId.get(button.dataset.editMute);
+          openBlock(block.username, drawBlocks, block);
+        }));
+        wireDeeds(target, '[data-unblock]', async (button) => { await unblock(button.dataset.unblock, byId.get(button.dataset.unblock).scope); return t('social.block.undone', { name: button.dataset.name }); }, drawBlocks);
         finish(target);
       } catch (error) { failure(target, error, drawBlocks); }
     }

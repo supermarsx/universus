@@ -12,10 +12,10 @@ const ELIGIBLE: &str = "
       AND p.deleted_at IS NULL AND p.account_status IS DISTINCT FROM 'deleted'
       AND p.privacy_erased_at IS NULL AND NOT p.privacy_erasure_pending AND NOT p.privacy_restriction_active
       AND u.state='online' AND u.merged_into IS NULL AND season_access(u.id,p.id)='open'
-      AND e.cancelled_at IS NULL AND e.ends_at>statement_timestamp()
+      AND e.enabled AND e.cancelled_at IS NULL AND e.ends_at>statement_timestamp()
       AND (cardinality(e.player_ids)=0 OR p.id=ANY(e.player_ids))
       AND (e.reward_dm=0 OR NOT EXISTS (
-          SELECT 1 FROM unnest(ARRAY[e.created_by,e.approved_by]) staff_id
+          SELECT 1 FROM unnest(ARRAY[e.created_by,e.approved_by] || e.activation_staff) staff_id
            WHERE staff_id IS NOT NULL AND same_household(staff_id,p.id)))";
 
 impl Database {

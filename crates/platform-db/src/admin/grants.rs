@@ -55,19 +55,51 @@ impl Amount {
 /// A change that can wait for a second person, as it is stored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 enum Kept {
-    DarkMatter { user_id: i32, amount: i32 },
+    ShopGrant {
+        user_id: i32,
+        code: String,
+        cosmetic: bool,
+        planet_id: Option<i32>,
+        expected_price: i32,
+        snapshot: Value,
+    },
+    DarkMatter {
+        user_id: i32,
+        amount: i32,
+    },
     Reward(GameRewardChange),
     Code(PromotionCodeInput),
 }
 
 impl Kept {
-    fn of(change: &StaffChange) -> Option<Self> {
+    fn of(change: &StaffChange, preview: &Value) -> Option<Self> {
         match change {
+            StaffChange::ShopGrant {
+                user_id,
+                code,
+                cosmetic,
+                planet_id,
+                expected_price,
+            } => Some(Self::ShopGrant {
+                user_id: *user_id,
+                code: code.clone(),
+                cosmetic: *cosmetic,
+                planet_id: *planet_id,
+                expected_price: *expected_price,
+                snapshot: preview["after"]["item"].clone(),
+            }),
             StaffChange::AdjustDarkMatter { user_id, amount } => Some(Self::DarkMatter {
                 user_id: *user_id,
                 amount: *amount,
             }),
-            StaffChange::Reward(change) => Some(Self::Reward(change.clone())),
+            StaffChange::Reward(change) => {
+                let mut saved = change.clone();
+                if let GameRewardChange::SetEventEnabled { revision, .. } = &mut saved {
+                    // A second approval for an earlier schedule state may not undo a later pause.
+                    *revision = Some(i32::try_from(preview["before"]["revision"].as_i64()?).ok()?);
+                }
+                Some(Self::Reward(saved))
+            }
             StaffChange::Promotion(PromotionChange::Code(input)) => Some(Self::Code(input.clone())),
             _ => None,
         }
@@ -75,6 +107,20 @@ impl Kept {
 
     fn into_change(self) -> StaffChange {
         match self {
+            Self::ShopGrant {
+                user_id,
+                code,
+                cosmetic,
+                planet_id,
+                expected_price,
+                ..
+            } => StaffChange::ShopGrant {
+                user_id,
+                code,
+                cosmetic,
+                planet_id,
+                expected_price,
+            },
             Self::DarkMatter { user_id, amount } => {
                 StaffChange::AdjustDarkMatter { user_id, amount }
             }
@@ -94,6 +140,7 @@ impl StaffChange {
             | Self::SetBuilding { .. }
             | Self::QueueBuilding { .. }
             | Self::CancelBuilding { .. }
+            | Self::ShopGrant { .. }
             | Self::AdjustDarkMatter { .. }
             | Self::MovePlanet { .. }
             | Self::RecallFleet { .. }
@@ -105,7 +152,9 @@ impl StaffChange {
                 GameRewardChange::Achievement { .. }
                 | GameRewardChange::SetAchievementsActive { .. }
                 | GameRewardChange::CreateEvent(_)
+                | GameRewardChange::SetEventEnabled { enabled: true, .. }
                 | GameRewardChange::CreateSeason(_) => Worth::Price,
+                GameRewardChange::SetEventEnabled { enabled: false, .. } => Worth::Nothing,
                 GameRewardChange::CancelEvent { .. } | GameRewardChange::CancelSeason { .. } => {
                     Worth::Nothing
                 }
@@ -168,6 +217,20 @@ impl StaffChange {
 
     async fn amount(&self, work: &Work<'_>) -> Result<Option<Amount>, StaffError> {
         Ok(match self {
+            Self::ShopGrant {
+                expected_price,
+                code,
+                ..
+            } => {
+                if *expected_price <= 0
+                    || code.is_empty()
+                    || code.len() > 100
+                    || code.trim() != code
+                {
+                    return Err(StaffError::Invalid("input"));
+                }
+                Amount::once(i64::from(*expected_price))
+            }
             Self::AdjustDarkMatter { amount, .. } => Amount::once((*amount).into()),
             Self::Reward(change) => change.amount(work).await?,
             Self::Promotion(PromotionChange::Code(PromotionCodeInput {
@@ -182,6 +245,64 @@ impl StaffChange {
             _ => None,
         })
     }
+}
+
+pub(super) async fn deliver_shop(
+    work: &Work<'_>,
+    user_id: i32,
+    code: &str,
+    cosmetic: bool,
+    planet_id: Option<i32>,
+    expected_price: i32,
+) -> Result<Done, StaffError> {
+    if work.actor.session_id().is_none() || work.actor.is_mcp() {
+        return Err(StaffError::PermissionDenied);
+    }
+    // Serialize across different staff members too. The grant row changes to
+    // approved in this transaction, before the next reviewer acquires the lock.
+    work.transaction
+        .execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended('staff_shop ' || $1::INTEGER,0))",
+            &[&user_id],
+        )
+        .await?;
+    if work
+        .transaction
+        .query_opt(
+            "SELECT 1 FROM staff_grants WHERE player_id=$1 AND action='player.shop_grant'
+           AND status='approved' AND decided_at>now()-interval '24 hours'
+           AND change->'ShopGrant'->>'code'=$2 AND change->'ShopGrant'->>'cosmetic'=$3 LIMIT 1",
+            &[&user_id, &code, &cosmetic.to_string()],
+        )
+        .await?
+        .is_some()
+    {
+        return Err(StaffError::Conflict("shop_grant_recent"));
+    }
+    let item = crate::premium::staff_shop_grant(
+        work.transaction,
+        user_id,
+        code,
+        cosmetic,
+        planet_id,
+        expected_price,
+    )
+    .await
+    .map_err(|err| match err {
+        crate::PremiumShopError::Database(msg) => StaffError::Database(msg),
+        crate::PremiumShopError::NotFound(_) => StaffError::NotFound,
+        crate::PremiumShopError::Invalid(what) => StaffError::Invalid(what),
+        crate::PremiumShopError::Conflict(what) => StaffError::Conflict(what),
+        _ => StaffError::Conflict("shop_grant_unavailable"),
+    })?;
+    super::tell_player(
+        work.transaction,
+        user_id,
+        "shop_granted",
+        json!({"code":code,"cosmetic":cosmetic,"planetId":planet_id}),
+    )
+    .await?;
+    Ok(Done::new(Value::Null, item))
 }
 
 /// Lets a change happen, or stores it until a second person has decided. `None`
@@ -214,6 +335,8 @@ pub(super) async fn admit(
         )
         .await?
         .get("fits");
+    // A grant of a shop item always has a separate review, even below the daily limit.
+    let fits = fits && !matches!(change, StaffChange::ShopGrant { .. });
     let mut preview = Value::Null;
     if !fits {
         // Whether they still have the right is only known where their account is.
@@ -228,7 +351,7 @@ pub(super) async fn admit(
             .await?;
         preview = json!({ "before": done.before, "after": done.after });
     }
-    let kept = (!fits).then(|| Kept::of(change)).flatten();
+    let kept = (!fits).then(|| Kept::of(change, &preview)).flatten();
     if !fits && kept.is_none() {
         return Err(StaffError::Database(format!(
             "{} cannot wait for a second person",
@@ -400,7 +523,7 @@ pub(super) async fn decide(
     let row = work
         .transaction
         .query_opt(
-            "SELECT status, permission, universe_id, player_id, dark_matter,
+            "SELECT status, permission, universe_id, player_id, dark_matter, change,
                     created_at < now() - make_interval(days => $2) AS is_late
              FROM staff_grants WHERE id = $1 FOR UPDATE",
             &[&grant_id, &WAITING_DAYS],
@@ -473,6 +596,14 @@ pub(super) async fn decide(
             reason: &asked.reason,
         };
         let result = Box::pin(asked.change.apply(&given)).await?;
+        if matches!(asked.change, StaffChange::ShopGrant { .. }) {
+            let saved: Value = row.get("change");
+            if saved["ShopGrant"]["snapshot"].is_null()
+                || saved["ShopGrant"]["snapshot"] != result.after["item"]
+            {
+                return Err(StaffError::Conflict("price_changed"));
+            }
+        }
         done.before["change"] = result.before;
         done.after["change"] = result.after;
     }

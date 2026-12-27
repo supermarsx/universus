@@ -136,6 +136,14 @@ impl Office {
         price: i32,
         code: Option<&str>,
     ) -> Result<Value, PremiumShopError> {
+        self.sql
+            .execute(
+                "INSERT INTO matrix_progress(user_id,source,points) VALUES ($1,'earlier',120)
+             ON CONFLICT DO NOTHING",
+                &[&player.id],
+            )
+            .await
+            .unwrap();
         self.database
             .buy_cosmetic(
                 player.id,
@@ -329,6 +337,10 @@ async fn cosmetics_the_matrix_and_attempts_have_bounds() {
         json!({"price": 0}),
         json!({"price": 1_000_001}),
         json!({"matrixLevel": 11}),
+        json!({"stockLimit": 10}),
+        json!({"kind":"avatar", "stockLimit":0}),
+        json!({"kind":"avatar", "stockLimit":1_000_000_001}),
+        json!({"kind":"avatar", "stockUsed":0}),
         json!({"attackBonus": 5}),
     ] {
         let (status, answer) = office
@@ -398,6 +410,69 @@ async fn cosmetics_the_matrix_and_attempts_have_bounds() {
             Err(PremiumShopError::Conflict(expected))
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_avatar_refund_never_reopens_a_limited_edition() {
+    let office = Office::open().await;
+    let boss = office.account("Boss", Some("superadmin")).await;
+    let finance = office.account("Finance", Some("finance")).await;
+    let player = office.account("Player", None).await;
+    let other = office.account("OtherPlayer", None).await;
+    let route = "PUT /api/admin/promotions/cosmetics/comet-avatar";
+    let mut avatar = json!({"kind":"avatar","name":"Comet","style":"comet-avatar","rarity":"common",
+        "price":300,"active":true,"stockLimit":2});
+    let (status, body) = office.change(route, &boss, &avatar).await;
+    assert_eq!(status, 200, "{body}");
+    let request = CosmeticPurchaseInput {
+        command_id: "command-1".into(),
+        code: "comet-avatar".into(),
+        price: 300,
+        promo_code: None,
+    };
+    let first = office
+        .database
+        .buy_cosmetic(player.id, &request)
+        .await
+        .unwrap();
+    office
+        .database
+        .buy_cosmetic(other.id, &request)
+        .await
+        .unwrap();
+    let refund = format!(
+        "POST /api/admin/shop/purchases/{}/refund",
+        first["purchaseId"]
+    );
+    let (status, body) = office.change(&refund, &finance, &json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    let second = CosmeticPurchaseInput {
+        command_id: "command-2".into(),
+        ..request
+    };
+    assert_eq!(
+        office.database.buy_cosmetic(player.id, &second).await,
+        Err(PremiumShopError::Conflict("cosmetic_sold_out"))
+    );
+    avatar["stockLimit"] = json!(1);
+    assert_eq!(office.change(route, &boss, &avatar).await.0, 400);
+    let (_, config) = office.call(CONFIGURATION, &boss, None).await;
+    let item = config["data"]["cosmetics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["code"] == "comet-avatar")
+        .unwrap();
+    assert_eq!(item["stockLimit"], 2);
+    assert_eq!(item["stockUsed"], 2);
+    assert_eq!(item["stockRemaining"], 0);
+    avatar["stockLimit"] = Value::Null;
+    assert_eq!(office.change(route, &boss, &avatar).await.0, 200);
+    office
+        .database
+        .buy_cosmetic(player.id, &second)
+        .await
+        .unwrap();
 }
 
 /// A refund returns what was really paid, once, and takes the cosmetic.
@@ -477,6 +552,12 @@ async fn a_cosmetic_is_refunded_at_the_price_paid() {
             .len()
     };
     assert_eq!(worn().await, 1);
+    let profile = format!(
+        "SELECT COUNT(*) FROM shown_player_badges({}) u
+        JOIN badges b ON b.id=u.badge_id WHERE b.code='matrix-badge'",
+        player.id
+    );
+    assert_eq!(office.number(&profile).await, 1);
     let route = refund(1);
     let (one, other) = tokio::join!(
         office.change(&route, &finance, &nothing),
@@ -487,6 +568,7 @@ async fn a_cosmetic_is_refunded_at_the_price_paid() {
     assert_eq!(statuses, [200, 409], "{one:?} {other:?}");
     assert_eq!(office.number(balance).await, start - 1_000);
     assert_eq!(worn().await, 0);
+    assert_eq!(office.number(&profile).await, 0);
     assert!(office
         .database
         .owned_cosmetics(player.id)
@@ -504,4 +586,5 @@ async fn a_cosmetic_is_refunded_at_the_price_paid() {
     );
     // Bought again, at the price of now.
     office.buy(&player, "command-3", 500, None).await.unwrap();
+    assert_eq!(office.number(&profile).await, 1);
 }

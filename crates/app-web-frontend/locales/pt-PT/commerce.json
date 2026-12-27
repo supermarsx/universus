@@ -1,4 +1,17 @@
 {
+  "commerce.cosmetic.cargo_cult_badge.name": "Culto da carga",
+  "commerce.cosmetic.cargo_cult_badge.about": "Os cargueiros vão voltar. Deixa as luzes de aterragem acesas.",
+  "commerce.cosmetic.moon_cheese_badge.name": "Queijo lunar",
+  "commerce.cosmetic.moon_cheese_badge.about": "Uma pequena dentada para o piloto, uma fatia gigante para a tripulação.",
+  "commerce.cosmetic.space_pirate_badge.name": "Pirata espacial",
+  "commerce.cosmetic.space_pirate_badge.about": "A pala é opcional. O saque é obrigatório.",
+  "commerce.cosmetic.galaxy_brain_badge.name": "Mente galáctica",
+  "commerce.cosmetic.galaxy_brain_badge.about": "Já está a planear os próximos três universos.",
+  "commerce.cosmetic.im_rich_badge.name": "Sou rico",
+  "commerce.cosmetic.im_rich_badge.about": "Tanta Matéria Escura e comprei um emblema.",
+  "commerce.sold_out": "Esgotado",
+  "commerce.limited": "Restam {left} de {total}",
+  "commerce.error.cosmetic_sold_out": "Esgotado",
   "commerce.shop_notice": "Mostrar as regras da loja do universo",
   "commerce.examples.officer": "Exemplo sem outros bónus",
   "commerce.once": "Fechar desta vez",
@@ -495,5 +508,12 @@
   "commerce.matrix.ready": "Disponível para resgate",
   "commerce.matrix.complete": "Todos os níveis atingidos",
   "commerce.matrix.cosmetic": "Podes equipar este cosmético na tua coleção. Só altera o aspeto.",
-  "commerce.matrix.booster": "Este potenciador é ativado ao resgatá-lo."
+  "commerce.matrix.booster": "Este potenciador é ativado ao resgatá-lo.",
+  "commerce.topup.short": "Faltam-te {amount}",
+  "commerce.topup.cover": "Depois de carregares o saldo e comprares o artigo, ficarias com {amount}.",
+  "commerce.topup.partial": "Este é o maior pacote. Ainda te faltariam {amount}.",
+  "commerce.topup.review": "Revê o pagamento em dinheiro real em separado. A compra do artigo exige outra confirmação.",
+  "commerce.topup.open": "Rever pacote e pagamento",
+  "commerce.topup.back": "Voltar ao artigo",
+  "commerce.topup.recheck": "Verifica o preço atual e volta a aplicar o código promocional antes de comprar."
 }

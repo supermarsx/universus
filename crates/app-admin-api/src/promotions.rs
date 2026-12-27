@@ -238,6 +238,7 @@ struct CosmeticBody {
     target: Option<String>,
     price: Option<i32>,
     matrix_level: Option<i32>,
+    stock_limit: Option<i32>,
     active: bool,
 }
 
@@ -259,6 +260,8 @@ async fn save_cosmetic(
                 target: body.target,
                 price: body.price,
                 matrix_level: body.matrix_level,
+                stock_limit: body.stock_limit,
+                stock_used: 0,
                 active: body.active,
             },
         )))

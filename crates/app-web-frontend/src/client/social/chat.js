@@ -117,6 +117,9 @@
       if (pending.size > 512) pending.delete(pending.keys().next().value);
     }
     function remove(id) { remember(id); pending.delete(String(id)); }
+    function mute(author) {
+      for (const [key, line] of pending) if (line.author === String(author)) pending.delete(key);
+    }
     function read(id) {
       for (const [key, line] of pending) if (line.channel === String(id)) pending.delete(key);
     }
@@ -139,7 +142,7 @@
       node.append(label);
     }
     function reset() { seen.clear(); pending.clear(); globalId = userId = undefined; }
-    return { configure, incoming, remove, read, paint, remember, reset, ready: () => userId != null };
+    return { configure, incoming, remove, mute, read, paint, remember, reset, ready: () => userId != null };
   })();
 
   // Reserve invocations even if this channel has no bot or the feature was
@@ -345,11 +348,21 @@
       if (!button) return;
       if (button.dataset.reportLine) return openReport({ title: t('social.report.line_title'), address: `/api/chat/lines/${id(button.dataset.reportLine)}/report` });
       const { author } = button.closest('[data-line]').dataset;
-      // The server sends no more of them; what is on the screen goes now.
-      openBlock(button.dataset.blockAuthor, (block) => {
-        if (block.scope !== 'messages') reader?.block(author);
-      });
+      openBlock(button.dataset.blockAuthor, undefined, author);
     });
+    const onBlock = ({ detail: { playerId, scope, previousScope } }) => {
+      if (!root.isConnected) return;
+      if (scope === 'chat' || scope === 'all') {
+        const reply = actions.target();
+        if (reply && $(`[data-line="${Number(reply)}"]`, log)?.dataset.author === String(playerId)) actions.reset(reply);
+        reader?.block(playerId);
+        chatUnread.mute(playerId);
+        paintUnread();
+      } else if (previousScope === 'chat' || previousScope === 'all' || (!scope && !previousScope)) {
+        draw();
+      }
+    };
+    document.addEventListener('playerblockchange', onBlock);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const input = form.elements.text;
@@ -412,7 +425,11 @@
       else if (type === 'chat.changed' && isHere) catchUp();
       else if (['chat.mute_changed', 'alliance.membership_changed'].includes(type)) drawChannels();
     });
-    const stop = root._chatStop = () => { reader?.stop(); reader = null; actions.stop(); unsubscribe(); document.removeEventListener('visibilitychange', markRead); };
+    const stop = root._chatStop = () => {
+      reader?.stop(); reader = null; actions.stop(); unsubscribe();
+      document.removeEventListener('visibilitychange', markRead);
+      document.removeEventListener('playerblockchange', onBlock);
+    };
     if (root.dataset.view === 'chat') whenLeft(root, stop);
     finish(root);
     await draw();
@@ -683,7 +700,13 @@
       watchNotices(bubble);
       // Resolve the global channel lazily. IDs vary between universes.
       let checking;
-      stop = realtime.on(async (event) => {
+      const onBlock = ({ detail: { playerId, scope } }) => {
+        if (room || !look.chatUnread || (scope !== 'chat' && scope !== 'all')) return;
+        chatUnread.mute(playerId);
+        if (chatUnread.ready()) chatUnread.paint($('[data-new]', bubble));
+      };
+      document.addEventListener('playerblockchange', onBlock);
+      const unsubscribe = realtime.on(async (event) => {
         const { eventType, payload } = event.data || {};
         if (room || !look.chatUnread || !payload) return;
         if (eventType === 'chat.deleted') chatUnread.remove(payload.lineId);
@@ -699,6 +722,7 @@
         }
         chatUnread.paint($('[data-new]', bubble));
       });
+      stop = () => { unsubscribe(); document.removeEventListener('playerblockchange', onBlock); };
     }
 
     function remove() {

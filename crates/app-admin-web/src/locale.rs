@@ -47,6 +47,7 @@ const NAMES_BY_KIND: &[&str] = &[
     "social.reward.",
     "social.score.",
     "commerce.effect.",
+    "commerce.item.",
 ];
 
 macro_rules! player_text {

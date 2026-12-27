@@ -254,24 +254,46 @@
     return entries;
   }
 
+  // The shop's summary includes the live sale, level and stock restrictions as
+  // well as the example table. Only copy read-only facts, never action controls.
+  function showShopDetails(dialog, source, portrait, about, specs) {
+    dialog.classList.add('shop-details');
+    const badges = $$('.order-head > span, .order-action .status-chip', source).map(node => node.outerHTML).join('');
+    const order = source.querySelector('.order-action button:is([data-item], [data-cosmetic])');
+    const available = () => order?.isConnected && !order.matches(':disabled, [aria-disabled="true"]');
+    dialog.insertAdjacentHTML('beforeend', `<div class="shop-overview">${portrait}<div>
+      <div class="shop-traits">${badges}</div>${about ? `<p>${escapeHtml(about)}</p>` : ''}</div></div>
+      ${specs.outerHTML}${available() ? `<button type="button" data-shop-continue>${escapeHtml(order.textContent)}</button>` : ''}`);
+    // Reuse the live purchase handler, including its confirmation and balance
+    // checks. If the catalogue changed, close without ordering an obsolete offer.
+    dialog.querySelector('[data-shop-continue]')?.addEventListener('click', () => {
+      dialog.close();
+      if (available()) order.click();
+    });
+  }
+
   function openThing(button, focusTree = false) {
     const symbol = button.dataset.thing;
     const source = button.closest('.order-card, li, tr');
     const { level, planetType, moon } = source?.dataset ?? {};
     const portrait = /^[op]-/.test(symbol) && source ? $('.shop-art', source)?.outerHTML : '';
+    const specs = portrait && source.querySelector?.('.shop-specs');
     const pay = source?.querySelector?.('.order-pay[data-target-level]');
     const summary = pay ? orderSummary(source, pay) : '';
-    const facts = source ? $$(THING_FACTS, source).filter(node => !summary || !node.matches('.cost, .forecast-badge, .research-benefits')).map((node) => node.outerHTML).join('') : '';
+    const facts = source && !specs ? $$(THING_FACTS, source).filter(node => !summary || !node.matches('.cost, .forecast-badge, .research-benefits')).map((node) => node.outerHTML).join('') : '';
     const about = THING_TEXTS[symbol[0]](symbol.slice(2)) || $('.order-about', source ?? document.createElement('p'))?.textContent || '';
     const kind = { t: 'tech', u: 'unit' }[symbol[0]];
     const mechanics = kind && described(`gameplay.${kind}_about.${ruleKey(symbol.slice(2))}`);
     const dialog = document.createElement('dialog');
     dialog.className = 'thing-window';
     dialog.setAttribute('aria-labelledby', 'thing-title');
-    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${portrait || thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${mechanics && mechanics !== about ? `<p>${escapeHtml(mechanics)}</p>` : ''}${summary}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
+    const heading = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>`;
+    dialog.innerHTML = specs ? heading : heading + `${portrait || thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${mechanics && mechanics !== about ? `<p>${escapeHtml(mechanics)}</p>` : ''}${summary}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
     document.body.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    if (specs) showShopDetails(dialog, source, portrait, about, specs);
     openDialog(dialog);
+    if (specs && dialog.querySelector('[data-ends]')) startCountdowns(dialog, () => dialog.close());
     const levels = /^[bt]-/.test(symbol) && source?.querySelector?.('[data-levels]');
     if (levels) catalogueLevels(dialog, source, levels, symbol.startsWith('t-'));
     if (symbol.startsWith('u-') && source) showUnitSpecs(dialog, source);

@@ -1,4 +1,17 @@
 {
+  "commerce.cosmetic.cargo_cult_badge.name": "Cargo Cult",
+  "commerce.cosmetic.cargo_cult_badge.about": "The freighters will return. Keep the landing lights on.",
+  "commerce.cosmetic.moon_cheese_badge.name": "Moon Cheese",
+  "commerce.cosmetic.moon_cheese_badge.about": "A small bite for a pilot, a giant wedge for the crew.",
+  "commerce.cosmetic.space_pirate_badge.name": "Space Pirate",
+  "commerce.cosmetic.space_pirate_badge.about": "Eye patch optional. Loot required.",
+  "commerce.cosmetic.galaxy_brain_badge.name": "Galaxy Brain",
+  "commerce.cosmetic.galaxy_brain_badge.about": "Already planning the next three universes.",
+  "commerce.cosmetic.im_rich_badge.name": "I’m Rich",
+  "commerce.cosmetic.im_rich_badge.about": "All this Dark Matter and I bought a badge.",
+  "commerce.sold_out": "Sold out",
+  "commerce.limited": "{left} of {total} left",
+  "commerce.error.cosmetic_sold_out": "Sold out",
   "commerce.shop_notice": "Show the universe shop rules",
   "commerce.examples.officer": "Example without other bonuses",
   "commerce.once": "Dismiss once",
@@ -486,5 +499,12 @@
   "commerce.matrix.ready": "Ready to claim",
   "commerce.matrix.complete": "All levels reached",
   "commerce.matrix.cosmetic": "You can equip this cosmetic from your collection. It changes appearance only.",
-  "commerce.matrix.booster": "This booster starts when you claim it."
+  "commerce.matrix.booster": "This booster starts when you claim it.",
+  "commerce.topup.short": "You’re short by {amount}",
+  "commerce.topup.cover": "After the top-up and item purchase, you’d have {amount} left.",
+  "commerce.topup.partial": "This is the largest pack. You’d still be short by {amount}.",
+  "commerce.topup.review": "This payment only adds Dark Matter. You’ll confirm the item purchase separately.",
+  "commerce.topup.open": "Review pack and payment",
+  "commerce.topup.back": "Return to item",
+  "commerce.topup.recheck": "Check the latest price and apply your promo code again before buying."
 }

@@ -46,11 +46,13 @@ pub struct Cosmetic {
     /// The Matrix level that a buyer needs.
     pub matrix_level: Option<i32>,
     pub active: bool,
+    pub stock_limit: Option<i32>,
+    pub stock_used: i64,
 }
 
 pub(crate) const COSMETIC_COLUMNS: &str = "cosmetics.code, cosmetics.kind, cosmetics.rarity,
     cosmetics.name, cosmetics.description, cosmetics.style, cosmetics.target, cosmetics.price,
-    cosmetics.matrix_level, cosmetics.active";
+    cosmetics.matrix_level, cosmetics.active, cosmetics.stock_limit, cosmetics.stock_used";
 
 impl Cosmetic {
     pub(crate) fn read(row: &Row) -> Self {
@@ -65,10 +67,24 @@ impl Cosmetic {
             price: row.get("price"),
             matrix_level: row.get("matrix_level"),
             active: row.get("active"),
+            stock_limit: row.get("stock_limit"),
+            stock_used: row.get("stock_used"),
         }
     }
 
     pub fn as_json(&self) -> Value {
+        let mut item = self.snapshot();
+        // Unlimited editions do not publish sales counts.
+        item["stockUsed"] = self.stock_limit.map(|_| self.stock_used).into();
+        item["stockRemaining"] = self
+            .stock_limit
+            .map(|cap| i64::from(cap) - self.stock_used)
+            .into();
+        item
+    }
+
+    /// Keep volatile counts out of receipts and staff approval comparisons.
+    pub(crate) fn snapshot(&self) -> Value {
         json!({
             "code": self.code,
             "kind": self.kind,
@@ -79,6 +95,7 @@ impl Cosmetic {
             "target": self.target,
             "price": self.price,
             "matrixLevel": self.matrix_level,
+            "stockLimit": self.stock_limit,
         })
     }
 }
@@ -124,6 +141,35 @@ pub struct CosmeticPurchaseInput {
     pub promo_code: Option<String>,
 }
 
+/// Only active, in-season offers available at this player's Matrix level.
+pub(crate) async fn shop_cosmetic(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    code: &str,
+) -> Result<(Cosmetic, i32), PremiumShopError> {
+    let cosmetic = transaction
+        .query_opt(
+            &format!(
+                "SELECT {COSMETIC_COLUMNS} FROM cosmetics
+                 WHERE code = $1 AND active AND portrait_available(code) FOR NO KEY UPDATE"
+            ),
+            &[&code],
+        )
+        .await?
+        .as_ref()
+        .map(Cosmetic::read)
+        .ok_or(PremiumShopError::NotFound("cosmetic"))?;
+    let regular = cosmetic
+        .price
+        .ok_or(PremiumShopError::NotFound("cosmetic"))?;
+    if let Some(needed) = cosmetic.matrix_level {
+        if matrix_level(transaction, user_id).await? < needed {
+            return Err(PremiumShopError::Conflict("matrix_level_too_low"));
+        }
+    }
+    Ok((cosmetic, regular))
+}
+
 /// Makes a player the owner. `false` if they are already.
 pub(crate) async fn give_cosmetic(
     transaction: &Transaction<'_>,
@@ -132,10 +178,30 @@ pub(crate) async fn give_cosmetic(
     source: &str,
     reference: &str,
 ) -> Result<bool, PremiumShopError> {
-    transaction
-        .query_opt("SELECT 1 FROM cosmetics WHERE code = $1", &[&code])
+    // Keep the lock until insertion so all grant paths can report sold out
+    // without aborting a transaction (season awards also pay Dark Matter).
+    let sold_out: bool = transaction
+        .query_opt(
+            "SELECT stock_limit IS NOT NULL AND stock_used >= stock_limit
+             FROM cosmetics WHERE code = $1 FOR NO KEY UPDATE",
+            &[&code],
+        )
         .await?
-        .ok_or(PremiumShopError::NotFound("cosmetic"))?;
+        .ok_or(PremiumShopError::NotFound("cosmetic"))?
+        .get(0);
+    if sold_out {
+        if transaction
+            .query_opt(
+                "SELECT 1 FROM player_cosmetics WHERE user_id = $1 AND cosmetic_code = $2",
+                &[&user_id, &code],
+            )
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        return Err(PremiumShopError::Conflict("cosmetic_sold_out"));
+    }
     let given = transaction
         .execute(
             "INSERT INTO player_cosmetics (user_id, cosmetic_code, kind, source, reference)
@@ -373,25 +439,7 @@ impl Database {
                 Err(PremiumShopError::Conflict("command_id_reused"))
             };
         }
-        let cosmetic = transaction
-            .query_opt(
-                &format!(
-                    "SELECT {COSMETIC_COLUMNS} FROM cosmetics WHERE code = $1 AND active AND portrait_available(code) FOR SHARE"
-                ),
-                &[&input.code],
-            )
-            .await?
-            .as_ref()
-            .map(Cosmetic::read)
-            .ok_or(PremiumShopError::NotFound("cosmetic"))?;
-        let regular = cosmetic
-            .price
-            .ok_or(PremiumShopError::NotFound("cosmetic"))?;
-        if let Some(needed) = cosmetic.matrix_level {
-            if matrix_level(&*transaction, user_id).await? < needed {
-                return Err(PremiumShopError::Conflict("matrix_level_too_low"));
-            }
-        }
+        let (cosmetic, regular) = shop_cosmetic(&transaction, user_id, &input.code).await?;
         // Before the code: it is not at fault, and no attempt is lost.
         let owned = transaction
             .query_opt(
@@ -412,7 +460,7 @@ impl Database {
         if quote.price != i64::from(input.price) {
             return Err(PremiumShopError::Conflict("price_changed"));
         }
-        let mut item = cosmetic.as_json();
+        let mut item = cosmetic.snapshot();
         item["category"] = "cosmetic".into();
         let purchase_id: i64 = transaction
             .query_one(

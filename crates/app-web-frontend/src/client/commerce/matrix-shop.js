@@ -120,14 +120,26 @@
   }
 
   function cosmeticCard(item, wornAvatar = null) {
+    const limited = item.kind === 'avatar' && Number.isInteger(item.stockRemaining);
+    const soldOut = limited && item.stockRemaining === 0;
+    const stock = limited && !item.owned ? statusChip(soldOut ? t('commerce.sold_out') :
+      t('commerce.limited', { left: numeric(item.stockRemaining), total: numeric(item.stockLimit) }), soldOut ? 'bad' : 'warn') : '';
     const isLocked = !item.owned && !item.unlocked;
     const sale = item.sale;
-    const price = item.price === null || item.price === undefined ? '' : `<p class="item-price">${darkMatter(sale?.price ?? item.price)}</p>`;
+    const price = item.price === null || item.price === undefined ? '' : `<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatter(sale?.price ?? item.price)}</p>`;
+    const symbol = COSMETIC_ICONS[item.kind] || 'star';
+    const target = item.target ? ` · ${escapeHtml(item.kind === 'building_skin' ? buildingName(item.target) : unitName(item.target))}` : '';
+    const deal = sale && !item.owned ? saleNote({ regular: sale.regularPrice ? darkMatterText(sale.regularPrice) : '', endsAt: sale.endsAt ?? sale.saleEndsAt, stockLeft: sale.stockLeft }) : '';
+    const requirement = !item.matrixLevel ? '' : isLocked
+      ? `<p class="order-reason">${icon('lock')}<span>${escapeHtml(t('commerce.needs_level', { level: numeric(item.matrixLevel) }))}</span></p>`
+      : statusChip(matrixLevel(item.matrixLevel), 'good');
     return orderCard({
-      symbol: COSMETIC_ICONS[item.kind] || 'star', thing: '', portrait: shopArt(item.code, 'cosmetic'), title: cosmeticName(item), about: cosmeticAbout(item), key: item.code, locked: isLocked, badge: rarityChip(item.rarity),
-      body: `<p class="cosmetic-kind">${icon(COSMETIC_ICONS[item.kind] || 'star')}${escapeHtml(cosmeticKind(item.kind))}${item.target ? ` · ${escapeHtml(item.kind === 'building_skin' ? buildingName(item.target) : unitName(item.target))}` : ''}</p>${sale && !item.owned ? saleNote({ regular: sale.regularPrice ? darkMatterText(sale.regularPrice) : '', endsAt: sale.endsAt ?? sale.saleEndsAt, stockLeft: sale.stockLeft }) : ''}${item.owned ? '' : price}${item.matrixLevel && !isLocked ? statusChip(matrixLevel(item.matrixLevel), 'good') : ''}${isLocked && item.matrixLevel ? `<p class="order-reason">${icon('lock')}<span>${escapeHtml(t('commerce.needs_level', { level: numeric(item.matrixLevel) }))}</span></p>` : ''}`,
+      symbol, thing: '', portrait: shopArt(item.code, 'cosmetic'), title: cosmeticName(item), about: cosmeticAbout(item),
+      key: item.code, locked: isLocked, badge: rarityChip(item.rarity),
+      body: `<div class="shop-specs"><div class="shop-traits"><p class="cosmetic-kind">${icon(symbol)}${escapeHtml(cosmeticKind(item.kind))}${target}</p>
+        ${stock}${requirement}</div>${deal}${item.owned || soldOut ? '' : price}</div>`,
       action: item.owned && item.kind === 'avatar' ? wearControl({ ...item, worn: item.code === wornAvatar })
-        : item.owned ? statusChip(t('commerce.owned'), 'good') : price && !isLocked ? `<button type="button" data-cosmetic="${escapeHtml(item.code)}" aria-label="${escapeHtml(t('commerce.get_named', { name: cosmeticName(item) }))}">${escapeHtml(t('commerce.get'))}</button>` : ''
+        : item.owned ? statusChip(t('commerce.owned'), 'good') : price && !soldOut && !isLocked ? `<button type="button" data-cosmetic="${escapeHtml(item.code)}" aria-label="${escapeHtml(t('commerce.get_named', { name: cosmeticName(item) }))}">${escapeHtml(t('commerce.get'))}</button>` : ''
     });
   }
 
@@ -170,6 +182,7 @@
       wireCategories(root, 'cosmetics', cosmetics);
       wireCategories(root, 'mine', mine);
       $$('[data-cosmetic]', root).forEach((button) => button.addEventListener('click', () => openCosmetic(cosmetics.find((item) => item.code === button.dataset.cosmetic), account.darkMatter, keys.buy, reload)));
+      resumeShopItem(root, 'data-cosmetic');
       wireMatrixSort(root, cosmetics);
       wireWearControls(root, mine, reload);
       wireMatrixDetails(root, progress, [...cosmetics, ...mine, ...(policy.value?.items || [])]);
@@ -282,32 +295,19 @@
 
   function openCosmetic(item, balance, keys, reload) {
     const regular = numeric(item.sale?.price ?? item.price);
-    let price = regular;
-    const show = (form) => {
-      $('[data-price]', form).innerHTML = `${price < regular ? `<s>${formatNumber(regular)}</s> ` : ''}${darkMatter(price)}`;
-      $('[type="submit"]', form).textContent = t('commerce.purchase.pay', { price: darkMatterText(price) });
-    };
+    const price = regular;
+    let quote;
     formDialog({
       title: t('commerce.purchase.title', { name: cosmeticName(item) }), submit: t('commerce.purchase.pay', { price: darkMatterText(price) }),
-      fields: `<div class="shop-preview">${shopArt(item.code, 'cosmetic')}<p>${escapeHtml(cosmeticAbout(item))}</p></div><dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd>${darkMatter(balance)}</dd></div></dl><div class="rename-form">${fieldHtml({ fieldId: 'cosmetic-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
-      opened: (form) => {
-        form.elements.code.addEventListener('input', () => { price = regular; show(form); });
-        $('[data-try]', form).addEventListener('click', (event) => withButtonLock(event.currentTarget, async () => {
-          const promoCode = form.elements.code.value.trim();
-          feedback(form, '');
-          if (!promoCode) return;
-          try {
-            const found = codePrice(await send('/api/shop-enhanced/promotions/validate', { promoCode }), item.code);
-            if (found === null) throw new Error(t('commerce.error.code_not_applicable'));
-            price = found;
-            show(form);
-            feedback(form, t('commerce.code.works'));
-          } catch (error) { feedback(form, reasonOf(error), true); }
-        }));
-      },
+      fields: `<div class="shop-preview">${shopArt(item.code, 'cosmetic')}<p>${escapeHtml(cosmeticAbout(item))}</p></div><dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd data-balance>${darkMatter(balance)}</dd></div></dl><div class="rename-form">${fieldHtml({ fieldId: 'cosmetic-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
+      opened: form => { quote = wirePurchasePrice(form, item, regular, numeric(balance), true); },
       task: async (fields, form) => {
+        const price = quote.current();
+        if (price === null) return false;
         const promoCode = fields.code.value.trim();
-        await send('/api/shop-enhanced/purchases', keys.sign({ cosmetic: item.code, price, ...(promoCode ? { promoCode } : {}) }));
+        try {
+          await send('/api/shop-enhanced/purchases', keys.sign({ cosmetic: item.code, price, ...(promoCode ? { promoCode } : {}) }));
+        } catch (error) { return quote.refused(error); }
         keys.done();
         shell.refresh();
         // Keep the paid transaction independent from the optional wear request.

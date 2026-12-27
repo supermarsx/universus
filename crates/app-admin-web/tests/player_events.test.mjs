@@ -14,7 +14,7 @@ function setup(permissions = ['game:events', 'admin:manage'], events = [sample])
   const env = {
     can: key => permissions.includes(key), clock, formatDuration: String, formatNumber: String,
     t: key => key, escapeHtml: text => String(text).replaceAll('<', '&lt;'), FIELD_TYPES: {}, SEASON_TONES: {},
-    section: (heading, table) => heading + table, actions: String, actButton: String, statusChip: String,
+    section: (heading, table) => heading + table, actions: (...args) => args.join(' '), actButton: String, statusChip: String,
     dataTable: ({ rows, columns }) => rows.flatMap(row => columns.map(c => (c.html || c.value)(row))).join(' '),
     staffApi: async (path, options) => { calls.push({ path, ...options }); return { events }; },
     loadPanel: async (target, read, show) => show(await read(), 'revision-5', () => {}),
@@ -36,7 +36,7 @@ test('explicit audience, UTC scheduling, maximum duration and scoped player IDs'
   const values = { title: 'New', message: 'Hello', when: 'later', startsAt, duration: 'custom', minutes: 43200, rewardDm: 1000, audience: 'ids', playerIds: '1, 2\n345' };
   const { body, path } = editor.request(values);
   assert.equal(path, '/api/admin/events');
-  assert.deepEqual(body, { title: 'New', message: 'Hello', universeId: 5, startsAt, endsAt: startsAt + 30 * 86400, rewardDm: 1000, playerIds: [1, 2, 345] });
+  assert.deepEqual(body, { enabled: true, title: 'New', message: 'Hello', universeId: 5, startsAt, endsAt: startsAt + 30 * 86400, rewardDm: 1000, playerIds: [1, 2, 345] });
   for (const bad of ['', ' ', '0', '-1', '1e3', '2,2', '1.2', '2147483648', '3,x', Array.from({ length: 101 }, (_, i) => i + 1).join(',')]) {
     assert.equal(playerEventIds(bad), null);
     assert.throws(() => editor.request({ ...values, playerIds: bad }));
@@ -77,7 +77,7 @@ test('statuses, claim counts, escaped copy and cancellation use the selected uni
   await showPlayerEvents(target, universe);
   assert.deepEqual(calls, [{ path: '/api/admin/events?universeId=5', headers: { 'X-Universus-Universe': '5' } }]);
   assert.match(target.innerHTML, /&lt;script>/);
-  assert.match(target.innerHTML, /40 7 cancel-event/);
+  assert.match(target.innerHTML, /40 7 toggle-event cancel-event/);
   const cancel = target.actions['cancel-event']('88');
   assert.equal(cancel.command, true);
   assert.equal(cancel.danger, true);
@@ -92,4 +92,20 @@ test('all event labels are available in all admin languages and scripts share a 
     const locale = JSON.parse(read('locales/' + language + '/configuration.json'));
     for (const key of keys) assert.ok(locale[key], language + ' ' + key);
   }
+});
+
+test('disabled events keep their audience and schedule and can be activated until expiry', async () => {
+  const event = { ...sample, enabled: false };
+  const { playerEventState, playerEventEditor, showPlayerEvents, clock } = setup(undefined, [event]);
+  assert.equal(playerEventState(event), 'disabled');
+  const draft = playerEventEditor(universe).request({ ...event, audience: 'ids', playerIds: '9', duration: 60 });
+  assert.equal(draft.body.enabled, false);
+  assert.deepEqual(draft.body.playerIds, [9]);
+  const target = {};
+  await showPlayerEvents(target, universe);
+  assert.deepEqual(target.actions['toggle-event']('88').request(),
+    { path: '/api/admin/events/88/enabled', body: { universeId: 5, enabled: true } });
+  clock.now = () => event.endsAt * 1000;
+  assert.equal(playerEventState(event), 'closed');
+  assert.equal(target.actions['toggle-event']('88'), undefined);
 });

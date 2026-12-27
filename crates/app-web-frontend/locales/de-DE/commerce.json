@@ -1,4 +1,17 @@
 {
+  "commerce.cosmetic.cargo_cult_badge.name": "Frachtkult",
+  "commerce.cosmetic.cargo_cult_badge.about": "Die Frachter kommen wieder. Lasst die Landelichter an.",
+  "commerce.cosmetic.moon_cheese_badge.name": "Mondkäse",
+  "commerce.cosmetic.moon_cheese_badge.about": "Ein kleiner Bissen für den Piloten, ein riesiges Stück für die Crew.",
+  "commerce.cosmetic.space_pirate_badge.name": "Weltraumpirat",
+  "commerce.cosmetic.space_pirate_badge.about": "Augenklappe optional. Beute Pflicht.",
+  "commerce.cosmetic.galaxy_brain_badge.name": "Galaxiegehirn",
+  "commerce.cosmetic.galaxy_brain_badge.about": "Plant schon die nächsten drei Universen.",
+  "commerce.cosmetic.im_rich_badge.name": "Ich bin reich",
+  "commerce.cosmetic.im_rich_badge.about": "So viel Dunkle Materie und ich kaufe ein Abzeichen.",
+  "commerce.sold_out": "Ausverkauft",
+  "commerce.limited": "Noch {left} von {total}",
+  "commerce.error.cosmetic_sold_out": "Ausverkauft",
   "commerce.shop_notice": "Shopregeln des Universums anzeigen",
   "commerce.examples.officer": "Beispiel ohne weitere Boni",
   "commerce.once": "Einmal ausblenden",
@@ -486,5 +499,12 @@
   "commerce.matrix.ready": "Abholbereit",
   "commerce.matrix.complete": "Alle Stufen erreicht",
   "commerce.matrix.cosmetic": "Du kannst diesen Gegenstand in deiner Sammlung anlegen. Er ändert nur das Aussehen.",
-  "commerce.matrix.booster": "Dieser Booster startet beim Abholen."
+  "commerce.matrix.booster": "Dieser Booster startet beim Abholen.",
+  "commerce.topup.short": "Dir fehlen noch {amount}",
+  "commerce.topup.cover": "Nach dem Aufladen und dem Kauf hättest du noch {amount} übrig.",
+  "commerce.topup.partial": "Dies ist das größte Paket. Dir würden noch {amount} fehlen.",
+  "commerce.topup.review": "Prüfe die Zahlung mit echtem Geld separat. Den Artikel kaufst du erst mit einer eigenen Bestätigung.",
+  "commerce.topup.open": "Paket und Zahlung prüfen",
+  "commerce.topup.back": "Zurück zum Artikel",
+  "commerce.topup.recheck": "Prüfe den aktuellen Preis und gib deinen Aktionscode vor dem Kauf erneut ein."
 }

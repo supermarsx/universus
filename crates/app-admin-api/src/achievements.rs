@@ -27,6 +27,7 @@ pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("GET", "/api/admin/events", READ),
     RoutePolicy::new("POST", "/api/admin/events", MANAGE),
     RoutePolicy::new("POST", "/api/admin/events/:id/cancel", MANAGE),
+    RoutePolicy::new("POST", "/api/admin/events/:id/enabled", MANAGE),
     RoutePolicy::new("GET", "/api/admin/achievements", READ),
     RoutePolicy::new("PATCH", "/api/admin/achievements", MANAGE),
     RoutePolicy::new("PATCH", "/api/admin/achievements/:id", MANAGE),
@@ -40,6 +41,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/events", get(list_events).post(create_event))
         .route("/api/admin/events/:id/cancel", post(cancel_event))
+        .route("/api/admin/events/:id/enabled", post(set_event_enabled))
         .route(
             "/api/admin/achievements",
             get(catalogue).patch(activate_achievements),
@@ -410,6 +412,33 @@ async fn create_event(
                 Ok(StaffChange::Reward(GameRewardChange::CreateEvent(input)))
             },
         )
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EventSwitch {
+    universe_id: i64,
+    enabled: bool,
+}
+
+async fn set_event_enabled(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    answer(
+        change(&state.database, &staff.actor, body, |input: EventSwitch| {
+            check_event_scope(&staff, input.universe_id)?;
+            Ok(StaffChange::Reward(GameRewardChange::SetEventEnabled {
+                universe_id: input.universe_id,
+                id,
+                enabled: input.enabled,
+                revision: None,
+            }))
+        })
         .await,
     )
 }

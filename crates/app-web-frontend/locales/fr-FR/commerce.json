@@ -1,4 +1,17 @@
 {
+  "commerce.cosmetic.cargo_cult_badge.name": "Culte du cargo",
+  "commerce.cosmetic.cargo_cult_badge.about": "Les cargos reviendront. Laissez les feux de piste allumés.",
+  "commerce.cosmetic.moon_cheese_badge.name": "Fromage lunaire",
+  "commerce.cosmetic.moon_cheese_badge.about": "Une petite bouchée pour le pilote, une part géante pour l’équipage.",
+  "commerce.cosmetic.space_pirate_badge.name": "Pirate spatial",
+  "commerce.cosmetic.space_pirate_badge.about": "Cache-œil facultatif. Butin obligatoire.",
+  "commerce.cosmetic.galaxy_brain_badge.name": "Cerveau galactique",
+  "commerce.cosmetic.galaxy_brain_badge.about": "Prépare déjà les trois prochains univers.",
+  "commerce.cosmetic.im_rich_badge.name": "Je suis riche",
+  "commerce.cosmetic.im_rich_badge.about": "Toute cette Matière noire pour un badge.",
+  "commerce.sold_out": "Épuisé",
+  "commerce.limited": "{left} sur {total} disponibles",
+  "commerce.error.cosmetic_sold_out": "Épuisé",
   "commerce.shop_notice": "Afficher les règles de la boutique de cet univers",
   "commerce.examples.officer": "Exemple sans autre bonus",
   "commerce.once": "Fermer cette fois",
@@ -495,5 +508,12 @@
   "commerce.matrix.ready": "À récupérer",
   "commerce.matrix.complete": "Tous les niveaux atteints",
   "commerce.matrix.cosmetic": "Vous pouvez équiper cet objet depuis votre collection. Il ne modifie que l’apparence.",
-  "commerce.matrix.booster": "Ce bonus s’active dès que vous le récupérez."
+  "commerce.matrix.booster": "Ce bonus s’active dès que vous le récupérez.",
+  "commerce.topup.short": "Il vous manque {amount}",
+  "commerce.topup.cover": "Après la recharge et l’achat de l’article, il vous resterait {amount}.",
+  "commerce.topup.partial": "C’est le plus gros pack. Il vous manquerait encore {amount}.",
+  "commerce.topup.review": "Vérifiez séparément le paiement en argent réel. L’achat de l’article nécessite une autre confirmation.",
+  "commerce.topup.open": "Vérifier le pack et le paiement",
+  "commerce.topup.back": "Revenir à l’article",
+  "commerce.topup.recheck": "Vérifiez le prix actuel et appliquez à nouveau votre code promo avant l’achat."
 }

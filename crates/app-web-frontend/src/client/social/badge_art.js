@@ -19,6 +19,10 @@
 
   // Some award codes predate the achievement that grants them.
   function badgePicture(badge) {
+    if (badge.code?.endsWith('-badge') && typeof shopArt === 'function') {
+      const pin = shopArt(badge.code, 'cosmetic');
+      if (pin.includes('shop-pins')) return pin.replace('shop-art ', 'shop-art goal-picture ');
+    }
     const source = {
       cadet: 'first_fleet', admiral: 'fleet_admiral', industrialist: 'million_metal',
       magnate: 'metal_empire', pioneer: 'star_empire', moonwalker: 'moonrise',

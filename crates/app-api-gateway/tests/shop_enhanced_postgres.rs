@@ -56,6 +56,43 @@ fn find<'a>(list: &'a Value, code: &str) -> &'a Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn limited_avatars_show_the_last_copy_and_refuse_the_next_purchase() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let buyer = sign_in(&db, "Buyer", "player").await;
+    let viewer = sign_in(&db, "Viewer", "player").await;
+    let path = "/api/shop-enhanced/cosmetics";
+    let original = get(&app, &buyer, path).await;
+    let item = find(&original, "comet-avatar");
+    assert_eq!(item.get("stockLimit"), Some(&Value::Null));
+    assert_eq!(item.get("stockRemaining"), Some(&Value::Null));
+    db.client()
+        .await
+        .execute(
+            "UPDATE cosmetics SET stock_limit=1 WHERE code='comet-avatar'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let before = get(&app, &buyer, path).await;
+    assert_eq!(find(&before, "comet-avatar")["stockRemaining"], 1);
+    let buy = json!({"commandId":"command-1","cosmetic":"comet-avatar","price":300});
+    let (status, answer) = enhanced(&app, &buyer, "purchases", buy.clone()).await;
+    assert_eq!(status, 200, "{answer}");
+    let after = get(&app, &viewer, path).await;
+    let item = find(&after, "comet-avatar");
+    assert_eq!(item["stockLimit"], 1);
+    assert_eq!(item["stockUsed"], 1);
+    assert_eq!(item["stockRemaining"], 0);
+    assert_eq!(
+        enhanced(&app, &viewer, "purchases", buy).await,
+        (409, json!("cosmetic_sold_out"))
+    );
+    let owned = get(&app, &buyer, "/api/shop-enhanced/my-cosmetics").await;
+    assert_eq!(find(&owned, "comet-avatar")["stockRemaining"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn from_the_code_to_the_worn_cosmetic() {
     let db = TestDatabase::create().await;
     let sql = db.client().await;
@@ -110,6 +147,16 @@ async fn from_the_code_to_the_worn_cosmetic() {
         json!({"commandId": command, "cosmetic": "matrix-badge", "price": price,
                "promoCode": "HALF"})
     };
+    assert_eq!(
+        enhanced(&app, &buyer, "purchases", buy("command-2", 250)).await,
+        (409, json!("matrix_level_too_low"))
+    );
+    sql.execute(
+        "INSERT INTO matrix_progress(user_id,source,points) VALUES ($1,'earlier',120)",
+        &[&buyer.id],
+    )
+    .await
+    .unwrap();
     assert_eq!(
         enhanced(&app, &buyer, "purchases", buy("command-2", 500)).await,
         (409, json!("price_changed"))
@@ -356,6 +403,15 @@ async fn two_shards_never_mix() {
     let two = sign_in(&second, "Two", "player").await;
     assert_eq!(one.id, two.id);
     let first_sql = first.client().await;
+    for (client, id) in [(&first_sql, one.id), (&second.client().await, two.id)] {
+        client
+            .execute(
+                "INSERT INTO matrix_progress(user_id,source,points) VALUES ($1,'earlier',120)",
+                &[&id],
+            )
+            .await
+            .unwrap();
+    }
     first_sql.batch_execute(CODES).await.unwrap();
     first_sql
         .batch_execute(

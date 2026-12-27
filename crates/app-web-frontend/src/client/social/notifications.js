@@ -113,6 +113,7 @@
       moves: facts.planets && listFormat.format(facts.planets.map(({ name, from, to }) => t('social.notice_move', { name, from: where(from), to: where(to) })))
     };
     if (event === 'account_banned' && facts.reason) values.reason = banReason(facts.reason);
+    if (event === 'shop_granted') values.item = facts.cosmetic ? cosmeticName(facts) : premiumName(facts);
     if (event === 'dark_matter_adjusted') values.amount = signed(facts.amount);
     if (event === 'purchase_receipt' && facts.darkMatter && facts.currency) Object.assign(values, { item: darkMatterText(facts.darkMatter), price: money(facts) });
     // Notices from before a fact was recorded keep the text of the server.

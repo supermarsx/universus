@@ -172,6 +172,13 @@ pub enum StaffChange {
         place: StaffPlace,
         order_id: i32,
     },
+    ShopGrant {
+        user_id: i32,
+        code: String,
+        cosmetic: bool,
+        planet_id: Option<i32>,
+        expected_price: i32,
+    },
     AdjustDarkMatter {
         user_id: i32,
         amount: i32,
@@ -380,6 +387,7 @@ impl StaffChange {
             Self::SetBuilding { .. } => "player.building",
             Self::QueueBuilding { .. } => "player.building.queue",
             Self::CancelBuilding { .. } => "player.building.cancel",
+            Self::ShopGrant { .. } => "player.shop_grant",
             Self::AdjustDarkMatter { .. } => "player.dark_matter",
             Self::MovePlanet { .. } => "planet.move",
             Self::RecallFleet { .. } => "fleet.recall",
@@ -458,7 +466,7 @@ impl StaffChange {
             | Self::QueueBuilding { .. }
             | Self::CancelBuilding { .. }
             | Self::RefundOrder { .. } => Permission::GameResources,
-            Self::AdjustDarkMatter { .. } => Permission::PaymentsRefund,
+            Self::ShopGrant { .. } | Self::AdjustDarkMatter { .. } => Permission::PaymentsRefund,
             Self::VerifyEmail { .. } => Permission::UserVerifyEmail,
             Self::MovePlanet { .. } => Permission::UserWrite,
             Self::RecallFleet { .. } | Self::RetryFleet { .. } | Self::SendFleetHome { .. } => {
@@ -519,6 +527,7 @@ impl StaffChange {
             | Self::SetBuilding { .. }
             | Self::QueueBuilding { .. }
             | Self::CancelBuilding { .. }
+            | Self::ShopGrant { .. }
             | Self::AdjustDarkMatter { .. }
             | Self::VerifyEmail { .. }
             | Self::MovePlanet { .. }
@@ -574,6 +583,7 @@ impl StaffChange {
             | Self::Warn { user_id, .. }
             | Self::Mute { user_id, .. }
             | Self::Unmute { user_id, .. }
+            | Self::ShopGrant { user_id, .. }
             | Self::AdjustDarkMatter { user_id, .. }
             | Self::Reward(GameRewardChange::Give { user_id, .. })
             | Self::StartView { user_id } => client
@@ -837,6 +847,16 @@ impl StaffChange {
                 place,
                 order_id,
             } => building_orders::cancel(work, *user_id, *place, *order_id).await,
+            Self::ShopGrant {
+                user_id,
+                code,
+                cosmetic,
+                planet_id,
+                expected_price,
+            } => {
+                grants::deliver_shop(work, *user_id, code, *cosmetic, *planet_id, *expected_price)
+                    .await
+            }
             Self::AdjustDarkMatter { user_id, amount } => {
                 holdings::adjust_dark_matter(work, *user_id, *amount).await
             }

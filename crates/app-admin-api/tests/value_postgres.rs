@@ -40,6 +40,7 @@ const TO_A_PLAYER: &[&str] = &[
     "POST /api/admin/users/:id/research",
     "POST /api/admin/users/:id/resources",
     "POST /api/admin/users/:id/rewards/:entry",
+    "POST /api/admin/users/:id/shop-grant",
     "POST /api/admin/users/:id/units",
 ];
 
@@ -58,6 +59,7 @@ const PRICES: &[&str] = &[
     "POST /api/admin/payments/sales",
     "POST /api/admin/promotions/sales",
     "POST /api/admin/events",
+    "POST /api/admin/events/:id/enabled",
     "POST /api/admin/seasons/:universe_id",
     "PUT /api/admin/payments/codes/:code",
     "PUT /api/admin/payments/packs/:code",
@@ -512,8 +514,13 @@ impl Office {
                 let body = match route.rsplit('/').next().unwrap() {
                     "resources" => json!({"planetId": planet, "metal": 500}),
                     "units" => json!({"planetId": planet, "units": {"light_fighter": 5}}),
-                    "buildings" => {
+                    "cancel" => json!({"planetId":planet,"orderId":failed}),
+                    "research" => json!({"technology":"energy_tech","expectedLevel":0,"level":1}),
+                    "buildings" | "queue" => {
                         json!({"planetId": planet, "building": "metal_mine", "level": 5})
+                    }
+                    "shop-grant" => {
+                        json!({"code":"officer-commander","cosmetic":false,"expectedPrice":5000})
                     }
                     "dark-matter" => json!({"amount": 5}),
                     "move" => json!({"galaxy": 7, "system": 300, "position": 9}),
@@ -687,6 +694,88 @@ async fn sole_admin_can_explicitly_approve_a_grant_until_another_admin_is_added(
         .done(&decision, &second, json!({"approve":true}))
         .await;
     assert_eq!(office.dark_matter(&ada).await, start + 22_000);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shop_grants_require_review_without_spending_or_creating_a_purchase() {
+    let office = Office::open().await;
+    let finance = office.staff("Finance", "finance").await;
+    let boss = office.staff("Boss", "superadmin").await;
+    let ada = office.player("Ada").await;
+    let before = office.dark_matter(&ada).await;
+    let path = format!("POST /api/admin/users/{}/shop-grant", ada.id);
+    let gift = json!({"code":"officer-commander","cosmetic":false,"expectedPrice":5000});
+    let effects = format!(
+        "SELECT COUNT(*) FROM premium_effects WHERE user_id={} AND item_code='officer-commander'",
+        ada.id
+    );
+    let answer = office.done(&path, &finance, gift.clone()).await;
+    assert_eq!(answer["waiting"], true);
+    assert_eq!(office.number(&effects).await, 0);
+    let decide = format!("POST /api/admin/grants/{}/decision", answer["grantId"]);
+    assert_eq!(
+        office
+            .change(&decide, &finance, json!({"approve":true}))
+            .await
+            .0,
+        409
+    );
+    office.done(&decide, &boss, json!({"approve":true})).await;
+    assert_eq!(office.number(&effects).await, 1);
+    assert_eq!(office.change(&path, &finance, gift).await.0, 409);
+    office
+        .run("UPDATE cosmetics SET stock_limit=1 WHERE code='comet-avatar'")
+        .await;
+    for gift in [
+        json!({"code":"comet-avatar","cosmetic":true,"expectedPrice":300}),
+        json!({"code":"pack-starter","cosmetic":false,"expectedPrice":1000,"planetId":ada.planet}),
+    ] {
+        let request = office.done(&path, &finance, gift).await;
+        let decision = format!("POST /api/admin/grants/{}/decision", request["grantId"]);
+        office.done(&decision, &boss, json!({"approve":true})).await;
+    }
+    assert_eq!(
+        office
+            .number("SELECT stock_used FROM cosmetics WHERE code='comet-avatar'")
+            .await,
+        1
+    );
+    let stale = office
+        .done(
+            &path,
+            &finance,
+            json!({"code":"officer-admiral","cosmetic":false,"expectedPrice":5000}),
+        )
+        .await;
+    office
+        .run(
+            "UPDATE premium_items SET duration_hours=duration_hours+1 WHERE code='officer-admiral'",
+        )
+        .await;
+    let approval = format!("POST /api/admin/grants/{}/decision", stale["grantId"]);
+    assert_eq!(
+        office
+            .change(&approval, &boss, json!({"approve":true}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        office
+            .number("SELECT count(*) FROM premium_effects WHERE item_code='officer-admiral'")
+            .await,
+        0
+    );
+    assert_eq!(office.dark_matter(&ada).await, before);
+    assert_eq!(
+        office
+            .number(&format!(
+                "SELECT COUNT(*) FROM premium_purchases WHERE user_id={}",
+                ada.id
+            ))
+            .await,
+        0
+    );
 }
 
 /// ACT-022.
@@ -1143,6 +1232,12 @@ async fn nobody_gains_from_a_price_they_set() {
         .done("POST /api/admin/promotions/sales", &boss, sale)
         .await;
     for (player, expected) in [(&boss, true), (&second, true), (&ada, false)] {
+        office
+            .run(&format!(
+                "INSERT INTO matrix_progress(user_id,source,points) VALUES ({},'earlier',120)",
+                player.id
+            ))
+            .await;
         assert_eq!(is_own(office.buy_cosmetic(player, 7).await), expected);
     }
     let code = json!({"kind": "dark_matter", "amount": 50, "maxUses": 10, "startsAt": now() - 60,

@@ -1,7 +1,7 @@
   // --- Profile of a player ------------------------------------------------------
 
-  const badgeName = (badge) => named(`social.badge.${badge.code}.name`, badge.name);
-  const badgeAbout = (badge) => (texts[`social.badge.${badge.code}.description`] ? t(`social.badge.${badge.code}.description`) : badge.description);
+  const badgeName = (badge) => badge.code?.endsWith('-badge') ? cosmeticName(badge) : named(`social.badge.${badge.code}.name`, badge.name);
+  const badgeAbout = (badge) => badge.code?.endsWith('-badge') ? cosmeticAbout(badge) : (texts[`social.badge.${badge.code}.description`] ? t(`social.badge.${badge.code}.description`) : badge.description);
   const badgeTiles = (badges) => `<ul class="badge-tiles">${badges.map((badge) => `<li>${badgePicture(badge)}<span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></li>`).join('')}</ul>`;
 
   function profilePicture(cosmetics) {
@@ -58,7 +58,7 @@
       const wornLabels = cosmetics.filter(item => item.kind !== 'badge');
       root.innerHTML = `
         <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}</h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
-          <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" ${block ? 'data-unblock' : 'data-block'}>${escapeHtml(block ? t('social.block.undo') : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
+          <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
         ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio>${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
           <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div></section>` : ''}
         ${isMe ? '' : profileReports(player.spyReports)}
@@ -84,8 +84,7 @@
           return t('social.saved');
         }
       }));
-      $('[data-block]', root)?.addEventListener('click', () => openBlock(player.username, reload));
-      wireDeeds(root, '[data-unblock]', async () => { await unblock(player.id); return t('social.block.undone', { name: player.username }); }, reload);
+      $('[data-block]', root)?.addEventListener('click', () => openBlock(player.username, reload, block || player.id));
       $('[data-report]', root)?.addEventListener('click', () => openReport({ title: t('social.report.name_title', { name: player.username }), address: '/api/player-reports', target: { kind: 'player_name', targetId: player.id } }));
       finish(root);
     } catch (error) { failure(root, error, reload); }

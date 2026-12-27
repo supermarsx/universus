@@ -22,7 +22,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("authSessions", MINE, &["session_id", "family_id", "ip_digest", "user_agent_digest", "season_owner_id", "season_owner_epoch"])
         .erase(&[Erase::Delete("user_id = $1 OR season_owner_id = $1")])
         .months(Category::Security, "expires_at")
-        .codes(&["session_id", "family_id", "revoke_reason"]),
+        .codes(&["session_id", "family_id", "revoke_reason", "season_owner_epoch"]),
     table("auth_action_tokens", "Single-use links for password login, confirming an address or a new password.")
         .people(&["user_id"])
         .personal(&["target_email", "token_digest", "staff_binding"])
@@ -1245,10 +1245,10 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("timed_player_events", "Scheduled announcements and rewards for a universe or selected players.")
         .people(&["player_ids"])
         .held("SELECT unnest(row_of.player_ids)")
-        .staff(&["created_by", "approved_by", "cancelled_by"])
+        .staff(&["created_by", "approved_by", "cancelled_by", "activation_staff"])
         .personal(&["title", "message"])
-        .rows("timedEvents", "$1 = ANY(player_ids) OR $1 IN (created_by,approved_by,cancelled_by)",
-            &["player_ids", "created_by", "approved_by", "cancelled_by"])
+        .rows("timedEvents", "$1 = ANY(player_ids) OR $1 IN (created_by,approved_by,cancelled_by) OR $1 = ANY(activation_staff)",
+            &["player_ids", "created_by", "approved_by", "cancelled_by", "activation_staff"])
         // Never empty a targeted list. An empty array would open the reward to everyone.
         .erase(&[
             Erase::Delete("$1 = ANY(player_ids) AND cardinality(array_remove(player_ids,$1)) = 0"),
@@ -1320,7 +1320,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("ranking_changes", "Tells the rankings to count again.")
         .sooner("The ranking job deletes them after a day."),
     table("achievements", "The list of achievements.")
-        .codes(&["code", "name", "description", "category", "tier", "stat"]),
+        .codes(&["code", "name", "description", "category", "tier", "stat", "art", "translations"]),
     table("badges", "The list of badges.")
         .codes(&["code", "name", "description", "icon_url"]),
     table("rewards", "The list of rewards.")

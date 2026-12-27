@@ -15,6 +15,22 @@ pub struct TimedPlayerEvent {
     pub ends_at: i64,
     pub reward_dm: i32,
     pub player_ids: Vec<i32>,
+    #[serde(default = "published")]
+    pub enabled: bool,
+}
+
+// Keep existing clients and pending grants published by default.
+fn published() -> bool {
+    true
+}
+
+fn grant_amount(reward_dm: i32, recipients: usize) -> Option<Amount> {
+    let reward = i64::from(reward_dm);
+    if recipients == 0 {
+        Amount::for_everybody(reward)
+    } else {
+        Amount::once(reward * recipients as i64)
+    }
 }
 
 async fn authorize(work: &Work<'_>, universe_id: i64) -> Result<(), StaffError> {
@@ -58,11 +74,10 @@ impl TimedPlayerEvent {
         {
             return Err(StaffError::Invalid("input"));
         }
-        let reward = i64::from(self.reward_dm);
-        Ok(if self.player_ids.is_empty() {
-            Amount::for_everybody(reward)
+        Ok(if self.enabled {
+            grant_amount(self.reward_dm, self.player_ids.len())
         } else {
-            Amount::once(reward * self.player_ids.len() as i64)
+            None
         })
     }
 
@@ -78,9 +93,32 @@ impl TimedPlayerEvent {
         {
             return Err(StaffError::Invalid("input"));
         }
-        if !self.player_ids.is_empty() {
-            // The count also rejects duplicate ids. Recheck under lock on approval.
-            let rows=work.transaction.query(
+        validate_audience(work, self.universe_id, &self.player_ids, self.reward_dm).await?;
+        // A grant can wait for approval beyond its start, but never past its end.
+        let id:i32=work.transaction.query_opt(
+            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by,enabled)
+             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9,$10
+             FROM universes WHERE id=$1 AND unix_seconds(now()) < $5::BIGINT RETURNING id",
+            &[&self.universe_id,&title,&message,&self.starts_at,&self.ends_at,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by,&self.enabled])
+            .await?.ok_or(StaffError::Conflict("state_changed"))?.get(0);
+        Ok(Done::new(
+            Value::Null,
+            json!({"id":id,"universeId":self.universe_id,
+            "title":title,"message":message,"startsAt":self.starts_at,"endsAt":self.ends_at,
+            "rewardDm":self.reward_dm,"playerIds":self.player_ids,"enabled":self.enabled,"cancelled":false,"claims":0}),
+        ))
+    }
+}
+
+async fn validate_audience(
+    work: &Work<'_>,
+    universe_id: i64,
+    player_ids: &[i32],
+    reward_dm: i32,
+) -> Result<(), StaffError> {
+    if !player_ids.is_empty() {
+        // The count also rejects duplicate ids. Recheck under lock on approval.
+        let rows=work.transaction.query(
                 "SELECT id, same_household($3,id) OR COALESCE(same_household($4,id),FALSE) AS own,
                     staff_outranks($3,id,$2) AND ($4::INTEGER IS NULL OR staff_outranks($4,id,$2)) AS below
                  FROM users WHERE id=ANY($1) AND universe_id=$2 AND NOT is_bot
@@ -88,35 +126,89 @@ impl TimedPlayerEvent {
                    AND privacy_erased_at IS NULL AND NOT privacy_erasure_pending
                    AND NOT privacy_restriction_active AND NOT is_banned
                  ORDER BY id FOR SHARE",
-                &[&self.player_ids,&self.universe_id,&work.staff_id,&work.approved_by]).await?;
-            if rows.len() != self.player_ids.len() {
-                return Err(StaffError::Invalid("input"));
-            }
-            if self.reward_dm > 0 {
-                for row in rows {
-                    if row.get::<_, bool>("own") {
-                        return Err(StaffError::OwnHousehold);
-                    }
-                    if !row.get::<_, bool>("below") {
-                        return Err(StaffError::Outranked);
-                    }
+                &[&player_ids,&universe_id,&work.staff_id,&work.approved_by]).await?;
+        if rows.len() != player_ids.len() {
+            return Err(StaffError::Invalid("input"));
+        }
+        if reward_dm > 0 {
+            for row in rows {
+                if row.get::<_, bool>("own") {
+                    return Err(StaffError::OwnHousehold);
+                }
+                if !row.get::<_, bool>("below") {
+                    return Err(StaffError::Outranked);
                 }
             }
         }
-        // A grant can wait for approval beyond its start, but never past its end.
-        let id:i32=work.transaction.query_opt(
-            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by)
-             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9
-             FROM universes WHERE id=$1 AND unix_seconds(now()) < $5::BIGINT RETURNING id",
-            &[&self.universe_id,&title,&message,&self.starts_at,&self.ends_at,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by])
-            .await?.ok_or(StaffError::Conflict("state_changed"))?.get(0);
-        Ok(Done::new(
-            Value::Null,
-            json!({"id":id,"universeId":self.universe_id,
-            "title":title,"message":message,"startsAt":self.starts_at,"endsAt":self.ends_at,
-            "rewardDm":self.reward_dm,"playerIds":self.player_ids,"cancelled":false,"claims":0}),
-        ))
     }
+    Ok(())
+}
+
+pub(super) async fn activation_amount(
+    work: &Work<'_>,
+    universe_id: i64,
+    id: i32,
+    enabled: bool,
+) -> Result<Option<Amount>, StaffError> {
+    authorize(work, universe_id).await?;
+    if !enabled {
+        return Ok(None);
+    }
+    // The schedule and award are immutable. Privacy erasure can only reduce an audience.
+    let row = work.transaction.query_opt(
+        "SELECT reward_dm, cardinality(player_ids) FROM timed_player_events
+         WHERE universe_id=$1 AND id=$2 AND NOT enabled AND cancelled_at IS NULL AND ends_at>clock_timestamp()",
+        &[&universe_id,&id]).await?.ok_or(StaffError::Conflict("state_changed"))?;
+    Ok(grant_amount(row.get(0), row.get::<_, i32>(1) as usize))
+}
+
+pub(super) async fn set_enabled(
+    work: &Work<'_>,
+    universe_id: i64,
+    id: i32,
+    enabled: bool,
+    expected_revision: Option<i32>,
+) -> Result<Done, StaffError> {
+    authorize(work, universe_id).await?;
+    let row = work.transaction.query_opt(
+        "SELECT revision,player_ids,reward_dm,title,unix_seconds(starts_at),unix_seconds(ends_at)
+         FROM timed_player_events WHERE universe_id=$1 AND id=$2 AND enabled<>$3
+         AND cancelled_at IS NULL AND ends_at>clock_timestamp()",
+        &[&universe_id,&id,&enabled]).await?.ok_or(StaffError::Conflict("state_changed"))?;
+    let revision: i32 = row.get(0);
+    if expected_revision.is_some_and(|expected| expected != revision) {
+        return Err(StaffError::Conflict("state_changed"));
+    }
+    let players: Vec<i32> = row.get(1);
+    let reward: i32 = row.get(2);
+    let mut actors = Vec::new();
+    if enabled {
+        validate_audience(work, universe_id, &players, reward).await?;
+        if reward > 0 {
+            actors.push(work.staff_id);
+            actors.extend(work.approved_by);
+        }
+    }
+    // Claim locks the player before the event. Keep that order here as well.
+    let updated = work
+        .transaction
+        .execute(
+            "UPDATE timed_player_events SET enabled=$3, revision=revision+1,
+         activation_staff=ARRAY(SELECT DISTINCT unnest(activation_staff || $5::integer[]))
+         WHERE universe_id=$1 AND id=$2 AND revision=$4 AND cancelled_at IS NULL
+           AND ends_at>clock_timestamp() AND player_ids=$6",
+            &[&universe_id, &id, &enabled, &revision, &actors, &players],
+        )
+        .await?;
+    if updated != 1 {
+        return Err(StaffError::Conflict("state_changed"));
+    }
+    Ok(Done::new(
+        json!({"id":id,"enabled":!enabled,"revision":revision}),
+        json!({"id":id,"universeId":universe_id,"enabled":enabled,"revision":revision+1,
+            "title":row.get::<_,String>(3),"startsAt":row.get::<_,i64>(4),"endsAt":row.get::<_,i64>(5),
+            "rewardDm":reward,"playerIds":players}),
+    ))
 }
 
 pub(super) async fn cancel(work: &Work<'_>, universe_id: i64, id: i32) -> Result<Done, StaffError> {
@@ -145,7 +237,7 @@ impl Database {
         let rows=client.query(
             "SELECT jsonb_build_object('id',id,'universeId',universe_id,'title',title,
                  'message',message,'startsAt',unix_seconds(starts_at),'endsAt',unix_seconds(ends_at),
-                 'rewardDm',reward_dm,'playerIds',player_ids,'cancelled',cancelled_at IS NOT NULL,
+                 'rewardDm',reward_dm,'playerIds',player_ids,'enabled',enabled,'cancelled',cancelled_at IS NOT NULL,
                  'claims',(SELECT count(*) FROM dark_matter_ledger WHERE kind='player_event' AND reference=e.id::TEXT))
              FROM timed_player_events e WHERE universe_id=$1 ORDER BY starts_at DESC,id DESC",
             &[&universe_id]).await?;

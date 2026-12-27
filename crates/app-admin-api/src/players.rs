@@ -49,6 +49,11 @@ pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("POST", "/api/admin/users/:id/buildings/cancel", HOLDINGS),
     RoutePolicy::new(
         "POST",
+        "/api/admin/users/:id/shop-grant",
+        AdminPolicy::destructive(Permission::PaymentsRefund),
+    ),
+    RoutePolicy::new(
+        "POST",
         "/api/admin/users/:id/dark-matter",
         AdminPolicy::destructive(Permission::PaymentsRefund),
     ),
@@ -97,6 +102,7 @@ pub fn router() -> Router<AppState> {
             "/api/admin/users/:id/buildings/cancel",
             post(cancel_building),
         )
+        .route("/api/admin/users/:id/shop-grant", post(shop_grant))
         .route("/api/admin/users/:id/dark-matter", post(dark_matter))
         .route("/api/admin/users/:id/view", post(start_view))
         .route("/api/admin/views/:id/end", post(end_view))
@@ -499,6 +505,38 @@ async fn dark_matter(
             Ok(StaffChange::AdjustDarkMatter {
                 user_id,
                 amount: body.amount,
+            })
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShopGrantBody {
+    code: String,
+    cosmetic: bool,
+    planet_id: Option<i32>,
+    expected_price: i32,
+}
+
+async fn shop_grant(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |body: ShopGrantBody| {
+            Ok(StaffChange::ShopGrant {
+                user_id,
+                code: body.code,
+                cosmetic: body.cosmetic,
+                planet_id: body.planet_id,
+                expected_price: body.expected_price,
             })
         },
     )

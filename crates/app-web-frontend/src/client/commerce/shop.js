@@ -15,7 +15,8 @@
     loading(root, t('gameplay.loading'));
     try {
       // Never kept, so always a wait: only their own tabs wait for them.
-      const payments = Promise.all([captureApi('/api/payments/offer'), captureApi('/api/payments/orders')]);
+      const packOffer = captureApi('/api/payments/offer');
+      const payments = Promise.all([packOffer, captureApi('/api/payments/orders')]);
       const [shop, gifts, ledger, home, me, preferences] = await Promise.all([
         api('/api/shop'), api('/api/shop/gifts'), api('/api/shop/dark-matter'), chosenPlanet(root), api('/api/users/me'), captureApi('/api/themes/current')
       ]);
@@ -24,7 +25,7 @@
       const tabs = [['items', t('commerce.tab.items')], ['buy', t('commerce.tab.buy')], ['gifts', t('commerce.tab.gifts'), waiting.length], ['history', t('commerce.tab.history')]];
       const chosen = wantedTab(root, tabs);
       pageHead.fill({ facts: [['darkMatter', t('commerce.balance'), formatNumber(shop.balance)], ['clock', t('commerce.active'), formatNumber(shop.effects.length)]] });
-      const context = { shop, home, me, reload, keys: root._shopKeys ||= orderKeys() };
+      const context = { shop, home, me, reload, packOffer, keys: root._shopKeys ||= orderKeys() };
       root.innerHTML = `${purchaseNotice(shop)}<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li>${shopArt(effect.item)}<span><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > serverNow() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</span></li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
         ${tabStrip(t('page.shop'), tabs, chosen)}
         ${tabPanel('items', chosen, itemGroups(shop, home.planet, !root.dataset.shopDismissed && preferences.value?.showShopNotice !== false, !meta('staff-view')))}
@@ -43,6 +44,7 @@
       keepTab(root);
       $('[data-redeem-pack]', root).addEventListener('click', () => redeemPack(reload));
       $$('[data-item]', root).forEach((button) => button.addEventListener('click', () => openPurchase(shop.items.find((item) => item.code === button.dataset.item), context)));
+      resumeShopItem(root, 'data-item');
       wireDeeds(root, '[data-gift]', async ({ dataset }) => {
         const accept = dataset.answer === 'accept';
         await send(`/api/shop/gifts/${id(dataset.gift)}`, { accept });
@@ -76,14 +78,14 @@
     const pack = item.category === 'resource_pack';
     if (pack && !planet) return '';
     const samples = pack ? ['metal','crystal','deuterium'].map(key => [key, numeric(planet[key])])
-      : [['building_queue', 3], ['fleet_slots', 5], ['ship_losses', 100], ['energy', 1000], ['defence', 1000]];
+      : [['building_queue', 3], ['fleet_slots', 5], ['ship_losses', 100], ['energy', 1000], ['defence', 1000], ['fleet_speed', 10000]];
     const comparisons = samples.filter(([key]) => numeric(effects[key]) > 0).map(([key, base]) => {
       const amount = numeric(effects[key]);
       const added = pack || ['building_queue','fleet_slots'].includes(key) ? amount : Math.round(base * amount / 100) * (key === 'ship_losses' ? -1 : 1);
-      const label = pack ? effectName(key) : t(`commerce.effect_line.${key}`, { amount, count: amount });
-      return `<tr><th scope="row">${escapeHtml(label)}</th><td>${formatNumber(base)}</td><td>${formatNumber(base + added)}</td></tr>`;
+      const label = pack || key === 'fleet_speed' ? effectName(key) : t(`commerce.effect_line.${key}`, { amount, count: amount });
+      return `<tr><th scope="row">${pack ? icon(key) : ''}${escapeHtml(label)}</th><td>${formatNumber(base)}</td><td>${formatNumber(base + added)}</td></tr>`;
     });
-    if (comparisons.length) return `<table class="premium-examples"><caption>${escapeHtml(pack ? planet.name : t('commerce.examples.officer'))}</caption>
+    if (comparisons.length) return `<table class="premium-examples premium-comparison"><caption>${escapeHtml(pack ? planet.name : t('commerce.examples.officer'))}</caption>
       <thead><tr><th scope="col">${escapeHtml(t('commerce.examples.resource'))}</th><th scope="col">${escapeHtml(t('commerce.examples.base'))}</th><th scope="col">${escapeHtml(t('commerce.examples.boosted'))}</th></tr></thead><tbody>${comparisons.join('')}</tbody></table>`;
     const speed = numeric(effects.building_time || effects.research_time);
     const duration = (seconds) => [[3600, 'shell.unit.hour'], [60, 'shell.unit.minute'], [1, 'shell.unit.second']]
@@ -108,7 +110,7 @@
       const label = speed ? escapeHtml(value) : `${icon(value)}<span class="sr-only">${escapeHtml(effectName(value))}</span>`;
       return `<th scope="row">${label}</th>`;
     };
-    return `<table class="premium-examples"><caption>${escapeHtml(t(speed ? 'commerce.examples.time' : 'commerce.examples.production'))}</caption>
+    return `<table class="premium-examples${speed ? '' : ' premium-production'}"><caption>${escapeHtml(t(speed ? 'commerce.examples.time' : 'commerce.examples.production'))}</caption>
       <thead><tr>${columns.map((key) => `<th scope="col">${key === 'resource' ? `<span class="sr-only">${escapeHtml(t('commerce.examples.resource'))}</span>` : escapeHtml(t(`commerce.examples.${key}`))}</th>`).join('')}</tr></thead>
       <tbody>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</tbody></table>`;
   }
@@ -121,13 +123,15 @@
     const duration = item.durationHours ? item.durationHours % 24 ? t('commerce.lasts_hours', { count: numeric(item.durationHours) }) : t('commerce.lasts_days', { count: item.durationHours / 24 }) : t('commerce.once_a_day');
     const about = named(`commerce.product.${isPack ? 'resource_pack' : item.group}`, item.description || '');
     const active = shop.effects?.some((effect) => effect.item === item.code && unixOf(effect.startsAt) * 1000 <= serverNow() && unixOf(effect.endsAt) * 1000 > serverNow());
-    const benefits = isPack ? costList(item.effects) + premiumExamples(item, planet) : `<div class="effects premium-benefits">
-      <ul>${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
-      ${premiumExamples(item)}</div>`;
+    const benefits = isPack ? costList(item.effects) : `<ul class="premium-perks">${effectLines(item.effects).map(line => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`;
+    const examples = premiumExamples(item, planet);
+    const sale = saleNote({ regular: item.regularPrice ? darkMatterText(item.regularPrice) : '', endsAt: item.saleEndsAt, stockLeft: item.stockLeft });
+    const waiting = isWaiting ? `<p class="order-reason">${icon('clock')}<span>${escapeHtml(t('commerce.again_in'))} ${countdown(unixOf(next))}</span></p>` : '';
     return orderCard({
       symbol, portrait: shopArt(item.code, item.category), title: premiumName(item), key: item.code, thing: item.category === 'officer' ? symbol : '',
       about, badge: `<span class="premium-duration">${icon('clock')}${escapeHtml(duration)}</span>${active ? statusChip(t('commerce.active'), 'good') : ''}`,
-      body: `${benefits}${saleNote({ regular: item.regularPrice ? darkMatterText(item.regularPrice) : '', endsAt: item.saleEndsAt, stockLeft: item.stockLeft })}<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatter(item.price)}</p>${isWaiting ? `<p class="order-reason">${icon('clock')}<span>${escapeHtml(t('commerce.again_in'))} ${countdown(unixOf(next))}</span></p>` : ''}`,
+      body: `<div class="shop-specs"><div class="premium-benefits">${benefits}${examples}</div>
+        ${waiting}${sale}<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatter(item.price)}</p></div>`,
       action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? refusal(t('tooltips.shop_wait', { time: shortMoment(unixOf(next)) })) : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`
     });
   }
@@ -143,13 +147,14 @@
   }
 
   /** For whom, at which price, with which code. Nothing is spent before the button. */
-  function openPurchase(item, { shop, home, me, reload, keys }) {
+  function openPurchase(item, { shop, home, me, reload, keys, packOffer }) {
     const isPack = item.category === 'resource_pack';
     const name = premiumName(item);
-    let price = numeric(item.price);
+    const price = numeric(item.price);
+    let quote;
     formDialog({
       title: t('commerce.purchase.title', { name }), submit: t('commerce.purchase.pay', { price: darkMatterText(price) }),
-      fields: `<div class="shop-preview">${shopArt(item.code, item.category)}<div>${isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`}</div></div><dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd>${darkMatter(shop.balance)}</dd></div></dl>
+      fields: `<div class="shop-preview">${shopArt(item.code, item.category)}<div>${isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`}</div></div><dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd data-balance>${darkMatter(shop.balance)}</dd></div></dl>
         ${isPack ? choiceHtml({ fieldId: 'pack-to', name: 'planet', label: t('commerce.purchase.colony'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })
           : fieldHtml({ fieldId: 'gift-to', name: 'giftTo', label: t('commerce.gift.to'), required: false, max: 50, hint: t('commerce.gift.hint'), more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}
         ${isPack ? `<div data-pack-result>${premiumExamples(item, home.planet)}</div>` : ''}
@@ -158,31 +163,18 @@
         if (isPack) form.elements.planet.addEventListener('change', () => {
           $('[data-pack-result]', form).innerHTML = premiumExamples(item, home.planets.find(p => String(p.id) === form.elements.planet.value));
         });
-        $('[data-try]', form).addEventListener('click', (event) => withButtonLock(event.currentTarget, async () => {
-          const code = form.elements.code.value.trim();
-          feedback(form, '');
-          try {
-            const found = code ? codePrice(await send('/api/shop-enhanced/promotions/validate', { promoCode: code }), item.code) : numeric(item.price);
-            if (found === null) throw new Error(t('commerce.error.code_not_applicable'));
-            price = found;
-            $('[data-price]', form).innerHTML = `${price < item.price ? `<s>${formatNumber(item.price)}</s> ` : ''}${darkMatter(price)}`;
-            $('[type="submit"]', form).textContent = t('commerce.purchase.pay', { price: darkMatterText(price) });
-            if (code) feedback(form, t('commerce.code.works'));
-          } catch (error) { feedback(form, reasonOf(error), true); }
-        }));
-        form.elements.code.addEventListener('input', () => {
-          price = numeric(item.price);
-          $('[data-price]', form).innerHTML = darkMatter(price);
-          $('[type="submit"]', form).textContent = t('commerce.purchase.pay', { price: darkMatterText(price) });
-        });
+        quote = wirePurchasePrice(form, item, price, numeric(shop.balance), false, packOffer);
       },
       task: async (fields) => {
+        const price = quote.current();
+        if (price === null) return false;
         const giftTo = fields.giftTo?.value.trim();
         const code = fields.code.value.trim();
         if (giftTo && giftTo === me.username) throw new Error(t('commerce.error.not_as_a_gift'));
         const answer = await send('/api/shop/purchases', keys.sign({
           item: item.code, price, ...(isPack ? { planetId: numeric(fields.planet.value) } : {}), ...(giftTo ? { giftTo } : {}), ...(code ? { promoCode: code } : {})
-        }));
+        })).catch(error => quote.refused(error));
+        if (answer === false) return false;
         keys.done();
         shell.refresh();
         reload();
@@ -193,7 +185,7 @@
 
   /** The price of one thing with a code, or null if the code does not count for it. */
   function codePrice(answer, code, currency = null) {
-    const found = answer.prices.find((price) => price.code === code && (currency === null || price.currency === currency));
+    const found = answer.prices.find((price) => price.code === code && (price.currency ?? null) === currency);
     return found ? numeric(found.price) : null;
   }
 

@@ -40,6 +40,9 @@
       codes.forEach((code, index) => tiles.set(code,
         `<span aria-hidden="true" class="art shop-art shop-${sheet} shop-x${index % 4} shop-y${Math.floor(index / 4)}"></span>`));
     }
+    ['matrix-badge', 'cargo-cult-badge', 'moon-cheese-badge', 'space-pirate-badge', 'galaxy-brain-badge', 'im-rich-badge'].forEach((code, index) => {
+      tiles.set(code, `<span aria-hidden="true" class="art shop-art shop-pins shop-x${index % 3} shop-y${Math.floor(index / 3)}"></span>`);
+    });
     // Each theme pair shares one photograph in the three-column contact sheet.
     ['spring', 'summer', 'autumn', 'winter', 'oled', 'terminal', 'underground', 'heroes', 'pop'].forEach((family, index) => {
       const photo = `<span aria-hidden="true" class="art shop-art shop-themes shop-x${index % 3} shop-y${Math.floor(index / 3)}"></span>`;
@@ -95,3 +98,108 @@
     return codes.map((code) => [code, names.of(code)]).filter(([, name]) => name).sort((a, b) => a[1].localeCompare(b[1], language));
   }
 
+
+  /** Choose by Dark Matter quantity, never by comparing different currencies. */
+  function topUpPack(offer, missing) {
+    if (!(missing > 0) || !offer?.providers?.length) return null;
+    const packs = (offer.packs || []).filter(pack => numeric(pack.darkMatter) > 0 && pack.prices?.length)
+      .sort((a, b) => numeric(a.darkMatter) - numeric(b.darkMatter));
+    return packs.find(pack => numeric(pack.darkMatter) >= missing) ?? packs.at(-1) ?? null;
+  }
+
+  function wirePurchasePrice(form, item, regular, balance, cosmetic, offer) {
+    const code = form.elements.code;
+    const pay = $('[type="submit"]', form);
+    const panel = document.createElement('div');
+    panel.className = 'dm-shortfall';
+    panel.setAttribute('role', 'status');
+    $('.form-feedback', form).before(panel);
+    const parent = form.closest('dialog');
+    // Keep the draft and any validated discount while checkout is on top.
+    const heading = $('h2', parent);
+    heading.id = 'shop-item-title';
+    parent.setAttribute('aria-labelledby', heading.id);
+    let price = regular;
+    let checked = '';
+    let revision = 0;
+    async function draw() {
+      const turn = ++revision;
+      const unchecked = code.value.trim() !== checked;
+      const missing = price - balance;
+      $('[data-price]', form).innerHTML = `${price < regular ? `<s>${formatNumber(regular)}</s> ` : ''}${darkMatter(price)}`;
+      $('[data-balance]', form).innerHTML = darkMatter(balance);
+      pay.textContent = t('commerce.purchase.pay', { price: darkMatterText(price) });
+      pay.disabled = unchecked || missing > 0;
+      panel.hidden = !unchecked && missing <= 0;
+      panel.replaceChildren();
+      if (unchecked) { panel.textContent = t('commerce.code.try_first'); return; }
+      if (missing <= 0) return;
+      panel.innerHTML = `<strong>${icon('darkMatter')}${escapeHtml(t('commerce.topup.short', { amount: darkMatterText(missing) }))}</strong>
+        <div data-suggestion>${escapeHtml(t('gameplay.loading'))}</div>`;
+      const target = $('[data-suggestion]', panel);
+      offer ||= captureApi('/api/payments/offer');
+      const result = await offer;
+      if (turn !== revision || !form.isConnected) return;
+      const pack = topUpPack(result.value, missing);
+      if (!pack) { target.textContent = t('commerce.buy.unavailable_text'); return; }
+      const left = missing - numeric(pack.darkMatter);
+      const note = left > 0 ? t('commerce.topup.partial', { amount: darkMatterText(left) })
+        : t('commerce.topup.cover', { amount: darkMatterText(-left || 0) });
+      target.innerHTML = `<div class="topup-offer">${shopArt(pack.code, 'pack')}<div>
+          <b>${escapeHtml(darkMatterText(pack.darkMatter))}</b>
+          <span>${escapeHtml(pack.prices.map(money).join(' · '))}</span></div></div>
+        <p${left > 0 ? ' class="topup-partial"' : ''}>${escapeHtml(note)}</p>
+        ${result.value.providers.every(provider => provider.isTest) ? testMark() : ''}
+        <p class="field-hint">${escapeHtml(t('commerce.topup.review'))}</p>
+        <button type="button" data-top-up>${escapeHtml(t('commerce.topup.open'))}</button>`;
+      $('[data-top-up]', target).addEventListener('click', () => {
+        if (turn === revision && code.value.trim() === checked) {
+          openCheckout({ ...result.value, supportsGifts: false }, pack, false, { code: item.code, cosmetic });
+        }
+      });
+    }
+    code.addEventListener('input', () => { checked = ''; price = regular; feedback(form, ''); draw(); });
+    $('[data-try]', form).addEventListener('click', event => withButtonLock(event.currentTarget, async () => {
+      const promoCode = code.value.trim();
+      feedback(form, '');
+      if (!promoCode) { checked = ''; price = regular; return draw(); }
+      const turn = ++revision;
+      pay.disabled = true;
+      try {
+        const answer = await send('/api/shop-enhanced/promotions/validate', { promoCode });
+        if (revision !== turn || code.value.trim() !== promoCode || !form.isConnected) return;
+        const found = codePrice(answer, item.code);
+        if (found === null) throw new Error(t('commerce.error.code_not_applicable'));
+        price = found;
+        checked = promoCode;
+        feedback(form, t('commerce.code.works'));
+      } catch (error) {
+        if (revision !== turn) return;
+        checked = ''; price = regular;
+        feedback(form, reasonOf(error), true);
+      }
+      draw();
+    }));
+    draw();
+    return {
+      current: () => !pay.disabled && code.value.trim() === checked && balance >= price ? price : null,
+      refused(error) {
+        if (error.code !== 'insufficient_funds' || error.answer?.balance == null) throw error;
+        balance = numeric(error.answer.balance);
+        if (error.answer.price != null && checked === code.value.trim()) price = numeric(error.answer.price);
+        draw();
+        if (price <= balance) throw error;
+        return false;
+      }
+    };
+  }
+
+  function resumeShopItem(root, attr) {
+    const code = query().get('resume');
+    if (!code || root.dataset.resumed === code) return;
+    const button = $$('[' + attr + ']', root).find(node => node.getAttribute(attr) === code);
+    if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+    root.dataset.resumed = code;
+    button.focus();
+    button.click(); // Only reopens the item review, never submits a purchase.
+  }

@@ -230,18 +230,50 @@ ${escapeHtml(value ?? '')}</textarea>
   }
 
   const BLOCK_SCOPES = () => [['all', t('social.block.scope_all')], ['chat', t('social.block.scope_chat')], ['messages', t('social.block.scope_messages')]];
-  function openBlock(username, done = () => {}) {
+  function blockChanged(playerId, scope, previousScope) {
+    document.dispatchEvent(new CustomEvent('playerblockchange', { detail: { playerId, scope, previousScope } }));
+  }
+  async function openBlock(username, done = () => {}, target) {
+    let existing = target && typeof target === 'object' ? target : null;
+    if (!existing) {
+      try {
+        const blocks = await api('/api/player-blocks');
+        existing = blocks.find(block => target ? String(block.blockedUserId) === String(target)
+          : block.username.toLowerCase() === username.trim().toLowerCase());
+      } catch (error) { return tellRefusal(error); }
+    }
+    const playerId = existing?.blockedUserId ?? target;
+    const name = existing?.username ?? username;
+    const options = BLOCK_SCOPES();
+    if (existing) options.push(['none', t('social.block.undo')]);
     formDialog({
-      title: t('social.block.title', { name: username }), text: t('social.block.text'), submit: t('social.block.confirm'), danger: true,
-      fields: choiceHtml({ fieldId: 'block-scope', name: 'scope', label: t('social.block.scope'), value: 'all', options: BLOCK_SCOPES() }),
+      title: t('social.block.title', { name }), text: t('social.block.text'), submit: t('social.block.confirm'),
+      fields: `<fieldset class="stacked-form" id="block-scope"><legend>${escapeHtml(t('social.block.scope'))}</legend>
+        ${options.map(([value, label]) => `<label class="check-line"><input type="radio" name="scope" value="${value}"${value === (existing?.scope ?? 'all') ? ' checked' : ''}><span>${escapeHtml(label)}</span></label>`).join('')}</fieldset>`,
       task: async (inputs) => {
-        const block = await send('/api/player-blocks', { username, scope: inputs.scope.value });
+        const scope = inputs.scope.value;
+        if (scope === 'none') {
+          await unblock(playerId, existing.scope);
+          done(null);
+          return t('social.block.undone', { name });
+        }
+        if (scope === existing?.scope) return;
+        // The API replaces the whole record, including the player's private note.
+        const block = await send('/api/player-blocks', {
+          ...(playerId ? { blockedUserId: Number(playerId) } : { username }), scope,
+          ...(existing?.reason != null ? { reason: existing.reason } : {})
+        });
+        blockChanged(block.blockedUserId, block.scope, existing?.scope);
         done(block);
-        return t('social.block.done', { name: username });
+        return t('social.block.done', { name: block.username });
       }
     });
   }
-  const unblock = (player) => api(`/api/player-blocks/${id(player)}`, { method: 'DELETE' });
+  async function unblock(player, previousScope) {
+    const answer = await api(`/api/player-blocks/${id(player)}`, { method: 'DELETE' });
+    blockChanged(player, null, previousScope);
+    return answer;
+  }
 
   /** Seconds since 1970 of `unix:1700000000`, a number or an ISO date. */
   function unixOf(value) {
