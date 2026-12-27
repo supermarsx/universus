@@ -96,8 +96,9 @@ const PAGES: &[(&str, &[&str], &str)] = &[
 async fn each_default_role_sees_its_pages_and_the_api_refuses_the_rest() {
     let stack = Stack::start().await;
     let ada = stack.register("Ada").await;
-    for (role, held) in ROLES {
-        let name = format!("Is{}", role.replace('_', ""));
+    for (index, (role, held)) in ROLES.iter().enumerate() {
+        // Role names are reserved during player registration.
+        let name = format!("Lyra{index:02}");
         let mut staff = stack.staff_member(&stack.own, &name, role).await;
         for site in stack.sites() {
             staff.browser.site = site.clone();
