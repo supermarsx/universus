@@ -111,7 +111,7 @@
         return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, badge, tree: treeButton, cost, targetLevel: quote.nextLevel, stock: stockOf(payer), seconds: quote.timeSeconds,
           body: info + (payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`),
-          action: `<button type="button" data-research="${escapeHtml(tech.techId)}"${blocked ? ' data-queue-busy' + refusal(blocked) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
+          action: `<button type="button" data-research="${escapeHtml(tech.techId)}"${blocked ? ' data-queue-busy' + refusal(blocked) + ' data-order-label="' + escapeHtml(demolishing ? t('forecast.demolition') : t('forecast.lab_busy')) + '"' : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
         });
       };
       const tab = (name, label) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${researchTab === name}" data-tab="${name}">${escapeHtml(label)}</button>`;

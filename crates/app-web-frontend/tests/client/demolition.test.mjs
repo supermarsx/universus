@@ -78,9 +78,9 @@ test('local and linked facility locks stay focusable and clear when the catalogu
   assert.doesNotMatch(page().card({ quote: {}, demolitionBusy: true }), /data-build="metalMine" data-queue-busy/);
 });
 
-test('the footer keeps the tree, build and demolition controls together', () => {
+test('tree precedes level in the header while build and demolition stay in the footer', () => {
   const html = page().card({ quote: {} }, false, false, new Map([['metal_mine', { requirements: [] }]]));
-  assert.match(html, /class="order-head".*class="order-about".*class="order-pay".*class="order-action building-tools".*data-building-tree.*data-build="metalMine".*data-demolish=/s);
+  assert.match(html, /class="order-head".*data-building-tree.*class="level-chip".*class="order-about".*class="order-pay".*class="order-action building-tools".*data-build="metalMine".*data-demolish=/s);
   assert.equal(html.split('data-build=').length, 2);
 });
 

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = Object.assign({}, ...['gameplay', 'shell'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const texts = Object.assign({}, ...['gameplay', 'shell', 'social'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
 
 /** The scripts of the page over a small document; `drawn` says which things have a large picture. */
 function page(drawn = '') {
@@ -36,6 +36,11 @@ function page(drawn = '') {
   const parts = ['art', 'shared', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
   const made = new Function(...Object.keys(known), `${parts}\nreturn { aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList, prerequisiteTable };`)(...Object.values(known));
   made.tips = tips;
+  made.pressArrow = () => {
+    const link = { pathname: '/shipyard' };
+    press({ target: { closest: selector => selector === 'a.facility-link' ? link : selector.includes('.order-card > .art') ? {} : null } });
+    assert.equal(opened.length, 0);
+  };
   made.image = (thing, name) => {
     let focused = false;
     const button = { dataset: { thing }, textContent: name, closest: () => null, focus() { focused = true; } };
@@ -76,6 +81,34 @@ test('every name on a card or line is a button, and only the name of a thing', (
   // A booster has the sign of a mine and is not one.
   assert.ok(!orderCard({ symbol: 'b-metal_mine', thing: '', title: 'Booster', key: 'booster' }).includes('data-thing'));
   assert.ok(!orderCard({ symbol: 'research', title: 'Booster', key: 'booster' }).includes('data-thing'));
+});
+
+test('only completed facilities link to real destinations and clicks bypass the details dialog', () => {
+  const planet = { research_lab: '/research', shipyard: '/shipyard', missile_silo: '/missiles', alliance_depot: '/alliance/depot' };
+  const moon = { shipyard: 'units', jump_gate: 'gate', sensor_phalanx: 'phalanx' };
+  const keys = new Set([...Object.keys(planet), ...Object.keys(moon), 'metal_mine', 'lunar_base']);
+  const { orderCard, pressArrow, image } = page('0123|' + [...keys].map(key => key + ':n').join(' '));
+  for (const isMoon of [false, true]) for (const key of keys) {
+    const card = level => orderCard({ symbol: 'b-' + key, key, title: key, level, targetLevel: level + 1, locked: true, place: { isMoon, id: 8 } });
+    assert.doesNotMatch(card(0), /facility-link/);
+    const href = isMoon ? moon[key] && '/moons?moon=8&tab=' + moon[key] : planet[key];
+    if (href) {
+      assert.ok(card(2).includes('href="' + href + '"'));
+      assert.match(card(2), /class="facility-link" [^>]+aria-label="[^"]+"/);
+    } else assert.doesNotMatch(card(2), /facility-link/);
+  }
+  pressArrow();
+  assert.doesNotMatch(image('b-shipyard', 'Shipyard'), /facility-link/);
+});
+
+test('tree precedes level on locked and open technology and building headers', () => {
+  const { orderCard } = page();
+  for (const symbol of ['t-laser_technology', 'b-shipyard']) for (const locked of [false, true]) {
+    const card = orderCard({ symbol, title: symbol, tree: '<button data-building-tree></button>', badge: '<span class="level-chip">1</span>', action: locked ? '' : '<button>Order</button>' });
+    assert.match(card, /order-head.*data-building-tree.*level-chip/);
+    if (locked) assert.doesNotMatch(card, /order-action/);
+    else assert.match(card, /level-chip.*order-action.*Order/);
+  }
 });
 
 test('all catalogue cards and details share the same local light and large artwork', () => {
@@ -184,6 +217,7 @@ test('locked cards explain each outstanding facility and research level', () => 
   const html = requirementList(needs, { onlyMissing: true });
   assert.equal(html.match(/need-badge/g).length, 1);
   assert.match(html, /Missing requirements.*<bdi>2/);
+  assert.match(html, /class="need-first">Research laboratory · Level 4</);
   assert.equal(tips.length, 1);
   assert.deepEqual(tips[0].rows, [
     ['Research laboratory', '1 → 4', 'warn'], ['Build level 2', 'Levels left · 3'],

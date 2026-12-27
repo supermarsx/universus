@@ -230,7 +230,7 @@
    * help. Empty while all is there. `stock` is from `stockOf`; `units` says how
    * many the stock pays for, for something of which several can be ordered.
    */
-  const priceLine = (cost, stock, units = null, key = '') => `<div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}">${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
+  const priceLine = (cost, stock, units = null, key = '') => `<span class="order-block" data-order-block hidden></span><div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}"><span class="order-short" data-order-short hidden></span>${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
 
   /** What each line shows now, for its tooltip. */
   const waits = new WeakMap();
@@ -264,6 +264,14 @@
     const reasons = blockers(whole, wait.missing, outlook);
     waits.set(line, isShort ? { wait, reasons: reasons.length || !wait.why ? reasons : [wait], cost: whole, cap: outlook.cap, isMoon } : null);
     line.classList.toggle('is-stuck', Boolean(wait.why));
+    const card = line.closest('.order-card');
+    let status = $('[data-queue-busy]', card)?.dataset.orderLabel || blocked || '';
+    if (units && blocked && !units.reason && !outlook.onVacation) {
+      if (units.silo && Math.max(1, quantity) * units.silo.perUnit > units.silo.free) status = t('forecast.silo');
+      else if (!quantity) status = isShort ? '' : t('forecast.quantity');
+    }
+    setText($('[data-order-block]', card), status);
+    setText($('[data-order-short]', line), isShort && (!wait.why || isMoon || wait.why === 'storage') ? t('forecast.resources_short') : '');
     const mark = $('[data-mark]', line);
     if (!isShort) drawMark(mark, {});
     else if (wait.why) {

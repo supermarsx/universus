@@ -332,7 +332,9 @@
         ? t('tooltips.research_busy') : t('refusals.building_in_use', { building: name });
     } else if (demolishing) reason = t('gameplay.buildings.demolition_busy');
     else if (item.queueLimit > 0 && queueSize >= item.queueLimit) reason = t('refusals.building_queue_full', { limit: item.queueLimit });
-    const unavailable = reason ? ' data-queue-busy' + refusal(reason) : '';
+    const state = item.upgradeBusy ? (ruleKey(item.buildingType) === 'research_lab' ? t('forecast.lab_busy') : t('forecast.in_use'))
+      : demolishing ? t('forecast.demolition') : t('forecast.queue_full');
+    const unavailable = reason ? ' data-queue-busy' + refusal(reason) + ' data-order-label="' + escapeHtml(state) + '"' : '';
     const build = item.quote || item.upgradeBusy ? `<button type="button"${item.quote ? ` data-build="${type}"` : ''}${unavailable} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
     const adjust = output && level > 0 ? buildingOutput(ruleKey(item.buildingType), name, output) : '';
     const canDemolish = item.demolitionEnabled && level > 0 && seconds > 0;

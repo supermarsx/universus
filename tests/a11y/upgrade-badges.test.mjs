@@ -76,7 +76,7 @@ test('the affordability countdown sits directly below costs and stays compact at
   })()`);
   const result = await page.js(`(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect();
-    const cost = rect('.order-prices'), mark = rect('.order-prices + .order-wait .wait-mark');
+    const cost = rect('.order-prices'), mark = rect('.order-prices ~ .order-wait .wait-mark');
     return [Math.abs(mark.left - cost.left) < 1, Math.abs(mark.top - cost.bottom - 6) < 1,
       mark.height < 30, mark.right <= innerWidth, rect('.order-line').top > mark.bottom];
   })()`);
@@ -136,8 +136,10 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
       const bad = [];
       for (const head of document.querySelectorAll('.building-tools')) {
         if (head.getBoundingClientRect().top < head.parentElement.querySelector('.order-pay').getBoundingClientRect().bottom) bad.push('actions above costs');
-        const [tree, build, output, demolish] = [...head.querySelectorAll('button')].map(button => button.getBoundingClientRect());
-        if (build.left < tree.right || build.left - tree.right > 1 || Math.abs(build.y - tree.y) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('footer controls');
+        const [tree, level] = [...head.parentElement.querySelectorAll('.order-head .facility-level > *')].map(element => element.getBoundingClientRect());
+        if (tree.right > level.left || Math.abs(tree.y + tree.height / 2 - level.y - level.height / 2) > 1 || tree.bottom > head.parentElement.querySelector('.order-pay').getBoundingClientRect().top) bad.push('tree and level');
+        const [build, output, demolish] = [...head.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        if (Math.abs(build.left - head.getBoundingClientRect().left) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('footer controls');
       }
       const boxes = '.cost li, .wait-mark, .order-time, .forecast-badge';
       for (const pay of document.querySelectorAll('.order-pay')) {
@@ -202,7 +204,7 @@ test('a busy lab explains the lock without ordering, even after prices update', 
   await page.js(`(() => {
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + read('src/styles/order_readiness.css'))};
-    const texts = { ...${read('locales/en-US/gameplay.json')}, ...${read('locales/en-US/tooltips.json')} };
+    const texts = { ...${read('locales/en-US/gameplay.json')}, ...${read('locales/en-US/tooltips.json')}, ...${read('locales/en-US/forecast.json')} };
     const t = (key, vars = {}) => texts[key].replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
     const language = 'en-US', signedOutHandlers = new Set(), numeric = Number, escapeHtml = String, icon = String;
     const $ = (s, root = document) => root.querySelector(s), $$ = (s, root) => root.querySelectorAll(s);
@@ -231,5 +233,43 @@ test('a busy lab explains the lock without ordering, even after prices update', 
   assert.deepEqual(await page.js('operations'), []);
   await page.js("showLab(false), document.querySelector('[data-build]').click()");
   assert.deepEqual(await page.js('operations'), ['order', 'notice']);
+  assert.deepEqual(page.errors, []);
+});
+
+test('the facility arrow navigates and the rest of the picture opens details', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(360, 760, true);
+  await page.js(`(() => {
+    document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + read('src/styles/portrait_light.css'))};
+    const texts = ${read('locales/en-US/gameplay.json')};
+    const t = key => texts[key] || key, numeric = Number, escapeHtml = String, language = 'en-US';
+    const $ = (s, root = document) => root.querySelector(s), $$ = (s, root) => [...root.querySelectorAll(s)];
+    const openDialog = dialog => dialog.showModal(), icon = () => '', tipText = () => '';
+    ${read('src/client/gameplay/art.js').replace('@objects@', '123|shipyard:n')}
+    ${shared}
+    ${read('src/client/gameplay/details.js')}
+    ${buildings.slice(buildings.indexOf('  function catalogueInfo'), buildings.indexOf('  function wireCatalogueTrees'))}
+    document.body.innerHTML = '<ul class="order-grid">' + orderCard({ symbol: 'b-shipyard', title: 'Shipyard', key: 'shipyard', level: 2, ...catalogueInfo([], {}, 'Shipyard', 2) }) + '</ul>';
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a');
+      if (link && !event.defaultPrevented) {
+        window.destination = link.getAttribute('href');
+        event.preventDefault();
+      }
+    });
+  })()`);
+  const result = await page.js(`(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const card = rect('.art'), link = rect('.facility-link');
+    document.elementFromPoint(link.x + link.width / 2, link.y + link.height / 2).click();
+    const navigated = window.destination === '/shipyard' && !document.querySelector('dialog');
+    document.elementFromPoint(card.x + card.width / 2, card.y + card.height / 2).click();
+    return [card.right - link.right < 12 && card.bottom - link.bottom < 12, navigated,
+      !!document.querySelector('dialog[open] .level-chip'), !document.querySelector('dialog :is(.facility-link, .building-tree)')];
+  })()`);
+  assert.deepEqual(result, [true, true, true, true]);
   assert.deepEqual(page.errors, []);
 });

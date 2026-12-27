@@ -66,6 +66,7 @@ export async function forecast() {
       await open('/buildings');
       const said = await text('shipyard');
       must('the mark says when', /^Enough in \d+\w/.test(said), said);
+      must('the shortage has visible text alongside the estimate', await page.js(`${line('shipyard')}.querySelector('[data-order-short]').innerText === 'Missing resources'`));
       const all = await more('shipyard');
       must('its tooltip says at what time', /Enough resources (today|tomorrow|\w{3}, ).+\d/.test(all), all);
       must('at which rate', all.includes('At the current rate.'), all);
@@ -127,7 +128,7 @@ export async function forecast() {
     await scene('a price above the storage: waiting does not help, and the way to the storage', async () => {
       await set(`${BASE.replace('metal_mine = 12', 'metal_mine = 20')}`);
       await open('/buildings');
-      must('it has a mark of its own, without a time', await text('metal_mine') === 'Storage too small' && await page.js(`${mark('metal_mine')}.innerText.trim()===''&&${mark('metal_mine')}.querySelectorAll('.icon').length===2`), await text('metal_mine'));
+      must('the storage limit is visible without a time', await text('metal_mine') === 'Storage too small' && await page.js(`${mark('metal_mine')}.innerText.trim()==='Storage too small'&&${mark('metal_mine')}.querySelector('.icon')!==null`), await text('metal_mine'));
       const said = await more('metal_mine');
       must('it says so, with what the storage holds and the level it needs', /^Storage too small Metal storage holds [\d,]+, level \d+ needed/.test(said), said);
       must('and what is missing', /Metal [\d,]+ \([\d,]+ missing\)/.test(said), said);
@@ -147,7 +148,8 @@ export async function forecast() {
       for (const size of ['desktop', 'phone']) {
         await page.size(...SIZES[size]);
         await open('/buildings');
-        must('the storage comes first', await text('robotics_factory') === 'Storage too small', await text('robotics_factory'));
+        const label = await text('robotics_factory');
+        must('both blockers are visible with storage first', /^Storage too small · Not enough deuterium$/i.test(label) && await page.js(`${mark('robotics_factory')}.innerText.trim()`) === label, label);
         const said = await more('robotics_factory');
         must('both are said', /Deuterium is not produced here, so waiting does not help\./.test(said) && /Metal storage holds [\d,]+, level \d+ needed/.test(said), said);
         await page.js(`(${mark('robotics_factory')}.click(),1)`);

@@ -17,7 +17,9 @@ function controls() {
   const button = element(), input = element(), line = element(), most = element(), note = element();
   const form = element();
   form.dataset.unit = ship.shipType;
-  const parts = { '[data-wait]': line, '.unit-form input': input, '.unit-form': form, '[data-most]': most,
+  const status = element(), shortage = element();
+  const parts = { '[data-order-block]': status, '[data-order-short]': shortage,
+    '[data-wait]': line, '.unit-form input': input, '.unit-form': form, '[data-most]': most,
     '[data-shortfall]': note, '[data-mark]': element(), '[data-text]': element(), '[data-ways]': element(), '.cost': null };
   const deaf = { addEventListener() {} };
   const known = {
@@ -35,12 +37,14 @@ function controls() {
     drawWait(line);
     return readyToOrder(button, Number(value));
   };
-  return { tick, button, most, note, unitLimits, unitBlock, mostUnits };
+  return { tick, button, most, note, status, shortage, unitLimits, unitBlock, mostUnits };
 }
 
 test('empty, invalid and oversized orders remain blocked on every forecast and submit check', () => {
-  const { unitLimits, tick, button, most, note } = controls();
+  const { unitLimits, tick, button, most, note, status, shortage } = controls();
   const limits = unitLimits(ship, 0);
+  tick(limits, '');
+  assert.equal(status.textContent, 'Enter quantity');
   for (const value of ['', '0', '-1', '1.5', '4', '999999999999999999']) {
     assert.equal(tick(limits, value), false);
     assert.equal(button.dataset.tip, note.textContent);
@@ -51,8 +55,10 @@ test('empty, invalid and oversized orders remain blocked on every forecast and s
   assert.equal(tick(limits, '4'), false);
   assert.equal(button.dataset.tip, t('refusals.quantity_out_of_range', { max: 3 }));
   assert.equal(tick(limits, '3', 29), false);
+  assert.equal(shortage.textContent, 'Missing resources');
   assert.match(button.dataset.tip, /metal/);
   assert.equal(tick(limits, '3', 30), true);
+  assert.ok(shortage.hidden && status.hidden);
   button.dataset.pending = 'true';
   button.setAttribute('aria-disabled', 'true');
   assert.equal(tick(limits, '3'), false);

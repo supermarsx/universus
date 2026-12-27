@@ -81,14 +81,14 @@
     const text = t('gameplay.levels.current') + ' → ' + t('gameplay.required_level');
     const tip = tipCard({ icon: 'lock', title, text, rows });
     const label = [title, ...missing.map(requirementText)].join(' · ');
-    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(title)}</span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
+    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(title)}<small class="need-first">${escapeHtml(requirementName(missing[0]))} · ${escapeHtml(t('gameplay.level', { level: numeric(missing[0].level) }))}</small></span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
   function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, targetLevel = 0, body = '', mark = '', forecasts = '', forecastTime = '', action = '', tree = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol, portrait = '' }) {
     const panoramic = /^[btu]-/.test(thing);
     if (portrait && !panoramic && !thing.startsWith('o-')) thing = 'p-' + key;
-    const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic, detailArrow: thing.startsWith('b-') }) : '');
+    const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic, destination: thing.startsWith('b-') && numeric(level) > 0 ? facilityDestination(key, place) : null }) : '');
     const caption = key => `<span class="order-caption">${escapeHtml(t('gameplay.' + key))}</span>`;
     const duration = cost && (forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''));
     const waiting = cost && stock && !locked ? priceLine(cost, stock, units, key) : '';
@@ -97,8 +97,23 @@
       ${waiting}
       ${duration || forecasts ? `<div class="order-line${forecasts ? ' with-forecasts' : ''}">${duration ? caption('duration') + duration : ''}${forecasts ? `<div class="order-effects">${caption('effects')}<div class="effect-values">${forecasts}</div></div>` : ''}</div>` : ''}
     </div>` : '';
-    return `<li class="order-card${portrait ? ' shop-card' : ''}${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${payment}${action || tree ? `<div class="order-action${tree ? ' building-tools' : ''}">${cost && stock && !locked ? '<p class="sr-only" data-shortfall></p>' : ''}${tree}${action}</div>` : ''}</li>`;
+    return `<li class="order-card${portrait ? ' shop-card' : ''}${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${tree ? `<div class="facility-level">${tree}${badge}</div>` : badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${payment}${action ? `<div class="order-action${tree ? ' building-tools' : ''}">${cost && stock && !locked ? '<p class="sr-only" data-shortfall></p>' : ''}${action}</div>` : ''}</li>`;
   }
+  // Current level alone determines access. A capped building still works,
+  // while a first level waiting in the queue is not yet a facility.
+  function facilityDestination(key, place) {
+    if (place?.isMoon) {
+      const tab = { jump_gate: 'gate', sensor_phalanx: 'phalanx', shipyard: 'units' }[key];
+      if (!tab || !place.id) return null;
+      return { href: `/moons?moon=${id(place.id)}&tab=${tab}`, label: t('gameplay.moons.' + tab) };
+    }
+    const route = {
+      research_lab: ['/research', 'page.research'], shipyard: ['/shipyard', 'page.shipyard'],
+      missile_silo: ['/missiles', 'page.missiles'], alliance_depot: ['/alliance/depot', 'page.alliance.depot']
+    }[key];
+    return route ? { href: route[0], label: t(route[1]) } : null;
+  }
+
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
   /** The level of a building, for the header of a page. `nodes` are those of the tech tree. */
   const levelFact = (nodes, key) => nodes.has(key) && [`b-${key}`, buildingName(key), t('gameplay.level', { level: numeric(nodes.get(key).level) })];

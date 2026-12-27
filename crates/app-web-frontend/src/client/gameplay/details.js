@@ -15,7 +15,7 @@
     : escapeHtml(name));
 
   /** The parts of a card that are worth repeating. They have no ids and no controls. */
-  const THING_FACTS = '.order-head > span, .requirements, .effects, .order-reason, .order-prices > .cost, .shop-card > .cost, .item-price, .money-list, .forecast-badge, .cosmetic-kind';
+  const THING_FACTS = '.order-head > span, .facility-level > .level-chip, .requirements, .effects, .order-reason, .order-prices > .cost, .shop-card > .cost, .item-price, .money-list, .forecast-badge, .cosmetic-kind';
 
   /**
    * The large picture once there is one, and until then the small design, only
@@ -280,6 +280,21 @@
   }
 
   document.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a.facility-link');
+    if (link) {
+      // Moon tabs can change without rewriting an existing deep link. The
+      // router ignores repeat addresses, so reselect that tab locally.
+      if (link.pathname === '/moons' && link.search === window.location.search &&
+          !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        const tab = document.getElementById('tab-' + new URL(link.href).searchParams.get('tab'));
+        if (tab) {
+          event.preventDefault();
+          tab.focus();
+          tab.click();
+        }
+      }
+      return;
+    }
     const button = event.target.closest?.('button[data-thing]');
     if (button) return openThing(button);
     // Keep one keyboard stop and return focus to the same card after closing.
