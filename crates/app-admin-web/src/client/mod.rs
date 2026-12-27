@@ -23,6 +23,7 @@ pub(crate) fn script() -> String {
         include_str!("../../../app-web-frontend/src/client/sky_start.js"),
         include_str!("../../../app-web-frontend/src/client/image_effects.js"),
         include_str!("../../../app-web-frontend/src/client/components.js"),
+        include_str!("../../../app-web-frontend/src/client/picker.js"),
         include_str!("../../../app-web-frontend/src/client/tooltip.js"),
         include_str!("../../../app-web-frontend/src/client/social/badge_art.js"),
         include_str!("../../../app-web-frontend/src/client/language_menu.js"),

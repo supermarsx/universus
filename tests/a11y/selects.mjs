@@ -57,6 +57,44 @@ try {
     await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
     assert.equal(await page.js(`getComputedStyle(${field}).appearance`), 'auto');
     await page.cdp('Emulation.setEmulatedMedia', { features: [] });
-    console.log('PASS', site, 'select keyboard, layout and forced colours');
+    // Exercise the non-base-select path with a dynamically mounted field.
+    const fallback = css('app-web-frontend/src/client/picker.js');
+    await page.js(`((CSS) => { ${fallback} })({supports: () => false})`);
+    await page.js(`(() => {
+      const dialog = document.createElement('dialog');
+      dialog.innerHTML = '<form><select name="mode" aria-label="Mode"><option>One</option><option disabled>Two</option><optgroup label="Group"><option>Three</option><option>Four</option></optgroup></select></form>';
+      document.body.append(dialog);
+      dialog.showModal();
+      window.edits = [];
+      for (const type of ['input','change']) dialog.addEventListener(type, () => edits.push(type));
+    })()`);
+    const value = 'new FormData(document.querySelector("dialog form")).get("mode")';
+    await page.click('dialog select');
+    assert.ok(await page.until('!!document.querySelector("dialog .field-menu")', 1200));
+    await arrow();
+    await page.key('Escape');
+    assert.equal(await page.js(value), 'One');
+    await page.key(' ');
+    await arrow();
+    await page.key('Enter');
+    assert.equal(await page.js(value), 'Three');
+    assert.deepEqual(await page.js('edits'), ['input','change']);
+    await page.key(' ');
+    await page.key('f');
+    await page.key('Enter');
+    assert.equal(await page.js(value), 'Four');
+    const tap = async selector => {
+      const point = await page.js(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+      await page.cdp('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[point]});
+      await page.cdp('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    };
+    await page.cdp('Emulation.setTouchEmulationEnabled', {enabled:true});
+    await tap('dialog select');
+    assert.ok(await page.until('!!document.querySelector("#field-option-0")', 1200));
+    await tap('#field-option-0');
+    assert.ok(await page.until(value + ' === "One"', 1200));
+    await page.cdp('Emulation.setTouchEmulationEnabled', {enabled:false});
+    await page.js('document.querySelector("dialog").remove()');
+    console.log('PASS', site, 'native and fallback menus, keyboard, touch, forms, layout and forced colours');
   }
 } finally { await chrome.close(); }

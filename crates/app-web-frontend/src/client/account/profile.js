@@ -1,64 +1,5 @@
   // --- Settings: who the player is, language, household ---------------------
 
-  // Keep the native field for submission and forced-colour mode.
-  function accountPicker(select) {
-    if (!select?.options || window.matchMedia('(forced-colors: active)').matches) return;
-    const label = select.labels?.[0];
-    const title = label?.textContent || select.getAttribute('aria-label');
-    select.insertAdjacentHTML('afterend', `<div class="account-picker">
-      <button type="button" class="secondary" aria-expanded="false" id="${select.id}-trigger" aria-controls="${select.id}-choices"></button>
-      <div id="${select.id}-choices" role="group" aria-label="${escapeHtml(title)}" hidden></div></div>`);
-    const host = select.nextElementSibling;
-    const [toggle, choices] = host.children;
-    if (label) label.htmlFor = toggle.id;
-    if (select.hasAttribute('aria-describedby')) toggle.setAttribute('aria-describedby', select.getAttribute('aria-describedby'));
-    select.hidden = true;
-    const close = () => { choices.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
-    const paint = () => {
-      const current = select.selectedOptions[0]?.textContent || '';
-      toggle.setAttribute('aria-label', title + ' · ' + current);
-      toggle.innerHTML = escapeHtml(current) + icon('chevron');
-      for (const button of choices.children) button.setAttribute('aria-pressed', String(button.value === select.value));
-    };
-    for (const option of select.options) {
-      if (option.disabled) continue;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'secondary';
-      button.textContent = option.textContent;
-      button.value = option.value;
-      button.lang = option.lang || document.documentElement.lang;
-      button.addEventListener('click', () => {
-        if (select.disabled) return;
-        select.value = option.value;
-        paint();
-        close();
-        toggle.focus();
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      choices.append(button);
-    }
-    toggle.addEventListener('click', () => {
-      if (!choices.hidden) return close();
-      if (select.disabled) return;
-      choices.hidden = false;
-      toggle.setAttribute('aria-expanded', 'true');
-      (choices.querySelector('[aria-pressed="true"]') || choices.firstElementChild)?.focus();
-    });
-    host.addEventListener('focusout', event => { if (!host.contains(event.relatedTarget)) close(); });
-    host.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { close(); toggle.focus(); event.preventDefault(); }
-      if (!choices.hidden && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
-        event.preventDefault();
-        const index = [...choices.children].indexOf(event.target);
-        const count = choices.children.length;
-        choices.children[{ Home: 0, End: count - 1, ArrowDown: (index+1)%count, ArrowUp: (index+count-1)%count }[event.key]].focus();
-      }
-    });
-    paint();
-    return paint;
-  }
-
   async function loadAccountAvatars(panel) {
     const result = await captureApi('/api/shop-enhanced/my-cosmetics', { fresh: true });
     if (!panel.isConnected) return;
@@ -104,7 +45,6 @@
     finish(root);
     keyboardNavigation.settings($('#keyboard-navigation', root));
     loadAccountAvatars($('[data-account-avatars]', root));
-    accountPicker($('#language', root));
     onSubmit($('[data-language]', root), t('public.reset.progress'), async (form) => {
       const chosen = form.elements.language.value;
       await api('/api/account/language', { method: 'PUT', body: jsonBody({ language: chosen }) });
@@ -189,12 +129,10 @@
       active = currentNotificationPreset(types);
       $('[data-current-preset]', root).textContent = `${t('account.notify.preset.current')}: ${presetLabel(active)}`;
       picker.value = active;
-      picker.paintChoice?.();
       apply.disabled = true;
     };
     refresh();
     picker.addEventListener('change', () => { apply.disabled = selected() === active; });
-    picker.paintChoice = accountPicker(picker);
     // Serialize bulk and individual edits. Keep the existing controls and focus.
     const save = async (type, change) => {
       const controls = $$('input, select', root).filter((control) => !control.disabled);
