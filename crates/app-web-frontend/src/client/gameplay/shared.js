@@ -85,14 +85,14 @@
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
-  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, body = '', mark = '', forecasts = '', forecastTime = '', action = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol, portrait = '' }) {
+  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, targetLevel = 0, body = '', mark = '', forecasts = '', forecastTime = '', action = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol, portrait = '' }) {
     const panoramic = /^[btu]-/.test(thing);
     if (portrait && !panoramic && !thing.startsWith('o-')) thing = 'p-' + key;
     const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic }) : '');
     const caption = key => `<span class="order-caption">${escapeHtml(t('gameplay.' + key))}</span>`;
     const duration = cost && (forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''));
     const waiting = cost && stock && !locked ? priceLine(cost, stock, units, key) : '';
-    const payment = cost ? `<div class="order-pay">
+    const payment = cost ? `<div class="order-pay"${targetLevel ? ` data-target-level="${numeric(targetLevel)}" data-duration="${numeric(seconds)}"` : ''}>
       <div class="order-prices">${caption('levels.cost')}${costList(cost, stock, mark)}</div>
       ${waiting}
       ${duration || forecasts ? `<div class="order-line${forecasts ? ' with-forecasts' : ''}">${duration ? caption('duration') + duration : ''}${forecasts ? `<div class="order-effects">${caption('effects')}<div class="effect-values">${forecasts}</div></div>` : ''}</div>` : ''}

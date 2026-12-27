@@ -294,7 +294,7 @@
     const hint = tipCard({ title, icon: symbols[effect], text: storage ? '' : aboutBuilding(key), rows });
     const display = storage ? formatCompact : value;
     const prefix = storage ? '' : label + ' ';
-    return `<button type="button" class="forecast-badge" aria-label="${escapeHtml(description)}"${hint}>${icon(symbols[effect])}<span>${escapeHtml(prefix + display(before))} → ${escapeHtml(display(after))}</span></button>`;
+    return `<button type="button" class="forecast-badge" aria-label="${escapeHtml(description)}"${hint}>${icon(symbols[effect])}${storage ? `<span class="sr-only">${escapeHtml(label)}</span>` : ''}<span>${escapeHtml(prefix + display(before))} → ${escapeHtml(display(after))}</span></button>`;
   }
 
   /** Works for planets and moons. A moon has no `energy`. */
@@ -318,7 +318,7 @@
       forecastBadge(resource, label, before, after, deficit, comparison?.hint));
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + improvementBadge(item, key, comparison ? plan : null), body: levels
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + improvementBadge(item, key, comparison ? plan : null), body: levels
     });
   }
 

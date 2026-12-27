@@ -28,6 +28,31 @@
       || `<span class="thing-design">${icon(symbol[0] === 'r' ? key : symbol)}</span>`;
   }
 
+  // Use the server quote for the purchase and the selected forecast for its effects.
+  // A queued order can target a later level than the next row in the table.
+  function orderSummary(source, pay) {
+    const price = $('.cost', pay)?.cloneNode(true);
+    if (!price) return '';
+    $('.energy-mark', price)?.remove();
+    const energy = $('.energy-mark button', pay)?.getAttribute('aria-label');
+    const timing = $('.order-time [aria-description]', pay);
+    const mode = timing?.getAttribute('aria-description');
+    const effects = $$('.forecast-badge, .research-benefits', source).map(node => {
+      const copy = node.cloneNode(true);
+      $('.sr-only', copy)?.classList.replace('sr-only', 'effect-name');
+      return copy.outerHTML;
+    }).join('');
+    const title = t('gameplay.level', { level: numeric(pay.dataset.targetLevel) });
+    return `<section class="order-summary">
+      <h3>${escapeHtml(title)} · ${escapeHtml(t('gameplay.once'))}</h3>
+      ${price.outerHTML}
+      <p class="summary-wait" hidden></p>
+      <p>${escapeHtml(t('gameplay.duration'))} <strong>${escapeHtml(formatDuration(numeric(pay.dataset.duration)))}</strong></p>
+      ${effects || energy ? `<h3>${escapeHtml(t('gameplay.upgraded'))}${mode ? ' · ' + escapeHtml(mode) : ''}</h3>
+        ${effects}${energy ? `<p class="energy-impact">${escapeHtml(energy)}</p>` : ''}` : ''}
+    </section>`;
+  }
+
   function catalogueLevels(dialog, source, table, technology) {
     const levels = JSON.parse(table.dataset.levels);
     const current = Number(source.dataset.level);
@@ -48,28 +73,48 @@
       if (key === 'recoveryPercent') return n.toLocaleString(language) + '%';
       return formatNumber(n);
     };
+    const target = Number($('.order-pay', source)?.dataset.targetLevel) || current + 1;
     const actions = [
       ['previous', t('gameplay.levels.previous'), '[data-demolish]'],
       ['current', t('gameplay.levels.current'), '[data-output]'],
       ['next', t('gameplay.levels.next'), technology ? '[data-research]' : '[data-build]']
     ];
     const rows = levels.map(({ level, cost, seconds, effects: values }) => {
-      const [state, label, selector] = actions[level - current + 1] || [];
+      const step = level === target ? 2 : level === current ? 1 : level === current - 1 ? 0 : -1;
+      const [state, label, selector] = actions[step] || [];
+      const before = state === 'next' && levels.find(row => row.level === level - 1)?.effects;
+      const result = key => {
+        const n = values?.[key], prior = before?.[key];
+        const shown = escapeHtml(value(key, n));
+        if (n == null || prior == null || n === prior || state !== 'next') return shown;
+        const difference = key === 'speedMultiplier' && prior > 0
+          ? (Math.abs(n / prior - 1) * 100).toLocaleString(language, { maximumFractionDigits: 2 }) + '%'
+          : key === 'recoveryPercent' ? Math.abs(n - prior).toLocaleString(language) + ' pp' : value(key, Math.abs(n - prior));
+        return `${shown}<small class="level-change"><span class="sr-only">${escapeHtml(t('gameplay.change'))} </span>${n > prior ? '+' : '−'}${escapeHtml(difference)}</small>`;
+      };
       const button = selector && $(selector, source);
       const symbol = state === 'previous' ? 'demolish' : state === 'current' ? 'adjust-output' : technology ? 'research' : 'upgrade';
       const action = button ? `<button type="button" class="secondary compact-button" data-level-action="${state}" aria-label="${escapeHtml(button.getAttribute('aria-label') || label)}">${icon(symbol)}</button>` : '';
       return `<tr${state ? ` data-step="${state}"` : ''}><th scope="row">${level}${label ? ` <small>${escapeHtml(label)}</small>` : ''}</th>
         <td>${level ? costList(cost) : '—'}</td><td>${seconds ? `<span class="order-time">${icon('clock')}${escapeHtml(formatDuration(seconds))}</span>` : '—'}</td>
-        ${effects.map(key => `<td>${escapeHtml(value(key, values?.[key]))}</td>`).join('')}<td>${action}</td></tr>`;
+        ${effects.map(key => `<td>${result(key)}</td>`).join('')}<td>${action}</td></tr>`;
     });
     const headings = [t('gameplay.levels.level'), t('gameplay.levels.cost'), t(technology ? 'gameplay.duration' : 'gameplay.levels.time'), ...effects.map(key => titles[key]), t('gameplay.levels.actions')];
     dialog.classList.add('building-window');
     dialog.insertAdjacentHTML('beforeend', `<h3 id="levels-heading">${escapeHtml(t(technology ? 'gameplay.levels.technology' : 'gameplay.levels.title'))}</h3>
+      <p class="field-hint">${escapeHtml(t('gameplay.steps'))}</p>
       <div class="level-scroll" tabindex="0" role="region" aria-labelledby="levels-heading"><table>
       <thead><tr>${headings.map(title => `<th scope="col">${escapeHtml(title)}</th>`).join('')}</tr></thead>
       <tbody>${rows.join('')}</tbody></table></div>${technology ? '' : `<p class="field-hint">${escapeHtml(t('gameplay.levels.potential'))}</p>`}`);
     const observer = new MutationObserver(sync);
     function sync() {
+      const wait = $('.summary-wait', dialog);
+      if (wait) {
+        const mark = $('.order-wait [data-mark]', source);
+        const reason = $('[data-shortfall]', source)?.textContent;
+        wait.textContent = [reason, mark?.getAttribute('aria-label')].filter(Boolean).join(' · ');
+        wait.hidden = !wait.textContent;
+      }
       for (const [state, , selector] of actions) {
         const clone = $(`[data-level-action="${state}"]`, dialog);
         if (!clone) continue;
@@ -88,7 +133,7 @@
       }
     }
     sync();
-    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ['disabled', 'aria-disabled', 'data-pending', 'data-tip'] });
+    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ['aria-label', 'disabled', 'aria-disabled', 'data-pending', 'data-tip'] });
     dialog.addEventListener('close', () => observer.disconnect(), { once: true });
     const area = $('.level-scroll', dialog);
     const row = $('[data-step="current"]', area);
@@ -214,14 +259,16 @@
     const source = button.closest('.order-card, li, tr');
     const { level, planetType, moon } = source?.dataset ?? {};
     const portrait = /^[op]-/.test(symbol) && source ? $('.shop-art', source)?.outerHTML : '';
-    const facts = source ? $$(THING_FACTS, source).map((node) => node.outerHTML).join('') : '';
+    const pay = source?.querySelector?.('.order-pay[data-target-level]');
+    const summary = pay ? orderSummary(source, pay) : '';
+    const facts = source ? $$(THING_FACTS, source).filter(node => !summary || !node.matches('.cost, .forecast-badge, .research-benefits')).map((node) => node.outerHTML).join('') : '';
     const about = THING_TEXTS[symbol[0]](symbol.slice(2)) || $('.order-about', source ?? document.createElement('p'))?.textContent || '';
     const kind = { t: 'tech', u: 'unit' }[symbol[0]];
     const mechanics = kind && described(`gameplay.${kind}_about.${ruleKey(symbol.slice(2))}`);
     const dialog = document.createElement('dialog');
     dialog.className = 'thing-window';
     dialog.setAttribute('aria-labelledby', 'thing-title');
-    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${portrait || thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${mechanics && mechanics !== about ? `<p>${escapeHtml(mechanics)}</p>` : ''}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="thing-title">${escapeHtml(button.textContent)}</h2><button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>${portrait || thingPicture(symbol, { level, place: { planetType, isMoon: moon === 'true' } })}${about ? `<p>${escapeHtml(about)}</p>` : ''}${mechanics && mechanics !== about ? `<p>${escapeHtml(mechanics)}</p>` : ''}${summary}${facts ? `<div class="thing-facts">${facts}</div>` : ''}`;
     document.body.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     openDialog(dialog);

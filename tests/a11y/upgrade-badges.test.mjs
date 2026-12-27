@@ -168,3 +168,27 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
   }
   assert.deepEqual(page.errors, []);
 });
+
+test('queued upgrade details separate a single payment from running demand and show the actual target', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  const details = read('src/client/gameplay/details.js');
+  const result = await page.js(`(() => {
+    const texts = ${read('locales/en-US/gameplay.json')};
+    const t = (key, vars = {}) => texts[key].replace('{level}', vars.level);
+    const $ = (s, root) => root.querySelector(s), $$ = (s, root) => [...root.querySelectorAll(s)];
+    const numeric = Number, escapeHtml = String, formatNumber = String, language = 'en-US';
+    const icon = String, formatDuration = n => n+'s', costList = () => 'price';
+    ${details.slice(details.indexOf('  function orderSummary'), details.indexOf('  // Keep the live tree'))}
+    document.body.innerHTML = '<div id="source" data-level="2"><button data-build aria-label="Build level 4"></button><div class="order-pay" data-target-level="4" data-duration="65"><ul class="cost"><li>200 metal</li><li class="energy-mark"><button aria-label="Uses 7 energy">7</button></li></ul><button class="forecast-badge"><span class="sr-only">Metal/h</span>24 → 30</button><div class="order-wait"><button data-mark aria-label="Enough in 20s"></button></div></div></div><dialog open></dialog>';
+    const source = document.querySelector('#source'), dialog = document.querySelector('dialog');
+    dialog.innerHTML = orderSummary(source, $('.order-pay', source));
+    const levels = [2,3,4].map(level => ({level, seconds:65, effects:{metalPerHour:level*6}}));
+    catalogueLevels(dialog, source, {dataset:{levels:JSON.stringify(levels)}}, false);
+    return [$('.cost', dialog).textContent, $('.summary-wait',dialog).textContent,
+      $('.energy-impact',dialog).textContent, $('.effect-name',dialog).textContent,
+      $('[data-step="next"] th', dialog).textContent, $('.level-change',dialog).textContent];
+  })()`);
+  assert.deepEqual(result, ['200 metal','Enough in 20s','Uses 7 energy','Metal/h','4 Next','Change +6']);
+});

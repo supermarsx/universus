@@ -716,6 +716,15 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .research-benefit .icon { width: 1.1rem; height: 1.1rem; flex: none; }
 @media (pointer: coarse) { .research-benefits .research-benefit { min-height: 2.75rem; } }
 .order-card:has([data-levels]) .order-about { line-height: 1.5; text-wrap: pretty; }
+.order-summary { display: grid; gap: .45rem; padding: .8rem; border-radius: var(--radius); background: var(--deck); }
+.order-summary h3 { margin: 0; font-size: .95rem; }
+.order-summary h3:not(:first-child) { border-block-start: 1px solid var(--line); padding-block-start: .65rem; }
+.order-summary p { margin: 0; font-size: var(--text-s); }
+.order-summary .summary-wait { color: var(--warn); }
+.order-summary .forecast-badge { justify-self: start; flex-wrap: wrap; }
+.order-summary .effect-name { color: var(--text); }
+.order-summary .research-benefits .order-caption { display: none; }
+.level-scroll tbody .level-change { display: block; font-size: .75rem; color: var(--ice); }
 .prerequisites { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--text-s); font-variant-numeric: tabular-nums; }
 .prerequisites :is(th, td) { padding: .35rem .45rem; border-block-end: 1px solid var(--line); text-align: end; overflow-wrap: anywhere; white-space: normal; }
 .prerequisites th:first-child { width: 44%; text-align: start; }

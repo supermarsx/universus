@@ -22,7 +22,7 @@ const item = {
 test('all storage cards use level zero capacity and expose the exact improvement', () => {
   for (const [buildingType, resource] of [['metal_storage', 'metal'], ['crystal_storage', 'crystal'], ['deuterium_tank', 'deuterium']]) {
     const html = card({ ...item, buildingType });
-    assert.ok(html.includes('>' + resource + '<span>10K → 20K'));
+    assert.ok(html.includes('>' + resource + '<span class="sr-only">gameplay.levels.storage</span><span>10K → 20K'));
     assert.match(html, /aria-label="[^"]*Level 0 10,000 · Level 1 20,000 · gameplay.levels.storage \+10,000"/);
     assert.ok(html.includes('data-test="Level 0 10,000/Level 1 20,000/gameplay.levels.storage +10,000 total"'));
   }
