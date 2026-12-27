@@ -47,7 +47,10 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
     assert.ok(result[0].includes(expected), result[0]);
     if (selector === '.need-badge') {
       assert.equal(await page.js("document.querySelectorAll('.need-badge').length"), 1);
-      assert.ok(await page.js(`[...document.querySelectorAll('.need-level,.need-count')].every(e=>Math.abs(e.getBoundingClientRect().height-28.8)<1)`));
+      assert.equal(await page.js("document.querySelector('.need-badge').innerText.trim()"), '2');
+      assert.ok(await page.js("Math.abs(document.querySelector('.need-count').getBoundingClientRect().height-28.8)<1"));
+      assert.match(result[0], /Research laboratory/);
+      assert.match(result[0], /1 → 4/);
       assert.match(result[0], /Laser technology/);
     }
     assert.deepEqual(result.slice(1), [true, 'tip']);

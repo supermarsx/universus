@@ -341,7 +341,7 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
    A warning overlays the resource picture, leaving every digit in place. */
 .cost, .order-pay, .order-line, .order-wait, .wait-ways { --badge-gap: .375rem; }
 .cost { display: flex; flex-wrap: wrap; gap: var(--badge-gap); min-width: 0; max-width: 100%; }
-:is(.cost > li, .order-time, .research-benefits .research-benefit, .need-badge .need-level, .need-badge .need-count, .order-wait .wait-mark, .queue-time, .order-line .forecast-badge, .thing-window .forecast-badge) {
+:is(.cost > li, .order-time, .research-benefits .research-benefit, .need-badge .need-count, .order-wait .wait-mark, .queue-time, .order-line .forecast-badge, .thing-window .forecast-badge) {
   display: inline-flex; align-items: center; justify-content: center; gap: .32rem;
   min-height: 1.8rem; min-width: 0; max-width: 100%; padding: .18rem .46rem; margin: 0;
   border-radius: .48rem; border: 1px solid color-mix(in srgb, var(--badge-tone, var(--ice)) 28%, var(--deck));

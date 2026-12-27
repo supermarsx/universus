@@ -160,7 +160,7 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
   min-height: 1.8rem; display: inline-flex; align-items: center;
 }
 .order-pay :is(.order-time, .forecast-badge, .wait-mark), .unit-totals .order-time,
-.requirements :is(.need-level, .need-count), .order-prices .cost > li:not(.is-short) {
+.requirements .need-count, .order-prices .cost > li:not(.is-short) {
   border-color: transparent; background: var(--deck); padding-inline: .3rem;
 }
 .order-pay .order-wait .wait-mark { text-decoration: none; }
@@ -238,14 +238,13 @@ td .storage-line { min-width: 6.5rem; }
 .order-card.is-locked .order-icon { color: var(--muted); box-shadow: none; }
 .requirements { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; font-size: var(--text-s); }
 .requirements .need-badge {
-  display: inline-flex; flex-wrap: wrap; align-items: center; gap: .375rem;
+  display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem;
   max-width: 100%; padding: 0; margin: 0; border: 0; background: transparent;
   text-align: start; text-decoration: none; overflow-wrap: anywhere;
 }
 .requirements .need-badge .icon { margin: 0; flex: none; }
 .need-badge .need-count { --badge-tone: var(--warn); }
-.need-badge .need-level { --badge-tone: var(--text); }
-.requirements .need-badge:is(:hover, :focus-visible, [aria-describedby]) :is(.need-level, .need-count) { border-color: var(--warn); }
+.requirements .need-badge:is(:hover, :focus-visible, [aria-describedby]) .need-count { border-color: var(--warn); }
 .requirements li { min-width: 0; max-width: 100%; display: flex; align-items: start; gap: var(--space-2); }
 .requirements .icon { width: .95rem; height: .95rem; margin-block-start: .15rem; color: var(--warn); }
 .requirements .is-met .icon { color: var(--good); }
