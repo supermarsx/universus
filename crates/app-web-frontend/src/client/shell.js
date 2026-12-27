@@ -258,9 +258,11 @@
       $('#menu-button')?.addEventListener('click', () => openDialog($('#menu-dialog')));
       $('#logout-button')?.addEventListener('click', logOut);
       if (!bar) return;
+      // answers.read shares the preloaded or in-flight identity with the
+      // current page. This is intentionally outside resource refresh().
       const revision = avatarRevision;
       captureApi('/api/users/me').then(answer => {
-        if (answer.ok && revision === avatarRevision) setAvatar(answer.value.avatar);
+        if (answer.ok && answer.value?.avatar && revision === avatarRevision) setAvatar(answer.value.avatar);
       });
       popover = wirePopover($('.colony-button'), (panel) => $('[aria-current="true"]', panel)?.focus());
       $('#colony-panel').addEventListener('click', (event) => {
