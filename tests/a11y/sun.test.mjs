@@ -58,7 +58,7 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
   await page.size(1024, 800);
   await page.js(`(async () => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    document.body.innerHTML = '<form id="galaxy-controls"><input name="galaxy"><input name="system"></form>' +
+    document.body.innerHTML = '<select id="galaxy-shape"></select><form id="galaxy-controls"><input name="galaxy"><input name="system"></form>' +
       '<div class="map-frame">${map.match(/<canvas id="system-map".*?<\/button>/)[0]}</div>' +
       ['galaxy-prev','galaxy-next','galaxy-own','star-choice','panel-colonies','galaxy-status','system-list','slot-choice'].map(id => '<div id="'+id+'"></div>').join('');
     const texts = ${read('locales/en-US/gameplay.json')};
@@ -95,4 +95,33 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
   assert.equal(await page.js(inhabited), '0 / 3');
   assert.ok(await page.js("document.activeElement.value === '3'"));
   assert.deepEqual(page.errors, []);
+});
+
+test('all galaxy map shapes paint and open the same selected system', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(1024, 800);
+  const selected = await page.js(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML='<div class="map-frame"><canvas></canvas></div>';
+    const language='en-US', numeric=Number, moves=()=>false;
+    ${map.slice(map.indexOf('  const GALAXY_FORMS'), map.indexOf('  function galaxyPage'))}
+    ${map.slice(map.indexOf('  const colour ='))}
+    const canvas = document.querySelector('canvas'), picks = [];
+    const view = starCanvas(canvas, [], n => picks.push(n));
+    for (const shape of GALAXY_FORMS) {
+      view.draw({galaxy:1,system:42,systems:499,shape,stars:'G'.repeat(499)});
+      for (let i=0;i<2;i++) await new Promise(requestAnimationFrame);
+      const {x,y} = galaxySystems(1,shape,499)[41], box = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', {
+        clientX:box.left+box.width/2+x*(box.width/2-40),
+        clientY:box.top+box.height/2+y*(box.height/2-24)
+      }));
+    }
+    view.stop();
+    return picks;
+  })()`);
+  assert.deepEqual(page.errors, []);
+  assert.deepEqual(selected,Array(9).fill(42));
 });

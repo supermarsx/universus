@@ -115,7 +115,10 @@ struct SearchQuery {
     search: Option<String>,
     email: Option<String>,
     banned: Option<bool>,
+    bot: Option<bool>,
     inactivity: Option<String>,
+    sort: Option<String>,
+    direction: Option<String>,
     after_id: Option<i32>,
     limit: Option<i64>,
 }
@@ -150,10 +153,12 @@ fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>, personal: bool
         "allianceTag": player.alliance_tag,
         "totalScore": player.total_score,
         "banned": player.is_banned,
+        "isBot": player.is_bot,
         "onVacation": player.on_vacation,
         "inactivity": player.inactivity.as_deref().filter(|_| personal),
         "warnings": player.warnings,
         "registeredAtUnix": player.registered_at_unix,
+        "sortKey": player.sort_key,
     })
 }
 
@@ -170,7 +175,15 @@ async fn search(
     ) {
         return error(StatusCode::BAD_REQUEST, "input");
     }
-    let permission = if query.email.is_some() || query.inactivity.is_some() {
+    let descending = match query.direction.as_deref().unwrap_or("asc") {
+        "asc" => false,
+        "desc" => true,
+        _ => return error(StatusCode::BAD_REQUEST, "input"),
+    };
+    let permission = if query.email.is_some()
+        || query.inactivity.is_some()
+        || query.sort.as_deref() == Some("inactivity")
+    {
         Permission::UserPersonal
     } else {
         Permission::UserRead
@@ -182,7 +195,10 @@ async fn search(
         search: query.search,
         email: query.email,
         banned: query.banned,
+        bot: query.bot,
         inactivity: query.inactivity,
+        sort: query.sort,
+        descending,
         after_id: query.after_id,
         limit: query.limit.unwrap_or(50),
     };

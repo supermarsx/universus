@@ -18,7 +18,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     document.body.innerHTML = '<div id="root"></div>';
     const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-    const texts = ${JSON.stringify(words)}, t = key => texts[key] || key, formatNumber = String, id = String;
+    const language = 'en-US', texts = ${JSON.stringify(words)}, t = key => texts[key] || key, formatNumber = String, id = String;
     const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     const icon = () => '', playerName = escapeHtml, emptyState = String, dataTable = () => '', SCORE_KINDS = [], scoreName = String;
     const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, feedback = () => {}, notify = () => {};
@@ -38,7 +38,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
     const api = async (path, opts) => {
       if (path === '/api/users/8/profile?intel=true' && opts?.cache === 'no-store') return {
         id:8, username:'Lyra', badges:[], ranks:{total:62},
-        recentAchievements:[{code:'new',name:'Explorer <img>',points:10,unlockedAt:12}],
+        recentAchievements:[{code:'new',name:'Default name',names:{'en-US':'Explorer <img>'},points:10,unlockedAt:12}],
         spyReports:[{id:73,createdAt:15,targetKind:'moon',galaxy:1,system:207,position:6}]
       };
       if (opts) { orders.push({path, ...opts}); return JSON.parse(opts.body); }

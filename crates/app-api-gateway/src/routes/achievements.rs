@@ -499,6 +499,10 @@ fn achievement_json(row: &AchievementRow) -> Value {
         "badge": row.badge_code,
         "reward": reward_json(row),
     });
+    if !row.is_secret || row.unlocked_at_unix.is_some() {
+        entry["art"] = json!(row.art);
+        entry["translations"] = row.translations.clone();
+    }
     if let Some((completed, eligible)) = row.completion {
         let rate = percentage(completed, eligible);
         let progress = if row.unlocked_at_unix.is_some() {

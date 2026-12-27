@@ -69,6 +69,7 @@
         <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p>
           <div class="inline-form">
             <label>${escapeHtml(t('gameplay.galaxy.system'))}<select id="star-system" required></select></label>
+            <label>${escapeHtml(t('gameplay.galaxy.shape'))}<select id="galaxy-shape">${GALAXY_FORMS.map(key => `<option value="${key}">${escapeHtml(t(`gameplay.galaxy.form.${key}`))}</option>`).join('')}</select></label>
             <div><button type="button" id="star-choice">${escapeHtml(t('gameplay.galaxy.go'))}</button></div>
           </div>
           <div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
@@ -83,12 +84,28 @@
     } catch (error) { failure(root, error, reload); }
   }
 
+  const GALAXY_FORMS = ['spiral', 'barred', 'elliptical', 'ring', 'irregular', 'lenticular', 'flocculent', 'interacting', 'polar'];
+  const galaxyForm = galaxy => GALAXY_FORMS[(galaxy - 1) % GALAXY_FORMS.length];
+
+
   function galaxyPage(root, { planets, moons, galaxies, rules, here }) {
     let tags;
     const form = $('#galaxy-controls', root);
     const { galaxy: galaxyField, system: systemField } = form.elements;
     const systemMap = systemCanvas($('#system-map', root), (position) => choose(position, true));
     const starMap = starCanvas($('#galaxy-map', root), planets, (system) => { here.system = system; here.position = 0; open(); });
+    const shapes = new Map();
+    const shapeSelect = $('#galaxy-shape', root);
+    function drawGalaxy() {
+      const about = galaxies.find((item) => item.galaxy === here.galaxy);
+      const shape = shapes.get(here.galaxy) || galaxyForm(here.galaxy);
+      shapeSelect.value = shape;
+      starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '', shape });
+    }
+    shapeSelect.addEventListener('change', () => {
+      shapes.set(here.galaxy, shapeSelect.value);
+      drawGalaxy();
+    });
     const phalanxes = moons.filter((moon) => numeric(moon.buildings?.sensorPhalanx) > 0);
     let view = null;
     let tab = 'system';
@@ -187,8 +204,7 @@
       root._place = here;
       window.history.replaceState(null, '', `/galaxy?at=${here.galaxy}:${here.system}:${here.position || 1}`);
       drawSystem(moved);
-      const about = galaxies.find((item) => item.galaxy === here.galaxy);
-      starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '' });
+      drawGalaxy();
       drawStars();
       if (tab === 'debris') await drawDebris(null);
     }
@@ -673,8 +689,89 @@
     };
   }
 
+  // Common projection for luminous dust and the selectable systems. Coordinates
+  // on the map never feed the navigation, distance or travel calculators.
+  function galaxyProjection(galaxy, shape) {
+    const seed = steadyChance(galaxy * 31);
+    const angle = seed() * .95 - .475;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const tau = Math.PI * 2;
+    const arms = shape === 'flocculent' ? 7 : shape === 'barred' ? 2 : 2 + galaxy % 2;
+    return (index, chance) => {
+      const noise = () => chance() + chance() + chance() - 1.5;
+      const r = Math.sqrt(chance());
+      const a = chance() * tau;
+      let x, y;
+      if (shape === 'elliptical' || shape === 'lenticular') {
+        const radius = shape === 'elliptical' ? r ** 1.65 : r;
+        x = Math.cos(a) * radius;
+        y = Math.sin(a) * radius * (shape === 'elliptical' ? .77 : .38);
+        if (shape === 'lenticular' && index % 4 === 0) { x *= .4; y *= 1.05; }
+      } else if (shape === 'ring' || shape === 'polar') {
+        const radius = .8 + noise() * .145;
+        if (index % (shape === 'ring' ? 9 : 2) === 0) {
+          x = Math.cos(a) * r * (shape === 'ring' ? .2 : .24);
+          y = Math.sin(a) * r * (shape === 'ring' ? .2 : .93);
+        } else {
+          x = Math.cos(a) * radius;
+          y = Math.sin(a) * radius * (shape === 'ring' ? .91 : .48);
+        }
+      } else if (shape === 'irregular') {
+        const group = index % 7;
+        x = .5 * Math.cos(2.35 * group) + noise() * .33;
+        y = .4 * Math.sin(4.1 * group) + noise() * .38 + x * .26;
+      } else if (shape === 'interacting') {
+        const side = index % 2 ? 1 : -1;
+        const turn = r * 5 + Math.PI * (index % 4 < 2) + .36 * noise();
+        x = side * (.4 + Math.cos(turn) * r * .52);
+        y = side * (.16 + Math.sin(turn) * r * .59);
+      } else if (shape === 'barred' && index % 3 === 0) {
+        x = chance() * .86 - .43;
+        y = noise() * .12;
+      } else {
+        const bar = shape === 'barred' ? .4 : 0;
+        const radius = bar + r * (1 - bar);
+        const turn = index % arms / arms * tau + (bar ? r * r * 3.9 : 2.45 * Math.log(.12 + r)) + noise() * .38;
+        const scatter = shape === 'flocculent' ? .12 : .055;
+        x = Math.cos(turn) * radius + noise() * scatter;
+        y = Math.sin(turn) * radius + noise() * scatter;
+      }
+      const bound = Math.max(1, Math.hypot(x, y));
+      return [(x * c - y * s) / bound, (x * s + y * c) / bound];
+    };
+  }
+
+  function galaxySystems(galaxy, shape, count) {
+    const project = galaxyProjection(galaxy, shape);
+    const chance = steadyChance(galaxy + 100);
+    const grid = new Map();
+    const cell = .95 / Math.sqrt(count);
+    const key = (x, y) => x * 100000 + y;
+    return Array.from({ length: count }, (_, i) => {
+      let best, clearance = -1;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const [x, y] = project(i, chance);
+        const col = Math.floor(x / cell), row = Math.floor(y / cell);
+        let nearest = cell * cell;
+        for (let u = col - 1; u <= col + 1; u++) {
+          for (let v = row - 1; v <= row + 1; v++) {
+            for (const point of grid.get(key(u, v)) || []) {
+              nearest = Math.min(nearest, (point.x - x) ** 2 + (point.y - y) ** 2);
+            }
+          }
+        }
+        if (nearest > clearance) { clearance = nearest; best = { x, y, cell: key(col, row) }; }
+        if (nearest === cell * cell) break;
+      }
+      if (!grid.has(best.cell)) grid.set(best.cell, []);
+      grid.get(best.cell).push(best);
+      return best;
+    });
+  }
+
+
   /** The dust, clouds and far stars of a galaxy. Drawn once for a size: it takes a while. */
-  function starDust(width, height, scale, galaxy, centre, reach) {
+  function starDust(width, height, scale, galaxy, centre, reach, shape) {
     const layer = document.createElement('canvas');
     layer.width = Math.round(width * scale);
     layer.height = Math.round(height * scale);
@@ -690,24 +787,19 @@
       context.fillStyle = glow;
       context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     };
-    const arms = 2 + galaxy % 2;
-    const start = chance() * Math.PI * 2;
-    /** A place along an arm: `far` from 0 at the centre to 1, `off` is how far beside it. */
-    const along = (arm, far, off) => {
-      const turn = start + arm / arms * Math.PI * 2 + Math.log(.12 + far) * 2.6 + off;
-      return [centre.x + Math.cos(turn) * reach.x * far, centre.y + Math.sin(turn) * reach.y * far];
+    const project = galaxyProjection(galaxy, shape);
+    const along = index => {
+      const [x, y] = project(index, chance);
+      return [centre.x + x * reach.x, centre.y + y * reach.y, Math.hypot(x, y)];
     };
-    const beside = () => (chance() + chance() + chance() - 1.5) * .55;
     context.globalCompositeOperation = 'lighter';
     for (let index = 0; index < 130; index += 1) {
-      const far = .08 + chance() * .92;
-      const [x, y] = along(index % arms, far, beside() * .5);
-      cloud(x, y, reach.y * (.1 + chance() * .16), far < .35 ? warm : chance() < .6 ? cool : violet, .035 + chance() * .05);
+      const [x, y, far] = along(index);
+      cloud(x, y, reach.y * (.1 + chance() * .16), far < .35 || shape === 'elliptical' ? warm : chance() < .6 ? cool : violet, .035 + chance() * .05);
     }
     for (let index = 0; index < 2600; index += 1) {
       const stray = index % 5 === 0;
-      const far = Math.sqrt(chance()) * 1.05;
-      const [x, y] = stray ? [chance() * width, chance() * height] : along(index % arms, far, beside());
+      const [x, y, far] = stray ? [chance() * width, chance() * height, 1] : along(index);
       context.globalAlpha = (stray ? .1 : .18) + chance() * .4;
       context.fillStyle = chance() < .5 ? pale : far < .45 ? bright : cool;
       const size = .5 + chance() ** 4 * 1.3;
@@ -716,14 +808,20 @@
     // The core, as flat as the disc.
     context.translate(centre.x, centre.y);
     context.scale(reach.x / reach.y, 1);
-    cloud(0, 0, reach.y * .5, warm, .42);
-    cloud(0, 0, reach.y * .17, bright, .75);
+    if (shape === 'interacting') {
+      const [x, y] = project(0, () => 0);
+      for (const sign of [-1, 1]) cloud(x * reach.y * sign, y * reach.y * sign, reach.y * .28, bright, .68);
+    } else if (shape !== 'irregular') {
+      cloud(0, 0, reach.y * (shape === 'ring' ? .22 : .5), warm, .42);
+      cloud(0, 0, reach.y * .17, bright, .75);
+    }
     return layer;
   }
 
-  /** All systems of a galaxy on one spiral, in the order of their numbers. */
+  /** Keep the system positions stable when highlighting or resizing. */
   function starCanvas(canvas, planets, onPick) {
     let state = null;
+    let points = [];
     let dust = null;
     let drawnFor = '';
     function paint(context, { width, height }, hovered) {
@@ -732,13 +830,12 @@
       const reach = { x: width / 2 - 40, y: height / 2 - 24 };
       const spots = [];
       const scale = window.devicePixelRatio || 1;
-      const wanted = [width, height, scale, state.galaxy, colour('sun')].join();
+      const wanted = [width, height, scale, state.galaxy, state.shape, colour('sun')].join();
       if (drawnFor !== wanted) {
-        dust = starDust(width, height, scale, state.galaxy, centre, reach);
+        dust = starDust(width, height, scale, state.galaxy, centre, reach, state.shape);
         drawnFor = wanted;
       }
       context.drawImage(dust, 0, 0, width, height);
-      const chance = steadyChance(state.galaxy + 100);
       const own = new Map();
       planets.filter((planet) => planet.galaxy === state.galaxy).reverse().forEach((planet) => own.set(planet.system, planet.name));
       const mark = (text, at) => {
@@ -749,11 +846,8 @@
       };
       const labels = [];
       for (let system = 1; system <= state.systems; system += 1) {
-        const part = Math.sqrt(system / state.systems);
-        const turn = part * Math.PI * 2 * 9;
-        // A little beside the line, or it looks like beads on a string.
-        const far = .06 + part * .94 + (chance() - .5) * .035;
-        const at = { x: centre.x + Math.cos(turn) * reach.x * far, y: centre.y + Math.sin(turn) * reach.y * far };
+        const point = points[system - 1];
+        const at = { x: centre.x + point.x * reach.x, y: centre.y + point.y * reach.y };
         const current = system === state.system;
         const letter = state.stars[system - 1];
         const size = { M: 1.1, K: 1.3, G: 1.5, F: 1.7, A: 2, B: 2.5, R: 2.8 }[letter] ?? 1.5;
@@ -787,5 +881,12 @@
       return spots;
     }
     const map = mapCanvas(canvas, (width) => Math.max(320, Math.min(560, width * .55)), paint, onPick);
-    return { ...map, draw(next) { state = next; map.resize(); map.redraw(); } };
+    return { ...map, draw(next) {
+      if (state?.galaxy !== next.galaxy || state.shape !== next.shape || state.systems !== next.systems) {
+        points = galaxySystems(next.galaxy, next.shape, next.systems);
+      }
+      state = next;
+      map.resize();
+      map.redraw();
+    } };
   }

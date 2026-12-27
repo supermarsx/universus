@@ -280,6 +280,7 @@
   }
 
   document.addEventListener('click', (event) => {
+    if (event.target.closest?.('[data-storage-way] a')) return;
     const link = event.target.closest?.('a.facility-link');
     if (link) {
       // Moon tabs can change without rewriting an existing deep link. The

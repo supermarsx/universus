@@ -20,180 +20,21 @@ use crate::{
 pub const MAX_BOTS_PER_REQUEST: i32 = 50;
 pub const MAX_BOT_ACTIONS_PER_HOUR: i16 = 30;
 
-// A mix of nicknames, initials and ordinary online aliases. Keep the
-// admin autofill pool in sync (bot_names.test.mjs checks both).
-const NAMES: &[&str] = &[
-    "marlowe",
-    "niko",
-    "Emi",
-    "Huxley",
-    "julian",
-    "Kairos",
-    "lumi",
-    "Mila",
-    "lenny",
-    "Tomas",
-    "Rafi",
-    "leonie",
-    "Mari",
-    "Theo",
-    "Nora",
-    "Gus",
-    "Adri",
-    "Luna",
-    "Darcy",
-    "Liv",
-    "Olli",
-    "Afonso",
-    "Matteo",
-    "Enzo",
-    "Ines",
-    "Tessa",
-    "Linus",
-    "mara",
-    "Petra",
-    "Luca",
-    "Aria",
-    "otto",
-    "Roo",
-    "fynn",
-    "Cleo",
-    "Salma",
-    "Kaz",
-    "Mina",
-    "Hugo",
-    "Noemi",
-    "Rika",
-    "Robin",
-    "Simao",
-    "alma",
-    "Sol",
-    "Ravi",
-    "isa",
-    "Bea",
-    "Ren",
-    "Jojo",
-    "Alix",
-    "Kimi",
-    "Timo",
-    "Chiara",
-    "Leon",
-    "Zeca",
-    "Paolo",
-    "Willow",
-    "Maya",
-    "Esme",
-    "HugoL",
-    "Janne",
-    "ash_C",
-    "DaniK",
-    "JessT",
-    "RileyJ",
-    "LouB",
-    "LeoM",
-    "MaxP",
-    "joao_v",
-    "ana_s",
-    "kira_m",
-    "luis_f",
-    "FinnR",
-    "NicoG",
-    "benji",
-    "Maxie",
-    "Sammy",
-    "RoRo",
-    "Benny",
-    "Tobi",
-    "Mocha",
-    "koala",
-    "gazpacho",
-    "sundaze",
-    "lowkey",
-    "stargazer",
-    "Raincheck",
-    "Daydream",
-    "paperplane",
-    "Hazel",
-    "minttea",
-    "Firefly",
-    "walnut",
-    "luckycat",
-    "overcast",
-    "peachy",
-    "hiAgain",
-    "pixeljam",
-    "moonlit",
-    "SeaGlass",
-    "NightOwl",
-    "sundial",
-    "stillawake",
-    "Driftwood",
-    "autumnleaf",
-    "littlebear",
-    "offbeat",
-    "lowtide",
-    "noodler",
-    "SlowMo",
-    "Matcha",
-    "softserve",
-    "Sunbeam",
-    "reverb",
-    "sleepyhead",
-    "denim",
-    "Orbiter",
-    "JazzHands",
-    "Marzipan",
-    "rainyday",
-    "Northbound",
-    "Zigzag",
-    "Pepper",
-    "JuneBug",
-    "deepBlue",
-    "Sketchbook",
-    "Waffle",
-    "afterhours",
-    "teacup",
-    "Daybreak",
-    "sleepyfox",
-    "corgi",
-    "SpaceCadet",
-    "Bluejay",
-    "RiverRun",
-    "hazelnut",
-    "GreenTea",
-    "BitByBit",
-    "almostthere",
-    "Birch",
-    "mellow",
-    "SundayClub",
-    "warmcoffee",
-    "lostsock",
-    "rooftops",
-    "OddOneOut",
-    "CherryPie",
-    "PandaBear",
-    "MoonCake",
-    "Jazzcat",
-    "mango",
-    "icedcoffee",
-    "QuickDraw",
-    "lateagain",
-    "justpassing",
-    "wildflower",
-    "figjam",
-    "Starling",
-    "Marbles",
-    "Afterglow",
-    "cloudyday",
-    "PocketLint",
-    "seafoam",
-    "touchgrass",
-    "catnap",
-    "Toastie",
-    "quietstorm",
-    "DayTrip",
-    "Skywatch",
-];
+// The admin generator embeds this same catalogue. Stems contain no numeric
+// tag: bot_username adds it once, after the database reserves the sequence.
+#[derive(serde::Deserialize)]
+struct HandlePool<'a> {
+    #[serde(borrow)]
+    handles: Vec<&'a str>,
+    nicknames: Vec<&'a str>,
+    prefixes: Vec<&'a str>,
+    tails: Vec<&'a str>,
+    jokes: Vec<&'a str>,
+}
+
+static HANDLES: std::sync::LazyLock<HandlePool<'static>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("bot_handles.json")).expect("invalid bot handle pool")
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BotScope {
@@ -330,21 +171,28 @@ fn bot_username(stem: &str, universe_id: i64, number: i64) -> String {
     }
 }
 
-// Combine ordinary names, initials and nicknames. Match the editor's
-// generator; the uniqueness suffix still comes from the database sequence.
-const BOT_ENDINGS: &[&str] = &[
-    "Vega", "Ash", "Kim", "Bell", "Park", "Fox", "Quinn", "Patel", "Chen", "Val", "Lee", "Costa",
-    "Hill", "Tan", "Cruz", "Silva", "Gray", "Tran", "Diaz", "Reed", "Oak", "Wolfe", "Novak",
-    "Singh", "Lane", "Bellamy", "Wren", "Moss", "Hayes", "Stone", "Finn", "King", "Li", "Santos",
-    "Cole", "Ward", "Yang", "West", "Seo", "Mori", "Lopez", "Ruiz", "Price", "Flo", "Lin",
-    "Tanaka", "Kay", "Ray", "Mai", "Tate", "Ng", "Taylor", "Wise", "Ito", "Green", "Martin",
-    "Rosa", "Banks", "Choi", "Evans", "Wynn", "Soto", "Sands", "Lau", "Maia", "Birch", "Sky",
-    "Ross", "Woods", "Snow", "Pike", "Day", "Rose", "Hart", "Cade", "Mills", "Blair", "Miles",
-    "Lark", "Wolf", "Kai", "Frost", "Dawn", "Page", "Grey", "North", "Knox", "Drew", "Knight",
-    "Gale", "Beau", "Rin", "Star", "Moon", "Sol", "Rye", "Lake", "Hale", "Yoon", "Emma", "Pace",
-    "Blake", "Lou", "Max", "Noir", "Brooks", "Webb", "Rivers", "Wood", "Chan", "Wilder", "Night",
-    "Watts", "Paz", "Klein", "Nash", "Hood", "Holt", "Cloud", "Winter",
-];
+// Favor short, lowercase callsigns. Occasionally use a nickname or a joke
+// as written rather than bolting a random surname onto a complete handle.
+fn suggested_handle<R: Rng + ?Sized>(rng: &mut R) -> String {
+    let pick = rng.gen_range(0..100);
+    match pick {
+        0..=9 => HANDLES.jokes.choose(rng).unwrap().to_string(),
+        10..=21 => HANDLES.nicknames.choose(rng).unwrap().to_string(),
+        22..=44 => HANDLES.handles.choose(rng).unwrap().to_string(),
+        _ => {
+            let prefix = HANDLES.prefixes.choose(rng).unwrap();
+            let tail = HANDLES.tails.choose(rng).unwrap();
+            if prefix == tail {
+                return tail.to_string();
+            }
+            match pick {
+                45..=51 => format!("{prefix}_{tail}"),
+                52..=61 => format!("{prefix}{}{}", tail[..1].to_uppercase(), &tail[1..]),
+                _ => format!("{prefix}{tail}"),
+            }
+        }
+    }
+}
 
 fn automatic_handles<R: Rng + ?Sized>(rng: &mut R, custom: &[String], count: usize) -> Vec<String> {
     let mut taken: std::collections::HashSet<_> = custom
@@ -357,25 +205,12 @@ fn automatic_handles<R: Rng + ?Sized>(rng: &mut R, custom: &[String], count: usi
         if result.len() >= count {
             break;
         }
-        let stem = NAMES.choose(rng).unwrap();
-        let tail = BOT_ENDINGS.choose(rng).unwrap();
-        let name = match rng.gen_range(0..8) {
-            0 | 1 => stem.to_string(),
-            2 => format!("{stem}{}", &tail[..1]),
-            3 => format!(
-                "{}_{}",
-                stem.to_ascii_lowercase(),
-                tail.to_ascii_lowercase()
-            ),
-            4 => format!("{}_{}", stem.to_ascii_lowercase(), &tail[..1]),
-            5 => format!("{}{}", &stem[..1], tail),
-            _ => format!("{stem}{tail}"),
-        };
+        let name = suggested_handle(rng);
         if handle(&name) && taken.insert(name.to_ascii_lowercase()) {
             result.push(name);
         }
     }
-    for &name in NAMES {
+    for &name in &HANDLES.handles {
         if result.len() >= count {
             break;
         }
@@ -704,13 +539,29 @@ mod username_tests {
             assert_eq!(unique.len(), 50);
             all.extend(unique);
         }
-        assert!(all.len() > 2000, "{}", all.len());
+        assert!(all.len() > 2500, "{}", all.len());
+        assert!(HANDLES.handles.contains(&"wormhole") && HANDLES.handles.contains(&"injector"));
+        assert_eq!(bot_username("wormhole", 1, 81), "wormhole13 [BOT]");
+        assert_eq!(bot_username("injector", 1, 444), "injector444 [BOT]");
+        assert!(
+            HANDLES
+                .jokes
+                .iter()
+                .filter(|name| all.contains(&name.to_ascii_lowercase()))
+                .count()
+                > 50
+        );
     }
 
     #[test]
     fn short_bot_handles_never_collide_across_universes_or_batches() {
         let mut names = std::collections::HashSet::new();
-        assert!(NAMES.iter().all(|stem| handle(stem)));
+        assert!(HANDLES
+            .handles
+            .iter()
+            .chain(&HANDLES.nicknames)
+            .chain(&HANDLES.jokes)
+            .all(|stem| handle(stem)));
         for universe in [1, 2, 26, 27, 28, 500, i64::MAX] {
             for number in (1..=250).chain([i64::MAX]) {
                 let name = bot_username("QuietOrbit", universe, number);

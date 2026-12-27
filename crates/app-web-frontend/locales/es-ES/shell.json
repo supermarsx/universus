@@ -263,6 +263,8 @@
   "shell.staff_view.until": "Termina: {time}.",
   "shell.staff_view.end": "Terminar vista",
   "shell.staff_view.ended": "La vista ha terminado. Se informa al jugador de que el equipo ha consultado la cuenta y del motivo. Abre otra en el sitio de administración.",
+  "shell.staff_view.closing": "Esta pestaña se cerrará en 3 segundos.",
+  "shell.staff_view.close_tab": "Ya puedes cerrar esta pestaña.",
   "shell.staff_view.opening": "Abriendo el juego",
   "shell.staff_view.no_code": "Esta página solo funciona desde el enlace del sitio de administración.",
   "shell.error.view_code_invalid": "Este enlace ya se ha usado o tiene más de un minuto. Vuelve a iniciar la vista en el sitio de administración.",

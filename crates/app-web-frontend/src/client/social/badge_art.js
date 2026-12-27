@@ -10,7 +10,7 @@
     'alliance_member', 'first_war_won', 'alliance_diplomat', 'season_podium'
   ];
   function goalPicture(item) {
-    const icon = /^career_(.+)_[1-8]$/.exec(item.code)?.[1] || item.code;
+    const icon = goalPictures.includes(item.art) ? item.art : /^career_(.+)_[1-8]$/.exec(item.code)?.[1] || item.code;
     const index = goalPictures.indexOf(icon);
     if (!item.code) return '<span class="goal-picture goal-locked" aria-hidden="true"></span>';
     if (index < 0) return '<span class="goal-picture sheet-b col-3 row-3" aria-hidden="true"></span>';

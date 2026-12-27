@@ -81,7 +81,7 @@
     const text = t('gameplay.levels.current') + ' → ' + t('gameplay.required_level');
     const tip = tipCard({ icon: 'lock', title, text, rows });
     const label = [title, ...missing.map(requirementText)].join(' · ');
-    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(title)}<small class="need-first">${escapeHtml(requirementName(missing[0]))} · ${escapeHtml(t('gameplay.level', { level: numeric(missing[0].level) }))}</small></span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
+    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(title)}</span><bdi>${missing.length}</bdi>${missing.map(item => `<span class="need-level">${escapeHtml(requirementName(item))} · ${escapeHtml(t('gameplay.level', { level: numeric(item.level) }))}</span>`).join('')}</button></li>${complete}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */

@@ -92,6 +92,10 @@
         setting.name = t('configuration.boosts.name');
         setting.description = t('configuration.boosts.hint');
       }
+      if (setting.key === 'gameplay.achievement_points_multiplier') {
+        setting.name = t('configuration.settings.achievement_points_multiplier');
+        setting.description = t('configuration.settings.achievement_points_multiplier_hint');
+      }
       if (setting.key === 'notifications.default_preset') {
         setting.name = t('configuration.preset.name');
         setting.description = t('configuration.preset.hint');
@@ -1108,13 +1112,20 @@
     const pick = pool => pool[Math.floor(Math.random() * pool.length)];
     function draw() {
       for (let attempt = 0; attempt < 20; attempt++) {
-        const stem = pick(botHandles);
-        const tail = pick(botEndings);
-        const name = pick([stem, stem, stem + tail[0], stem.toLowerCase() + '_' + tail.toLowerCase(),
-          stem.toLowerCase() + '_' + tail[0], stem[0] + tail, stem + tail, stem + tail]);
+        const draw = Math.floor(Math.random() * 100);
+        let name;
+        if (draw < 10) name = pick(botHandles.jokes);
+        else if (draw < 22) name = pick(botHandles.nicknames);
+        else if (draw < 45) name = pick(botHandles.handles);
+        else {
+          const prefix = pick(botHandles.prefixes);
+          const tail = pick(botHandles.tails);
+          name = prefix === tail ? tail : draw < 52 ? prefix + '_' + tail :
+            draw < 62 ? prefix + tail[0].toUpperCase() + tail.slice(1) : prefix + tail;
+        }
         if (botNamesValid([name], 1) && !taken.has(name.toLowerCase())) return name;
       }
-      return botHandles.find(name => !taken.has(name.toLowerCase()));
+      return botHandles.handles.find(name => !taken.has(name.toLowerCase()) && botNamesValid([name], 1));
     }
     const result = Array.from({ length: Math.min(count, 50) }, (_, index) => {
       if (previous[index] && !suggested.has(previous[index])) return previous[index];
@@ -1132,14 +1143,8 @@
   }
 
   function completeBotNames(names, count) {
-    // Draw without replacement. Even 50 custom entries cannot exhaust the pool.
-    const taken = new Set(names.map(s => s.toLowerCase()));
-    const pool = botHandles.filter(s => !taken.has(s.toLowerCase()));
-    const result = [...names];
-    while (result.length < Math.min(count, 50)) {
-      result.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
-    }
-    return result;
+    if (names.length >= Math.min(count, 50)) return names;
+    return generateBotNames(names, count, new Set()).result;
   }
 
   function planBots(dialog) {
@@ -1215,9 +1220,152 @@
     render();
   }
 
+  // Account ids are local to a shard. Keep the same identity for selection and row actions.
+  const botKey = bot => bot.shardId == null ? String(bot.id) : `${bot.shardId}:${bot.id}`;
+  const manageableBot = bot => ['active', 'paused'].includes(bot.state);
+  const batchLabel = (name, args) => t('configuration.bots.batch.' + name, args);
+  function botIdentity(bot) {
+    const name = `<span dir="auto">${escapeHtml(bot.username)}</span>`;
+    const params = new URLSearchParams({ id: bot.id });
+    if (bot.shardId != null) params.set('shard', bot.shardId);
+    const link = can('user:read') ? `<a href="${escapeHtml(`${apiPrefix}/players?${params}`)}">${name}</a>` : name;
+    return `${link}<span class="row-note">${escapeHtml(t('configuration.bots.universe'))} #${escapeHtml(bot.universeId)}</span>`;
+  }
+
+  function botSelection(list, found, selected) {
+    const all = $('[data-bot-page]', list);
+    const boxes = $$('[data-bot-index]', list);
+    const refresh = () => {
+      for (const box of boxes) box.checked = selected.has(botKey(found[box.dataset.botIndex]));
+      all.disabled = boxes.length === 0;
+      all.checked = !all.disabled && boxes.every(box => box.checked);
+      all.indeterminate = !all.checked && boxes.some(box => box.checked);
+      const picked = [...selected.values()];
+      $('[data-bot-count]', list).textContent = batchLabel('count', { count: formatNumber(picked.length) });
+      $('[data-bot-tools]', list).hidden = !picked.length;
+      $('[data-act="batch-pause"]', list).disabled = !picked.some(bot => bot.state === 'active');
+      $('[data-act="batch-resume"]', list).disabled = !picked.some(bot => bot.state === 'paused');
+    };
+    const mark = (box, checked) => {
+      const bot = found[box.dataset.botIndex];
+      if (checked) selected.set(botKey(bot), bot);
+      else selected.delete(botKey(bot));
+    };
+    for (const box of boxes) box.addEventListener('change', () => { mark(box, box.checked); refresh(); });
+    all.addEventListener('change', () => { boxes.forEach(box => mark(box, all.checked)); refresh(); });
+    refresh();
+    return () => { selected.clear(); refresh(); all.focus(); };
+  }
+
+  // Only the fields explicitly entered are sent. In particular false and midnight are choices.
+  async function botBatchPlan(action, selected) {
+    const title = batchLabel(action);
+    if (!['edit', 'pause', 'resume'].includes(action)) return;
+    const bots = [...selected.values()].filter(bot => manageableBot(bot) &&
+      (action === 'edit' || bot.state === (action === 'pause' ? 'active' : 'paused')));
+    if (!bots.length) return;
+    if (action !== 'edit') {
+      const state = action === 'pause' ? 'paused' : 'active';
+      return { title, bots, action, changes: {}, describe: bot => [
+        t('configuration.bots.state.' + bot.state), t('configuration.bots.state.' + state)
+      ] };
+    }
+    if (!can('bot:config')) return;
+    const fields = [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() },
+      ...botFields()].map(field => ({ ...field, optional: true, none: batchLabel('keep'),
+        ...(field.type === 'check' ? { type: 'choice', options: [[true, t('configuration.on')], [false, t('configuration.off')]] } : {}) }));
+    const values = await askFields({ title, text: batchLabel('hint'), fields, values: {}, confirm: t('configuration.review'),
+      check: values => Object.values(values).some(value => value != null) ? '' : t('configuration.unchanged') });
+    if (!values) return;
+    const included = fields.filter(field => values[field.name] != null);
+    const changes = Object.fromEntries(included.map(({ name }) => [name, values[name]]));
+    const describe = row => included.map(field => `${field.label}: ${showValue(field, row[field.name])}`).join(', ');
+    return { title, bots, action, changes, describe: bot => [describe(bot), describe(changes)] };
+  }
+
+  async function submitBotBatch(plan, reason, selected, progress) {
+    const failures = [];
+    for (const [index, bot] of plan.bots.entries()) {
+      progress(index + 1);
+      const shard = shardOf(bot);
+      try {
+        // Each write can advance its shard revision. Check the reviewed values again before using a new one.
+        const revision = await readRevision(shard);
+        const { bots: [now] } = await staffApi(`/api/admin/bots?limit=1&after=${bot.id - 1}`, { headers: shard });
+        if (!now || now.id !== bot.id || now.universeId !== bot.universeId || now.state !== bot.state ||
+            now.username !== bot.username || Object.keys(plan.changes).some(key => now[key] !== bot[key])) {
+          throw new Error(t('configuration.conflict.title'));
+        }
+        const editing = plan.action === 'edit';
+        const result = await staffApi(`/api/admin/bots/${bot.id}${editing ? '' : '/' + plan.action}`, {
+          method: editing ? 'PATCH' : 'POST',
+          headers: { ...shard, 'X-Universus-Seen-Revision': revision },
+          body: jsonBody({ ...plan.changes, reason, commandId: crypto.randomUUID() })
+        });
+        if (result.waiting) throw new Error(t('shell.grant_waiting'));
+        selected.delete(botKey(bot));
+      } catch (error) {
+        failures.push({ bot, message: error.message });
+        // Cancelling a proof must stop the batch, without prompting again for every remaining bot.
+        if (error.status === 401 || error.code === 'step_up_required' || error.message === t('admin.step_up.cancelled')) {
+          for (const remaining of plan.bots.slice(index + 1)) failures.push({ bot: remaining, message: error.message });
+          break;
+        }
+      }
+    }
+    return failures;
+  }
+
+  async function manageBots(action, selected, reload) {
+    const plan = await botBatchPlan(action, selected);
+    if (!plan) return;
+    const { title, bots, describe } = plan;
+    const identify = bot => `${bot.username} (#${bot.id}, ${t('configuration.bots.universe')} #${bot.universeId})`;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'editor';
+    dialog.setAttribute('aria-labelledby', 'batch-title');
+    const review = comparison(t('configuration.compare.caption'),
+      [t('configuration.name'), t('configuration.compare.old'), t('configuration.compare.new')],
+      bots.map(bot => [identify(bot), ...describe(bot)]));
+    dialog.innerHTML = `<h2 id="batch-title">${escapeHtml(title)}</h2><p>${escapeHtml(batchLabel('review', { count: bots.length, total: selected.size }))}</p>
+      <form class="stacked-form" method="post" novalidate>${review}${reasonField('batch-reason')}<p class="form-feedback" role="status"></p>
+        <div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>
+        <button type="submit">${escapeHtml(title)}</button></div></form>`;
+    const form = $('form', dialog);
+    let running = false;
+    dialog.addEventListener('cancel', event => { if (running) event.preventDefault(); });
+    dialog.addEventListener('click', event => { if (running && event.target === dialog) event.stopImmediatePropagation(); });
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (running || !validateForm(form)) return;
+      running = true;
+      $('[data-close]', form).disabled = true;
+      form.elements.reason.readOnly = true;
+      submitForm(form, t('admin.saving'), async () => {
+        try {
+          const failures = await submitBotBatch(plan, form.elements.reason.value.trim(), selected,
+            count => feedback(form, `${t('admin.saving')} ${count}/${bots.length}`));
+          const result = batchLabel('result', { count: bots.length - failures.length, total: bots.length });
+          dialog.close();
+          showDetails(title, `<p>${escapeHtml(result)}</p><ul class="entries">${failures.map(({ bot, message }) =>
+            `<li><strong>${escapeHtml(identify(bot))}</strong> ${escapeHtml(message)}</li>`).join('')}</ul>`);
+          await reload();
+        } finally {
+          running = false;
+          $('[data-close]', form).disabled = false;
+          form.elements.reason.readOnly = false;
+        }
+      });
+    });
+    document.body.append(dialog);
+    openDialog(dialog);
+  }
+
   registerView('bots', (root) => {
     root.innerHTML = '<div data-overview></div><div data-list></div>';
     const filter = { universeId: '', state: '' };
+    const selected = new Map();
     const list = $('[data-list]', root);
     const both = () => Promise.all([overview(), bots()]);
     const overview = () => loadPanel($('[data-overview]', root), () => staffApi('/api/admin/bots/overview'), ({ enabled, universes }, seen) => {
@@ -1297,13 +1445,22 @@
       const show = () => loadPanel(list, read, ({ rows: found, more, universes, enabled }, seen) => {
         const paused = bot => enabled === false || universes.some(one => one.universeId === bot.universeId && one.paused);
         const reload = bots;
+        for (const bot of found) {
+          if (!manageableBot(bot)) selected.delete(botKey(bot));
+          else if (selected.has(botKey(bot))) selected.set(botKey(bot), bot);
+        }
+        const controls = `<div class="toolbar"><label><input type="checkbox" data-bot-page> ${escapeHtml(batchLabel('page'))}</label>
+          <span role="status" data-bot-count></span><div data-bot-tools hidden>${actions(
+            actButton('batch-pause', '', batchLabel('pause')), actButton('batch-resume', '', batchLabel('resume')),
+            can('bot:config') && actButton('batch-edit', '', batchLabel('edit')), actButton('batch-clear', '', batchLabel('clear'))
+          )}</div></div>`;
         const select = (name, label, options) => `<label for="bots-${name}">${escapeHtml(label)}<select id="bots-${name}" data-filter="${name}"><option value="">${escapeHtml(t('configuration.all'))}</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${String(value) === filter[name] ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
-        list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}</div>${dataTable({
+        list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}</div>${controls}${dataTable({
           caption: t('configuration.bots.list_caption'),
           rows: found,
           empty: t('configuration.bots.none'),
           columns: [
-            { label: t('configuration.name'), value: (bot) => bot.username },
+            { label: t('configuration.name'), html: (bot) => `${manageableBot(bot) ? `<input type="checkbox" data-bot-index="${found.indexOf(bot)}" aria-label="${escapeHtml(batchLabel('select', { name: bot.username }))}"> ` : ''}${botIdentity(bot)}` },
             { label: t('configuration.bots.state'), html: (bot) => statusChip(t(`configuration.bots.state.${bot.state}`), BOT_TONES[bot.state]) },
             { label: t('configuration.bots.personality'), value: (bot) => t(`configuration.bots.personality.${bot.personality}`) },
             { label: t('configuration.bots.difficulty'), number: true, value: (bot) => formatNumber(bot.difficulty) },
@@ -1313,23 +1470,28 @@
             { label: t('configuration.bots.failures'), html: (bot) => bot.failures ? `${statusChip(formatNumber(bot.failures), 'danger')} ${escapeHtml(bot.lastError || '')}` : '–' },
             { label: t('configuration.actions'), html: (bot) => actions(
               bot.canViewGame && actButton('inspect', found.indexOf(bot) + 1, t('admin.view_bot'), bot.username),
-              actButton('turns', bot.id, t('configuration.bots.what'), bot.username),
-              can('bot:config') && ['active', 'paused'].includes(bot.state) && actButton('edit', bot.id, t('configuration.change'), bot.username),
-              bot.state === 'active' && actButton('pause', bot.id, t('configuration.bots.pause_one'), bot.username),
-              bot.state === 'paused' && actButton('resume', bot.id, t('configuration.bots.resume_one'), bot.username),
-              ['active', 'paused'].includes(bot.state) && actButton('remove', bot.id, t('configuration.bots.remove'), bot.username, 'danger')
+              actButton('turns', botKey(bot), t('configuration.bots.what'), bot.username),
+              can('bot:config') && ['active', 'paused'].includes(bot.state) && actButton('edit', botKey(bot), t('configuration.change'), bot.username),
+              bot.state === 'active' && actButton('pause', botKey(bot), t('configuration.bots.pause_one'), bot.username),
+              bot.state === 'paused' && actButton('resume', botKey(bot), t('configuration.bots.resume_one'), bot.username),
+              ['active', 'paused'].includes(bot.state) && actButton('remove', botKey(bot), t('configuration.bots.remove'), bot.username, 'danger')
             ) }
           ]
         })}${pageButtons(number, more)}`);
         $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; bots(); }));
-        const find = (id) => found.find((bot) => String(bot.id) === id);
+        const clearSelection = botSelection(list, found, selected);
+        const find = (id) => found.find((bot) => botKey(bot) === id);
         const pick = (bot) => ({ showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
         const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
           title: `${title}: ${find(id).username}`, command: true, seen, shard: shardOf(find(id)), reload: both, confirm: title,
           rows: [[t('configuration.bots.state'), t(`configuration.bots.state.${find(id).state}`), t(`configuration.bots.state.${to}`)]],
-          request: () => ({ path: `/api/admin/bots/${id}/${action}` }), ...extra
+          request: () => ({ path: `/api/admin/bots/${find(id).id}/${action}` }), ...extra
         });
         wireActions(list, {
+          'batch-clear': clearSelection,
+          'batch-pause': () => manageBots('pause', selected, both),
+          'batch-resume': () => manageBots('resume', selected, both),
+          'batch-edit': () => manageBots('edit', selected, both),
           first: () => bots(),
           next: () => { number += 1; return show(); },
           inspect: (index) => {
@@ -1341,9 +1503,9 @@
             title: `${t('configuration.change')}: ${find(id).username}`, command: true, seen, reload, shard: shardOf(find(id)),
             fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields()],
             wire: planBots, values: pick(find(id)),
-            request: (values) => ({ path: `/api/admin/bots/${id}`, method: 'PATCH', body: values }),
+            request: (values) => ({ path: `/api/admin/bots/${find(id).id}`, method: 'PATCH', body: values }),
             current: async () => {
-              const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${Number(id) - 1}`, { headers: shardOf(find(id)) });
+              const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${find(id).id - 1}`, { headers: shardOf(find(id)) });
               return pick(now[0]);
             }
           }),
@@ -1360,7 +1522,7 @@
 
   async function showBotTurns(bot) {
     let turns;
-    try { ({ turns } = await staffApi(`/api/admin/bots/${bot.id}/turns`)); }
+    try { ({ turns } = await staffApi(`/api/admin/bots/${bot.id}/turns`, { headers: shardOf(bot) })); }
     catch (error) { return notify({ tone: 'danger', text: error.message }); }
     showDetails(t('configuration.bots.what_of', { name: bot.username }), dataTable({
       caption: t('configuration.bots.turns_caption'),

@@ -73,7 +73,7 @@
     const { event = notice.type, code, name } = notice.metadata || {};
     if (notice.metadata?.isDemolition && event === 'building_complete') return t('social.notice.building_demolished');
     if (notice.metadata?.isDemolition && event === 'order_failed') return t('social.notice.demolition_failed');
-    if (event === 'achievement_unlocked') return code ? t('social.notice.achievement_unlocked', { name: achievementName({ code, name: name || notice.title || '' }) }) : notice.title || noticeType(event);
+    if (event === 'achievement_unlocked') return code ? t('social.notice.achievement_unlocked', { name: achievementName({ code, names: notice.metadata?.names, name: name || notice.title || '' }) }) : notice.title || noticeType(event);
     return texts[`social.notice.${event}`] ? t(`social.notice.${event}`) : notice.title || noticeType(notice.type);
   }
   /** The variant of the text: a notice may tell of a success or a failure. */

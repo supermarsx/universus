@@ -13,6 +13,7 @@
   const gatewayName = (name) => GATEWAYS[name] || pretty(name);
   const when = (unix) => unix ? formatDateTime(unix * 1000) : '–';
   const darkMatter = (amount) => t('configuration.dark_matter', { count: amount });
+  const matterPicture = amount => icon('darkMatter') + ' ' + escapeHtml(darkMatter(amount));
 
   function paymentGiftFacts({ gift, credited }) {
     if (!gift) return [];
@@ -21,7 +22,7 @@
     const rows = [[t('configuration.payments.delivery'), escapeHtml(delivery)]];
     if (gift.userId) rows.push([t('configuration.payments.recipient'), buyer(gift)]);
     if (gift.redeemedAt) rows.push([t('configuration.payments.redeemed_at'), escapeHtml(when(gift.redeemedAt))]);
-    rows.push([t('configuration.payments.credited'), escapeHtml(darkMatter(credited))]);
+    rows.push([t('configuration.payments.credited'), matterPicture(credited)]);
     return rows;
   }
 
@@ -68,7 +69,7 @@
           columns: [
             { label: t('configuration.payments.reference'), html: (order) => `<code>${escapeHtml(order.reference)}</code>${order.isTest ? ` ${statusChip(t('configuration.payments.test'), 'info')}` : ''}` },
             { label: t('configuration.payments.player'), html: buyer },
-            { label: t('configuration.payments.amount'), number: true, html: (order) => `${escapeHtml(formatMoney(order.amountMinor, order.currency))}<span class="row-note">${escapeHtml(darkMatter(order.darkMatter))}</span>` },
+            { label: t('configuration.payments.amount'), number: true, html: (order) => `${escapeHtml(formatMoney(order.amountMinor, order.currency))}<span class="row-note">${matterPicture(order.darkMatter)}</span>` },
             { label: t('configuration.payments.state'), html: (order) => `${orderState(order)}${order.attention?.length ? ` ${statusChip(t('configuration.payments.attention'), 'danger')}` : ''}${order.review === 'waiting' ? ` ${statusChip(t('configuration.payments.review_open'), 'warn')}` : ''}` },
             { label: t('configuration.payments.gateway'), value: (order) => gatewayName(order.provider) },
             { label: t('configuration.when'), value: (order) => when(order.createdAt) },
@@ -106,7 +107,7 @@
         <p>${orderState(order)}${order.review === 'waiting' ? ` ${statusChip(t('configuration.payments.review_open'), 'warn')}` : ''}${order.isTest ? ` ${statusChip(t('configuration.payments.test'), 'info')}` : ''}${order.attention?.length ? ` ${statusChip(t('configuration.payments.attention'), 'danger')} ${escapeHtml(attentionWords(order.attention))}` : ''}</p>
         ${facts([
           [t('configuration.payments.amount'), escapeHtml(money(order.amountMinor))],
-          [t('configuration.payments.content'), escapeHtml(darkMatter(order.darkMatter))],
+          [t('configuration.payments.content'), matterPicture(order.darkMatter)],
           [t('configuration.payments.buyer'), buyer(order)],
           ...paymentGiftFacts(order),
           [t('configuration.payments.pack'), escapeHtml(order.pack)],
@@ -248,7 +249,7 @@
       const id = (grant) => `${grant.shardId ?? ''}/${grant.id}`;
       const decidable = (grant) => grant.state === 'waiting' && (!grant.own || grant.soleAdminMayApprove) && can('payments:refund') && can(grant.permission);
       target.innerHTML = `${missingShards(unavailableShards)}${section(t('configuration.given'), dataTable({ caption: t('configuration.given.caption'), rows: grants, empty: t('configuration.given.none'), columns: [
-        { label: t('configuration.given.what'), html: (grant) => `${escapeHtml(darkMatter(grant.darkMatter))}<span class="row-note">${escapeHtml(grantKind(grant))}${grant.openEnded ? `, ${escapeHtml(t('configuration.given.each'))}` : ''}</span>` },
+        { label: t('configuration.given.what'), html: (grant) => `${matterPicture(grant.darkMatter)}<span class="row-note">${escapeHtml(grantKind(grant))}${grant.openEnded ? `, ${escapeHtml(t('configuration.given.each'))}` : ''}</span>` },
         { label: t('configuration.given.for'), html: (grant) => `<bdi>${escapeHtml(grantFor(grant))}</bdi>` },
         { label: t('configuration.given.by'), html: (grant) => `${person(grant.requestedBy)}<span class="row-note">${escapeHtml(when(grant.createdAtUnix))}</span>` },
         { label: t('admin.field.reason'), html: (grant) => `<span class="long-text">${escapeHtml(grant.reason)}</span>` },
@@ -276,7 +277,7 @@
       const allowed = can('payments:prices');
       target.innerHTML = `${section(t('configuration.payments.packs'), dataTable({ caption: t('configuration.payments.packs_caption'), rows: packs, empty: t('configuration.payments.no_packs'), columns: [
         { label: t('configuration.payments.pack'), html: (pack) => `<code>${escapeHtml(pack.code)}</code>` },
-        { label: t('configuration.payments.content'), number: true, value: (pack) => darkMatter(pack.darkMatter) },
+        { label: t('configuration.payments.content'), number: true, html: (pack) => matterPicture(pack.darkMatter) },
         ...currencies.map((currency) => ({ label: currency, number: true, value: (pack) => pack.prices[currency] ? formatMoney(pack.prices[currency], currency) : '–' })),
         { label: t('configuration.payments.state'), html: (pack) => onSale(pack.active) },
         ...(allowed ? [{ label: t('configuration.actions'), html: (pack) => actButton('pack', pack.code, t('configuration.change'), pack.code) }] : [])
@@ -395,7 +396,7 @@
       const allowed = can('game:config');
       target.innerHTML = section(t('configuration.shop.items'), dataTable({ caption: t('configuration.shop.items_caption'), rows: items, empty: t('configuration.shop.no_items'), columns: [
         { label: t('configuration.shop.item'), html: (item) => `<code>${escapeHtml(item.code)}</code><span class="row-note">${escapeHtml(wordFor('configuration.shop.category', item.category))}</span>` },
-        { label: t('configuration.shop.price'), number: true, value: (item) => darkMatter(item.price) },
+        { label: t('configuration.shop.price'), number: true, html: (item) => matterPicture(item.price) },
         { label: t('configuration.shop.duration'), number: true, value: (item) => item.durationHours ? t('configuration.hours', { count: item.durationHours }) : '–' },
         { label: t('configuration.shop.effects'), html: (item) => Object.entries(item.effects).map((entry) => `<span class="row-note">${escapeHtml(effectText(item, entry))}</span>`).join('') || '–' },
         { label: t('configuration.payments.state'), html: (item) => onSale(item.active) },
@@ -435,7 +436,7 @@
         { label: t('configuration.name'), html: (one) => `<span class="row-title">${escapeHtml(one.name)}</span><code>${escapeHtml(one.code)}</code>` },
         { label: t('configuration.shop.kind'), value: (one) => t(`configuration.shop.kind.${one.kind}`) },
         { label: t('configuration.shop.rarity'), value: (one) => t(`configuration.shop.rarity.${one.rarity}`) },
-        { label: t('configuration.shop.price'), number: true, value: (one) => one.price ? darkMatter(one.price) : '–' },
+        { label: t('configuration.shop.price'), number: true, html: (one) => one.price ? matterPicture(one.price) : '–' },
         { label: t('configuration.shop.matrix_level'), number: true, value: (one) => one.matrixLevel ? formatNumber(one.matrixLevel) : '–' },
         { label: t('configuration.payments.state'), html: (one) => onSale(one.active) },
         ...(allowed ? [{ label: t('configuration.actions'), html: (one) => actButton('edit', one.code, t('configuration.change'), one.name) }] : [])

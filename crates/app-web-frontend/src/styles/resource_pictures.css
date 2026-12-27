@@ -1,11 +1,3 @@
-:root {
-  --shop-legends: url(static:shop-legends.webp);
-  --shop-avatars: url(static:shop-avatars.webp);
-  --shop-premium: url(static:shop-premium.webp);
-  --shop-matrix: url(static:shop-matrix.webp);
-  --shop-matter: url(static:shop-matter.webp);
-}
-
 /* The picture covers a line symbol. If loading fails or forced colours are
    active, the symbol is still there at exactly the same size. */
 .resource-picture {
@@ -60,7 +52,7 @@
 }
 /* Move the reflections within the icon. Keep the amount and the photo still. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  :root[data-motion="full"] :is(.resource, .cost li:hover, .amount:hover, .order-card:hover, .thing-facts, .level-scroll [data-step="next"]) .resource-picture:has(> img:not([hidden]))::after {
+  :root[data-motion="full"] :is(.resource, .colony-stock li:hover, .cost li:hover, .amount:hover, .order-card:hover, .thing-facts, .level-scroll [data-step="next"]) .resource-picture:has(> img:not([hidden]))::after {
     content: "";
     grid-area: 1 / 1;
     place-self: stretch;

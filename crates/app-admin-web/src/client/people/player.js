@@ -14,9 +14,9 @@
   };
   const siteName = (site, moon) => `${written(site.name || t(moon ? 'people.moon' : 'people.planet'))} ${moon ? '' : place(site)}`;
 
-  function siteCard(site, moon, own) {
+  function colonyActions({ site, moon, planet }, own) {
     const kind = moon ? 'moon' : 'planet';
-    const about = `${site.name || ''} ${moon ? '' : place(site)}`;
+    const about = `${site.name || t('people.' + kind)} ${planet ? place(planet) : ''}`;
     const tools = [
       can('game:resources') ? button('resources', t('people.resources'), { id: site.id, value: kind, about }) : '',
       can('game:resources') ? button('units', t('people.units'), { id: site.id, value: kind, about }) : '',
@@ -24,12 +24,40 @@
       can('game:resources') ? button('building', t('people.building'), { id: site.id, value: kind, about }) : '',
       !moon && can('user:write') ? button('move', t('people.move'), { id: site.id, about }) : ''
     ].join('');
-    return `<article class="site"><h3>${siteName(site, moon)} <small>${say(moon ? 'people.moon' : 'people.planet')} ${escapeHtml(String(site.id))}</small></h3>
-      ${costList(Object.fromEntries(RESOURCES.map((name) => [name, Math.floor(numeric(site[name]))])))}
-      <details><summary>${say('people.buildings')}</summary>${amounts(site, BUILDINGS)}</details>
-      <details><summary>${say('people.ships')}</summary>${amounts(site, SHIPS)}</details>
-      <details><summary>${say('people.defences')}</summary>${amounts(site, DEFENCES)}</details>
-      ${tools ? `<div class="button-row">${tools}</div>` : ''}</article>`;
+    return tools ? `<div class="button-row">${tools}</div>` : nothing;
+  }
+
+  function colonyTable({ planets, moons }, own) {
+    // Keep each moon under its parent. A partial response still shows unpaired moons.
+    const rows = [];
+    const remaining = new Set(moons);
+    for (const planet of planets) {
+      rows.push({ site: planet, moon: false, planet });
+      for (const site of remaining) {
+        if (site.planet_id !== planet.id) continue;
+        rows.push({ site, moon: true, planet });
+        remaining.delete(site);
+      }
+    }
+    for (const site of remaining) rows.push({ site, moon: true });
+    const columns = [
+      { label: t('people.colonies.site'), html: ({ site, moon, planet }) => {
+        const type = moon ? 'people.moon' : 'people.planet';
+        return `<span class="colony-name${moon ? ' is-moon' : ''}">${icon(moon ? 'moons' : 'planet')} ${written(site.name || t(type))}</span>
+          <span class="row-note">${say(type)} #${escapeHtml(String(site.id))}</span>${planet ? `<span class="colony-place">${place(planet)}</span>` : ''}`;
+      } },
+      { label: t('people.resources'), html: ({ site }) => `<ul class="colony-stock">${[...RESOURCES, ...(site.energy != null ? ['energy'] : [])].map(key =>
+        `<li class="resource-${key}">${icon(key)}<span class="sr-only">${say('shell.resource.' + key)}</span>${escapeHtml(formatNumber(Math.floor(numeric(site[key]))))}</li>`
+      ).join('')}</ul>` },
+      { label: t('people.colonies.inventory'), html: ({ site }) => [
+        ['people.buildings', BUILDINGS], ['people.ships', SHIPS], ['people.defences', DEFENCES]
+      ].map(([label, keys]) => `<details><summary>${say(label)}</summary>${amounts(site, keys)}</details>`).join('') }
+    ];
+    if (can('game:resources') || can('user:write')) {
+      columns.push({ label: t('name.actions'), html: item => colonyActions(item, own) });
+    }
+    const table = dataTable({ caption: t('people.colonies'), rows, columns, empty: t('people.colonies.none') });
+    return `<div class="colonies">${table}</div>`;
   }
 
   function banHistory(ban) {
@@ -293,11 +321,11 @@
         <section class="panel player-head"><h2>${written(row.username)}</h2>
           ${awards ? `<div class="profile-awards">${awards}</div>` : ''}
           ${own ? `<p class="callout">${say('people.own')}</p>` : ''}
-          ${facts([[t('people.id'), escapeHtml(String(row.id))], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
+          ${facts([[t('people.id'), escapeHtml(String(row.id))], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
         </section>
         ${tools}${playerChecks(row)}
         <section class="panel">${tabbed(t('people.parts'), [
-          ['colonies', t('people.colonies'), `<div class="sites">${row.planets.map((site) => siteCard(site, false, own)).join('')}${row.moons.map((site) => siteCard(site, true, own)).join('')}</div>${row.planets.length ? '' : emptyState(t('people.colonies.none'))}`],
+          ['colonies', t('people.colonies'), colonyTable(row, own)],
           ['work', t('people.work'), `${dataTable({
             caption: t('people.fleets'), rows: row.fleets, empty: t('people.fleets.none'), columns: [
               { label: t('people.fleet'), value: (item) => `${pretty(item.missionType)} ${item.fleetId}` },

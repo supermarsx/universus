@@ -139,7 +139,7 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     document.body.innerHTML = '<div id="root"></div>';
     const texts = ${JSON.stringify(words)}, t = (k, v = {}) => (texts[k] || k).replace(/\\{(\\w+)\\}/g, (_, key) => v[key]);
     const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-    const escapeHtml = s => String(s).replaceAll('<', '&lt;'), icon = n => '<i data-symbol="' + n + '"></i>', tipText = () => '';
+    const escapeHtml = s => String(s).replaceAll('<', '&lt;'), icon = n => '<i class="icon" data-symbol="' + n + '"></i>', tipText = () => '';
     const playerName = n => '<bdi>' + escapeHtml(n) + '</bdi>', named = t, id = String, shortOf = () => '12:00', numeric = Number;
     const formatNumber = String, query = () => new URLSearchParams(), serverNow = Date.now, unixOf = Number;
     const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, refuse = () => {}, feedback = () => {};
@@ -211,11 +211,12 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   })()`);
   const actionsFit = () => page.js(`Array.from(document.querySelectorAll('.line-tools')).every(tools => {
     const row = tools.closest('[data-line]').getBoundingClientRect();
-    const meta = tools.closest('[data-line]').querySelector('.chat-meta').getBoundingClientRect();
+    if (getComputedStyle(tools).position !== 'absolute') return false;
+    const top = tools.getBoundingClientRect().top;
     return [...tools.children].every(button => {
       const r = button.getBoundingClientRect();
       return r.width >= 24 && r.left >= row.left && r.right <= row.right + 1 &&
-        (r.left >= meta.right || r.top >= meta.bottom);
+        Math.abs(r.top - top) <= 2;
     });
   })`);
   assert(await portraitVisible('[data-line="8"]'));
@@ -254,6 +255,35 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     return [row.offsetHeight, row.getBoundingClientRect().top, scroll.scrollHeight, scroll.scrollTop];
   })()`);
   const beforeMenu = await lineGeometry();
+  const toolsVisible = () => page.js('getComputedStyle(document.querySelector(".line-tools")).opacity === "1"');
+  const moveAway = () => page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  const point = await page.js(`(() => {
+    const row = document.querySelector('.chat-line');
+    row.scrollIntoView({block:'center'});
+    const box = row.querySelector('.chat-initial').getBoundingClientRect();
+    return { x: box.left + box.width/2, y: box.top + box.height/2 };
+  })()`);
+  const hover = () => page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  await moveAway();
+  assert.equal(await toolsVisible(), false);
+  await hover();
+  assert(await toolsVisible());
+  assert.deepEqual(await lineGeometry(), beforeMenu);
+  await moveAway();
+  assert.equal(await toolsVisible(), false);
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  assert(await page.until('document.activeElement.matches(".chat-line")', 1500));
+  assert(await toolsVisible());
+  assert.deepEqual(await lineGeometry(), beforeMenu);
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await moveAway();
+  assert(await page.tabTo('[data-chat-reply]', 5));
+  assert(await toolsVisible());
+  await page.key('Escape');
+  assert.equal(await toolsVisible(), false);
+  await hover();
   await page.click('[data-chat-more]');
   assert.equal(await page.js('document.activeElement.hasAttribute("data-block-author")'), true);
   assert.deepEqual(await lineGeometry(), beforeMenu);
@@ -271,6 +301,7 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   await page.click('#chat-text');
   assert(await page.js('document.querySelector(".chat-extra").hidden && document.querySelector("[data-chat-more]").getAttribute("aria-expanded") === "false"'));
   assert.equal(await page.js('document.querySelectorAll(".line-tools :is([data-chat-private],[data-report-line])").length'), 2);
+  await hover();
   await page.click('[data-report-line]');
   assert.equal(await page.js('window.report'), '/api/chat/lines/8/report');
   await page.click('[data-chat-private]');
@@ -298,10 +329,21 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   const fits = () => page.js('Array.from(document.querySelectorAll(".chat-scroll, .chat-line")).every(n => n.scrollWidth <= n.clientWidth + 1)');
   assert.equal(await fits(), true);
   await page.js('document.querySelector("#root").classList.add("chat-compact")');
+  const inlineTabs = () => page.js(`[...document.querySelectorAll('.chat .tab')].every(tab => {
+    const icon = tab.querySelector('.chat-kind').getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(tab.querySelector('.chat-kind').nextSibling);
+    const label = range.getBoundingClientRect();
+    return icon.width > 0 && icon.right <= label.left && Math.abs(icon.top + icon.height/2 - label.top - label.height/2) < 3 &&
+      range.getClientRects().length === 1 && tab.scrollWidth <= tab.clientWidth + 1;
+  })`);
+  assert(await inlineTabs());
+  assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
   assert.equal(await fits(), true);
   assert(await actionsFit());
   assert(await portraitVisible('[data-line="8"]'));
   await page.size(1100, 800);
+  assert(await inlineTabs());
   assert(await portraitVisible('[data-line="8"]'));
   assert(await actionsFit());
   await page.js('document.querySelector("#root").classList.remove("chat-compact")');

@@ -110,6 +110,27 @@
     const jump = row => { row?.focus({ preventScroll: true }); row?.scrollIntoView({ block: 'nearest' }); };
     label.addEventListener('click', () => jump(find(replying)));
 
+    // A row already accepts focus for reply jumps. Tapping plain text selects it
+    // without replacing links, text selection or the normal keyboard tab order.
+    log.addEventListener('click', event => {
+      const row = event.target.closest('[data-line]');
+      if (!row || event.target.closest('button, a, input') || window.getSelection()?.isCollapsed === false) return;
+      row.focus({ preventScroll: true });
+    });
+    function placeTools(event) {
+      const row = event.target.closest('[data-line]');
+      if (!row || (event.type === 'pointerover' && row.contains(event.relatedTarget))) return;
+      const tools = $('.line-tools', row);
+      const clip = log.closest('.chat-scroll').getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      const height = tools.offsetHeight;
+      const above = bounds.top - Math.max(0, clip.top) >= height;
+      tools.classList.toggle('above', above);
+      tools.classList.toggle('below', !above && Math.min(innerHeight, clip.bottom) - bounds.bottom >= height);
+    }
+    log.addEventListener('pointerover', placeTools);
+    log.addEventListener('focusin', placeTools);
+
     let expanded, dismissTools;
     function closeTools(focus = false) {
       if (!expanded) return;
@@ -189,6 +210,11 @@
       if (menu && event.key === 'Escape') {
         menu.closest('[data-line]')?.querySelector('[data-reaction-picker]').focus();
         closePicker();
+        return;
+      }
+      if (event.key === 'Escape' && event.target.closest('[data-line]')) {
+        event.stopPropagation();
+        input.focus({ preventScroll: true });
       }
     });
     log.addEventListener('click', async event => {

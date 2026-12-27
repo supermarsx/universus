@@ -229,7 +229,7 @@ async fn page(
     OriginalUri(uri): OriginalUri,
 ) -> Html<String> {
     let body = if uri.query() == Some("ended=1") {
-        r#"<p class="lead">{{shell.staff_view.ended}}</p>"#
+        r#"<p class="lead">{{shell.staff_view.ended}}</p><p role="status" data-view-ended>{{shell.staff_view.close_tab}}</p>"#
     } else {
         r#"<form class="auth-form" data-auth-form="staff-view" method="post" novalidate><p class="form-feedback" role="status"></p></form>"#
     };
@@ -387,6 +387,18 @@ mod tests {
             // No app for staff, and no worker.
             assert!(!html.contains(r#"rel="manifest""#), "{path}");
             assert!(!html.contains(r#"name="service-worker""#), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_ended_page_offers_to_close_the_view_tab() {
+        for (path, ended) in [(PATH, false), (ENDED, true)] {
+            let response = ask(Method::GET, path, "").await;
+            let body = hyper::body::to_bytes(response.into_body()).await.unwrap();
+            let html = String::from_utf8(body.to_vec()).unwrap();
+            assert_eq!(html.contains("data-view-ended"), ended);
+            assert_eq!(html.contains(r#"data-auth-form="staff-view""#), !ended);
+            assert!(!html.contains("{{shell.staff_view."));
         }
     }
 

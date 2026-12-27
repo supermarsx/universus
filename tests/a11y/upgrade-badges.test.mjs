@@ -137,7 +137,7 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
       for (const head of document.querySelectorAll('.building-tools')) {
         if (head.getBoundingClientRect().top < head.parentElement.querySelector('.order-pay').getBoundingClientRect().bottom) bad.push('actions above costs');
         const [tree, level] = [...head.parentElement.querySelectorAll('.order-head .facility-level > *')].map(element => element.getBoundingClientRect());
-        if (tree.right > level.left || Math.abs(tree.y + tree.height / 2 - level.y - level.height / 2) > 1 || tree.bottom > head.parentElement.querySelector('.order-pay').getBoundingClientRect().top) bad.push('tree and level');
+        if (Math.abs(tree.height - level.height) > 2 || tree.right > level.left || Math.abs(tree.y + tree.height / 2 - level.y - level.height / 2) > 1 || tree.bottom > head.parentElement.querySelector('.order-pay').getBoundingClientRect().top) bad.push('tree and level');
         const [build, output, demolish] = [...head.querySelectorAll('button')].map(button => button.getBoundingClientRect());
         if (Math.abs(build.left - head.getBoundingClientRect().left) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('footer controls');
       }
@@ -264,6 +264,13 @@ test('the facility arrow navigates and the rest of the picture opens details', a
   const result = await page.js(`(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect();
     const card = rect('.art'), link = rect('.facility-link');
+    const storage = document.querySelector('[data-storage-way]');
+    storage.hidden = false;
+    storage.innerHTML = '<a class="wait-way" href="/buildings?for=metal_storage">M</a>';
+    const shortcut = rect('.art .wait-way');
+    if (shortcut.right > link.left || shortcut.bottom > card.bottom || card.bottom - shortcut.bottom > 12) return [shortcut.toJSON(), link.toJSON(), card.toJSON()];
+    document.elementFromPoint(shortcut.x + shortcut.width / 2, shortcut.y + shortcut.height / 2).click();
+    if (window.destination !== '/buildings?for=metal_storage' || document.querySelector('dialog')) return [window.destination,document.elementFromPoint(shortcut.x + shortcut.width / 2, shortcut.y + shortcut.height / 2).className];
     document.elementFromPoint(link.x + link.width / 2, link.y + link.height / 2).click();
     const navigated = window.destination === '/shipyard' && !document.querySelector('dialog');
     document.elementFromPoint(card.x + card.width / 2, card.y + card.height / 2).click();

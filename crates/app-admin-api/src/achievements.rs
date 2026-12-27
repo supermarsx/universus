@@ -28,6 +28,7 @@ pub const POLICIES: &[RoutePolicy] = &[
     RoutePolicy::new("POST", "/api/admin/events", MANAGE),
     RoutePolicy::new("POST", "/api/admin/events/:id/cancel", MANAGE),
     RoutePolicy::new("GET", "/api/admin/achievements", READ),
+    RoutePolicy::new("PATCH", "/api/admin/achievements", MANAGE),
     RoutePolicy::new("PATCH", "/api/admin/achievements/:id", MANAGE),
     RoutePolicy::new("GET", "/api/admin/seasons/:universe_id", READ),
     RoutePolicy::new("POST", "/api/admin/seasons/:universe_id", MANAGE),
@@ -39,7 +40,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/events", get(list_events).post(create_event))
         .route("/api/admin/events/:id/cancel", post(cancel_event))
-        .route("/api/admin/achievements", get(catalogue))
+        .route(
+            "/api/admin/achievements",
+            get(catalogue).patch(activate_achievements),
+        )
         .route("/api/admin/achievements/:id", patch(change_achievement))
         .route(
             "/api/admin/seasons/:universe_id",
@@ -85,6 +89,8 @@ async fn catalogue(State(state): State<AppState>) -> Response {
                         "code": row.code,
                         "name": row.name,
                         "description": row.description,
+                        "translations": row.translations,
+                        "art": row.art,
                         "category": row.category,
                         "tier": row.tier,
                         "points": row.points,
@@ -121,6 +127,12 @@ enum RewardBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChangeBody {
+    name: Option<String>,
+    description: Option<String>,
+    translations: Option<Value>,
+    art: Option<String>,
+    secret: Option<bool>,
+    threshold: Option<i64>,
     active: Option<bool>,
     points: Option<i32>,
     /// `null` takes the reward away; without the field it stays.
@@ -130,6 +142,31 @@ struct ChangeBody {
 
 fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<RewardBody>>, D::Error> {
     Option::deserialize(value).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchBody {
+    ids: Vec<i32>,
+    active: bool,
+}
+
+async fn activate_achievements(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Json(body): Json<Value>,
+) -> Response {
+    answer(
+        change(&state.database, &staff.actor, body, |body: BatchBody| {
+            Ok(StaffChange::Reward(
+                GameRewardChange::SetAchievementsActive {
+                    ids: body.ids,
+                    active: body.active,
+                },
+            ))
+        })
+        .await,
+    )
 }
 
 async fn change_achievement(
@@ -144,6 +181,12 @@ async fn change_achievement(
                 Ok(StaffChange::Reward(GameRewardChange::Achievement {
                     id,
                     change: AchievementChange {
+                        name: body.name,
+                        description: body.description,
+                        translations: body.translations,
+                        art: body.art,
+                        secret: body.secret,
+                        threshold: body.threshold,
                         is_active: body.active,
                         points: body.points,
                         reward: match body.reward {

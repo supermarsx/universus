@@ -152,6 +152,26 @@ async fn staff_run_the_bots_over_http() {
     let (status, list) = site.ask("GET /api/admin/bots", &chief, None).await;
     assert_eq!(status, 200);
     assert_eq!(list["data"]["bots"][0]["canViewGame"], true, "{list}");
+    for (query, expected) in [
+        ("", None),
+        ("?bot=true", Some(true)),
+        ("?bot=false", Some(false)),
+    ] {
+        let (status, page) = site
+            .ask(&format!("GET /api/admin/users{query}"), &chief, None)
+            .await;
+        assert_eq!(status, 200, "{page}");
+        let rows = page["data"]["players"].as_array().unwrap();
+        let bots = rows.iter().filter(|row| row["isBot"] == true).count();
+        assert_eq!(bots, if expected == Some(false) { 0 } else { 3 });
+        assert_eq!(rows.len() > bots, expected != Some(true));
+        for row in rows {
+            assert!(row["isBot"].is_boolean());
+            if row["isBot"] == true {
+                assert_eq!(row["canViewGame"], true, "{row}");
+            }
+        }
+    }
     let (status, view) = site
         .ask(
             &format!("POST /api/admin/users/{id}/view"),

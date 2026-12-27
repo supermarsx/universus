@@ -230,7 +230,7 @@
    * help. Empty while all is there. `stock` is from `stockOf`; `units` says how
    * many the stock pays for, for something of which several can be ordered.
    */
-  const priceLine = (cost, stock, units = null, key = '') => `<span class="order-block" data-order-block hidden></span><div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}"><span class="order-short" data-order-short hidden></span>${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
+  const priceLine = (cost, stock, units = null, key = '') => `<span class="order-block" data-order-block hidden></span><div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}"><div class="order-prices order-short" hidden><span class="order-caption" data-order-short></span><div data-deficit></div></div>${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
 
   /** What each line shows now, for its tooltip. */
   const waits = new WeakMap();
@@ -271,7 +271,15 @@
       else if (!quantity) status = isShort ? '' : t('forecast.quantity');
     }
     setText($('[data-order-block]', card), status);
-    setText($('[data-order-short]', line), isShort && (!wait.why || isMoon || wait.why === 'storage') ? t('forecast.resources_short') : '');
+    const deficit = $('[data-deficit]', line);
+    const missing = missingAmounts(wait);
+    const amounts = Object.keys(missing).length ? costList(missing) : '';
+    if (deficit.dataset.shown !== amounts) {
+      deficit.dataset.shown = amounts;
+      deficit.innerHTML = amounts;
+      deficit.parentElement.hidden = !amounts;
+      setText($('[data-order-short]', line), amounts ? t('forecast.resources_short') : '');
+    }
     const mark = $('[data-mark]', line);
     if (!isShort) drawMark(mark, {});
     else if (wait.why) {
@@ -282,7 +290,10 @@
       const label = t('forecast.enough_in', { time: waitText(wait.seconds) });
       drawMark(mark, { icons: ['wait'], text: label, label });
     }
-    drawWays($('[data-ways]', line), isShort ? shortcuts(wait, outlook.planet) : []);
+    const ways = isShort ? shortcuts(wait, outlook.planet) : [];
+    const storage = $('.art [data-storage-way]', card);
+    if (storage) drawWays(storage, ways.filter(way => way.key.startsWith('raise-')));
+    drawWays($('[data-ways]', line), storage ? ways.filter(way => !way.key.startsWith('raise-')) : ways);
     const shortfall = orderShortfall(wait);
     describeOrder(line, mark, blocked || shortfall);
     drawPrice(line, cost, { ...present, energy: outlook.energy });
@@ -290,9 +301,14 @@
   }
 
   /** Show the whole order's exact shortfall, including free energy when required. */
-  function orderShortfall(wait) {
+  function missingAmounts(wait) {
     const missing = { ...wait.missing };
-    if (wait.why === 'energy') missing.energy = wait.amount;
+    if (wait.why === 'energy') missing.energy = Math.ceil(wait.amount);
+    return missing;
+  }
+
+  function orderShortfall(wait) {
+    const missing = missingAmounts(wait);
     return Object.keys(missing).length ? t('forecast.missing', { amounts: amountsText(missing) }) : '';
   }
 

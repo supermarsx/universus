@@ -94,13 +94,26 @@
   // --- Achievements, badges, seasons and the hall of fame ---------------------
 
   const career = (item) => /^career_(.+)_([1-8])$/.exec(item.code);
+  // Server overrides also apply to built-in series. Notices and profiles only need names.
+  const goalText = (item, key) => {
+    if (!item.code) return '';
+    for (const locale of [language, 'en-US']) {
+      const value = item.translations?.[locale]?.[key] || (key === 'name' && item.names?.[locale]);
+      if (typeof value === 'string' && value.trim()) return value;
+    }
+    return '';
+  };
   const achievementName = (item) => {
+    const override = goalText(item, 'name');
+    if (override) return override;
     const track = career(item);
     if (track) return named('social.achievement.' + track[1] + '.name', item.name) + ' · ' + ['I','II','III','IV','V','VI','VII','VIII'][Number(track[2]) - 1];
     if (item.code === 'architect') return t('social.achievement.master_builder');
     return (item.code ? named(`social.achievement.${item.code}.name`, item.name) : t('social.achievements.secret'));
   };
   const achievementAbout = (item) => {
+    const override = goalText(item, 'description');
+    if (override) return override;
     const track = career(item);
     if (track && texts[`social.career.${track[1]}`]) return t(`social.career.${track[1]}`, { target: formatNumber(numeric(item.threshold)) });
     if (!item.code) return t('social.achievements.secret_about');
@@ -127,7 +140,7 @@
     const goal = numeric(item.threshold);
     const progress = Math.min(numeric(item.progress), goal);
     const reward = rewardText(item.reward) || (item.badge ? t('social.badges') + ' · ' + badgeName({ code: item.badge, name: item.name }) : '');
-    return `<li class="achievement${item.unlocked ? ' is-earned' : ''}">${goalPicture(item)}<div><h3>${escapeHtml(achievementName(item))}</h3><p>${escapeHtml(achievementAbout(item))}</p>${item.unlocked ? `<small>${escapeHtml(t('social.achievements.earned_at'))} ${momentOf(item.unlockedAt)}</small>` : goal ? `<progress max="${goal}" value="${progress}" aria-label="${escapeHtml(t('social.achievements.progress_of', { name: achievementName(item) }))}"></progress><small>${escapeHtml(t('gameplay.of', { amount: progress, total: goal }))}</small>` : ''}${completionRate(item)}</div><div class="achievement-worth">${item.points ? `<strong>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</strong>` : ''}${reward ? `<small>${escapeHtml(reward)}</small>` : ''}</div></li>`;
+    return `<li class="achievement${item.unlocked ? ' is-earned' : ''}">${goalPicture(item)}<div><h3>${escapeHtml(achievementName(item))}</h3><p>${escapeHtml(achievementAbout(item))}</p>${item.unlocked ? `<small>${escapeHtml(t('social.achievements.earned_at'))} ${momentOf(item.unlockedAt)}</small>` : goal ? `<progress max="${goal}" value="${progress}" aria-label="${escapeHtml(t('social.achievements.progress_of', { name: achievementName(item) }))}"></progress><small>${escapeHtml(t('gameplay.of', { amount: progress, total: goal }))}</small>` : ''}${completionRate(item)}</div><div class="achievement-worth">${item.points != null ? `<strong>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</strong>` : ''}${reward ? `<small>${escapeHtml(reward)}</small>` : ''}</div></li>`;
   }
 
   // Show the next reachable rank for each track. Build the other ranks

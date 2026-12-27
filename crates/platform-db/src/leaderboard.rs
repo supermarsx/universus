@@ -394,8 +394,10 @@ impl Database {
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar, account.vacation_mode,
                         alliance.id AS alliance_id, alliance.tag, alliance.name,
                         COALESCE(earned.points, 0) AS points, COALESCE(earned.number, 0) AS number,
-                        ARRAY(SELECT jsonb_build_object('code', a.code, 'name', a.name, 'points', mine.points,
-                                                   'unlockedAt', EXTRACT(EPOCH FROM mine.unlocked_at)::BIGINT)
+                        ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('code', a.code, 'name', a.name, 'points', mine.points,
+                                                   'art', a.art, 'names', (SELECT jsonb_object_agg(key, value -> 'name')
+                                                       FROM jsonb_each(a.translations) WHERE value ? 'name'),
+                                                   'unlockedAt', EXTRACT(EPOCH FROM mine.unlocked_at)::BIGINT))
                               FROM user_achievements mine JOIN achievements a ON a.id=mine.achievement_id
                               WHERE mine.user_id=account.id AND mine.unlocked_at IS NOT NULL
                                 AND a.is_active AND NOT a.is_secret

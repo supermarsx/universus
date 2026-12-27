@@ -669,6 +669,33 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
             let failure = if literal.is_template && file == QUEUE_FILE {
                 check_queue_template(&client, &sql).await
             } else if literal.is_template
+                && file == "admin/players.rs"
+                && sql.contains("{player_key}")
+            {
+                let keys: Vec<_> = literals
+                    .iter()
+                    .filter(|item| {
+                        item.constant
+                            .as_deref()
+                            .is_some_and(|name| name.starts_with("PLAYER_KEY_"))
+                    })
+                    .map(|item| &item.text)
+                    .collect();
+                assert_eq!(keys.len(), 10);
+                for key in keys {
+                    for (direction, comparison) in [("ASC", ">"), ("DESC", "<")] {
+                        let page = sql
+                            .replace("{player_key}", key)
+                            .replace("{direction}", direction)
+                            .replace("{comparison}", comparison);
+                        client
+                            .prepare(&page)
+                            .await
+                            .unwrap_or_else(|e| panic!("player sort {key}: {}", describe(&e)));
+                    }
+                }
+                None
+            } else if literal.is_template
                 && ((file == "gameplay/demolition.rs" && sql.contains("{research}"))
                     || (file == "gameplay/buildings.rs"
                         && sql.contains("CASE building_type {columns}")))

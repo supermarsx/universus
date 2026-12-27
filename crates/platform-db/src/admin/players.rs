@@ -13,7 +13,10 @@ pub struct PlayerFilter {
     /// The whole address. Only for staff who may see addresses.
     pub email: Option<String>,
     pub banned: Option<bool>,
+    pub bot: Option<bool>,
     pub inactivity: Option<String>,
+    pub sort: Option<String>,
+    pub descending: bool,
     /// Continue after this account.
     pub after_id: Option<i32>,
     pub limit: i64,
@@ -27,10 +30,13 @@ pub struct PlayerSummary {
     pub alliance_tag: Option<String>,
     pub total_score: i64,
     pub is_banned: bool,
+    pub is_bot: bool,
     pub on_vacation: bool,
     pub inactivity: Option<String>,
     pub warnings: i64,
     pub registered_at_unix: Option<i64>,
+    /// Lowercase UTF-8 bytes in hex for names/tags, decimal integer otherwise.
+    pub sort_key: String,
 }
 
 /// Which parts of a player the staff member may see.
@@ -67,32 +73,98 @@ pub struct PlayerDetail {
     pub ledger: Option<Vec<Value>>,
 }
 
-const SUMMARY: &str = "SELECT users.id, users.username, users.universe_id,
-        alliances.tag AS alliance_tag, COALESCE(player_scores.total_score, 0)::BIGINT AS score,
-        users.is_banned, users.vacation_mode, review.inactivity,
-        (SELECT COUNT(*) FROM user_blocks
-         WHERE user_id = users.id AND block_type = 'warning') AS warnings,
-        EXTRACT(EPOCH FROM users.created_at)::BIGINT AS registered_at
-     FROM users
-     CROSS JOIN (
-         SELECT jsonb_object_agg(substr(parameter_key, length('auth.inactivity_') + 1), current_value) AS rules
-         FROM config_parameters WHERE starts_with(parameter_key, 'auth.inactivity_')
-     ) policy
-     CROSS JOIN LATERAL (
-         SELECT account_inactivity(users, policy.rules) AS inactivity OFFSET 0
-     ) review
-     LEFT JOIN alliances ON alliances.id = users.alliance_id
-     LEFT JOIN player_scores ON player_scores.user_id = users.id
-     WHERE users.universe_id > 0 AND users.privacy_erased_at IS NULL
-       AND ($1::BIGINT[] IS NULL OR users.universe_id = ANY($1))
-       AND ($2::INTEGER IS NULL OR users.id = $2)
-       AND ($3::TEXT IS NULL OR users.id::TEXT = $3
-            OR strpos(lower(users.username), lower($3)) > 0)
-       AND ($4::TEXT IS NULL OR lower(btrim(users.email)) = lower(btrim($4)))
-       AND ($5::BOOLEAN IS NULL OR users.is_banned = $5)
-       AND ($6::INTEGER IS NULL OR users.id > $6)
-       AND ($8::TEXT IS NULL OR review.inactivity = $8)
-     ORDER BY users.id LIMIT $7";
+const PLAYER_KEY_ID: &str = "u.id";
+const PLAYER_KEY_NAME: &str = "lower(u.username) COLLATE \"C\"";
+const PLAYER_KEY_UNIVERSE: &str = "u.universe_id";
+const PLAYER_KEY_ALLIANCE: &str = "lower(COALESCE(a.tag, '')) COLLATE \"C\"";
+const PLAYER_KEY_SCORE: &str = "COALESCE(s.total_score, 0)::BIGINT";
+const PLAYER_KEY_DATE: &str = "COALESCE(u.created_at, 'epoch')";
+const PLAYER_KEY_STATE: &str = "COALESCE(u.is_banned, false)::INTEGER";
+const PLAYER_KEY_WARNINGS: &str = "COALESCE(w.amount, 0)";
+const PLAYER_KEY_VACATION: &str = "COALESCE(u.vacation_mode, false)::INTEGER";
+const PLAYER_KEY_INACTIVITY: &str = "CASE u.inactivity
+    WHEN 'warning' THEN 1 WHEN 'inactive' THEN 2 WHEN 'long' THEN 3 ELSE 0 END";
+
+fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
+    let player_key = match sort {
+        "id" => PLAYER_KEY_ID,
+        "username" => PLAYER_KEY_NAME,
+        "universe" => PLAYER_KEY_UNIVERSE,
+        "alliance" => PLAYER_KEY_ALLIANCE,
+        "score" => PLAYER_KEY_SCORE,
+        "registered" => PLAYER_KEY_DATE,
+        "state" => PLAYER_KEY_STATE,
+        "warnings" => PLAYER_KEY_WARNINGS,
+        "vacation" => PLAYER_KEY_VACATION,
+        "inactivity" => PLAYER_KEY_INACTIVITY,
+        _ => return Err(StaffError::Invalid("input")),
+    };
+    let (direction, comparison) = if descending {
+        ("DESC", "<")
+    } else {
+        ("ASC", ">")
+    };
+    // Only the two allowlisted SQL fragments and direction vary. Keep candidates
+    // inline so the cursor uses the same visibility filters and snapshot as the
+    // page. Unreferenced unique joins drop out of the plan. Materialize at most
+    // one page before computing warning counts and the inactivity policy.
+    Ok(format!(
+        "WITH policy AS (
+            SELECT jsonb_object_agg(substr(parameter_key, length('auth.inactivity_') + 1), current_value) AS rules
+            FROM config_parameters WHERE starts_with(parameter_key, 'auth.inactivity_')
+         ), reviewed AS NOT MATERIALIZED (
+            SELECT person.*,
+                account_inactivity_at(person, (SELECT rules FROM policy), sessions.last_used,
+                                      roles.user_id IS NOT NULL, paid.user_id IS NOT NULL) AS inactivity
+            FROM users person
+            LEFT JOIN (SELECT user_id, MAX(last_used_at) AS last_used
+                       FROM auth_sessions GROUP BY user_id) sessions ON sessions.user_id = person.id
+            LEFT JOIN (SELECT user_id FROM staff_role_grants
+                       WHERE expires_at IS NULL OR expires_at > now()
+                       GROUP BY user_id) roles ON roles.user_id = person.id
+            LEFT JOIN (SELECT user_id FROM payment_orders
+                       WHERE mode = 'live' AND status IN ('paid', 'chargeback_won')
+                       GROUP BY user_id) paid ON paid.user_id = person.id
+         ), candidates AS NOT MATERIALIZED (
+            SELECT u.id, {player_key} AS ordering
+            FROM reviewed u
+            LEFT JOIN alliances a ON a.id = u.alliance_id
+            LEFT JOIN player_scores s ON s.user_id = u.id
+            LEFT JOIN (SELECT user_id, COUNT(*) AS amount FROM user_blocks
+                       WHERE block_type = 'warning' GROUP BY user_id) w ON w.user_id = u.id
+            WHERE u.universe_id > 0 AND u.privacy_erased_at IS NULL
+              AND ($1::BIGINT[] IS NULL OR u.universe_id = ANY($1))
+              AND ($2::INTEGER IS NULL OR u.id = $2)
+              AND ($3::TEXT IS NULL OR u.id::TEXT = $3
+                   OR strpos(lower(u.username), lower($3)) > 0)
+              AND ($4::TEXT IS NULL OR lower(btrim(u.email)) = lower(btrim($4)))
+              AND ($5::BOOLEAN IS NULL OR u.is_banned = $5)
+              AND ($10::BOOLEAN IS NULL OR u.is_bot = $10)
+              AND ($8::TEXT IS NULL OR u.inactivity = $8)
+         ), page AS MATERIALIZED (
+            SELECT id, ordering FROM candidates
+            WHERE $6::INTEGER IS NULL OR CASE WHEN $9::TEXT = 'id' THEN id {comparison} $6
+                ELSE (ordering, id) {comparison} (SELECT ordering, id FROM candidates WHERE id = $6) END
+            ORDER BY ordering {direction}, id {direction} LIMIT $7
+         )
+         SELECT u.id, u.username, u.universe_id, u.is_bot, a.tag AS alliance_tag,
+                COALESCE(s.total_score, 0)::BIGINT AS score,
+                COALESCE(u.is_banned, false) AS is_banned,
+                COALESCE(u.vacation_mode, false) AS vacation_mode,
+                account_inactivity(u, (SELECT rules FROM policy)) AS inactivity,
+                (SELECT COUNT(*) FROM user_blocks WHERE user_id = u.id AND block_type = 'warning') AS warnings,
+                EXTRACT(EPOCH FROM u.created_at)::BIGINT AS registered_at,
+                CASE $9::TEXT
+                    WHEN 'username' THEN encode(convert_to(page.ordering::TEXT, 'UTF8'), 'hex')
+                    WHEN 'alliance' THEN encode(convert_to(page.ordering::TEXT, 'UTF8'), 'hex')
+                    WHEN 'registered' THEN ((EXTRACT(EPOCH FROM COALESCE(u.created_at, 'epoch')) * 1000000)::BIGINT)::TEXT
+                    ELSE page.ordering::TEXT END AS sort_key
+         FROM page JOIN users u ON u.id = page.id
+         LEFT JOIN alliances a ON a.id = u.alliance_id
+         LEFT JOIN player_scores s ON s.user_id = u.id
+         ORDER BY page.ordering {direction}, page.id {direction}"
+    ))
+}
 
 fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
     PlayerSummary {
@@ -102,10 +174,12 @@ fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
         alliance_tag: row.get("alliance_tag"),
         total_score: row.get("score"),
         is_banned: row.get("is_banned"),
+        is_bot: row.get("is_bot"),
         on_vacation: row.get("vacation_mode"),
         inactivity: row.get("inactivity"),
         warnings: row.get("warnings"),
         registered_at_unix: row.get("registered_at"),
+        sort_key: row.get("sort_key"),
     }
 }
 
@@ -121,10 +195,12 @@ impl Database {
                 .filter(|text| !text.is_empty())
                 .map(str::to_string)
         };
+        let sort = filter.sort.as_deref().unwrap_or("id");
+        let sql = player_page(sort, filter.descending)?;
         let client = self.pool.get().await?;
         Ok(client
             .query(
-                SUMMARY,
+                &sql,
                 &[
                     &universes_of(scope),
                     &None::<i32>,
@@ -134,6 +210,8 @@ impl Database {
                     &filter.after_id,
                     &filter.limit.clamp(1, 200),
                     &filter.inactivity,
+                    &sort,
+                    &filter.bot,
                 ],
             )
             .await?
@@ -170,7 +248,7 @@ impl Database {
         let transaction = client.transaction().await?;
         let summary = transaction
             .query_opt(
-                SUMMARY,
+                &player_page("id", false)?,
                 &[
                     &universes_of(scope),
                     &Some(user_id),
@@ -180,6 +258,8 @@ impl Database {
                     &None::<i32>,
                     &1_i64,
                     &None::<String>,
+                    &"id",
+                    &None::<bool>,
                 ],
             )
             .await?

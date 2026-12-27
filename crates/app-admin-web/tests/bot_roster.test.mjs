@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = file => readFileSync(new URL('../src/client/configuration/' + file, import.meta.url), 'utf8');
+const game = read('game.js'), shared = read('common.js');
+const script = shared.slice(shared.indexOf('  const shardOf'), shared.indexOf('  const universeOf'))
+  + game.slice(game.indexOf('  const PERSONALITIES'), game.indexOf('  const BOT_TONES'))
+  + game.slice(game.indexOf('  const botKey'), game.indexOf("  registerView('bots'"))
+  + 'return { botSelection, botKey, botIdentity, botBatchPlan, submitBotBatch };';
+function load(options = {}) {
+  const env = {
+    apiPrefix: '/staff', escapeHtml: v => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+    t: key => key, formatNumber: String, can: () => true, jsonBody: JSON.stringify,
+    readRevision: async shard => 'rev-' + shard['X-Universus-Shard'],
+    $: (selector, list) => list[selector], $$: (_, list) => list.boxes, ...options
+  };
+  return new Function(...Object.keys(env), script)(...Object.values(env));
+}
+const one = { id: 8, username: '<Ada>', shardId: 'west', universeId: 1, state: 'active', showBadge: true };
+const two = { ...one, universeId: 2, shardId: 'east', state: 'paused' };
+const three = { ...two, id: 10, username: 'C' };
+const roster = (...items) => new Map(items.map(item => [load().botKey(item), item]));
+
+test('select page preserves other shards even for identical ids, and clear removes hidden selections', () => {
+  const { botSelection, botIdentity } = load();
+  const selected = new Map();
+  const input = i => ({ dataset: { botIndex: i }, focus() {}, addEventListener(name, act) { this[name] = act; } });
+  function page(rows) {
+    const all = input(), boxes = rows.map((row, i) => input(i));
+    const list = { boxes, '[data-bot-page]': all, '[data-bot-count]': {}, '[data-bot-tools]': {},
+      '[data-act="batch-pause"]': {}, '[data-act="batch-resume"]': {} };
+    return { all, boxes, clear: botSelection(list, rows, selected) };
+  }
+  const first = page([one]);
+  first.all.checked = true;
+  first.all.change();
+  const next = page([two, three]);
+  assert.equal(next.boxes[0].checked, false);
+  next.boxes[0].checked = true;
+  next.boxes[0].change();
+  assert.equal(next.all.indeterminate, true);
+  assert.deepEqual([...selected.values()], [one, two]);
+  assert.ok(page([one]).all.checked);
+  next.clear();
+  assert.equal(selected.size, 0);
+  assert.match(botIdentity(one), /href="\/staff\/players\?id=8&amp;shard=west"/);
+  assert.doesNotMatch(load({ can: () => false }).botIdentity(one), /<a |<Ada>/);
+});
+
+test('batch settings send only entered fields, keep failed targets, and check each shard revision', async () => {
+  const writes = [];
+  const selected = roster(one, two, three);
+  const { botBatchPlan, submitBotBatch } = load({
+    askFields: async () => ({ activeFromHour: 0, showBadge: false, difficulty: null }),
+    staffApi: async (path, { method, headers, body }) => {
+      if (!method) return { bots: [path.endsWith('after=9') ? { ...three, showBadge: false } :
+        headers['X-Universus-Shard'] === 'west' ? one : two] };
+      writes.push({ path, method, headers, body: JSON.parse(body) });
+      if (headers['X-Universus-Shard'] === 'west') throw new Error('denied');
+      return {};
+    }
+  });
+  const plan = await botBatchPlan('edit', selected);
+  const failures = await submitBotBatch(plan, 'reviewed', selected, () => {});
+  assert.deepEqual(failures.map(f => f.message), ['denied', 'configuration.conflict.title']);
+  assert.deepEqual([...selected.values()], [one, three]);
+  assert.deepEqual(writes.map(r => r.headers['X-Universus-Seen-Revision']), ['rev-west', 'rev-east']);
+  assert.notEqual(writes[0].body.commandId, writes[1].body.commandId);
+  for (const { method, path, body } of writes) {
+    assert.equal(method, 'PATCH');
+    assert.equal(path, '/api/admin/bots/8');
+    assert.deepEqual(body, { activeFromHour: 0, showBadge: false, reason: 'reviewed', commandId: body.commandId });
+  }
+});
+
+test('only eligible state transitions, no batch removal, no editing without config permission', async () => {
+  const selected = roster(one, two, { ...three, state: 'removing' });
+  const { botBatchPlan } = load({ can: () => false });
+  assert.deepEqual((await botBatchPlan('pause', selected)).bots, [one]);
+  assert.deepEqual((await botBatchPlan('resume', selected)).bots, [two]);
+  assert.equal(await botBatchPlan('edit', selected), undefined);
+  assert.equal(await botBatchPlan('remove', selected), undefined);
+});

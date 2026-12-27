@@ -66,8 +66,12 @@ async fn do_things(world: &World, stat: &str, from: i64, to: i64) {
              FROM generate_series({from} + 1, {to}) AS number"
         ),
         "moons_gained" => format!(
-            "INSERT INTO moons (planet_id, user_id, universe_id, name, diameter, total_fields)
-             VALUES ({planet}, {me}, {universe}, 'Moon', 5000, 1)"
+            "WITH colonies AS (
+                 INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+                 SELECT {me}, {universe}, 'Colony', 7, number, 8
+                 FROM generate_series({from} + 1, {to}) AS number RETURNING id)
+             INSERT INTO moons (planet_id, user_id, universe_id, name, diameter, total_fields)
+             SELECT id, {me}, {universe}, 'Moon', 5000, 1 FROM colonies"
         ),
         "espionage_successes" => format!(
             "INSERT INTO espionage_reports (universe_id, spy_id, target_owner_id, target_kind,
@@ -206,7 +210,7 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
         .achievement_catalogue_for_staff()
         .await
         .unwrap();
-    assert_eq!(catalogue.len(), 160);
+    assert_eq!(catalogue.len(), 175);
     let me = world.attacker.user_id;
     let mut paid_kinds = BTreeSet::new();
     for entry in &catalogue {
@@ -234,7 +238,11 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
             assert_eq!(run.failed, 0, "{code}");
             let almost = mine().await;
             assert_eq!(almost.unlocked_at_unix, None, "{code} came too early");
-            assert_eq!(almost.progress, Some(target - 1), "{code}");
+            assert_eq!(
+                almost.progress,
+                (!entry.is_secret).then_some(target - 1),
+                "{code}"
+            );
         }
         do_things(&world, stat, target - 1, target).await;
         let runs = tokio::join!(
@@ -261,6 +269,12 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
         assert!(earned.unlocked_at_unix.is_some(), "{code} was not earned");
         assert_eq!(earned.progress, Some(target), "{code}");
         assert_eq!(earned.code.as_deref(), Some(code));
+        if entry.is_secret {
+            assert_eq!(earned.translations.as_object().unwrap().len(), 6);
+            assert_eq!(earned.translations["en-US"]["name"], earned.name);
+            assert_eq!(earned.translations["en-US"]["description"], earned.description);
+            assert_eq!(earned.art, entry.art);
+        }
         let count = |table: &str, condition: String| {
             world.number_owned(format!(
                 "SELECT COUNT(*) FROM {table} WHERE user_id = {me} AND {condition}"
@@ -523,7 +537,16 @@ async fn a_secret_stays_secret_until_it_is_earned() {
         database.achievement_catalogue().await.unwrap(),
         database.achievements_of(me).await.unwrap(),
     ] {
-        let secret = list.iter().find(|row| row.is_secret).unwrap();
+        let secrets: Vec<_> = list.iter().filter(|row| row.is_secret).collect();
+        assert_eq!(secrets.len(), 16);
+        for hidden in &secrets {
+            assert_eq!(hidden.translations, serde_json::json!({}));
+            assert_eq!(hidden.art, None);
+            assert_eq!(hidden.code, None);
+            assert_eq!(hidden.threshold, None);
+            assert_eq!(hidden.progress, None);
+        }
+        let secret = secrets[0];
         assert_eq!(secret.name, "Secret");
         assert_eq!(secret.completion, None);
         let shown = format!("{secret:?}");

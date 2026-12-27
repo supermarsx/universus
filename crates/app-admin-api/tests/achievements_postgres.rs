@@ -152,9 +152,9 @@ async fn changing_an_entry_takes_nothing_away() {
     assert!(database.achievements_of(early).await.unwrap()[0]
         .unlocked_at_unix
         .is_some());
-    assert_eq!(database.achievement_catalogue().await.unwrap().len(), 159);
+    assert_eq!(database.achievement_catalogue().await.unwrap().len(), 174);
     let (_, list) = call(&app, "GET /api/admin/achievements", &boss, json!({})).await;
-    assert_eq!(list["data"]["achievements"].as_array().unwrap().len(), 160);
+    assert_eq!(list["data"]["achievements"].as_array().unwrap().len(), 175);
     assert_eq!(list["data"]["achievements"][0]["reward"], Value::Null);
 }
 
@@ -344,4 +344,100 @@ async fn timed_player_events_require_authority_valid_targets_and_grant_approval(
         .get::<_, i64>(0),
         1
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn achievement_editor_and_atomic_bulk_changes() {
+    let db = TestDatabase::create().await;
+    let app = app_admin_api::build_router(AppState::new(db.database()));
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (_, player) = sign_in(&db, "Ada", None).await;
+    let single = "PATCH /api/admin/achievements/1";
+    let bulk = "PATCH /api/admin/achievements";
+    let list = "GET /api/admin/achievements";
+    let edit = json!({"commandId":"edit-goal-0001","reason":"Refine the objective",
+        "name":"New horizons", "description":"Dispatch two fleets.", "threshold":2,
+        "art":"moonrise", "secret":true,
+        "translations":{"pt-PT":{"name":"Novos horizontes","description":"Envia duas frotas."}}});
+    let (status, response) = call(&app, single, &boss, edit).await;
+    assert_eq!(status, 200, "{response}");
+    let (_, result) = call(&app, list, &boss, json!({})).await;
+    let first = &result["data"]["achievements"][0];
+    assert_eq!(first["secret"], true);
+    assert_eq!(first["threshold"], 2);
+    let easier = json!({"commandId":"ease-goal-0001","reason":"Lower target","threshold":1});
+    let (status, response) = call(&app, single, &boss, easier).await;
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(response["data"]["waiting"], true, "{response}");
+    assert_eq!(first["art"], "moonrise");
+    assert_eq!(first["translations"]["pt-PT"]["name"], "Novos horizontes");
+    assert_eq!(first["translations"]["en-US"]["name"], "New horizons");
+    assert_eq!(first["description"], "Dispatch two fleets.");
+    for (index, (field, value)) in [
+        ("threshold", json!(0)),
+        ("name", json!("  ")),
+        ("description", json!("a".repeat(1001))),
+        ("art", json!("https://example.test/")),
+        ("translations", json!({"pt-PT":{"name":"x"}})),
+        (
+            "translations",
+            json!({"unknown":{"name":"x","description":"y"}}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, result) = call(
+            &app,
+            single,
+            &boss,
+            json!({"commandId":format!("bad-edit-{index}"),
+            "reason":"Check input",field:value,"active":false}),
+        )
+        .await;
+        assert_eq!(
+            (status, result["error"].as_str()),
+            (400, Some(field)),
+            "{result}"
+        );
+    }
+    let off = json!({"commandId":"batch-off-001","reason":"Pause","ids":[1,2],"active":false});
+    assert!(matches!(
+        call(&app, bulk, &player, off.clone()).await.0,
+        401 | 403
+    ));
+    for (index, ids) in [json!([1, 1]), json!([]), json!([1, 999999])]
+        .into_iter()
+        .enumerate()
+    {
+        let mut bad = off.clone();
+        bad["ids"] = ids;
+        bad["commandId"] = json!(format!("bad-batch-{index}"));
+        let (status, result) = call(&app, bulk, &boss, bad).await;
+        assert!(matches!(status, 400 | 404), "{result}");
+    }
+    let (_, result) = call(&app, list, &boss, json!({})).await;
+    assert_eq!(result["data"]["achievements"][0], *first);
+    for _ in 0..2 {
+        let (status, response) = call(&app, bulk, &boss, off.clone()).await;
+        assert_eq!(status, 200, "{response}");
+        assert_eq!(response["data"]["ids"], json!([1, 2]));
+        assert_eq!(response["data"]["active"], false);
+    }
+    let (_, result) = call(&app, list, &boss, json!({})).await;
+    for index in 0..2 {
+        assert_eq!(result["data"]["achievements"][index]["active"], false);
+    }
+    let on = json!({"commandId":"batch-on-001","reason":"Resume","ids":[1,2],"active":true});
+    assert_eq!(call(&app, bulk, &boss, on).await.0, 200);
+    let clear =
+        json!({"commandId":"reset-icon-001","reason":"Use default","art":"","translations":{}});
+    assert_eq!(call(&app, single, &boss, clear).await.0, 200);
+    let (_, result) = call(&app, list, &boss, json!({})).await;
+    assert_eq!(result["data"]["achievements"][0]["art"], Value::Null);
+    let labels = &result["data"]["achievements"][0]["translations"];
+    assert_eq!(labels["en-US"]["name"], "New horizons");
+    assert!(labels.get("pt-PT").is_none());
+    assert_eq!(result["data"]["achievements"][0]["active"], true);
+    assert_eq!(result["data"]["achievements"][1]["active"], true);
 }

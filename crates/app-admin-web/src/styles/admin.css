@@ -136,9 +136,39 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .facts > div + div { border-top: 0; }
 .facts > div { border-bottom: 1px solid var(--line); }
 .facts dd { font-size: var(--text-m); text-align: end; overflow-wrap: anywhere; min-width: 0; }
-.sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: var(--gap); }
-.site { display: grid; gap: .6rem; align-content: start; padding: .9rem; border: 1px solid var(--line); border-radius: var(--radius); }
-.site .button-row { gap: .5rem; }
+/* Keep the stock and inventory columns aligned as details open. */
+.colonies { container-type: inline-size; }
+.colonies table { table-layout: fixed; }
+.colonies table caption { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+.colonies thead th { white-space: normal; }
+.colonies thead th:first-child { width: 21%; }
+.colonies thead th:nth-child(2) { width: 22%; }
+.colonies thead th:nth-child(4) { width: 32%; }
+.colonies tbody :is(th,td) { vertical-align: top; overflow-wrap: anywhere; }
+.colony-name { display: flex; align-items: center; gap: .4rem; color: var(--text); font-size: .9375rem; }
+.colony-name .icon { flex: none; color: var(--ice); }
+.colony-name.is-moon .icon { color: var(--muted); }
+.colonies th:has(.is-moon) { padding-inline-start: 1.4rem; }
+.colony-place, .colony-stock { font-variant-numeric: tabular-nums; }
+.colony-stock { display: grid; gap: .35rem; padding: 0; }
+.colony-stock li { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+.colony-stock .icon { flex: none; color: var(--tone); width: 1.25rem; height: 1.25rem; }
+.colonies .amounts { padding: 0; margin-block-end: .6rem; }
+.colonies .button-row { gap: .4rem; flex-wrap: wrap; }
+.admin .colonies table.stack td :is(.button-row button, summary) { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@container (max-width: 50rem) {
+  .colonies table.stack thead { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+  .colonies table.stack, .colonies table.stack tbody { display: block; }
+  .colonies table.stack tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; padding-block: .8rem; }
+  .colonies table.stack tbody tr + tr { border-top: 1px solid var(--line); }
+  .admin .colonies table.stack tbody tr > * { min-width: 0; border: 0; padding: 0; grid-column: auto; }
+  .admin .colonies table.stack tbody tr > td:nth-of-type(n+2) { grid-column: 1 / -1; }
+  .colonies table.stack td::before { display: none; }
+  .admin .colonies table.stack :is(summary, button) { min-height: 2.5rem; }
+}
+@container (max-width: 23rem) {
+  .colonies table.stack tbody tr { grid-template-columns: minmax(0, 1fr); }
+}
 .order-item { display: inline-flex; gap: .65rem; align-items: center; }
 .order-item img { flex: none; border-radius: .45rem; border: 1px solid var(--line); }
 .amounts { display: grid; gap: .2rem; margin-block-start: .4rem; }
@@ -245,3 +275,15 @@ html:has(body.app.admin) { scroll-padding-block-end: calc(var(--admin-bottom, 3r
   .admin .deck-tools { gap: .2rem; }
   .admin #lock-button span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
 }
+
+.award-tools { background: var(--deck); padding: .6rem; border-radius: var(--radius); flex-wrap: wrap; }
+.award-tools label, .award-row { display: flex; align-items: center; gap: .6rem; cursor: pointer; }
+.award-row .goal-picture { display: block; flex: none; width: 2.75rem; }
+.award-row .row-note { white-space: normal; font-weight: normal; }
+.award-row > span:last-child { overflow-wrap: anywhere; min-width: 0; }
+.award-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: .35rem; }
+.award-gallery button { padding: .2rem; min-width: 0; border: 2px solid transparent; }
+.award-gallery button[aria-pressed="true"] { border-color: var(--sun-bright); }
+.award-gallery .goal-picture { display: block; width: 100%; }
+.award-gallery + details summary { cursor: pointer; padding-block: .6rem; color: var(--ice); }
+[data-comparison] > .goal-picture { display: block; width: 4rem; }

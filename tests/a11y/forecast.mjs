@@ -71,6 +71,7 @@ export async function forecast() {
       must('its tooltip says at what time', /Enough resources (today|tomorrow|\w{3}, ).+\d/.test(all), all);
       must('at which rate', all.includes('At the current rate.'), all);
       must('and what is missing', /(Metal|Crystal|Deuterium) [\d,]+ \([\d,]+ missing\)/.test(all), all);
+      must('missing amounts reuse resource photos and price layout', await page.js(`${line('shipyard')}.querySelector('[data-deficit] .cost li .icon') !== null`));
       must('the figure itself has a sign as well', await page.js(`Boolean(${line('shipyard')}.closest('.order-pay').querySelector('.cost .is-short .icon + .sr-only ~ .icon'))`));
       const build = 'document.querySelector(\'[data-card="shipyard"] [data-build]\')';
       must('the exact shortfall is visible beside the button', await page.js(`(() => {
@@ -136,8 +137,8 @@ export async function forecast() {
       await sleep(200);
       await shot('too-small-desktop');
       await page.js(`(${mark('metal_mine')}.click(),1)`);
-      must('the link has words', await page.js(`document.querySelector('[data-card="metal_mine"] .wait-ways a').getAttribute('aria-label')`) === 'To the building: Metal storage');
-      await page.click('[data-card="metal_mine"] .wait-ways a');
+      must('the link has words', await page.js(`document.querySelector('[data-card="metal_mine"] .art [data-storage-way] a').getAttribute('aria-label')`) === 'To the building: Metal storage');
+      await page.click('[data-card="metal_mine"] .art [data-storage-way] a');
       await page.until("document.querySelector('[data-view]')?.dataset.loaded==='true'&&location.search==='?for=metal_storage'");
       must('the card has the focus', await page.until("document.activeElement?.dataset.card==='metal_storage'"));
       await set(BASE);

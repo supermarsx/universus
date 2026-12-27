@@ -52,6 +52,7 @@ const PUTS_A_FLEET_BACK: &[&str] = &[
 
 /// A price or reward for whoever comes. Whoever set it gets nothing from it.
 const PRICES: &[&str] = &[
+    "PATCH /api/admin/achievements",
     "PATCH /api/admin/achievements/:id",
     "PATCH /api/admin/shop/items/:code",
     "POST /api/admin/payments/sales",

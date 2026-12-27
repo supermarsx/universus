@@ -261,6 +261,8 @@
   "shell.staff_view.until": "Ends at {time}.",
   "shell.staff_view.end": "End view",
   "shell.staff_view.ended": "The view has ended. The player is told that staff looked at the account, and why. Open another one on the admin site.",
+  "shell.staff_view.closing": "This tab will close in 3 seconds.",
+  "shell.staff_view.close_tab": "You can close this tab now.",
   "shell.staff_view.opening": "Opening the game",
   "shell.staff_view.no_code": "This page works only from the link on the admin site.",
   "shell.error.view_code_invalid": "This link was used already or is older than a minute. Start the view again on the admin site.",

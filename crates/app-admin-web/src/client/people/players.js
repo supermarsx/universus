@@ -5,13 +5,70 @@
   const inactivityOptions = () => ['warning', 'inactive', 'long'].map(value => [value, t(`people.inactivity.${value}`)]);
   const inactivityChip = row => row.inactivity ? statusChip(t(`people.inactivity.${row.inactivity}`), row.inactivity === 'warning' ? 'warn' : '') : '';
 
-  function playerChips(row) {
+  // A checkpoint is the last consumed account per shard, never the prefetched
+  // tail. This lets us revisit an evicted batch without retaining player data.
+  const PLAYER_BATCH = 50;
+  function playerBatches(filter, read) {
+    const checkpoints = [null];
+    let missing = [];
+    const direction = filter.direction === 'desc' ? -1 : 1;
+    const value = row => ['username', 'alliance'].includes(filter.sort) ? row.sortKey : BigInt(row.sortKey ?? row.id);
+    function earlier(a, b) {
+      const x = value(a), y = value(b);
+      if (x !== y) return (x < y ? -1 : 1) * direction < 0;
+      if (a.id !== b.id) return (a.id - b.id) * direction < 0;
+      return (a.shardId || '') < (b.shardId || '');
+    }
+    return async number => {
+      const cursors = checkpoints[number];
+      const groups = new Map();
+      if (!number) {
+        const first = await read();
+        missing = first.missing || [];
+        for (const row of first.rows) {
+          if (!groups.has(row.shardId)) groups.set(row.shardId, []);
+          groups.get(row.shardId).push(row);
+        }
+      } else {
+        await Promise.all([...cursors].map(async ([name, from]) => {
+          const result = await read(name, from);
+          groups.set(name, result.rows.map(row => ({ ...row, shardId: name })));
+        }));
+      }
+      const next = new Map(cursors);
+      const rows = [];
+      while (rows.length < PLAYER_BATCH) {
+        let best;
+        for (const group of groups.values()) {
+          if (group.length && (!best || earlier(group[0], best[0]))) best = group;
+        }
+        if (!best) break;
+        const row = best.shift();
+        rows.push(row);
+        next.set(row.shardId, row.id);
+      }
+      for (const [name, group] of groups) {
+        if (!group.length) next.delete(name);
+        else if (!next.has(name)) next.set(name, undefined);
+      }
+      if (!checkpoints[number + 1]) checkpoints[number + 1] = next;
+      return { rows, more: next.size > 0, missing };
+    };
+  }
+
+  function playerColumns(several) {
     return [
-      row.banned ? statusChip(t('people.banned'), 'danger') : '',
-      row.onVacation ? statusChip(t('people.vacation')) : '',
-      inactivityChip(row),
-      numeric(row.warnings) ? statusChip(t('people.warnings', { count: numeric(row.warnings) }), 'warn') : ''
-    ].filter(Boolean).join(' ') || nothing;
+      ['username', t('people.name'), row => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}${row.isBot ? ' ' + statusChip(t('people.bot')) : ''}</div></div>`],
+      ['id', t('people.id'), row => String(Number(row.id))],
+      ['universe', t('people.universe'), row => String(Number(row.universeId))],
+      ['score', t('people.score'), row => formatNumber(row.totalScore)],
+      ['alliance', t('people.alliance'), row => row.allianceTag ? written(row.allianceTag) : nothing],
+      ['registered', t('people.registered'), row => time(row.registeredAtUnix)],
+      ['state', t('people.state'), row => row.banned ? statusChip(t('people.banned'), 'danger') : nothing],
+      ['vacation', t('people.vacation'), row => row.onVacation ? statusChip(t('people.yes')) : nothing],
+      ...(can('user:personal') ? [['inactivity', t('people.inactivity'), row => inactivityChip(row) || nothing]] : []),
+      ['warnings', t('people.history.warnings'), row => numeric(row.warnings) ? statusChip(t('people.warnings', { count: numeric(row.warnings) }), 'warn') : formatNumber(0)]
+    ];
   }
 
   // Numeric IDs can repeat across shards. Keep targets distinct through
@@ -69,6 +126,7 @@
     root.innerHTML = `<form class="panel player-filters search" role="search" aria-label="${say('people.list')}" method="post" novalidate>
         ${control({ name: 'search', type: 'search', label: t('people.search.name'), value: before.search || '', attributes: 'maxlength="60" autocomplete="off" enterkeyhint="search" spellcheck="false" autocapitalize="none"' })}
         ${can('user:personal') ? control({ name: 'email', label: t('people.search.email'), type: 'text', value: before.email || '', attributes: 'maxlength="254" inputmode="email" autocomplete="off" spellcheck="false" autocapitalize="none"' }) : ''}
+        ${control({ name: 'bot', label: t('people.account_kind'), value: before.bot || '', options: [['', t('people.search.all')], ['false', t('people.human')], ['true', t('people.bot')]] })}
         ${control({ name: 'banned', label: t('people.search.state'), value: before.banned || '', options: [['', t('people.search.all')], ['true', t('people.search.banned')], ['false', t('people.search.not_banned')]] })}
         ${can('user:personal') ? control({ name: 'inactivity', label: t('people.inactivity'), value: before.inactivity || '', options: [['', t('people.search.all')], ...inactivityOptions()] }) : ''}
         <div class="player-filter-actions"><button type="submit">${say('people.search')}</button>
@@ -86,50 +144,148 @@
       const pageBox = $('[data-select-page]', list);
       if (pageBox) {
         const picked = boxes.filter(box => box.checked).length;
-        pageBox.checked = picked === boxes.length;
+        pageBox.checked = boxes.length > 0 && picked === boxes.length;
         pageBox.indeterminate = picked > 0 && !pageBox.checked;
       }
       bar.hidden = !chosen.size;
       bar.innerHTML = chosen.size ? `<strong role="status">${say('people.several.chosen', { count: chosen.size })}</strong>${button('none', t('people.several.none'))}<div class="row-actions">${can('user:warn') ? button('warn', t('people.warn')) : ''}${can('user:ban') ? button('block', t('people.ban'), { tone: 'danger' }) : ''}</div>` : '';
     };
-    const show = () => {
-      const filter = { search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', banned: form.elements.banned.value, inactivity: form.elements.inactivity?.value || '' };
+    const columns = playerColumns(several);
+    let sort = columns.some(([key]) => key === before.sort) ? before.sort : 'id';
+    let direction = before.direction === 'desc' ? 'desc' : 'asc';
+    let revision = 0;
+    let applied;
+    wireActions(list, { view: pressed => {
+      const row = visible.find(item => item.id === Number(pressed.dataset.id) && (item.shardId || undefined) === pressed.dataset.value);
+      if (row?.canViewGame) return viewGame(row);
+    } });
+    async function show(keep = false) {
+      const turn = ++revision;
+      const active = () => turn === revision && list.isConnected;
+      if (!keep) applied = { search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', bot: form.elements.bot.value, banned: form.elements.banned.value, inactivity: form.elements.inactivity?.value || '' };
+      const filter = { ...applied, sort, direction };
       window.history.replaceState({ ...window.history.state, players: filter }, '');
-      return pagedList(list, {
-        label: t('people.list'),
-        load: async ({ from, limit, headers }) => listed(await staffApi(`/api/admin/users${search({ ...filter, afterId: from, limit })}`, { headers }), 'players'),
-        draw: (rows) => {
-          visible = rows;
-          const header = rows.length ? `<div class="player-page">
-            ${several ? `<label><input type="checkbox" class="pick" data-select-page> ${say('people.several.page')}</label>` : ''}
-            <span role="status">${say('people.page.visible', { count: rows.length })}</span>
-          </div>` : '';
-          // The shared pager inserts this page synchronously after draw().
-          queueMicrotask(drawBar);
-          wireActions(list, { view: (pressed) => {
-            const row = rows.find((item) => item.id === Number(pressed.dataset.id) && (item.shardId || undefined) === pressed.dataset.value);
-            if (row?.canViewGame) return viewGame(row);
-          } });
-          return header + dataTable({
-            caption: t('people.list'),
-            rows,
-            empty: t('people.none'),
-            columns: [
-              { label: t('people.name'), html: (row) => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}<span class="row-note">${say('people.id')} ${Number(row.id)}</span></div></div>` },
-              { label: t('people.universe'), value: (row) => String(row.universeId), number: true },
-              { label: t('people.alliance'), html: (row) => row.allianceTag ? written(row.allianceTag) : nothing },
-              { label: t('people.score'), value: (row) => formatNumber(row.totalScore), number: true },
-              { label: t('people.registered'), html: (row) => time(row.registeredAtUnix) },
-              { label: t('people.state'), html: playerChips },
-              ...(rows.some((row) => row.canViewGame) ? [{
-                label: t('people.action'),
-                html: (row) => row.canViewGame ? button('view', t('people.view'), { id: row.id, value: row.shardId || '', about: row.username }) : nothing
-              }] : [])
-            ]
-          });
-        }
+      const read = playerBatches(filter, async (shardId, afterId) => {
+        const path = '/api/admin/users' + search({ ...filter, afterId, limit: PLAYER_BATCH + 1 });
+        return listed(await staffApi(path, { headers: shardOf({ shardId }) }), 'players');
       });
-    };
+      const heading = columns.map(([key, label]) => {
+        const order = sort !== key ? 'none' : direction === 'asc' ? 'ascending' : 'descending';
+        return `<th scope="col" aria-sort="${order}"><button type="button" class="link-button" data-sort="${key}">${escapeHtml(label)} <span aria-hidden="true">${order === 'none' ? '↕' : direction === 'asc' ? '↑' : '↓'}</span></button></th>`;
+      }).join('');
+      list.innerHTML = `<div data-missing></div>
+        <div class="player-page">
+          ${several ? `<label><input type="checkbox" class="pick" data-select-page disabled> ${say('people.several.page')}</label>` : ''}
+          <div class="player-sort">
+            <label>${say('people.sort')} <select data-column>${columns.map(([key, text]) => `<option value="${key}"${sort === key ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>
+            <button type="button" class="secondary compact-button" data-direction>${direction === 'asc' ? '↑ ' + say('people.ascending') : '↓ ' + say('people.descending')}</button>
+          </div>
+          <span role="status" data-range></span>
+        </div>
+        <div class="player-window table-scroll" tabindex="0" role="region" aria-label="${say('people.list')}">
+          <table><thead><tr>${heading}<th scope="col" data-action-heading hidden>${say('people.action')}</th></tr></thead></table>
+        </div>
+        <div data-load role="status"></div>
+        <div class="player-page"><button class="secondary compact-button" type="button" data-prev hidden>${say('people.page.back')}</button>
+          <button class="secondary compact-button" type="button" data-next hidden>${say('people.page.next')}</button></div>`;
+      const pane = $('.player-window', list);
+      const table = $('table', pane);
+      const status = $('[data-load]', list);
+      const prev = $('[data-prev]', list), next = $('[data-next]', list);
+      const batches = [];
+      let pending = false;
+      let paused = false;
+      visible = [];
+      drawBar();
+      $('[data-column]', list).addEventListener('change', event => {
+        sort = event.target.value;
+        direction = 'asc';
+        show(true);
+        $('[data-column]', list).focus({ preventScroll: true });
+      });
+      $('[data-direction]', list).addEventListener('click', () => {
+        direction = direction === 'asc' ? 'desc' : 'asc';
+        show(true);
+        $('[data-direction]', list).focus({ preventScroll: true });
+      });
+      for (const button of $$('[data-sort]', list)) button.addEventListener('click', () => {
+        direction = button.dataset.sort === sort && direction === 'asc' ? 'desc' : 'asc';
+        sort = button.dataset.sort;
+        const left = pane.scrollLeft;
+        show(true);
+        $('.player-window', list).scrollLeft = left;
+        $(`[data-sort="${sort}"]`, list).focus({ preventScroll: true });
+      });
+      async function load(back, manual = false) {
+        if (pending || !active()) return;
+        const number = !batches.length ? 0 : back ? batches[0].number - 1 : batches.at(-1).number + 1;
+        if (number < 0 || (!back && batches.length && !batches.at(-1).more)) return;
+        pending = true;
+        paused = false;
+        pane.setAttribute('aria-busy', 'true');
+        loading(status, t('people.list'));
+        try {
+          const { rows, more, missing } = await read(number);
+          if (!active()) return;
+          status.replaceChildren();
+          finish(status);
+          $('[data-missing]', list).innerHTML = missingShards(missing);
+          if (!rows.length) {
+            if (!batches.length) status.textContent = t('people.none');
+            if (!back) next.hidden = true;
+            if (batches.length && !back) batches.at(-1).more = false;
+            return;
+          }
+          const body = document.createElement('tbody');
+          body.innerHTML = rows.map(row => `<tr>${columns.map(([, , cell]) => `<td>${cell(row)}</td>`).join('')}<td data-view-cell>${row.canViewGame ? button('view', t('people.view'), { id: row.id, value: row.shardId || '', about: row.username }) : nothing}</td></tr>`).join('');
+          const anchor = batches[0]?.body;
+          const oldTop = anchor?.getBoundingClientRect().top;
+          const page = { number, body, rows, more };
+          if (back) { anchor.before(body); batches.unshift(page); }
+          else { table.append(body); batches.push(page); }
+          if (batches.length > 3) {
+            const evicted = back ? batches.pop() : batches.shift();
+            if (evicted.body.contains(document.activeElement)) pane.focus({ preventScroll: true });
+            const height = evicted.body.getBoundingClientRect().height;
+            evicted.body.remove();
+            if (!back) pane.scrollTop -= height;
+          }
+          visible = batches.flatMap(batch => batch.rows);
+          const actions = visible.some(row => row.canViewGame);
+          $('[data-action-heading]', table).hidden = !actions;
+          for (const cell of $$('[data-view-cell]', table)) cell.hidden = !actions;
+          if (back) pane.scrollTop += anchor.getBoundingClientRect().top - oldTop;
+          if (manual) {
+            pane.scrollTop = body.getBoundingClientRect().top - table.getBoundingClientRect().top - table.tHead.offsetHeight;
+            pane.focus({ preventScroll: true });
+          }
+          const start = batches[0].number * PLAYER_BATCH;
+          $('[data-range]', list).textContent = t('people.page.visible', { count: formatNumber(start + 1) + '–' + formatNumber(start + visible.length) });
+          prev.hidden = !start;
+          next.hidden = !batches.at(-1).more;
+          const all = $('[data-select-page]', list);
+          if (all) all.disabled = false;
+          drawBar();
+        } catch (error) {
+          if (!active()) return;
+          paused = true;
+          failure(status, error, () => load(back, manual));
+        } finally {
+          pending = false;
+          pane.setAttribute('aria-busy', 'false');
+          if (active()) finish(list);
+        }
+      }
+      prev.addEventListener('click', () => load(true, true));
+      next.addEventListener('click', () => load(false, true));
+      pane.addEventListener('scroll', () => {
+        if (pending || paused || !batches.length) return;
+        const threshold = Math.min(600, pane.clientHeight);
+        if (pane.scrollTop < threshold && !prev.hidden) load(true);
+        else if (pane.scrollHeight - pane.clientHeight - pane.scrollTop < threshold && !next.hidden) load(false);
+      }, { passive: true });
+      await load(false);
+    }
     function apply() {
       chosen.clear();
       drawBar();
@@ -138,6 +294,8 @@
     form.addEventListener('submit', event => { event.preventDefault(); apply(); });
     $('[data-clear-search]', form).addEventListener('click', () => {
       $$('input,select', form).forEach(field => { field.value = ''; });
+      sort = 'id';
+      direction = 'asc';
       form.elements.search.focus();
       apply();
     });
@@ -160,7 +318,7 @@
       if (!await actOnSeveral(kind, new Map(chosen))) return;
       chosen.clear();
       drawBar();
-      await show();
+      await show(true);
     };
     wireActions(bar, { warn: run('warn'), block: run('block'), none: () => { chosen.clear(); drawBar(); ($('[data-select-page]', list) || form.elements.search).focus(); } });
     root.setAttribute('aria-busy', 'false');

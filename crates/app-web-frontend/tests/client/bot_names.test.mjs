@@ -3,10 +3,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const code = readFileSync(new URL('../../../app-admin-web/src/client/configuration/game.js', import.meta.url), 'utf8');
-const suggestions = JSON.parse(readFileSync(new URL('../../../app-admin-web/src/client/configuration/bot_handles.json', import.meta.url), 'utf8'));
+const suggestions = JSON.parse(readFileSync(new URL('../../../platform-db/src/admin/bot_handles.json', import.meta.url), 'utf8'));
 const helpers = code.slice(code.indexOf('const botNames ='), code.indexOf('function planBots('));
-const botEndings = JSON.parse(readFileSync(new URL('../../../app-admin-web/src/client/configuration/bot_endings.json', import.meta.url), 'utf8'));
-const make = new Function('botHandles', 'botEndings', 'Math', helpers + 'return { botNames, botNamesValid, completeBotNames, generateBotNames };').bind(null, suggestions, botEndings);
+const make = new Function('botHandles', 'Math', helpers + 'return { botNames, botNamesValid, completeBotNames, generateBotNames };').bind(null, suggestions);
 const { botNames, botNamesValid, completeBotNames } = make(Math);
 
 test('bot list keeps the order and rejects collisions, unsafe names and excess entries', () => {
@@ -25,19 +24,32 @@ test('autofill preserves user names and completes a full unique batch', () => {
   const names = completeBotNames(['rinfox', 'NightFox'], 50);
   assert.deepEqual(names.slice(0, 2), ['rinfox', 'NightFox']);
   assert.equal(names.length, 50);
-  assert.ok(names.slice(2).every(name => suggestions.includes(name)));
+  assert.ok(names.slice(2).every(name => !/\d/.test(name)), "the server appends the number");
   assert.ok(botNamesValid(names, 50));
   assert.deepEqual(completeBotNames(names, 50), names);
 });
 
 test('admin autofill and automatic registration draw from the same varied handles', () => {
   const backend = readFileSync(new URL('../../../platform-db/src/admin/bots.rs', import.meta.url), 'utf8');
-  const handles = [...backend.match(/const NAMES:[\s\S]*?\];/)[0].matchAll(/"([^"]+)"/g)].map(hit => hit[1]);
-  const tails = [...backend.match(/const BOT_ENDINGS:[\s\S]*?\];/)[0].matchAll(/"([^"]+)"/g)].map(hit => hit[1]);
-  assert.deepEqual(tails, botEndings);
-  assert.deepEqual(suggestions, handles);
-  assert.ok(handles.length > 100 && botNamesValid(handles, handles.length));
+  const admin = readFileSync(new URL('../../../app-admin-web/src/client/configuration/mod.rs', import.meta.url), 'utf8');
+  assert.ok(backend.includes('include_str!("bot_handles.json")'));
+  assert.ok(admin.includes('platform-db/src/admin/bot_handles.json'));
+  const handles = [...suggestions.handles, ...suggestions.nicknames, ...suggestions.jokes];
+  assert.ok(handles.length > 700 && botNamesValid(handles, handles.length));
+  assert.ok(suggestions.handles.includes('wormhole') && suggestions.handles.includes('injector'));
   assert.ok(handles.some(name => name.includes('_')) && handles.some(name => name === name.toLowerCase()));
+  assert.ok(suggestions.prefixes.length * suggestions.tails.length > 30000);
+});
+
+test('default suggestions favor lowercase handles and only occasionally use jokes', () => {
+  let seed = 918;
+  const { completeBotNames } = make({ floor: Math.floor, min: Math.min,
+    random: () => (seed = seed * 16807 % 2147483647) / 2147483647 });
+  const result = Array.from({length: 100}, () => completeBotNames([], 50)).flat();
+  const jokes = result.filter(name => suggestions.jokes.includes(name));
+  assert.ok(jokes.length > 300 && jokes.length < 700);
+  assert.ok(result.filter(name => /^[a-z]+$/.test(name)).length > 3200);
+  assert.ok(new Set(result.map(name => name.toLowerCase())).size > 2500);
 });
 
 test('reroll keeps typed and edited names and offers fresh, distinct suggestions', () => {
@@ -64,7 +76,7 @@ test('reroll keeps typed and edited names and offers fresh, distinct suggestions
 
 test('a repeated random draw cannot hang the generator or duplicate a handle', () => {
   const { generateBotNames } = make({ floor: Math.floor, min: Math.min, random: () => 0 });
-  const { result } = generateBotNames([suggestions[0]], 50, new Set());
+  const { result } = generateBotNames([suggestions.handles[0]], 50, new Set());
   assert.equal(result.length, 50);
   assert.ok(botNamesValid(result, 50));
 });

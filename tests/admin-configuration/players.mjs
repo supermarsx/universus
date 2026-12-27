@@ -14,9 +14,9 @@ const css = ['tokens', 'base', 'components'].map(file => read('../app-web-fronte
 const chrome = await browser();
 try {
   const tab = await chrome.tab();
-  await tab.size(360, 800, true);
+  await tab.js(`document.head.innerHTML='<meta name="viewport" content="width=device-width, initial-scale=1">'`);
+  await tab.size(360, 800);
   await tab.js(`(async () => {
-    document.head.innerHTML='<meta name="viewport" content="width=device-width, initial-scale=1">';
     document.body.className='admin'; document.body.innerHTML='<main></main>';
     const style=document.createElement('style'); style.textContent=${JSON.stringify(css)}; document.head.append(style);
     const $=(key,r=document)=>r.querySelector(key), $$=(key,r=document)=>Array.from(r.querySelectorAll(key));
@@ -28,13 +28,22 @@ try {
     window.rights=['user:read','user:warn','user:personal'];
     const rows=[{id:7,shardId:'north',username:'<img>',universeId:1,totalScore:22,canViewGame:true},
       {id:7,shardId:'south',username:'A'.repeat(50),universeId:2,totalScore:42}];
-    const shardPages=({load})=>async()=>({rows:await load({limit:25})});
-    const listed=r=>r, loading=()=>{}, finish=()=>{}, missingShards=()=>'', failure=(_,e)=>{throw e;};
+    const listed=r=>({ rows:r }), loading=()=>{}, finish=()=>{}, missingShards=()=>'', failure=(_,e)=>{throw e;};
     const registerView=()=>{}, withButtonLock=(_,f)=>f(), notify=e=>{throw Error(e.text)}, done=()=>{};
     const shardOf=({shardId})=>({shardId});
     window.calls=[];
     const staffApi=async(path,o)=>{
-      if(!o.body){ window.last=path; return rows; }
+      if(!o.body){
+        window.last=path;
+        if(!window.large) return rows;
+        const params=new URL(path,location.origin==='null'?'http://fixture':location.origin).searchParams;
+        const desc=params.get('direction')==='desc';
+        const start=Number(params.get('afterId')||(desc?100001:0));
+        return Array.from({length:Number(params.get('limit'))},(_,i)=>{
+          const id=start+(i+1)*(desc?-1:1);
+          return {id,username:'pilot'+id,isBot:id%2===0,universeId:1,totalScore:id,sortKey:String(id)};
+        }).filter(row=>row.id>0&&row.id<=100000);
+      }
       const body=JSON.parse(o.body); calls.push([o.headers.shardId,body.userIds,body.confirmedCount??null]);
       return {count:1,results:[{userId:7,done:true}]};
     };
@@ -52,6 +61,7 @@ try {
   })()`);
   const fits = 'document.documentElement.scrollWidth <= innerWidth';
   assert(await tab.js(fits));
+  await tab.js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   await tab.click('[data-pick]');
   assert(await tab.js('document.querySelector("[data-select-page]").indeterminate'));
   await tab.click('[data-select-page]');
@@ -72,6 +82,35 @@ try {
     await tab.size(width, 800, width < 680);
     assert(await tab.js(fits), String(width));
   }
+  await tab.js('window.large=true,rights=["user:read","user:warn"],draw()');
+  assert.equal(await tab.js('document.querySelectorAll("tbody tr").length'),50);
+  await tab.click('[data-sort=id]');
+  assert(await tab.until('document.querySelector("[data-pick]")?.dataset.pick==="100000"'));
+  await tab.click('[data-pick]');
+  const scroll = dest => tab.js(`(()=>{const p=document.querySelector('.player-window');p.scrollTop=${dest};return true})()`);
+  for (let i=1;i<=5;i++) {
+    await scroll('p.scrollHeight');
+    assert(await tab.until(`document.querySelector('tbody:last-child tr:last-child [data-pick]')?.dataset.pick==='${100001-50*(i+1)}'`));
+    assert(await tab.js('document.querySelectorAll("tbody tr").length<=150'));
+  }
+  for (const id of [99900,99950,100000]) {
+    await scroll('0');
+    assert(await tab.until(`document.querySelector('[data-pick]')?.dataset.pick==='${id}'`));
+  }
+  assert(await tab.js('document.querySelector("[data-pick]").checked'));
+  await tab.click('[data-sort=score]');
+  assert(await tab.until('last.includes("sort=score") && last.includes("direction=asc")'));
+  await tab.set('[name=bot]','true');
+  await tab.click('[type=submit]');
+  assert(await tab.until('last.includes("bot=true")&&!document.querySelector("[data-pick]:checked")'));
+  await tab.size(360, 800, true);
+  await tab.set('[data-column]', 'registered');
+  assert(await tab.until('last.includes("sort=registered")'));
+  const touch = await tab.js(`(()=>{const el=document.querySelector('[data-direction]');el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+  await tab.cdp('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[touch]});
+  await tab.cdp('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+  assert(await tab.until('last.includes("sort=registered")&&last.includes("direction=desc")'));
+  await tab.js('window.large=false,rights=["user:read"]');
   await tab.js('summary({})');
   assert(await tab.js('!document.querySelector(".player-actions, .player-checks")'));
   await tab.js(`rights=['user:warn','user:ban','user:personal'], summary({

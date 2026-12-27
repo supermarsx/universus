@@ -819,6 +819,33 @@ test('daily check-in previews, bonus and redeemed state keep one explicit claim 
   assert.doesNotMatch(closed, /data-claim-day|bonus of/);
 });
 
+test('achievement translations and icons override built-ins only for revealed goals', () => {
+  const { achievementName, achievementAbout, noticeTitle, goalPicture, recentMilestones } = functions(
+    ['social/badge_art.js', 'social/players.js', 'social/notifications.js'],
+    ['achievementName', 'achievementAbout', 'noticeTitle', 'goalPicture', 'recentMilestones'],
+    { language: 'de-DE', momentOf: () => 'today' });
+  const translations = { 'en-US': { name: 'New goal', description: 'Custom text' }, 'de-DE': { name: 'Neues Ziel' } };
+  const earned = { code: 'career_architect_1', art: 'first_fleet', translations };
+  assert.equal(achievementName(earned), 'Neues Ziel');
+  assert.equal(achievementAbout(earned), 'Custom text');
+  assert.match(goalPicture(earned), /sheet-a col-0 row-0/);
+  const hidden = { ...earned, code: null };
+  assert.equal(achievementName(hidden), texts['social.achievements.secret']);
+  assert.equal(achievementAbout(hidden), texts['social.achievements.secret_about']);
+  assert.match(goalPicture(hidden), /goal-locked/);
+  const metadata = { code: 'architect', names: { 'de-DE': '<Titel>' }, art: 'first_fleet' };
+  assert.match(recentMilestones([metadata]), /sheet-a col-0 row-0.*&lt;Titel>/);
+  assert.match(noticeTitle({ type: 'achievement_unlocked', metadata }), /<Titel>/);
+});
+
+test('achievement previews show scaled points including zero and preserve the listed reward', () => {
+  const { achievementItem } = functions(['social/badge_art.js', 'social/players.js'], ['achievementItem']);
+  const item = { code: 'architect', threshold: 15, reward: { type: 'dark_matter', amount: 25 } };
+  assert.match(achievementItem({ ...item, points: 0 }), /0 points.*25 Dark Matter/);
+  assert.match(achievementItem({ ...item, points: 14 }), /14 points.*25 Dark Matter/);
+  assert.doesNotMatch(achievementItem({ isSecret: true, points: null }), /0 points/);
+});
+
 test('expanded Architect goals show I before II once, separate from the level 15 milestone', () => {
   const { goalList, toggleCareer } = functions(['social/badge_art.js', 'social/players.js'], ['goalList', 'toggleCareer'], {
     momentOf: () => 'today', $: (_, details) => details.html

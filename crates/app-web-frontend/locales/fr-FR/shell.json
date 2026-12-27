@@ -263,6 +263,8 @@
   "shell.staff_view.until": "Se termine à {time}.",
   "shell.staff_view.end": "Quitter la vue",
   "shell.staff_view.ended": "La vue est terminée. Le joueur est informé que l’équipe a consulté le compte, et pourquoi. Ouvrez-en une autre sur le site d’administration.",
+  "shell.staff_view.closing": "Cet onglet se fermera dans 3 secondes.",
+  "shell.staff_view.close_tab": "Vous pouvez maintenant fermer cet onglet.",
   "shell.staff_view.opening": "Ouverture de la partie",
   "shell.staff_view.no_code": "Cette page ne fonctionne qu’à partir du lien du site d’administration.",
   "shell.error.view_code_invalid": "Ce lien a déjà été utilisé ou date de plus d’une minute. Relancez la vue sur le site d’administration.",

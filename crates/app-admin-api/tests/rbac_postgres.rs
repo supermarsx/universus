@@ -877,6 +877,159 @@ async fn a_role_that_ends_during_a_request_changes_nothing() {
     }
 }
 
+#[tokio::test]
+async fn player_pages_keep_personal_sort_private_and_use_an_id_tie_breaker() {
+    let site = Site::open().await;
+    let staff = site.staff("Zeta", "mod").await;
+    let a = site.account("Ada").await;
+    let b = site.account("Beryl").await;
+    for (query, expected) in [
+        ("sort=inactivity", StatusCode::FORBIDDEN),
+        ("inactivity=long", StatusCode::FORBIDDEN),
+        ("sort=email", StatusCode::BAD_REQUEST),
+        ("direction=reverse", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            site.call(&format!("GET /api/admin/users?{query}"), &staff, None)
+                .await
+                .0,
+            expected
+        );
+    }
+    for (query, first, key) in [
+        (String::new(), staff.id, staff.id.to_string()),
+        ("sort=username".to_string(), a, "616461".to_string()),
+        (
+            "sort=warnings&direction=desc".to_string(),
+            b,
+            "0".to_string(),
+        ),
+        (
+            format!("sort=warnings&direction=desc&afterId={b}"),
+            a,
+            "0".to_string(),
+        ),
+    ] {
+        let route = format!("GET /api/admin/users?limit=1&{query}");
+        let (status, body) = site.call(&route, &staff, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows = body["data"]["players"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], first);
+        assert_eq!(rows[0]["sortKey"], key);
+        assert!(rows[0]["inactivity"].is_null());
+    }
+}
+
+#[tokio::test]
+#[ignore = "100,000-player PostgreSQL scale check, run explicitly with --ignored --nocapture"]
+async fn player_pages_at_100000_accounts() {
+    let site = Site::open().await;
+    let staff = site.staff("Owner", "superadmin").await;
+    site.sql.batch_execute(
+        "UPDATE config_parameters SET current_value = 'true' WHERE parameter_key = 'auth.inactivity_enabled';
+         INSERT INTO universes (name, speed, registration_open) VALUES ('Far', 1, TRUE);
+         INSERT INTO users (username, email, password_hash, universe_id, created_at, is_banned, vacation_mode)
+         SELECT 'Pilot' || n, n || '@example.test', '!test!',
+            CASE WHEN n % 3 = 0 THEN (SELECT id FROM universes WHERE name = 'Far') ELSE 1 END,
+            now() - (n % 365) * interval '1 day', n % 91 = 0, n % 19 = 0
+         FROM generate_series(1, 100000) n;
+         INSERT INTO player_scores (user_id, total_score)
+         SELECT id, id % 1200 FROM users WHERE id % 20 <> 0
+         ON CONFLICT (user_id) DO UPDATE SET total_score = excluded.total_score;
+         INSERT INTO user_blocks (user_id, block_type, reason)
+         SELECT id, 'warning', 'test' FROM users WHERE id % 25 = 0;
+         INSERT INTO alliances (name, tag, founder_id, universe_id)
+         SELECT 'Group' || id, 'G' || id, id, universe_id FROM users WHERE id % 1000 = 0;
+         UPDATE users SET alliance_id = a.id FROM alliances a
+         WHERE users.id BETWEEN a.founder_id AND a.founder_id + 100 AND users.universe_id = a.universe_id;
+         ANALYZE users; ANALYZE alliances; ANALYZE player_scores; ANALYZE user_blocks;"
+    ).await.unwrap();
+    for sort in [
+        "id",
+        "username",
+        "universe",
+        "alliance",
+        "score",
+        "registered",
+        "state",
+        "warnings",
+        "vacation",
+        "inactivity",
+    ] {
+        for direction in ["asc", "desc"] {
+            let mut cursor = String::new();
+            let mut previous = None;
+            for page in 1..=2 {
+                let query = format!(
+                    "GET /api/admin/users?sort={sort}&direction={direction}&limit=50{cursor}"
+                );
+                let started = std::time::Instant::now();
+                let (status, body) = site.call(&query, &staff, None).await;
+                eprintln!("{sort} {direction} page {page}: {:?}", started.elapsed());
+                assert_eq!(status, StatusCode::OK, "{body}");
+                let rows = body["data"]["players"].as_array().unwrap();
+                assert_eq!(rows.len(), 50);
+                for row in rows {
+                    let id = row["id"].as_i64().unwrap();
+                    let key = row["sortKey"].as_str().unwrap();
+                    if sort == "inactivity" {
+                        assert_eq!(
+                            key,
+                            match row["inactivity"].as_str() {
+                                None => "0",
+                                Some("warning") => "1",
+                                Some("inactive") => "2",
+                                Some("long") => "3",
+                                _ => panic!("unexpected review state {row}"),
+                            }
+                        );
+                    }
+                    let current = if matches!(sort, "username" | "alliance") {
+                        (key.to_string(), 0, id)
+                    } else {
+                        (String::new(), key.parse::<i64>().unwrap(), id)
+                    };
+                    if let Some(last) = previous {
+                        assert!(
+                            if direction == "desc" {
+                                last > current
+                            } else {
+                                last < current
+                            },
+                            "{sort} {direction} {current:?}"
+                        );
+                    }
+                    previous = Some(current);
+                    cursor = format!("&afterId={id}");
+                }
+            }
+        }
+    }
+    for (query, expected) in [
+        ("afterId=90000&limit=50", None),
+        ("inactivity=warning&limit=50", Some("warning")),
+        ("inactivity=inactive&limit=50", Some("inactive")),
+        ("inactivity=long&limit=50", Some("long")),
+    ] {
+        let started = std::time::Instant::now();
+        let (status, body) = site
+            .call(&format!("GET /api/admin/users?{query}"), &staff, None)
+            .await;
+        eprintln!("{query}: {:?}", started.elapsed());
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows = body["data"]["players"].as_array().unwrap();
+        assert_eq!(rows.len(), 50);
+        for row in rows {
+            if expected.is_some() {
+                assert_eq!(row["inactivity"].as_str(), expected);
+            } else {
+                assert!(row["id"].as_i64().unwrap() > 90000);
+            }
+        }
+    }
+}
+
 /// Ends at the real clock. An answer may only be "yes" if the clock of the
 /// database went back in that very round, by its own numbers.
 #[tokio::test(flavor = "multi_thread")]

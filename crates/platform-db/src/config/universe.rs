@@ -23,6 +23,7 @@ fn keys() -> Vec<&'static str> {
             "navigation.keyboard_enabled",
             "navigation.keyboard_keys",
             "gameplay.paid_boosts",
+            "gameplay.achievement_points_multiplier",
             "gameplay.gift_code_days",
             "gameplay.daily_reward_enabled",
             "gameplay.daily_reward_dm",

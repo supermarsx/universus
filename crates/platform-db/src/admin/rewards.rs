@@ -23,6 +23,18 @@ const LATE_START_SECONDS: i64 = 300;
 /// Fields that are `None` keep their value.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AchievementChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translations: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<i64>,
     pub is_active: Option<bool>,
     pub points: Option<i32>,
     pub reward: RewardChange,
@@ -68,6 +80,10 @@ pub enum GameRewardChange {
         id: i32,
         change: AchievementChange,
     },
+    SetAchievementsActive {
+        ids: Vec<i32>,
+        active: bool,
+    },
     CreateEvent(TimedPlayerEvent),
     CancelEvent {
         universe_id: i64,
@@ -89,7 +105,7 @@ impl GameRewardChange {
                 Gift::Badge(_) => "player.badge",
                 Gift::Reward(_) => "player.reward",
             },
-            Self::Achievement { .. } => "achievement.change",
+            Self::Achievement { .. } | Self::SetAchievementsActive { .. } => "achievement.change",
             Self::CreateEvent(_) => "player_event.create",
             Self::CancelEvent { .. } => "player_event.cancel",
             Self::CreateSeason(_) => "season.create",
@@ -110,6 +126,9 @@ impl GameRewardChange {
         match self {
             Self::Give { .. } => None,
             Self::Achievement { id, .. } => Some(StaffTarget::platform("achievement", id)),
+            Self::SetAchievementsActive { .. } => {
+                Some(StaffTarget::platform("achievement", "batch"))
+            }
             Self::CreateEvent(input) => Some(StaffTarget::in_universe(
                 input.universe_id,
                 "player_event",
@@ -176,24 +195,33 @@ impl GameRewardChange {
                     .and_then(|amount| Amount::once(amount.into()))
             }
             Self::Achievement { id, change } => {
-                let RewardChange::Set(AchievementReward::DarkMatter(new)) = &change.reward else {
-                    return Ok(None);
+                check_change(change)?;
+                let row = work.transaction.query_opt(
+                    "SELECT entry.threshold, rewards.value FROM achievements AS entry
+                     LEFT JOIN rewards ON rewards.id = entry.reward_id AND rewards.reward_type = 'dark_matter'
+                     WHERE entry.id = $1 FOR UPDATE OF entry",
+                    &[id],
+                ).await?.ok_or(StaffError::NotFound)?;
+                let prior: Option<i64> = row.get("threshold");
+                let old = row.get::<_, Option<i32>>("value").unwrap_or(0);
+                let new = match change.reward {
+                    RewardChange::Keep => old,
+                    RewardChange::Set(AchievementReward::DarkMatter(amount)) => amount,
+                    _ => 0,
                 };
-                let old: Option<i32> = work
-                    .transaction
-                    .query_opt(
-                        "SELECT rewards.value FROM achievements AS entry
-                         JOIN rewards ON rewards.id = entry.reward_id
-                         WHERE entry.id = $1 AND rewards.reward_type = 'dark_matter'",
-                        &[id],
-                    )
-                    .await?
-                    .and_then(|row| row.get(0));
-                // Everybody can earn it, however many they are.
-                (*new > old.unwrap_or(0))
-                    .then(|| Amount::for_everybody((*new).into()))
+                if change.threshold.is_some() && prior.is_none() {
+                    return Err(StaffError::Invalid("threshold"));
+                }
+                // Making a currency reward easier to earn also changes its cost.
+                let easier = change
+                    .threshold
+                    .zip(prior)
+                    .is_some_and(|(next, previous)| next < previous);
+                (new > old || (new > 0 && easier))
+                    .then(|| Amount::for_everybody(new.into()))
                     .flatten()
             }
+            Self::SetAchievementsActive { .. } => None,
             Self::CreateEvent(input) => input.amount(work).await?,
             Self::CancelEvent { .. } => None,
             Self::CreateSeason(input) => {
@@ -212,6 +240,7 @@ impl GameRewardChange {
         match self {
             Self::Give { user_id, gift } => give(work, *user_id, *gift).await,
             Self::Achievement { id, change } => change_achievement(work, *id, change).await,
+            Self::SetAchievementsActive { ids, active } => set_active(work, ids, *active).await,
             Self::CreateEvent(input) => input.create(work).await,
             Self::CancelEvent { universe_id, id } => events::cancel(work, *universe_id, *id).await,
             Self::CreateSeason(input) => create_season(work, input).await,
@@ -288,6 +317,53 @@ async fn give(work: &Work<'_>, user_id: i32, gift: Gift) -> Result<Done, StaffEr
     ))
 }
 
+async fn set_active(work: &Work<'_>, ids: &[i32], active: bool) -> Result<Done, StaffError> {
+    if !(1..=250).contains(&ids.len())
+        || ids.iter().any(|id| *id <= 0)
+        || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+    {
+        return Err(StaffError::Invalid("ids"));
+    }
+    let entries = work
+        .transaction
+        .query(
+            "SELECT id, is_active FROM achievements WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+            &[&ids],
+        )
+        .await?;
+    if entries.len() != ids.len() {
+        return Err(StaffError::NotFound);
+    }
+    let before: Vec<_> = entries
+        .iter()
+        .map(|row| {
+            json!({
+                "id":row.get::<_,i32>("id"), "active":row.get::<_,bool>("is_active")
+            })
+        })
+        .collect();
+    work.transaction
+        .execute(
+            "UPDATE achievements SET is_active = $2 WHERE id = ANY($1)",
+            &[&ids, &active],
+        )
+        .await?;
+    if active {
+        for row in entries
+            .iter()
+            .filter(|row| !row.get::<_, bool>("is_active"))
+        {
+            set_price(work, "achievement", &row.get::<_, i32>("id").to_string()).await?;
+        }
+    }
+    let answer = json!({"ids":ids, "active":active});
+    Ok(Done {
+        before: json!({"entries":before}),
+        after: answer.clone(),
+        answer,
+    })
+}
+
 async fn change_achievement(
     work: &Work<'_>,
     achievement_id: i32,
@@ -295,6 +371,7 @@ async fn change_achievement(
 ) -> Result<Done, StaffError> {
     check_change(change)?;
     let read = "SELECT entry.code, entry.name, entry.points, entry.is_active,
+                       entry.description, entry.translations, entry.art, entry.is_secret, entry.threshold,
                        rewards.reward_type, rewards.value AS reward_value, rewards.effect,
                        rewards.duration_hours
                 FROM achievements AS entry
@@ -305,11 +382,52 @@ async fn change_achievement(
         .query_opt(read, &[&achievement_id])
         .await?
         .ok_or(StaffError::NotFound)?;
+    let previous: Value = before.get("translations");
+    let mut translations = change
+        .translations
+        .clone()
+        .unwrap_or_else(|| previous.clone());
+    let english = change
+        .translations
+        .as_ref()
+        .and_then(|value| value.get("en-US"));
+    let name = change
+        .name
+        .clone()
+        .or_else(|| english?.get("name")?.as_str().map(String::from))
+        .unwrap_or_else(|| before.get::<_, String>("name"));
+    let description = change
+        .description
+        .clone()
+        .or_else(|| english?.get("description")?.as_str().map(String::from))
+        .unwrap_or_else(|| before.get::<_, String>("description"));
+    // English is edited via the base fields. A replacement of just the five
+    // other locales must not lose the English override on the public client.
+    if change.name.is_some()
+        || change.description.is_some()
+        || english.is_some()
+        || (change.translations.is_some() && previous.get("en-US").is_some())
+    {
+        translations["en-US"] = json!({"name":name,"description":description});
+    }
     transaction
         .execute(
             "UPDATE achievements SET is_active = COALESCE($2, is_active),
-                    points = COALESCE($3, points) WHERE id = $1",
-            &[&achievement_id, &change.is_active, &change.points],
+                    points = COALESCE($3, points), name=$4, description=$5,
+                    art=NULLIF(COALESCE($6, art), ''), translations=$7,
+                    is_secret=COALESCE($8, is_secret), threshold=COALESCE($9, threshold)
+             WHERE id = $1",
+            &[
+                &achievement_id,
+                &change.is_active,
+                &change.points,
+                &name,
+                &description,
+                &change.art,
+                &translations,
+                &change.secret,
+                &change.threshold,
+            ],
         )
         .await?;
     match &change.reward {
@@ -331,7 +449,7 @@ async fn change_achievement(
                     hours,
                 } => ("booster", percent, Some(effect), Some(hours)),
             };
-            let name = match reward {
+            let reward_name = match reward {
                 AchievementReward::DarkMatter(amount) => format!("{amount} Dark Matter"),
                 AchievementReward::Booster {
                     effect,
@@ -346,7 +464,7 @@ async fn change_achievement(
                                               effect, duration_hours)
                          VALUES ($2, $3, 'For ' || $4, $5, $6, $7, $8)
                          ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name,
-                             reward_type = EXCLUDED.reward_type, value = EXCLUDED.value,
+                             description = EXCLUDED.description, reward_type = EXCLUDED.reward_type, value = EXCLUDED.value,
                              effect = EXCLUDED.effect,
                              duration_hours = EXCLUDED.duration_hours
                          RETURNING id
@@ -356,8 +474,8 @@ async fn change_achievement(
                     &[
                         &achievement_id,
                         &before.get::<_, String>("code"),
+                        &reward_name,
                         &name,
-                        &before.get::<_, String>("name"),
                         &kind,
                         value,
                         &effect,
@@ -365,8 +483,17 @@ async fn change_achievement(
                     ],
                 )
                 .await?;
-            set_price(work, "achievement", &achievement_id.to_string()).await?;
         }
+    }
+    let easier = change
+        .threshold
+        .zip(before.get::<_, Option<i64>>("threshold"))
+        .is_some_and(|(next, previous)| next < previous);
+    if matches!(change.reward, RewardChange::Set(_))
+        || easier
+        || (change.is_active == Some(true) && !before.get::<_, bool>("is_active"))
+    {
+        set_price(work, "achievement", &achievement_id.to_string()).await?;
     }
     let after = transaction.query_one(read, &[&achievement_id]).await?;
     Ok(Done {
@@ -477,7 +604,92 @@ async fn cancel_season(
     })
 }
 
+// Only identifiers on the two public icon sheets, never a URL or markup.
+const ACHIEVEMENT_ART: &[&str] = &[
+    "first_fleet",
+    "fleet_commander",
+    "fleet_admiral",
+    "first_colony",
+    "star_empire",
+    "moonrise",
+    "pathfinder",
+    "deep_space_veteran",
+    "secret_expedition",
+    "eyes_in_the_dark",
+    "spymaster",
+    "million_metal",
+    "crystal_cutter",
+    "deuterium_refiner",
+    "metal_empire",
+    "foundations",
+    "architect",
+    "megastructure",
+    "apprentice",
+    "scholar",
+    "shipwright",
+    "arsenal",
+    "first_trade",
+    "merchant",
+    "first_victory",
+    "iron_wall",
+    "battle_hardened",
+    "conqueror",
+    "alliance_member",
+    "first_war_won",
+    "alliance_diplomat",
+    "season_podium",
+];
+
+fn valid_label(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty()
+        && text.chars().count() <= limit
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !(limit == 1000 && c == '\n'))
+}
+
 fn check_change(change: &AchievementChange) -> Result<(), StaffError> {
+    if change.name.as_deref().is_some_and(|s| !valid_label(s, 128)) {
+        return Err(StaffError::Invalid("name"));
+    }
+    if change
+        .description
+        .as_deref()
+        .is_some_and(|s| !valid_label(s, 1000))
+    {
+        return Err(StaffError::Invalid("description"));
+    }
+    if change
+        .art
+        .as_deref()
+        .is_some_and(|art| !art.is_empty() && !ACHIEVEMENT_ART.contains(&art))
+    {
+        return Err(StaffError::Invalid("art"));
+    }
+    if change
+        .threshold
+        .is_some_and(|n| !(1..=9_007_199_254_740_991).contains(&n))
+    {
+        return Err(StaffError::Invalid("threshold"));
+    }
+    if let Some(labels) = &change.translations {
+        let locales = labels
+            .as_object()
+            .ok_or(StaffError::Invalid("translations"))?;
+        for (locale, fields) in locales {
+            if !matches!(
+                locale.as_str(),
+                "en-US" | "de-DE" | "es-ES" | "fr-FR" | "it-IT" | "pt-PT"
+            ) || !fields.as_object().is_some_and(|map| map.len() == 2)
+                || !fields["name"].as_str().is_some_and(|s| valid_label(s, 128))
+                || !fields["description"]
+                    .as_str()
+                    .is_some_and(|s| valid_label(s, 1000))
+            {
+                return Err(StaffError::Invalid("translations"));
+            }
+        }
+    }
     if change
         .points
         .is_some_and(|points| !(0..=MAX_POINTS).contains(&points))
@@ -531,6 +743,12 @@ pub(super) fn check_season(input: &SeasonInput, now: i64) -> Result<(), StaffErr
 fn state_of(row: &Row) -> Value {
     json!({
         "active": row.get::<_, bool>("is_active"),
+        "name": row.get::<_,String>("name"),
+        "description": row.get::<_,String>("description"),
+        "art": row.get::<_,Option<String>>("art"),
+        "translations": row.get::<_,Value>("translations"),
+        "secret": row.get::<_,bool>("is_secret"),
+        "threshold": row.get::<_,Option<i64>>("threshold"),
         "points": row.get::<_, i32>("points"),
         "reward": match reward_of(row) {
             None => Value::Null,

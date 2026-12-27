@@ -39,6 +39,7 @@
         [`cookie:${prefix}universus_motion`, ['preference', 'shell.cookie.motion']],
         [`cookie:${prefix}universus_daytime`, ['preference', 'shell.cookie.daytime']]
       ]),
+      ['sessionStorage:universus.staff-view-tab', ['required', 'shell.cookie.staff']],
       ['sessionStorage:universus.page-again', ['required', 'shell.cookie.retry']],
       ['sessionStorage:universus.language', ['preference', 'shell.language.label']],
       ['sessionStorage:universus.language-synced', ['preference', 'shell.cookie.sync']],

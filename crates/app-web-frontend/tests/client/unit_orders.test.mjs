@@ -18,14 +18,14 @@ function controls() {
   const form = element();
   form.dataset.unit = ship.shipType;
   const status = element(), shortage = element();
-  const parts = { '[data-order-block]': status, '[data-order-short]': shortage,
+  const parts = { '[data-deficit]': { ...element(), parentElement: {} }, '[data-order-block]': status, '[data-order-short]': shortage,
     '[data-wait]': line, '.unit-form input': input, '.unit-form': form, '[data-most]': most,
     '[data-shortfall]': note, '[data-mark]': element(), '[data-text]': element(), '[data-ways]': element(), '.cost': null };
   const deaf = { addEventListener() {} };
   const known = {
     texts, t, language: 'en-US', numeric: value => Number(value) || 0, serverNow: () => 0,
     MutationObserver: class {}, window: deaf, document: { ...deaf, documentElement: deaf }, signedOutHandlers: new Set(),
-    formatNumber: String, formatCompact: String, icon: String, escapeHtml: String, amountsText: JSON.stringify,
+    costList: JSON.stringify, formatNumber: String, formatCompact: String, icon: String, escapeHtml: String, amountsText: JSON.stringify,
     $: selector => selector.startsWith('.order-action') ? button : parts[selector], $$: () => []
   };
   const src = ['tooltip', 'gameplay/shared', 'gameplay/forecast', 'gameplay/energy'].map(file => read('src/client/' + file + '.js')).join('\n');
@@ -35,6 +35,7 @@ function controls() {
     input.value = value;
     line.dataset.wait = JSON.stringify({ units, stock: { moon: {}, metal }, cost: { metal: 10 } });
     drawWait(line);
+    shortage.amounts = parts['[data-deficit]'].innerHTML;
     return readyToOrder(button, Number(value));
   };
   return { tick, button, most, note, status, shortage, unitLimits, unitBlock, mostUnits };
@@ -56,6 +57,7 @@ test('empty, invalid and oversized orders remain blocked on every forecast and s
   assert.equal(button.dataset.tip, t('refusals.quantity_out_of_range', { max: 3 }));
   assert.equal(tick(limits, '3', 29), false);
   assert.equal(shortage.textContent, 'Missing resources');
+  assert.deepEqual(JSON.parse(shortage.amounts), {metal: 1});
   assert.match(button.dataset.tip, /metal/);
   assert.equal(tick(limits, '3', 30), true);
   assert.ok(shortage.hidden && status.hidden);

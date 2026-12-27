@@ -261,6 +261,8 @@
   "shell.staff_view.until": "Ende: {time}.",
   "shell.staff_view.end": "Ansicht beenden",
   "shell.staff_view.ended": "Die Ansicht ist beendet. Der Spieler erfährt, dass das Team das Konto angesehen hat und warum. Eine neue Ansicht öffnest du auf der Admin-Seite.",
+  "shell.staff_view.closing": "Dieser Tab schließt sich in 3 Sekunden.",
+  "shell.staff_view.close_tab": "Du kannst diesen Tab jetzt schließen.",
   "shell.staff_view.opening": "Spiel wird geöffnet",
   "shell.staff_view.no_code": "Diese Seite funktioniert nur über den Link auf der Admin-Seite.",
   "shell.error.view_code_invalid": "Dieser Link wurde schon benutzt oder ist älter als eine Minute. Starte die Ansicht auf der Admin-Seite neu.",

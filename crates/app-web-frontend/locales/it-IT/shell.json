@@ -263,6 +263,8 @@
   "shell.staff_view.until": "Fine: {time}.",
   "shell.staff_view.end": "Termina vista",
   "shell.staff_view.ended": "La vista è terminata. Il giocatore viene informato che lo staff ha guardato l’account, e del perché. Aprine un’altra dal sito di amministrazione.",
+  "shell.staff_view.closing": "Questa scheda si chiuderà tra 3 secondi.",
+  "shell.staff_view.close_tab": "Ora puoi chiudere questa scheda.",
   "shell.staff_view.opening": "Apertura del gioco",
   "shell.staff_view.no_code": "Questa pagina funziona solo dal link sul sito di amministrazione.",
   "shell.error.view_code_invalid": "Questo link è già stato usato o ha più di un minuto. Avvia di nuovo la vista dal sito di amministrazione.",

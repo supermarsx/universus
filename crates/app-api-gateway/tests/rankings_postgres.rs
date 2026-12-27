@@ -401,7 +401,10 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
     run(
         &db,
         &format!(
-            "SELECT note_game_event({}, 'fleets_sent', 'fleet:1')",
+            "UPDATE achievements SET art='moonrise',
+                translations=jsonb_build_object('de-DE',jsonb_build_object('name','Start','description','Erster Start'))
+                WHERE code='first_fleet';
+             SELECT note_game_event({}, 'fleets_sent', 'fleet:1')",
             ada.id
         ),
     )
@@ -409,8 +412,27 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
     database.process_achievements().await.unwrap();
 
     let list = read(&app, "/api/achievements", &ben).await["data"].clone();
-    assert_eq!(list.as_array().unwrap().len(), 160);
+    assert_eq!(list.as_array().unwrap().len(), 175);
+    assert_eq!(list[0]["unlocked"], false);
+    assert_eq!(list[0]["art"], "moonrise");
+    assert_eq!(list[0]["translations"]["de-DE"]["name"], "Start");
+    assert_eq!(list[0]["translations"]["de-DE"]["description"], "Erster Start");
+    let profile = read(&app, &format!("/api/users/{}/profile", ada.id), &ben).await;
+    let recent = &profile["data"]["recentAchievements"][0];
+    assert_eq!(recent["names"]["de-DE"], "Start");
+    assert_eq!(recent["art"], "moonrise");
     assert!(!list.to_string().contains("48 hours"));
+    let hidden: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["isSecret"] == true)
+        .collect();
+    assert_eq!(hidden.len(), 16);
+    for entry in hidden {
+        assert!(entry["code"].is_null() && entry["threshold"].is_null());
+        assert!(entry.get("translations").is_none() && entry.get("art").is_none());
+    }
     assert_eq!(
         list[0]["reward"],
         json!({"type": "dark_matter", "amount": 500})

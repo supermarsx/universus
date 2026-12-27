@@ -103,6 +103,7 @@ impl StaffChange {
             Self::Reward(change) => match change {
                 GameRewardChange::Give { .. } => Worth::Player,
                 GameRewardChange::Achievement { .. }
+                | GameRewardChange::SetAchievementsActive { .. }
                 | GameRewardChange::CreateEvent(_)
                 | GameRewardChange::CreateSeason(_) => Worth::Price,
                 GameRewardChange::CancelEvent { .. } | GameRewardChange::CancelSeason { .. } => {

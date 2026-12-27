@@ -66,6 +66,8 @@ pub struct AchievementRow {
     pub code: Option<String>,
     pub name: String,
     pub description: String,
+    pub translations: serde_json::Value,
+    pub art: Option<String>,
     pub category: Option<String>,
     pub tier: Option<String>,
     pub points: Option<i32>,
@@ -166,9 +168,11 @@ impl Database {
                      GROUP BY earned.achievement_id
                  )
                  SELECT entry.id, entry.code, entry.name, entry.description, entry.category,
+                        entry.translations, entry.art,
                         (SELECT COUNT(*) FROM eligible) AS eligible_players,
                         COALESCE(completions.completed_players, 0) AS completed_players,
-                        entry.tier, COALESCE(mine.points, entry.points) AS points,
+                        entry.tier, COALESCE(mine.points, achievement_points_for(
+                            entry.points, (SELECT achievement_points_multiplier($1)))) AS points,
                         entry.is_secret, entry.is_active, entry.stat, entry.threshold,
                         COALESCE(done.value, 0) AS value, badges.code AS badge_code,
                         rewards.reward_type, rewards.value AS reward_value, rewards.effect,
@@ -603,7 +607,9 @@ async fn process_player(client: &mut deadpool_postgres::Client, user_id: i32) ->
         .query(
             "INSERT INTO user_achievements
                  (user_id, achievement_id, progress, points, granted_by, unlocked_at)
-             SELECT $1, entry.id, entry.threshold, entry.points, 'events', now()
+             SELECT $1, entry.id, entry.threshold,
+                    achievement_points_for(entry.points, (SELECT achievement_points_multiplier($1))),
+                    'events', now()
              FROM achievements AS entry
              JOIN player_statistics AS done
                  ON done.user_id = $1 AND done.stat = entry.stat AND done.value >= entry.threshold
@@ -665,7 +671,8 @@ pub(crate) async fn give_achievement(
         .query_opt(
             "INSERT INTO user_achievements
                  (user_id, achievement_id, progress, points, granted_by, unlocked_at)
-             SELECT $1, id, COALESCE(threshold, 1), points, $3, now()
+             SELECT $1, id, COALESCE(threshold, 1),
+                    achievement_points_for(points, (SELECT achievement_points_multiplier($1))), $3, now()
              FROM achievements WHERE id = $2
              ON CONFLICT (user_id, achievement_id) DO UPDATE
                  SET progress = EXCLUDED.progress, points = EXCLUDED.points,
@@ -733,14 +740,17 @@ async fn hand_over(
 ) -> DbResult<()> {
     let entry = transaction
         .query_one(
-            "SELECT entry.code, entry.name, entry.points, entry.tier, entry.badge_id,
+            "SELECT entry.code, entry.name, earned.points, entry.tier, entry.badge_id,
+                    (SELECT jsonb_object_agg(key, value -> 'name')
+                       FROM jsonb_each(entry.translations) WHERE value ? 'name') AS names,
                     badges.code AS badge_code, rewards.id AS reward_id, rewards.reward_type,
                     rewards.value AS reward_value, rewards.effect, rewards.duration_hours
              FROM achievements AS entry
+             JOIN user_achievements AS earned ON earned.achievement_id = entry.id AND earned.user_id = $2
              LEFT JOIN badges ON badges.id = entry.badge_id
              LEFT JOIN rewards ON rewards.id = entry.reward_id
              WHERE entry.id = $1",
-            &[&achievement_id],
+            &[&achievement_id, &user_id],
         )
         .await
         .map_err(text)?;
@@ -769,6 +779,7 @@ async fn hand_over(
                 "achievementId": achievement_id,
                 "code": entry.get::<_, String>("code"),
                 "name": entry.get::<_, String>("name"),
+                "names": entry.get::<_, Option<serde_json::Value>>("names"),
                 "tier": entry.get::<_, Option<String>>("tier"),
                 "points": entry.get::<_, i32>("points"),
                 "badge": entry.get::<_, Option<String>>("badge_code"),
@@ -887,6 +898,8 @@ fn achievement_row(row: &Row, for_player: bool, for_staff: bool) -> AchievementR
             code: None,
             name: SECRET_NAME.to_string(),
             description: String::new(),
+            translations: json!({}),
+            art: None,
             category: None,
             tier: None,
             points: None,
@@ -907,6 +920,8 @@ fn achievement_row(row: &Row, for_player: bool, for_staff: bool) -> AchievementR
         code: row.get("code"),
         name: row.get("name"),
         description: row.get("description"),
+        translations: row.get("translations"),
+        art: row.get("art"),
         category: row.get("category"),
         tier: row.get("tier"),
         points: row.get("points"),

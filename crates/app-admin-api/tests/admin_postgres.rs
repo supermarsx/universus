@@ -1288,6 +1288,111 @@ async fn demolition_switch_follows_global_and_universe_resets() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn achievement_points_multiplier_applies_only_at_unlock() {
+    let site = Site::open().await;
+    let master = site.staff("Master", "superadmin").await;
+    let me = site.player("Pilot").await.id;
+    let other = site.player("Beryl").await.id;
+    let set = "PATCH /api/admin/settings";
+    let key = "gameplay.achievement_points_multiplier";
+    let entry = site
+        .database
+        .achievement_catalogue()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| {
+            row.threshold.is_some()
+                && matches!(
+                    row.reward,
+                    Some(platform_db::AchievementReward::DarkMatter(_))
+                )
+        })
+        .unwrap();
+    let id = entry.id;
+    let Some(platform_db::AchievementReward::DarkMatter(dm)) = entry.reward else {
+        unreachable!()
+    };
+    site.run(&format!(
+        "UPDATE achievements SET points=7 WHERE id={id};
+                       DELETE FROM player_events WHERE user_id={me}"
+    ))
+    .await;
+    let db = &site.database;
+    let points = |player| async move {
+        db.achievements_of(player)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap()
+            .points
+    };
+    assert_eq!(points(me).await, Some(7));
+    for rejected in [-1, 11] {
+        assert_eq!(
+            site.refused(
+                set,
+                &master,
+                json!({"key":key,"universeId":1,"value":rejected})
+            )
+            .await,
+            "400 value_not_accepted"
+        );
+    }
+    site.change(set, &master, json!({"key":key,"value":1.5}))
+        .await;
+    assert_eq!(points(me).await, Some(11));
+    site.change(set, &master, json!({"key":key,"universeId":1,"value":0}))
+        .await;
+    site.change(set, &master, json!({"key":key,"value":2}))
+        .await;
+    assert_eq!(points(me).await, Some(0));
+    assert_eq!(
+        db.grant_achievement(other, id, "staff:1").await,
+        Ok(Some(true))
+    );
+    site.change(
+        "POST /api/admin/settings/reset",
+        &master,
+        json!({"key":key,"universeId":1}),
+    )
+    .await;
+    assert_eq!(points(other).await, Some(0));
+    assert_eq!(points(me).await, Some(14));
+    site.run(&format!(
+        "INSERT INTO player_events (user_id, stat, source, amount)
+                       SELECT {me}, stat, 'points-test', threshold FROM achievements WHERE id={id}"
+    ))
+    .await;
+    assert_eq!(db.process_achievements().await.unwrap().failed, 0);
+    site.change(set, &master, json!({"key":key,"value":10}))
+        .await;
+    assert_eq!(
+        db.grant_achievement(me, id, "staff:1").await,
+        Ok(Some(false))
+    );
+    assert_eq!(points(me).await, Some(14));
+    assert_eq!(
+        site.number(&format!(
+            "SELECT (metadata->>'points')::BIGINT FROM notifications
+            WHERE user_id={me} AND metadata->>'achievementId'='{id}'"
+        ))
+        .await,
+        14
+    );
+    assert_eq!(
+        site.number(&format!(
+            "SELECT SUM(amount)::BIGINT FROM dark_matter_ledger
+            WHERE user_id={me} AND kind='achievement' AND reference='achievement:{}'",
+            entry.code.unwrap()
+        ))
+        .await,
+        i64::from(dm)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn scoped_settings_follow_live_defaults_unless_pinned() {
     let site = Site::open().await;
     let master = site.staff("Master", "game_master").await;
