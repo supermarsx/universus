@@ -3234,3 +3234,58 @@ async fn superadmin_verifies_only_the_reviewed_address_with_a_fresh_proof_and_re
     assert!(verification["phoneAtUnix"].is_null());
     assert_eq!(result["canVerifyEmail"], false);
 }
+
+#[tokio::test]
+async fn research_corrections_are_audited_scored_and_preserve_live_orders() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let pilot = site.player("Pilot").await;
+    let path = format!("/api/admin/users/{}", pilot.id);
+    let route = format!("POST {path}/research");
+    assert!(site.read(&path, &boss).await["researchOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|key| key == "energy_technology"));
+    let set = |from: i32, to: i32| json!({"technology":"energy_technology","expectedLevel":from,"level":to});
+    let score = format!(
+        "SELECT research_score FROM player_scores WHERE user_id={}",
+        pilot.id
+    );
+    let level = format!(
+        "SELECT energy_technology::BIGINT FROM research WHERE user_id={}",
+        pilot.id
+    );
+    let initial = site.number(&score).await;
+    let body = command(set(0, 3));
+    for _ in 0..2 {
+        assert_eq!(site.change(&route, &boss, body.clone()).await["level"], 3);
+    }
+    assert_eq!(site.audited().await.action, "player.research");
+    assert_eq!(site.number(&level).await, 3);
+    assert!(site.number(&score).await > initial);
+    assert_eq!(
+        site.refused(&route, &boss, set(0, 1)).await,
+        "409 changed_meanwhile"
+    );
+    assert_eq!(site.refused(&route, &boss, set(3, -1)).await, "400 level");
+    site.run(&format!("INSERT INTO research_queue(user_id,planet_id,research_type,level,end_time,metal_cost,crystal_cost,deuterium_cost,status)
+        VALUES ({},{},'energy_technology',4,now()+interval '1 hour',0,1,1,'queued')",pilot.id,pilot.planet_id)).await;
+    assert_eq!(
+        site.refused(&route, &boss, set(3, 0)).await,
+        "409 orders_running"
+    );
+    assert_eq!(site.number(&level).await, 3);
+    site.run(&format!(
+        "UPDATE research_queue SET status='cancelled' WHERE status='queued' AND user_id={}",
+        pilot.id
+    ))
+    .await;
+    site.change(&route, &boss, set(3, 0)).await;
+    assert_eq!(site.number(&level).await, 0);
+    assert_eq!(site.number(&score).await, initial);
+    assert_eq!(
+        site.notices(pilot.id).await,
+        ["research_adjusted", "research_adjusted"]
+    );
+}

@@ -107,6 +107,7 @@ pub const NOTICE_EVENTS: &[&str] = &[
     "purchase_receipt",
     "rank_changed",
     "report_decided",
+    "research_adjusted",
     "research_complete",
     "resources_adjusted",
     "season_reward",

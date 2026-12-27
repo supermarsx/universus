@@ -332,6 +332,142 @@ pub(super) async fn set_building(
     ))
 }
 
+/// Research changes apply to the whole account. Keep the same completed-order
+/// history as normal research so recounts and later corrections agree.
+pub(super) async fn set_research(
+    work: &Work<'_>,
+    user_id: i32,
+    technology: &str,
+    expected: i32,
+    level: i32,
+) -> Result<Done, StaffError> {
+    use game_economy::Technology;
+    let tech = Technology::parse(technology).map_err(|_| StaffError::Invalid("input"))?;
+    let column = tech.column();
+    if !(0..=100).contains(&level) {
+        return Err(StaffError::Invalid("level"));
+    }
+    let tx = work.transaction;
+    tx.query_opt(
+        "SELECT id FROM users WHERE id=$1 AND privacy_erased_at IS NULL
+                  AND NOT privacy_erasure_pending AND deleted_at IS NULL FOR NO KEY UPDATE",
+        &[&user_id],
+    )
+    .await?
+    .ok_or(StaffError::NotFound)?;
+    let planets = tx
+        .query(
+            "SELECT id FROM planets WHERE user_id=$1 ORDER BY id FOR UPDATE",
+            &[&user_id],
+        )
+        .await?;
+    let home: i32 = planets.first().ok_or(StaffError::NotFound)?.get(0);
+    // Settle all production using the old technology before changing any level.
+    let stock = lock_site(tx, user_id, Site::Planet(home), None).await?;
+    for planet in planets.iter().skip(1) {
+        lock_site(tx, user_id, Site::Planet(planet.get(0)), None).await?;
+    }
+    let old: i32 = tx
+        .query_opt(
+            &format!("SELECT COALESCE({column},0) FROM research WHERE user_id=$1 FOR UPDATE"),
+            &[&user_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?
+        .get(0);
+    if expected != old {
+        return Err(StaffError::Conflict("changed_meanwhile"));
+    }
+    if level == old {
+        return Err(StaffError::Conflict("no_change"));
+    }
+    let active:bool = tx.query_one("SELECT EXISTS (SELECT 1 FROM research_queue WHERE user_id=$1 AND status IN ('queued','processing','waiting'))", &[&user_id]).await?.get(0);
+    if active {
+        return Err(StaffError::Conflict("orders_running"));
+    }
+    if level < old {
+        if tech == Technology::Astrophysics
+            && planets.len() as i64 > crate::fleet::launch::planet_limit(level)
+        {
+            return Err(StaffError::Conflict("state_changed"));
+        }
+        // Do not withdraw prerequisites from active production or deployed fleets.
+        tx.query(
+            "SELECT id FROM moons WHERE user_id=$1 AND destroyed_at IS NULL ORDER BY id FOR UPDATE",
+            &[&user_id],
+        )
+        .await?;
+        let busy:bool = tx.query_one(
+            "SELECT EXISTS (SELECT 1 FROM fleets WHERE user_id=$1 AND status IN ('outbound','holding','returning'))
+               OR EXISTS (
+                   SELECT 1 FROM (
+                       SELECT planet_id,moon_id FROM construction_queue WHERE status IN ('queued','processing','waiting')
+                       UNION ALL
+                       SELECT planet_id,moon_id FROM shipyard_queue WHERE status IN ('queued','processing','waiting')
+                   ) AS q
+                   WHERE q.planet_id IN (SELECT id FROM planets WHERE user_id=$1)
+                      OR q.moon_id IN (SELECT id FROM moons WHERE user_id=$1 AND destroyed_at IS NULL)
+               )", &[&user_id]).await?.get(0);
+        if busy {
+            return Err(StaffError::Conflict("orders_running"));
+        }
+    }
+    let mut spent = 0_i128;
+    if level > old {
+        for next in old + 1..=level {
+            let cost = scale_price(
+                tech.cost(next).map_err(|_| StaffError::Invalid("level"))?,
+                stock.economy.research_cost_multiplier,
+            );
+            let sum = cost
+                .metal
+                .checked_add(cost.crystal)
+                .and_then(|v| v.checked_add(cost.deuterium))
+                .ok_or(StaffError::Invalid("level"))?;
+            spent += i128::from(sum);
+            tx.execute("INSERT INTO research_queue(user_id,planet_id,research_type,level,end_time,metal_cost,crystal_cost,deuterium_cost,energy_required,status,completed_at)
+                        VALUES ($1,$2,$3,$4,now(),$5,$6,$7,$8,'completed',now())",
+                &[&user_id,&home,&tech.key(),&next,&cost.metal,&cost.crystal,&cost.deuterium,&cost.energy]).await?;
+        }
+    } else {
+        for row in tx
+            .query(
+                "UPDATE research_queue SET status='cancelled' WHERE user_id=$1
+                         AND research_type IN ($2,$3) AND level>$4 AND status='completed'
+                         RETURNING metal_cost,crystal_cost,deuterium_cost",
+                &[&user_id, &tech.key(), &column, &level],
+            )
+            .await?
+        {
+            for index in 0..3 {
+                spent -= i128::from(row.get::<_, i64>(index));
+            }
+        }
+    }
+    tx.execute(
+        &format!("UPDATE research SET {column}=$2 WHERE user_id=$1"),
+        &[&user_id, &level],
+    )
+    .await?;
+    if tech == Technology::EnergyTechnology {
+        for planet in &planets {
+            lock_site(tx, user_id, Site::Planet(planet.get(0)), None).await?;
+        }
+    }
+    let points = change_score(tx, user_id, GameplayCompletionKind::Research, spent).await?;
+    tell_player(
+        tx,
+        user_id,
+        "research_adjusted",
+        json!({"technology":tech.key(),"from":old,"to":level,"reason":work.reason}),
+    )
+    .await?;
+    Ok(Done::new(
+        json!({"technology":tech.key(),"level":old}),
+        json!({"technology":tech.key(),"level":level,"points":points}),
+    ))
+}
+
 pub(super) async fn adjust_dark_matter(
     work: &Work<'_>,
     user_id: i32,
