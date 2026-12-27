@@ -1,5 +1,86 @@
   // --- The page on the screen --------------------------------------------------
 
+  // One read checks for recovery on behalf of the entire player page. All
+  // other failed reads resume afterwards. No write enters this retry loop.
+  const playerUpdates = (() => {
+    let outage = null, serial = 0;
+    function accepts(path, error) {
+      return !signedOut && document.body.classList.contains('app') &&
+        !/^\/api\/(?:status|auth)(?:[/?]|$)/.test(path) &&
+        (error.status === 502 || error.status === 503) &&
+        (error.updating || error.code === 'universe_maintenance' ||
+          ['gateway_unavailable', 'temporarily_unavailable', 'database_unavailable', 'service_unavailable', 'request_failed', 'unavailable'].includes(error.code) ||
+          error.outage && error.code !== 'attack_due');
+    }
+    function finish(job) {
+      if (outage !== job) return;
+      outage = null;
+      window.clearTimeout(job.timer);
+      job.dismiss?.();
+      job.resume();
+    }
+    signedOutHandlers.add(() => { if (outage) finish(outage); });
+    function begin(error) {
+      let resume;
+      const done = new Promise(resolve => { resume = resolve; });
+      const job = outage = { done, resume, delay: 3000 };
+      serial++;
+      const announcement = error.code === 'universe_maintenance' ? localText(error.answer?.notice) : '';
+      const title = error.updating || error.code === 'universe_maintenance'
+        ? t('shell.update.title') : t('shell.update.interrupted');
+      job.dismiss = notify({ id: 'system-update', tone: 'warn', title,
+        text: [announcement, t('shell.update.retry')].filter(Boolean).join(' ') });
+      return job;
+    }
+    function check(job, error, probe) {
+      const wait = Math.max(job.delay, error.retryAfter * 1000 || 0);
+      job.delay = Math.min(30000, job.delay * 2);
+      job.timer = window.setTimeout(async () => {
+        if (job !== outage || signedOut) return;
+        try {
+          const value = await probe();
+          job.result = { value };
+        } catch (reason) {
+          if (job !== outage) return;
+          if (!signedOut && (accepts(job.path, reason) || reason.status === 0 || reason.status === 504)) {
+            return check(job, reason, probe);
+          }
+          job.result = { reason };
+        }
+        finish(job);
+      }, Math.min(wait, 2147483647));
+    }
+    async function read(path, run) {
+      for (;;) {
+        try { return await run(); }
+        catch (error) {
+          if (!accepts(path, error)) throw error;
+          if (outage) {
+            await outage.done;
+            if (signedOut) throw error;
+            continue;
+          }
+          const job = begin(error);
+          job.path = path;
+          check(job, error, run);
+          await job.done;
+          if (!job.result || signedOut) throw error;
+          if (job.result.reason) throw job.result.reason;
+          return job.result.value;
+        }
+      }
+    }
+    function refused(path, error) {
+      if (!accepts(path, error)) return;
+      error.message = t('shell.update.unconfirmed');
+      if (outage) return;
+      const job = begin(error);
+      job.path = '/api/planets';
+      check(job, error, () => ask(job.path, { cache: 'no-store' }));
+    }
+    return { read, refused, get active() { return Boolean(outage); }, get serial() { return serial; } };
+  })();
+
   /** The view that is shown: its element, how it is loaded, and whether what it shows is old. */
   let page = null;
   /** What has to stop when the page is left. */
@@ -216,6 +297,7 @@
     if (!control || !target.root.contains(control) || control.matches(HARMLESS)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (playerUpdates.active) return;
     if (target.isOutdated) {
       notify({ tone: 'warn', id: 'check', text: t('shell.view.old_refused') });
       return;
@@ -223,13 +305,14 @@
     if (target.isHolding) return;
     const { selector, index } = describeFocus(target.root, control);
     const seen = imprint(control);
+    const beforeUpdate = playerUpdates.serial;
     target.isHolding = true;
     const waited = async () => {
       while (page === target && target.renewing) await target.renewing;
       target.isHolding = false;
       if (page !== target || signedOut) return;
       const now = $$(selector, target.root)[index];
-      if (target.isOutdated || !now || imprint(now) !== seen) {
+      if (target.isOutdated || beforeUpdate !== playerUpdates.serial || !now || imprint(now) !== seen) {
         notify({ tone: 'warn', id: 'check', text: t(target.isOutdated ? 'shell.view.old_refused' : 'shell.view.check_again') });
         now?.focus?.({ preventScroll: true });
       } else if (event.type === 'submit') now.requestSubmit();

@@ -197,7 +197,7 @@ tick();
 </body></html>
 HTML
 )
-printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nRetry-After: 10\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "$(printf %s "$page" | wc -c)" "$page""#;
+printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nRetry-After: 10\r\nX-Universus-Update: 1\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "$(printf %s "$page" | wc -c)" "$page""#;
 
 pub struct Deploy<'a> {
     pub compose: &'a Compose,
@@ -2142,6 +2142,7 @@ mod tests {
             assert!(headers.starts_with("HTTP/1.1 503"));
             assert!(headers.contains(&format!("Content-Length: {}", page.len())));
             assert!(headers.contains("Cache-Control: no-store"));
+            assert!(headers.contains("X-Universus-Update: 1"));
             assert!(page.contains(r#"<html lang="es">"#));
             assert!(page.contains("fetch('/ready'") && page.contains(action));
             assert_eq!(page.contains("location.reload()"), method == "GET");

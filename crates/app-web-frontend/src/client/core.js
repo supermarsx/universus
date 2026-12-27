@@ -281,7 +281,9 @@
     }
     const code = status === 504 && changes ? 'timeout_change' : payload?.code;
     // Other pages than those of the account make no sense until it opens.
-    if (UNIVERSE_SHUT[code]) showUniverseShut(payload);
+    const updating = status === 503 && code === 'universe_maintenance' &&
+      typeof playerUpdates !== 'undefined' && document.body.classList.contains('app');
+    if (UNIVERSE_SHUT[code] && !updating) showUniverseShut(payload);
     if (CONDITION_CODES.includes(code)) openConditions();
     const error = requestError(status, code, payload?.error, wait, payload);
     error.challenge = payload?.challenge;
@@ -299,14 +301,20 @@
 
   /** Asks the server. `heard` gets the text of an answer that may be shown again. */
   async function request(path, options, heard) {
-    if (!changesSomething(options)) return ask(path, options, heard);
+    if (!changesSomething(options)) {
+      const read = () => ask(path, options, heard);
+      return typeof playerUpdates === 'undefined' ? read() : playerUpdates.read(path, read);
+    }
     const releaseForm = holdSubmittedForm();
     const here = pagesLeft;
     let end = 0;
     try {
       for (;;) {
         try { return await ask(path, options, heard); } catch (error) {
-          if (error.status !== 503 || error.code !== 'attack_due') throw error;
+          if (error.status !== 503 || error.code !== 'attack_due') {
+            if (typeof playerUpdates !== 'undefined') playerUpdates.refused(path, error);
+            throw error;
+          }
           end ||= performance.now() + DUE_LIMIT;
           const left = end - performance.now();
           if (left <= 0) throw error;
@@ -342,14 +350,23 @@
       if (known && siteVersion !== known && siteVersion !== meta('site-version')) document.dispatchEvent(new Event('universus:version'));
       const isJson = (response.headers.get('content-type') || '').includes('application/json');
       const text = isJson ? await response.text() : '';
-      const payload = isJson ? JSON.parse(text) : null;
+      let payload = null;
+      if (isJson) {
+        try { payload = JSON.parse(text); }
+        catch (error) { if (![502, 503].includes(response.status)) throw error; }
+      }
       if (!changes && press) await press.over;
       if (sessionChanged()) return startAgain();
       if (response.status === 401 && !SIGN_IN_PATHS.test(path) && document.body.classList.contains('app')) {
         sessionEnded();
       }
       if (isJson && (KEPT_REFUSALS.includes(response.status) || (response.ok && payload?.success !== false))) heard(text, response.status, asked);
-      return readAnswer({ ok: response.ok, status: response.status, wait: numeric(response.headers.get('retry-after')) }, payload, changes);
+      try {
+        return readAnswer({ ok: response.ok, status: response.status, wait: numeric(response.headers.get('retry-after')) }, payload, changes);
+      } catch (error) {
+        error.updating = response.headers.get('x-universus-update') === '1';
+        throw error;
+      }
     } catch (error) {
       if (sessionChanged()) return startAgain();
       if (error.status !== undefined) throw error;
