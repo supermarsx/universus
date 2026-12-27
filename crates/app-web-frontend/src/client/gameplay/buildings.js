@@ -251,24 +251,48 @@
 
   // Match the time forecast's level. Queued upgrades start at the level
   // immediately preceding the quoted target, not at today's smaller store.
-  function storageBadge(item, key, plan) {
-    const resource = { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' }[key];
-    if (!resource || !item.levels?.length) return '';
+  function improvementBadge(item, key, plan) {
+    if (!item.levels?.length) return '';
     const current = numeric(item.currentLevel);
     const target = plan?.queued === false ? current + 1 : numeric(item.nextLevel);
-    const capacity = level => item.levels.find(row => numeric(row.level) === level)?.effects?.storage;
-    const before = capacity(target - 1);
-    const after = capacity(target);
-    if (target <= current || !Number.isFinite(before) || !Number.isFinite(after)) return '';
+    const effects = level => item.levels.find(row => numeric(row.level) === level)?.effects;
+    const start = effects(target - 1);
+    const end = effects(target);
+    if (target <= current || !start || !end) return '';
+    const symbols = {
+      storage: { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' }[key],
+      speedMultiplier: { robotics_factory: 'buildings', nanite_factory: 'clock', research_lab: 'research', shipyard: 'shipyard' }[key],
+      fields: 'fields', slots: 'missiles', depotPerHour: 'deuterium', recoveryPercent: 'shipyard',
+      range: 'info', cooldownSeconds: 'clock'
+    };
+    const effect = Object.keys(symbols).find(k => symbols[k] && Number.isFinite(start[k]) && Number.isFinite(end[k]));
+    if (!effect || start[effect] === end[effect]) return '';
+    const before = start[effect], after = end[effect];
+    const speed = effect === 'speedMultiplier';
+    const storage = effect === 'storage';
+    const cooldown = effect === 'cooldownSeconds';
+    const label = t('gameplay.levels.' + effect);
     const title = buildingName(key);
+    const value = n => {
+      if (cooldown) return n ? formatDuration(n) : '—';
+      if (effect === 'recoveryPercent') return n.toLocaleString(language) + '%';
+      return (speed ? '×' : '') + formatNumber(n);
+    };
     const rows = [
-      [t('gameplay.level', { level: target - 1 }), formatNumber(before)],
-      [t('gameplay.level', { level: target }), formatNumber(after)],
-      [t('gameplay.levels.storage'), signed(after - before), 'total']
+      [t('gameplay.level', { level: target - 1 }), value(before)],
+      [t('gameplay.level', { level: target }), value(after)]
     ];
-    const label = [title, ...rows.map(([name, value]) => name + ' ' + value)].join(' · ');
-    const hint = tipCard({ title, icon: resource, rows });
-    return `<button type="button" class="forecast-badge" aria-label="${escapeHtml(label)}"${hint}>${icon(resource)}<span>${escapeHtml(formatCompact(before))} → ${escapeHtml(formatCompact(after))}</span></button>`;
+    if (speed && before > 0) {
+      const percent = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 2, signDisplay: 'always' });
+      rows.push([label, percent.format(after / before - 1), 'total']);
+    } else if (!cooldown && effect !== 'recoveryPercent') {
+      rows.push([label, signed(after - before), 'total']);
+    }
+    const description = [title, ...rows.map(([name, amount]) => name + ' ' + amount)].join(' · ');
+    const hint = tipCard({ title, icon: symbols[effect], text: storage ? '' : aboutBuilding(key), rows });
+    const display = storage ? formatCompact : value;
+    const prefix = storage ? '' : label + ' ';
+    return `<button type="button" class="forecast-badge" aria-label="${escapeHtml(description)}"${hint}>${icon(symbols[effect])}<span>${escapeHtml(prefix + display(before))} → ${escapeHtml(display(after))}</span></button>`;
   }
 
   /** Works for planets and moons. A moon has no `energy`. */
@@ -291,7 +315,7 @@
       forecastBadge(resource, label, before, after, deficit, comparison?.hint));
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + storageBadge(item, key, comparison ? plan : null), body: levels, action
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + improvementBadge(item, key, comparison ? plan : null), body: levels, action
     });
   }
 

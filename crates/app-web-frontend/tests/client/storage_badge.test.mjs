@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 const source = readFileSync(new URL('../../src/client/gameplay/buildings.js', import.meta.url), 'utf8');
 const env = {
-  numeric: Number, escapeHtml: String, icon: String, buildingName: String, ruleKey: String,
+  language: 'en-US', numeric: Number, escapeHtml: String, icon: String, buildingName: String, ruleKey: String,
   t: (key, values) => values ? 'Level ' + values.level : key,
   formatNumber: value => value.toLocaleString('en-US'),
   signed: value => '+' + value.toLocaleString('en-US'),
@@ -37,4 +37,18 @@ test('queued and immediate forecasts use their respective adjacent levels and ig
   assert.equal(card({ ...store, levels: [] }), '');
   assert.equal(card({ ...store, nextLevel: 4 }), '');
   assert.equal(card({ ...store, buildingType: 'robotics_factory' }), '');
+});
+
+test('local speed multipliers and other building gains come from the selected level pair', () => {
+  const result = (buildingType, effect, values) => card({ ...item, buildingType, currentLevel: 1, nextLevel: 2,
+    levels: values.map((n, i) => ({ level: i + 1, effects: { [effect]: n } })) });
+  for (const key of ['shipyard', 'research_lab', 'robotics_factory']) {
+    const html = result(key, 'speedMultiplier', [2,3]);
+    assert.match(html, /×2 → ×3/);
+    assert.ok(html.includes('+50%'));
+  }
+  assert.ok(result('nanite_factory', 'speedMultiplier', [2,4]).includes('+100%'));
+  assert.ok(result('terraformer', 'fields', [125,130]).includes('125 → 130'));
+  assert.ok(result('space_dock', 'recoveryPercent', [2.5,5]).includes('2.5% → 5%'));
+  assert.equal(result('jump_gate', 'cooldownSeconds', [3600,3600]), '');
 });
