@@ -61,6 +61,7 @@
   const achievementName = (item) => {
     const track = career(item);
     if (track) return named('social.achievement.' + track[1] + '.name', item.name) + ' · ' + ['I','II','III','IV','V','VI','VII','VIII'][Number(track[2]) - 1];
+    if (item.code === 'architect') return t('social.achievement.master_builder');
     return (item.code ? named(`social.achievement.${item.code}.name`, item.name) : t('social.achievements.secret'));
   };
   const achievementAbout = (item) => {
@@ -125,6 +126,14 @@
     return cards.join('');
   }
 
+  function toggleCareer(details, ranks) {
+    // The preview shows the next goal. Expanded, show the complete sequence once.
+    details.previousElementSibling.hidden = details.open;
+    if (details.open && !$('ul', details)) {
+      details.insertAdjacentHTML('beforeend', `<ul>${ranks.map(achievementItem).join('')}</ul>`);
+    }
+  }
+
   function checkInPanel(status) {
     if (!status.enabled) return '';
     const bonus = !status.claimed && status.bonus > 0
@@ -187,8 +196,7 @@
         ${tabPanel('seasons', chosen, `<div data-season-transfer></div><section class="panel">${panelHead(t('social.seasons'))}${ladders.length ? `<div class="season-pick">${choiceHtml({ fieldId: 'season', name: 'season', label: t('social.season'), value: running.id, options: ladders.map((season) => [season.id, season.name]) })}</div><div id="season-table"></div>` : emptyState(t('social.seasons_none'))}</section>`)}
         ${tabPanel('fame', chosen, fame.length ? fame.map(({ season, winners }) => `<section class="panel"><h2>${escapeHtml(season.name)}</h2><p class="field-hint">${momentOf(season.startsAt)} – ${momentOf(season.endsAt)}</p><ol class="winner-list">${winners.map((winner) => `<li><span class="rank-badge">${formatNumber(winner.rank)}</span>${playerLink(winner.userId, winner.name)}<strong>${formatNumber(winner.score)}</strong></li>`).join('')}</ol></section>`).join('') : `<section class="panel">${emptyState(t('social.fame_none'))}</section>`)}`;
       $$('[data-career]', root).forEach(details => details.addEventListener('toggle', () => {
-        if (!details.open || $('ul', details)) return;
-        details.insertAdjacentHTML('beforeend', `<ul>${tracks[Number(details.dataset.career)].map(achievementItem).join('')}</ul>`);
+        toggleCareer(details, tracks[Number(details.dataset.career)]);
       }));
       keepTab(root);
       showCheckIn(root);

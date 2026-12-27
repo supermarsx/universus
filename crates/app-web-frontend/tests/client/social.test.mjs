@@ -802,3 +802,27 @@ test('daily check-in previews, bonus and redeemed state keep one explicit claim 
   assert.match(closed, /Claimed today/);
   assert.doesNotMatch(closed, /data-claim-day|bonus of/);
 });
+
+test('expanded Architect goals show I before II once, separate from the level 15 milestone', () => {
+  const { goalList, toggleCareer } = functions(['social/players.js'], ['goalList', 'toggleCareer'], {
+    momentOf: () => 'today', $: (_, details) => details.html
+  });
+  const tracks = [];
+  const preview = goalList([
+    { code: 'architect', threshold: 15 },
+    { code: 'career_architect_2', threshold: 7 },
+    { code: 'career_architect_1', threshold: 3, unlocked: true }
+  ], tracks);
+  assert.match(preview, /Master Builder/);
+  assert.match(preview, /Architect · II<.*level 7/);
+  const details = { open: true, previousElementSibling: {}, html: '', insertAdjacentHTML(_, text) { this.html += text; } };
+  toggleCareer(details, tracks[0]);
+  assert.equal(details.previousElementSibling.hidden, true);
+  assert.match(details.html, /Architect · I<.*level 3.*Architect · II<.*level 7/);
+  details.open = false;
+  toggleCareer(details, tracks[0]);
+  assert.equal(details.previousElementSibling.hidden, false);
+  details.open = true;
+  toggleCareer(details, tracks[0]);
+  assert.equal(details.html.match(/<h3>Architect/g).length, 2);
+});
