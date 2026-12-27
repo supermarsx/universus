@@ -710,3 +710,20 @@ html[data-motion="full"] .chat-popup { animation: chat-open .16s ease-out; }
 .event-schedule { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; font-size: var(--text-s); color: var(--muted); }
 .event-schedule strong { color: var(--text); font-variant-numeric: tabular-nums; }
 .player-event .button-row { margin-block-start: .65rem; }
+
+.bulk-form { display: grid; gap: var(--space-3); min-width: 0; }
+.bulk-form table { width: 100%; }
+.bulk-form th, .bulk-form td { text-align: start; padding: var(--space-2); vertical-align: middle; border-block-end: 1px solid var(--line); }
+.bulk-form th small { display: block; color: var(--muted); font-weight: normal; }
+.bulk-form input { width: 100%; margin-block-end: var(--space-1); }
+.bulk-form td:nth-child(2) { width: 36%; min-width: 13rem; }
+.bulk-review { position: sticky; inset-block-end: 3rem; padding: var(--space-3); background: var(--deck); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); z-index: 1; }
+.bulk-review strong { color: var(--danger); }
+.bulk-form { container-type: inline-size; }
+@container (max-width: 42rem) {
+  .bulk-form :is(table, tbody, tr, td, th) { display: block; }
+  .bulk-form thead { display: none; }
+  .bulk-form td:nth-child(2) { width: 100%; min-width: 0; }
+  .bulk-form :is(td, th) { border: none; }
+  .bulk-form tr { border-block-end: 1px solid var(--line); }
+}

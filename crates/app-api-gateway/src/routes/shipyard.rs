@@ -145,12 +145,20 @@ struct ShipyardBuildRequest {
     #[serde(alias = "planet_id")]
     planet_id: FlexiblePlanetId,
     #[serde(alias = "ship_type", alias = "unitType")]
-    ship_type: String,
+    ship_type: Option<String>,
     #[serde(alias = "count")]
-    quantity: i64,
+    quantity: Option<i64>,
+    items: Option<Vec<BatchItem>>,
     /// The same order sent again with the same key is carried out once.
     #[serde(default)]
     command_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BatchItem {
+    ship_type: String,
+    quantity: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -354,19 +362,34 @@ async fn shipyard_build_handler(
     if planet_id.trim().is_empty() {
         return bad_request("Planet id is required");
     }
-    if input.quantity <= 0 {
+    if let Some(items) = input.items {
+        if input.ship_type.is_some() || input.quantity.is_some() {
+            return bad_request("Provide either one order or a batch");
+        }
+        let Some(key) = input.command_id else {
+            return bad_request("A commandId is required for a batch");
+        };
+        let Some(database) = database else {
+            return repository_unavailable();
+        };
+        return build_batch(&database, &user.user_id, &planet_id, &key, items).await;
+    }
+    let (Some(ship_type), Some(count)) = (input.ship_type, input.quantity) else {
+        return bad_request("Invalid shipyard build payload");
+    };
+    if count <= 0 {
         return bad_request("Quantity must be greater than zero");
     }
-    if input.ship_type.trim().is_empty() {
+    if ship_type.trim().is_empty() {
         return bad_request("Ship type is required");
     }
-    let Some(unit) = parse_unit(&input.ship_type) else {
+    let Some(unit) = parse_unit(&ship_type) else {
         return bad_request("Unit type not found");
     };
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let quantity = input.quantity.to_string();
+    let quantity = count.to_string();
     let command = match new_order(
         &database,
         &user.user_id,
@@ -382,7 +405,7 @@ async fn shipyard_build_handler(
         Ok(state) => state,
         Err(response) => return response,
     };
-    let quote = match unit_quote(&user.user_id, &context, unit, input.quantity) {
+    let quote = match unit_quote(&user.user_id, &context, unit, count) {
         Ok(quote) => quote,
         Err(error) => return catalog_error(error),
     };
@@ -406,6 +429,63 @@ async fn shipyard_build_handler(
             map_order_error(error, &context.planet, &quote.input),
             "Planet not found",
         ),
+    }
+}
+
+/// Fingerprint canonical types in the chosen order. A successful retry must
+/// return the original completion times even if the shipyard has since changed.
+async fn build_batch(
+    database: &Database,
+    user_id: &str,
+    planet_id: &str,
+    key: &str,
+    items: Vec<BatchItem>,
+) -> Response {
+    if !(1..=32).contains(&items.len()) {
+        return bad_request("A shipyard batch requires 1 to 32 items");
+    }
+    let mut requested = Vec::with_capacity(items.len());
+    let mut distinct = std::collections::BTreeSet::new();
+    for item in items {
+        let Some(unit) = parse_unit(&item.ship_type) else {
+            return bad_request("Unit type not found");
+        };
+        if item.quantity <= 0 || unit.class() == UnitClass::Missile || !distinct.insert(unit) {
+            return bad_request("Provide a positive quantity once per ship or defence type");
+        }
+        requested.push((unit, item.quantity));
+    }
+    let lines: Vec<_> = requested
+        .iter()
+        .map(|(unit, count)| format!("{}:{count}", unit.key()))
+        .collect();
+    let mut fingerprint = vec!["units_batch", planet_id];
+    fingerprint.extend(lines.iter().map(String::as_str));
+    let command = match new_order(database, user_id, Some(key), &fingerprint).await {
+        Ok(Some(command)) => command,
+        Ok(None) => return bad_request("A commandId is required for a batch"),
+        Err(response) => return response,
+    };
+    let answer = |rows: Vec<GameplayQueueRow>| {
+        let orders: Vec<_> = rows
+            .into_iter()
+            .map(|item| ShipyardBuildResponse {
+                order_id: item.id,
+                planet_id: item.planet_id,
+                ship_type: camel_case(&item.item_type),
+                quantity: item.quantity.unwrap_or_default(),
+                completes_in_seconds: item.finishes_in_seconds,
+                queued: true,
+            })
+            .collect();
+        serde_json::json!({"orders": orders})
+    };
+    match database
+        .order_units_once(planet_id, &requested, &command, &answer)
+        .await
+    {
+        Ok(data) => success(data),
+        Err(error) => gameplay_error(map_write_error(error), "Planet not found"),
     }
 }
 

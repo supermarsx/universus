@@ -84,6 +84,7 @@
   "gameplay.cancelled_refund": "Ordine annullato. Hai riavuto {amounts}.",
   "gameplay.cancelled_free": "Ordine annullato. Non era stato pagato nulla.",
   "gameplay.amount_named": "Quantità: {name}",
+  "gameplay.add_units": "{name}: aumenta la quantità di {amount}",
   "gameplay.most": "Max {amount}",
   "gameplay.most_named": "Inserisci il massimo che puoi pagare: {amount} {name}",
   "gameplay.order": "Costruisci",

@@ -110,8 +110,57 @@ impl Database {
         site: Site,
         remember: Remember<'_>,
     ) -> Result<GameplayQueueRow, GameplayWriteError> {
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
+        let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        take_key(&transaction, remember.map(|(command, _)| command)).await?;
+        let mut rows = enqueue_unit_rows(&transaction, site, std::slice::from_ref(input)).await?;
+        let queued = rows.remove(0);
+        if let Some((command, answer)) = remember {
+            keep_answer(&transaction, command, answer(queued.clone())).await?;
+        }
+        transaction.commit().await.map_err(map_write_db_error)?;
+        Ok(queued)
+    }
+}
+
+/// All requests in a batch share the same owner, stock, queue and site lock.
+/// Reserve stock only after checking every line against the complete queue.
+pub(super) async fn enqueue_unit_rows(
+    transaction: &Transaction<'_>,
+    site: Site,
+    inputs: &[GameplayQueueInput],
+) -> Result<Vec<GameplayQueueRow>, GameplayWriteError> {
+    let first = inputs
+        .first()
+        .ok_or_else(|| GameplayWriteError::Invalid("Empty shipyard order".into()))?;
+    let user_id = parse_id(&first.user_id)?;
+    let silo = site.building_column("missile_silo");
+    let stock = lock_site(transaction, user_id, site, silo).await?;
+    stock.refuse_vacation()?;
+    if has_open_order(
+        transaction,
+        GameplayCompletionKind::Building,
+        site,
+        Some("shipyard"),
+    )
+    .await?
+    {
+        return Err(GameplayWriteError::Conflict(
+            "The shipyard is being upgraded".to_string(),
+        ));
+    }
+    let held = held_units(transaction, site).await?;
+    let mut total = first.clone();
+    let mut unique = std::collections::BTreeSet::new();
+    for (index, input) in inputs.iter().enumerate() {
         validate_queue_input(input)?;
-        let user_id = parse_id(&input.user_id)?;
+        if input.planet_id != first.planet_id || input.user_id != first.user_id {
+            return Err(GameplayWriteError::Invalid("Mixed shipyard sites".into()));
+        }
         let unit = unit_by_key(&input.item_type).ok_or_else(|| {
             GameplayWriteError::Invalid(format!("unknown unit type: {}", input.item_type))
         })?;
@@ -124,16 +173,9 @@ impl Database {
             ));
         }
 
-        let mut client = self
-            .pool
-            .get()
-            .await
-            .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
-        let transaction = client.transaction().await.map_err(map_write_db_error)?;
-        take_key(&transaction, remember.map(|(command, _)| command)).await?;
-        let silo = site.building_column("missile_silo");
-        let stock = lock_site(&transaction, user_id, site, silo).await?;
-        stock.refuse_vacation()?;
+        if !unique.insert(unit) {
+            return Err(GameplayWriteError::Invalid("Invalid shipyard batch".into()));
+        }
         let quantity = input
             .quantity
             .filter(|quantity| (1..=stock.economy.max_units_per_order).contains(quantity))
@@ -143,19 +185,6 @@ impl Database {
                     stock.economy.max_units_per_order
                 ))
             })?;
-        if has_open_order(
-            &transaction,
-            GameplayCompletionKind::Building,
-            site,
-            Some("shipyard"),
-        )
-        .await?
-        {
-            return Err(GameplayWriteError::Conflict(
-                "The shipyard is being upgraded".to_string(),
-            ));
-        }
-        let held = held_units(&transaction, site).await?;
         let held = |unit: Unit| held.get(unit.key()).copied().unwrap_or(0);
         if held(unit) > highest_count(unit).saturating_sub(quantity) {
             return Err(GameplayWriteError::Invalid(
@@ -165,32 +194,51 @@ impl Database {
         check_unit_capacity(unit, quantity, stock.current_level.unwrap_or(0), held)
             .map_err(GameplayWriteError::Invalid)?;
 
-        let row = transaction
-            .query_one(
-                &format!(
-                    "SELECT COUNT(*) FILTER (WHERE status = 'waiting') AS waiting,
+        if index != 0 {
+            let add = |a: i64, b| {
+                a.checked_add(b)
+                    .ok_or(GameplayWriteError::InsufficientResources)
+            };
+            total.metal_cost = add(total.metal_cost, input.metal_cost)?;
+            total.crystal_cost = add(total.crystal_cost, input.crystal_cost)?;
+            total.deuterium_cost = add(total.deuterium_cost, input.deuterium_cost)?;
+            total.energy_required = total.energy_required.max(input.energy_required);
+        }
+    }
+    let row = transaction
+        .query_one(
+            &format!(
+                "SELECT COUNT(*) FILTER (WHERE status = 'waiting') AS waiting,
                             COUNT(*) FILTER (WHERE status <> 'waiting') > 0 AS active
                      FROM shipyard_queue
                      WHERE {here} AND status IN ('queued', 'processing', 'waiting')",
-                    here = site.orders()
-                ),
-                &[&site.id()],
-            )
-            .await
-            .map_err(map_write_db_error)?;
-        let waiting = row.get::<_, i64>("waiting");
-        let must_wait = waiting > 0 || row.get::<_, bool>("active");
-        if must_wait && waiting >= stock.economy.max_waiting_unit_orders {
-            return Err(GameplayWriteError::Conflict(format!(
-                "Only {} orders can wait in the shipyard",
-                stock.economy.max_waiting_unit_orders
-            )));
-        }
-        ensure_affordable(&stock, input)?;
-        deduct_resources(&transaction, site, input).await?;
+                here = site.orders()
+            ),
+            &[&site.id()],
+        )
+        .await
+        .map_err(map_write_db_error)?;
+    let waiting = row.get::<_, i64>("waiting");
+    let must_wait = waiting > 0 || row.get::<_, bool>("active");
+    if waiting + inputs.len() as i64 - i64::from(!must_wait) > stock.economy.max_waiting_unit_orders
+    {
+        return Err(GameplayWriteError::Conflict(format!(
+            "Only {} orders can wait in the shipyard",
+            stock.economy.max_waiting_unit_orders
+        )));
+    }
+    ensure_affordable(&stock, &total)?;
+    deduct_resources(transaction, site, &total).await?;
 
+    let mut ids = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let quantity = input.quantity.expect("validated quantity");
         let duration = input.duration_seconds as f64;
-        let status = if must_wait { "waiting" } else { "queued" };
+        let status = if must_wait || index > 0 {
+            "waiting"
+        } else {
+            "queued"
+        };
         let (planet_id, moon_id, location) = site.order_location();
         let id = transaction
             .query_one(
@@ -220,30 +268,31 @@ impl Database {
             .await
             .map_err(map_queue_insert_error)?
             .get::<_, String>("id");
-        // Orders can wait behind one that ended outside this module.
-        start_next_order(&transaction, GameplayCompletionKind::Shipyard, site, None).await?;
-        let queued = match site {
-            Site::Planet(_) => transaction.query(OPEN_ORDERS, &[&user_id]).await,
-            Site::Moon(moon_id) => {
-                transaction
-                    .query(OPEN_MOON_ORDERS, &[&user_id, &moon_id])
-                    .await
-            }
-        };
-        let queued = queued
-            .map_err(map_write_db_error)?
-            .iter()
-            .map(map_queue_row)
-            .find(|order| order.id == id)
-            .ok_or_else(|| {
-                GameplayWriteError::Database("the new order was not found".to_string())
-            })?;
-        if let Some((command, answer)) = remember {
-            keep_answer(&transaction, command, answer(queued.clone())).await?;
-        }
-        transaction.commit().await.map_err(map_write_db_error)?;
-        Ok(queued)
+        ids.push(id);
     }
+    // Orders can wait behind one that ended outside this module.
+    start_next_order(transaction, GameplayCompletionKind::Shipyard, site, None).await?;
+    let queued = match site {
+        Site::Planet(_) => transaction.query(OPEN_ORDERS, &[&user_id]).await,
+        Site::Moon(moon_id) => {
+            transaction
+                .query(OPEN_MOON_ORDERS, &[&user_id, &moon_id])
+                .await
+        }
+    };
+    let mut orders = queued
+        .map_err(map_write_db_error)?
+        .iter()
+        .map(map_queue_row)
+        .map(|row| (row.id.clone(), row))
+        .collect::<BTreeMap<_, _>>();
+    ids.into_iter()
+        .map(|id| {
+            orders.remove(&id).ok_or_else(|| {
+                GameplayWriteError::Database("the new order was not found".to_string())
+            })
+        })
+        .collect()
 }
 
 /// Units on the site plus those ordered and not yet delivered.

@@ -130,6 +130,7 @@ test('silo reminder keeps its link and separate preference, without writes in st
       captureApi: async () => ({ ok: true, value: { showSiloNotice: enabled } }),
       presentUnits: () => [], isRunning: noop, pageHead: { fill: noop }, levelFact: noop,
       formatNumber: String, sum: noop, queuePanel: noop, unitQueueItem: noop, emptyState: noop,
+      wantedTab: noop, tabStrip: noop, tabPanel: noop, keepTab: noop, bulkTable: noop, wireBulk: noop,
       $: noop, $$: () => [], wireUnitForms: noop, wireCancel: noop, drawForecasts: noop,
       startCountdowns: noop, soon: noop, reloadView: noop, finish: noop, showWanted: noop,
       failure: (_, err) => { throw err; }

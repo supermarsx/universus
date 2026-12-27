@@ -108,6 +108,64 @@ impl Database {
         Ok(row.get("answer"))
     }
 
+    /// A shipyard batch is one command. Never publish an answer for a prefix,
+    /// even if a later order fails after earlier rows were inserted.
+    pub async fn order_units_once(
+        &self,
+        planet_id: &str,
+        items: &[(game_economy::Unit, i64)],
+        command: &OrderCommand,
+        answer: &(dyn Fn(Vec<GameplayQueueRow>) -> Value + Send + Sync),
+    ) -> Result<Value, GameplayWriteError> {
+        if !(1..=32).contains(&items.len())
+            || items
+                .iter()
+                .any(|(u, _)| u.class() == game_economy::UnitClass::Missile)
+        {
+            return Err(GameplayWriteError::Invalid("Invalid shipyard batch".into()));
+        }
+        let planet = parse_id(planet_id)?;
+        let ordered = async {
+            let mut client = self
+                .pool
+                .get()
+                .await
+                .map_err(|error| GameplayWriteError::Database(error.to_string()))?;
+            let transaction = client.transaction().await.map_err(map_write_db_error)?;
+            take_key(&transaction, Some(command)).await?;
+            // Quote under the same planet lock as payment. A simultaneous
+            // building change cannot invalidate a prerequisite between rows.
+            let context =
+                super::settings::read_order_context(&transaction, command.user_id, planet).await?;
+            let owner = command.user_id.to_string();
+            let inputs = items
+                .iter()
+                .map(|&(unit, quantity)| {
+                    super::quotes::unit_quote(&owner, &context, unit, quantity).map_err(|error| {
+                        match error {
+                            super::quotes::CatalogError::NotNow(reason) => {
+                                GameplayWriteError::Conflict(reason)
+                            }
+                            error => GameplayWriteError::Invalid(error.to_string()),
+                        }
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let rows =
+                super::shipyard::enqueue_unit_rows(&transaction, Site::Planet(planet), &inputs)
+                    .await?;
+            let value = answer(rows);
+            keep_answer(&transaction, command, value.clone()).await?;
+            transaction.commit().await.map_err(map_write_db_error)?;
+            Ok(value)
+        }
+        .await;
+        match ordered {
+            Ok(value) => Ok(value),
+            Err(error) => self.order_answer(Some(command)).await?.ok_or(error),
+        }
+    }
+
     /// Gives an order and returns its answer, which a second request with the
     /// same key gets again.
     pub async fn order_once(

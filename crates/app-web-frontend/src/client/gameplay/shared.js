@@ -229,19 +229,45 @@
     return Math.max(0, Math.min(units.max, ...paid));
   }
 
+  // The steps let a player price a future order up to the physical limit.
+  // Max is the affordable amount right now, updated by the live stock forecast.
+  function unitQuantityButtons(name, most, units) {
+    const why = most >= 1 ? '' : refusal(unitBlock(units, 1) || t('tooltips.unit_short'));
+    const short = formatCompact(most);
+    const steps = [1, 10, 100].map(amount =>
+      `<button type="button" class="secondary compact-button" data-add-units="${amount}" aria-label="${escapeHtml(t('gameplay.add_units', { name, amount }))}"${refusal(unitBlock(units, amount))}>+${amount}</button>`
+    ).join('');
+    return `<div class="unit-steps" role="group" aria-label="${escapeHtml(t('gameplay.amount_named', { name }))}">${steps}<button type="button" class="secondary compact-button" data-most="${most}"${why || (short === formatNumber(most) ? '' : tipText(formatNumber(most)))} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: short }))}</button></div>`;
+  }
+
+  function wireUnitQuantity(container, input, units) {
+    const steps = $$('[data-add-units]', container);
+    const quantity = () => Number.isSafeInteger(input.valueAsNumber) && input.valueAsNumber > 0 ? input.valueAsNumber : 0;
+    const update = () => steps.forEach(button => refuse(button, unitBlock(units, quantity() + Number(button.dataset.addUnits))));
+    input.addEventListener('input', update);
+    update();
+    for (const button of [...steps, $('[data-most]', container)]) {
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-disabled') === 'true') return;
+        const amount = button.dataset.addUnits ? quantity() + Number(button.dataset.addUnits) : Number(button.dataset.most);
+        if (unitBlock(units, amount)) return;
+        input.value = String(amount);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+  }
+
   function unitCard(option, stock, held, context) {
     const key = ruleKey(option.shipType);
     const units = unitLimits(option, held, context);
     const most = mostUnits(option, stock, units);
     const field = `count-${key}`;
     const name = unitName(key);
-    const why = most >= 1 ? '' : refusal(unitBlock(units, 1) || t('tooltips.unit_short'));
-    const short = formatCompact(most);
     return orderCard({
       symbol: `u-${key}`, title: name, about: aboutUnit(key), key,
       badge: ownedChip(held),
       cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, units, seconds: option.buildTimeSeconds,
-      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" required max="${units.max}" placeholder="0"><button type="button" class="secondary compact-button" data-most="${most}"${why || (short === formatNumber(most) ? '' : tipText(formatNumber(most)))} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: short }))}</button><button type="submit"${refusal(unitBlock(units, 0) || t('gameplay.whole_number'))} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
+      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" required max="${units.max}" placeholder="0">${unitQuantityButtons(name, most, units)}<button type="submit"${refusal(unitBlock(units, 0) || t('gameplay.whole_number'))} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
     });
   }
 
@@ -268,12 +294,7 @@
         drawWait(line);
       };
       input.addEventListener('input', total);
-      $('[data-most]', form).addEventListener('click', (event) => {
-        if (event.currentTarget.getAttribute('aria-disabled') === 'true') return;
-        input.value = event.currentTarget.dataset.most;
-        total();
-        input.focus();
-      });
+      wireUnitQuantity(form, input, JSON.parse($('[data-wait]', form.closest('.order-card')).dataset.wait).units);
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         const quantity = Number(input.value);

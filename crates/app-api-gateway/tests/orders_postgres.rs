@@ -187,6 +187,152 @@ async fn the_same_order_sent_many_times_at_once_is_given_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shipyard_batch_reserves_the_whole_price_and_replays_once() {
+    let world = World::create().await;
+    let path = "/api/shipyard/build";
+    let batch = json!({"planetId":world.planet,"commandId":"mix","items":[
+        {"shipType":"rocketLauncher","quantity":2},{"shipType":"smallCargo","quantity":2}
+    ]});
+    let send = || world.post(path, batch.clone());
+    // The second unit is locked. The first must not be queued or charged.
+    assert_eq!(send().await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(world.count(OPEN_ORDERS).await, 0);
+    world
+        .client
+        .batch_execute(
+            "UPDATE research SET combustion_drive=2;
+        UPDATE planets SET metal=5000, last_resource_update=clock_timestamp()",
+        )
+        .await
+        .unwrap();
+    // Enough to pay each individually but not both.
+    assert_eq!(send().await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(world.count(OPEN_ORDERS).await, 0);
+    assert_eq!(
+        world
+            .count("SELECT COUNT(*) FROM gameplay_commands WHERE command_id='mix'")
+            .await,
+        0
+    );
+    assert_eq!(
+        world.count("SELECT MAX(metal)::bigint FROM planets").await,
+        5000
+    );
+    world
+        .client
+        .batch_execute("UPDATE planets SET metal=10000, last_resource_update=clock_timestamp()")
+        .await
+        .unwrap();
+    let (a, b, c) = tokio::join!(send(), send(), send());
+    assert_eq!(a.0, StatusCode::OK, "{}", a.1);
+    assert_eq!(a, b);
+    assert_eq!(a, c);
+    let orders = &a.1["data"]["orders"];
+    assert_eq!(orders.as_array().unwrap().len(), 2);
+    assert_eq!(orders[0]["shipType"], "rocketLauncher");
+    assert_eq!(orders[1]["shipType"], "smallCargo");
+    assert!(
+        orders[1]["completesInSeconds"].as_i64().unwrap()
+            > orders[0]["completesInSeconds"].as_i64().unwrap()
+    );
+    assert_eq!(world.count(OPEN_ORDERS).await, 2);
+    assert_eq!(
+        world
+            .count("SELECT COUNT(*) FROM shipyard_queue WHERE status='waiting'")
+            .await,
+        1
+    );
+    assert_eq!(world.count("SELECT metal::bigint FROM planets WHERE id=(SELECT planet_id FROM shipyard_queue LIMIT 1)").await,2000);
+    let mut reversed = batch.clone();
+    reversed["items"].as_array_mut().unwrap().reverse();
+    let (status, error) = world.post(path, reversed).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["code"], "command_reused");
+    world
+        .client
+        .batch_execute("UPDATE research SET combustion_drive=0")
+        .await
+        .unwrap();
+    assert_eq!(send().await, a);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shipyard_batch_uses_remaining_slots_and_rolls_back_a_failed_insert() {
+    let world = World::create().await;
+    let path = "/api/shipyard/build";
+    let batch = json!({"planetId":world.planet,"commandId":"late","items":[
+        {"shipType":"rocketLauncher","quantity":1},{"shipType":"solarSatellite","quantity":1}
+    ]});
+    let send = || world.post(path, batch.clone());
+    world.client.batch_execute("UPDATE config_parameters SET current_value='1' WHERE parameter_key='ships.max_waiting_orders';
+        ALTER TABLE shipyard_queue ADD CONSTRAINT test_second_insert CHECK (unit_type <> 'solar_satellite')").await.unwrap();
+    // Reject the final row after payment and the first insert.
+    assert_eq!(send().await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(world.count(OPEN_ORDERS).await, 0);
+    assert_eq!(
+        world
+            .count("SELECT COUNT(*) FROM gameplay_commands WHERE command_id='late'")
+            .await,
+        0
+    );
+    assert_eq!(
+        world.count("SELECT MAX(metal)::bigint FROM planets").await,
+        9000000
+    );
+    world
+        .client
+        .batch_execute("ALTER TABLE shipyard_queue DROP CONSTRAINT test_second_insert")
+        .await
+        .unwrap();
+    let (status, result) = world
+        .post(
+            path,
+            json!({"planetId":world.planet,"shipType":"rocketLauncher","quantity":1}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    // Only one waiting slot remains and the next batch needs two.
+    assert_eq!(send().await.0, StatusCode::CONFLICT);
+    assert_eq!(world.count(OPEN_ORDERS).await, 1);
+    world.client.batch_execute("UPDATE config_parameters SET current_value='2' WHERE parameter_key='ships.max_waiting_orders'").await.unwrap();
+    let (status, result) = send().await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(world.count(OPEN_ORDERS).await, 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shipyard_batch_rejects_malformed_or_ambiguous_orders() {
+    let world = World::create().await;
+    let line = json!({"shipType":"rocketLauncher","quantity":1});
+    for items in [
+        json!([]),
+        json!([line,{"shipType":"rocket_launcher","quantity":2}]),
+        json!([line,{"shipType":"solarSatellite","quantity":1.5}]),
+        json!([{"shipType":"interplanetaryMissile","quantity":1}]),
+        json!([line,{"shipType":"solarSatellite","quantity":0}]),
+        json!([{"shipType":"rocketLauncher","quantity":1,"metalCost":0}]),
+    ] {
+        let (status, body) = world
+            .post(
+                "/api/shipyard/build",
+                json!({"planetId":world.planet,"commandId":"bad","items":items}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    for body in [
+        json!({"planetId":world.planet,"items":[line]}),
+        json!({"planetId":world.planet,"items":[line],"shipType":"rocketLauncher","quantity":2,"commandId":"bad"}),
+    ] {
+        assert_eq!(
+            world.post("/api/shipyard/build", body).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(world.count(OPEN_ORDERS).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_colony_is_given_up_once_and_the_answer_can_be_asked_for_again() {
     let world = World::create().await;
     let path = format!("/api/planets/{}/abandon", world.colony);

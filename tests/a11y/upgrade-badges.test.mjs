@@ -273,3 +273,98 @@ test('the facility arrow navigates and the rest of the picture opens details', a
   assert.deepEqual(result, [true, true, true, true]);
   assert.deepEqual(page.errors, []);
 });
+
+test('unit quantity buttons preview without submitting, respect limits and use live Max', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(320, 740, true);
+  await page.js(`(() => {
+    document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const texts = { ...${read('locales/en-US/gameplay.json')}, ...${read('locales/en-US/refusals.json')}, ...${read('locales/en-US/tooltips.json')} };
+    const t = (key, vars = {}) => texts[key].replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
+    const escapeHtml = String, numeric = Number, language = 'en-US', signedOutHandlers = new Set();
+    const formatNumber = String, formatCompact = String, art = { html: () => '<span class="art"></span>' };
+    const icon = String, thingLink = String, costList = () => '', formatDuration = String;
+    const $ = (s, root = document) => root.querySelector(s), $$ = (s, root = document) => [...root.querySelectorAll(s)];
+    const resourceName = String;
+    const feedback = (form, text) => $('.form-feedback', form).textContent = text;
+    const priceLine = (cost, stock, units) => '<div data-wait=\"' + JSON.stringify({units}).replaceAll('"','&quot;') + '\"></div>';
+    window.previews = window.sent = 0;
+    const drawWait = () => window.previews++;
+    ${read('src/client/tooltip.js')}
+    ${shared}
+    const options = [{ shipType:'smallCargo', metal: 20, maxPerOrder: 111 }, { shipType:'rocketLauncher', metal: 10, maxPerPlanet: 1 }];
+    document.body.innerHTML = '<ul class="order-grid">' + options.map(option => unitCard(option, {metal: 100}, 0)).join('') + '</ul>';
+    document.addEventListener('submit', event => { event.preventDefault(); window.sent++; }, true);
+    wireUnitForms(document, options, () => {}, () => {});
+  })()`);
+  const result = await page.js(`(() => {
+    const form = document.querySelector('.unit-form'), input = form.querySelector('input');
+    const [one, ten, hundred, max] = form.querySelectorAll('.unit-steps button');
+    one.click(); ten.click(); hundred.click(); ten.click();
+    const values = [input.value, one.getAttribute('aria-disabled')];
+    max.dataset.most = '8'; max.click();
+    values.push(input.value, one.hasAttribute('aria-disabled'));
+    input.value = '10'; input.dispatchEvent(new Event('input')); one.click();
+    const defence = document.querySelectorAll('.unit-form')[1];
+    defence.querySelector('[data-add-units="10"]').click();
+    return [...values, input.value, defence.querySelector('input').value, window.previews, window.sent];
+  })()`);
+  assert.deepEqual(result, ['111', 'true', '8', false, '11', '', 6, 0]);
+  for (const width of [320, 390, 768, 1024]) {
+    await page.size(width, 740, width < 500);
+    assert.ok(await page.js(`[...document.querySelectorAll('.unit-steps button')].every(button => button.scrollWidth <= button.clientWidth + 1 && button.getBoundingClientRect().right <= innerWidth)`));
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test('bulk rows reserve shared stock, block overspending and preserve priority', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(320, 740, true);
+  await page.js(`(() => {
+    document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css+read('src/styles/social.css'))};
+    const texts = { ...${read('locales/en-US/social.json')}, 'forecast.resources_short':'Short', ...${read('locales/en-US/gameplay.json')}, ...${read('locales/en-US/refusals.json')}, ...${read('locales/en-US/tooltips.json')} };
+    const t = (key, vars = {}) => texts[key].replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
+    const escapeHtml = String, numeric = n => Number(n || 0), language = 'en-US', signedOutHandlers = new Set();
+    const formatNumber = String, formatCompact = String, art = { html: () => '<span class="art"></span>' };
+    const icon = String, thingLink = String, costList = () => '', formatDuration = String;
+    const $ = (s, root = document) => root.querySelector(s), $$ = (s, root = document) => [...root.querySelectorAll(s)];
+    const resourceName = String;
+    const feedback = (form, text) => $('.form-feedback', form).textContent = text;
+    const priceLine = (cost, stock, units) => '<div data-wait=\"' + JSON.stringify({units}).replaceAll('"','&quot;') + '\"></div>';
+    window.previews = window.sent = 0;
+    const drawWait = () => window.previews++;
+    ${read('src/client/tooltip.js')}
+    ${shared}
+    ${read('src/client/gameplay/bulk.js')}
+    const STOCKS = ['metal','crystal','deuterium'], serverNow = () => 1, meta = () => false, whenLeft = () => {};
+    const outlookFor = s => s, stockAt = (s,k) => s[k], shell = {refresh(){}}, notify = () => {};
+    const sendOnce = async (_, body) => window.sent = body, withButtonLock = (_, task) => task();
+    const options = new Map(['small_cargo','light_fighter'].map(key => [key, {shipType:key,metal:10,buildTimeSeconds:2,maxWaitingOrders:1}]));
+    const context = {queue:[]};
+    document.body.innerHTML = bulkTable([...options.keys()], options, new Map(), context, 'Ships');
+    wireBulk(document, options, new Map(), context, {metal:100,crystal:0,deuterium:0,planet:9}, () => {});
+  })()`);
+  const result = await page.js(`(() => {
+    const [a,b] = document.querySelectorAll('tbody tr'), submit = document.querySelector('button[type=submit]');
+    a.querySelector('[data-add-units="1"]').click();
+    const max = b.querySelector('[data-most]').dataset.most;
+    b.querySelector('[data-add-units="10"]').click();
+    const blocked = submit.disabled;
+    b.querySelector('[data-most]').click();
+    b.querySelector('[data-first]').click();
+    submit.click();
+    return [max,blocked,window.sent];
+  })()`);
+  assert.deepEqual(result, ['9',true,{planetId:9,items:[{shipType:'light_fighter',quantity:9},{shipType:'small_cargo',quantity:1}]}]);
+  for (const width of [320,390,768,1024]) {
+    await page.size(width, 740, width < 500);
+    assert.ok(await page.js('document.documentElement.scrollWidth <= innerWidth'));
+  }
+  assert.deepEqual(page.errors, []);
+});

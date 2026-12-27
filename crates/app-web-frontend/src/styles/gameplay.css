@@ -249,7 +249,17 @@ td .storage-line { min-width: 6.5rem; }
 .requirements li { min-width: 0; max-width: 100%; display: flex; align-items: start; gap: var(--space-2); }
 .requirements .icon { width: .95rem; height: .95rem; margin-block-start: .15rem; color: var(--warn); }
 .requirements .is-met .icon { color: var(--good); }
-.unit-form { display: grid; grid-template-columns: minmax(4rem, 1fr) auto auto; gap: var(--space-2); align-items: stretch; }
+.unit-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .375rem; align-items: stretch; }
+.unit-form input { width: 100%; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.unit-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.85fr); gap: 1px; min-width: 0; }
+.unit-steps .compact-button {
+  min-width: 0; min-height: 2.5rem; border-radius: 0; padding: .3rem .125rem;
+  font-variant-numeric: tabular-nums; font-size: .85rem; white-space: normal; overflow-wrap: anywhere;
+}
+.unit-steps button:first-child { border-start-start-radius: .55rem; border-end-start-radius: .55rem; }
+.unit-steps button:last-child { border-start-end-radius: .55rem; border-end-end-radius: .55rem; }
+.unit-steps button:focus-visible { z-index: 1; }
+@media (pointer: coarse) { .unit-steps .compact-button, .unit-form button[type="submit"] { min-height: 2.75rem; } }
 .unit-form .form-feedback { grid-column: 1 / -1; min-height: 0; font-size: var(--text-s); color: var(--muted); }
 .order-section + .columns { margin-block-start: var(--space-5); }
 #gate-form select, #launch-form select { max-width: 24rem; }
@@ -598,7 +608,7 @@ td .storage-line { min-width: 6.5rem; }
   .order-card > .order-icon { width: 2.5rem; height: 2.5rem; }
   .order-card > .order-action { grid-column: 1 / -1; }
 }
-.unit-form button { white-space: nowrap; }
+.unit-form button[type="submit"] { white-space: normal; overflow-wrap: anywhere; }
 
 /* Catalogue illustrations have a landscape frame. The price and action stay
    together at the foot of the card even when a translated name wraps. */
@@ -692,9 +702,9 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .output-choices button[aria-pressed="true"] { background: var(--sun); color: var(--void); }
 .building-actions [data-pending="true"] .icon { display: none; }
 .order-card.facility .unit-form { container-type: inline-size; }
-@container (max-width: 20rem) {
-  .order-card.facility .unit-form button[type="submit"] { grid-column: 1 / -1; }
-  .order-card.facility .unit-form [data-most] { grid-column: 2 / -1; }
+@container (max-width: 15rem) {
+  .unit-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+  .unit-steps button.compact-button { border-radius: .45rem; }
 }
 .order-card.facility .art::after { background: linear-gradient(transparent 84%, var(--deck)), var(--catalogue-sky, none); }
 
@@ -728,7 +738,7 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
   display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
   background: var(--deck); color: var(--text); border: 1px solid var(--edge);
   border-radius: .55rem; font-size: 1.3rem; line-height: 1; text-decoration: none;
-  box-shadow: 0 2px 6px #0005;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--void) 35%, transparent);
 }
 .art .facility-link:is(:hover, :focus-visible) { color: var(--sun); border-color: currentColor; }
 @media (pointer: coarse) { .art .facility-link { width: 2.75rem; height: 2.75rem; } }
