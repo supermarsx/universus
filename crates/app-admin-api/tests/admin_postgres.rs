@@ -2625,6 +2625,9 @@ async fn mutes_and_the_chat_log_act_on_the_real_chat() {
     let log = "/api/admin/chat?universeId=1&text=INSULT";
     let found = site.read(log, &moderator).await;
     assert_eq!(found["lines"][0]["id"], line);
+    assert_eq!(found["lines"][0]["channel"], "global");
+    assert_eq!(found["lines"][0]["authorId"], ada.id);
+    assert!(found["lines"][0]["replyToId"].is_null());
     assert_eq!(site.audited().await.action, "chat.search");
     assert_eq!(
         site.call(

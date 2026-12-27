@@ -196,6 +196,19 @@ async fn colony(world: &World, player: &Player) -> i32 {
 }
 
 #[tokio::test]
+async fn scoped_marketplace_fee_applies_to_quotes_and_new_orders() {
+    let world = market().await;
+    world.client.execute("UPDATE universes SET game_settings=game_settings||jsonb_build_object('marketplace.fee_percent','5') WHERE id=$1", &[&world.universe_id]).await.unwrap();
+    let quote = world
+        .database
+        .quote_market_listing(world.attacker.user_id, &offer(&world, ""))
+        .await
+        .unwrap();
+    assert_eq!(quote.fee_amount, 1_500);
+    assert_eq!(list(&world, "one").await.fee_amount, quote.fee_amount);
+}
+
+#[tokio::test]
 async fn mkt_004_goods_arrive_only_with_the_fleets() {
     let world = market().await;
     let start = everything(&world).await;

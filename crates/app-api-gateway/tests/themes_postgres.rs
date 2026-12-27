@@ -197,6 +197,12 @@ async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_maste
     assert_eq!(defaults["chatUnread"], true);
     assert_eq!(defaults["chatAutoScroll"], true);
     assert_eq!(defaults["chatAutoScrollAllowed"], true);
+    let sql = db.client().await;
+    sql.batch_execute("UPDATE universes SET game_settings=game_settings||jsonb_build_object('chat.floating_position','left','chat.auto_scroll_default','false') WHERE id=1").await.unwrap();
+    let local = get(&app, &player, CURRENT).await;
+    assert_eq!(local["chatPosition"], "left");
+    assert_eq!(local["chatAutoScroll"], false);
+    sql.batch_execute("UPDATE universes SET game_settings=game_settings-'chat.floating_position'-'chat.auto_scroll_default' WHERE id=1").await.unwrap();
     assert_eq!(
         put(&app, &player, CHOICE, json!({"themeKey":"polar"}))
             .await

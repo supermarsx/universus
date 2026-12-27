@@ -17,10 +17,10 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .keep_with("auth_sessions")
         .codes(&["session_id"]),
     table("auth_sessions", "Where the player is signed in.")
-        .people(&["user_id"])
+        .people(&["user_id", "season_owner_id"])
         .personal(&["device_label", "ip_digest", "user_agent_digest", "client_network"])
-        .rows("authSessions", MINE, &["session_id", "family_id", "ip_digest", "user_agent_digest"])
-        .erase(&[Erase::Delete(MINE)])
+        .rows("authSessions", MINE, &["session_id", "family_id", "ip_digest", "user_agent_digest", "season_owner_id", "season_owner_epoch"])
+        .erase(&[Erase::Delete("user_id = $1 OR season_owner_id = $1")])
         .months(Category::Security, "expires_at")
         .codes(&["session_id", "family_id", "revoke_reason"]),
     table("auth_action_tokens", "Single-use links for password login, confirming an address or a new password.")
@@ -2360,9 +2360,10 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["filename", "checksum_sha256", "runner_id"]),
     // --- The account ------------------------------------------------------------------------------------------------
     table("users", "The account.")
-        .people(&["id"])
+        .people(&["id", "season_owner_id"])
         .personal(&[
             "username", "bio", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
+            "helpbot_requests",
             "country_code", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
         ])
@@ -2376,6 +2377,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                 'referralSource', referral_source, 'accountStatus', account_status,
                 'emailVerified', email_verified, 'emailVerifiedAt', email_verified_at,
                 'emailLoginEnabled', email_login_enabled,
+                'helpbotRequestsUnix', helpbot_requests,
                 'phoneVerified', phone_verified, 'phoneVerifiedAt', phone_verified_at,
                 'verificationDueAt', verification_due_at,
                 'verificationWarnedAt', verification_warned_at,

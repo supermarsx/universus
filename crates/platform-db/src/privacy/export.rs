@@ -47,58 +47,43 @@ impl Database {
             .ok_or(PrivacyError::NotFound)?
             .get(0);
 
-        let mut export = serde_json::Map::new();
-        let mut summary = Vec::new();
-        for table in DATA_INVENTORY {
-            let Some((section, sql)) = table.export_sql() else {
-                continue;
-            };
-            let mut rows: Vec<serde_json::Value> = transaction
-                .query(&sql, &[&user_id])
-                .await
-                .map_err(|error| {
-                    tracing::error!(table = table.name, "an export could not read a table");
-                    database_error(error)
-                })?
-                .iter()
-                .map(|row| row.get::<_, Json<serde_json::Value>>(0).0)
-                .collect();
-            rows.iter_mut().for_each(scrub_forbidden_export_fields);
-            summary.push(serde_json::json!({
-                "section": section,
-                "contains": if table.why == NOT_IN_USE { "Records of an older version." }
-                            else { table.why },
-                "records": rows.len(),
-            }));
-            let value = if table.name == "users" {
-                rows.pop().unwrap_or_default()
-            } else {
-                serde_json::Value::Array(rows)
-            };
-            export.insert(section.to_string(), value);
-        }
-        export.insert("schemaVersion".to_string(), serde_json::json!(2));
-        export.insert(
-            "generatedAtUnix".to_string(),
-            serde_json::json!(generated_at),
-        );
-        // For people: what the sections are and how much is in them.
-        export.insert("summary".to_string(), summary.into());
-        export.insert(
-            "notIncluded".to_string(),
-            DATA_INVENTORY
-                .iter()
-                .filter(|table| table.is_personal())
-                .filter_map(|table| match table.export {
-                    Export::Nothing(reason) => {
-                        Some(serde_json::json!({"about": table.why, "reason": reason}))
+        let mut export = export_player(&transaction, user_id, generated_at).await?;
+        // Never follow a link upwards. A seasonal character cannot export its
+        // owner's account or another character via the character's own session.
+        let mut characters = Vec::new();
+        for row in transaction
+            .query(
+                "SELECT id FROM users WHERE season_owner_id=$1 AND privacy_erased_at IS NULL
+                 ORDER BY id",
+                &[&user_id],
+            )
+            .await
+            .map_err(database_error)?
+        {
+            let id: i32 = row.get(0);
+            let mut character = export_player(&transaction, id, generated_at).await?;
+            // Keep each table splittable by the export worker. A whole character
+            // can exceed the size of one attachment, even when each record fits.
+            let prefix = format!("season-{id}-");
+            if let Some(fields) = character.as_object_mut() {
+                let profile = fields.remove("profile").unwrap_or_default();
+                let summary = fields.remove("summary").unwrap_or_default();
+                characters.push(serde_json::json!({
+                    "profile": profile, "summary": summary, "sectionPrefix": prefix
+                }));
+                for (section, value) in fields {
+                    if value.as_array().is_some_and(|records| !records.is_empty())
+                        && section != "notIncluded"
+                    {
+                        export[format!("{prefix}{section}")] = value.take();
                     }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .into(),
-        );
-        Ok(serde_json::Value::Object(export))
+                }
+            }
+        }
+        if !characters.is_empty() {
+            export["seasonCharacters"] = serde_json::Value::Array(characters);
+        }
+        Ok(export)
     }
 
     pub async fn complete_privacy_export_job(
@@ -253,4 +238,63 @@ fn forbidden_export_field(name: &str) -> bool {
                 | "flag_reason"
                 | "flagged_by"
         )
+}
+
+async fn export_player(
+    transaction: &tokio_postgres::Transaction<'_>,
+    user_id: i32,
+    generated_at: i64,
+) -> Result<serde_json::Value, PrivacyError> {
+    let mut export = serde_json::Map::new();
+    let mut summary = Vec::new();
+    for table in DATA_INVENTORY {
+        let Some((section, sql)) = table.export_sql() else {
+            continue;
+        };
+        let mut rows: Vec<serde_json::Value> = transaction
+            .query(&sql, &[&user_id])
+            .await
+            .map_err(|error| {
+                tracing::error!(table = table.name, "an export could not read a table");
+                database_error(error)
+            })?
+            .iter()
+            .map(|row| row.get::<_, Json<serde_json::Value>>(0).0)
+            .collect();
+        rows.iter_mut().for_each(scrub_forbidden_export_fields);
+        summary.push(serde_json::json!({
+            "section": section,
+            "contains": if table.why == NOT_IN_USE { "Records of an older version." }
+                        else { table.why },
+            "records": rows.len(),
+        }));
+        let value = if table.name == "users" {
+            rows.pop().unwrap_or_default()
+        } else {
+            serde_json::Value::Array(rows)
+        };
+        export.insert(section.to_string(), value);
+    }
+    export.insert("schemaVersion".to_string(), serde_json::json!(2));
+    export.insert(
+        "generatedAtUnix".to_string(),
+        serde_json::json!(generated_at),
+    );
+    // For people: what the sections are and how much is in them.
+    export.insert("summary".to_string(), summary.into());
+    export.insert(
+        "notIncluded".to_string(),
+        DATA_INVENTORY
+            .iter()
+            .filter(|table| table.is_personal())
+            .filter_map(|table| match table.export {
+                Export::Nothing(reason) => {
+                    Some(serde_json::json!({"about": table.why, "reason": reason}))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    Ok(serde_json::Value::Object(export))
 }

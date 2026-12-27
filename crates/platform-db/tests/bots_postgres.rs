@@ -220,6 +220,109 @@ async fn a_killed_worker_is_replaced_without_doing_anything_twice() {
     );
 }
 
+async fn bot_setting(yard: &Yard, universe_id: i64, key: &str, value: &str) {
+    yard.change(StaffChange::SetUniverseSetting {
+        universe_id,
+        key: key.to_owned(),
+        value: value.to_owned(),
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scoped_bot_switch_respects_pause_all_and_rechecks_in_flight_decisions() {
+    let yard = Yard::create().await;
+    yard.run(
+        "INSERT INTO universes (id,name,speed,registration_open) VALUES (2,'Neighbour',1,TRUE)",
+    )
+    .await;
+    yard.bots(1, None, 5).await;
+    let db = &yard.database;
+    bot_setting(&yard, 2, "bots.enabled", "false").await;
+    assert_eq!(db.due_bots().await.unwrap(), 1);
+    let turn = claim(db).await;
+    bot_setting(&yard, 1, "bots.enabled", "false").await;
+    assert!(!db
+        .plan_bot_turn(&turn, &plan("build", json!({"building":"metal_mine"})))
+        .await
+        .unwrap());
+    turn.finish(None).await.unwrap();
+    yard.run("UPDATE bots SET next_turn_at=now()-INTERVAL '1 hour'")
+        .await;
+    assert_eq!(db.due_bots().await.unwrap(), 0);
+    assert!(db.claim_bot_turn().await.unwrap().is_none());
+    let (global, worlds) = db.bot_overview().await.unwrap();
+    assert!(global);
+    assert!(!worlds[0].enabled && !worlds[0].paused);
+    assert_eq!(worlds[0].late, 0);
+
+    bot_setting(&yard, 1, "bots.enabled", "true").await;
+    let (_, worlds) = db.bot_overview().await.unwrap();
+    assert!(worlds[0].enabled && !worlds[1].enabled);
+    assert_eq!(worlds[0].late, 1);
+    yard.pause(BotScope::All, true).await;
+    assert_eq!(db.due_bots().await.unwrap(), 0);
+    let (global, worlds) = db.bot_overview().await.unwrap();
+    assert!(!global && worlds.iter().all(|world| !world.enabled));
+    yard.pause(BotScope::All, false).await;
+    assert_eq!(db.due_bots().await.unwrap(), 1);
+    yard.pause(BotScope::Universe(1), true).await;
+    assert_eq!(db.due_bots().await.unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scoped_bot_raid_limits_apply_to_preview_and_launch() {
+    let yard = Yard::create().await;
+    let bots = yard.bots(3, Some("aggressive"), 5).await;
+    let raider = yard.person("Raider").await;
+    let first = yard.home(bots[0]).await;
+    let second = yard.home(bots[1]).await;
+    let third = yard.home(bots[2]).await;
+    arm(&yard).await;
+    let db = &yard.database;
+    bot_setting(&yard, 1, "bots.attacks_on_one_player_per_day", "0").await;
+    for kind in ["attack", "espionage"] {
+        let input = flight(1, &format!("bot-spare-{kind}"), &first, &raider, kind);
+        assert!(matches!(
+            db.preview_fleet(input.clone()).await,
+            Err(FleetWriteError::TargetProtected)
+        ));
+        assert!(matches!(
+            db.launch_fleet(input).await,
+            Err(FleetWriteError::TargetProtected)
+        ));
+    }
+    yard.change(StaffChange::ResetUniverseSetting {
+        universe_id: 1,
+        key: "bots.attacks_on_one_player_per_day".to_owned(),
+    })
+    .await
+    .unwrap();
+    db.preview_fleet(flight(1, "bot-default", &first, &raider, "attack"))
+        .await
+        .unwrap();
+
+    bot_setting(&yard, 1, "bots.raids_per_bot_per_day", "1").await;
+    bot_setting(&yard, 1, "bots.raids_by_player_per_day", "2").await;
+    db.launch_fleet(flight(1, "player-first", &raider, &first, "attack"))
+        .await
+        .unwrap();
+    let repeat = flight(1, "player-repeat", &raider, &first, "attack");
+    is_limited(db.preview_fleet(repeat.clone()).await);
+    is_limited(db.launch_fleet(repeat).await);
+    db.launch_fleet(flight(1, "player-second", &raider, &second, "attack"))
+        .await
+        .unwrap();
+    let next = flight(1, "player-third", &raider, &third, "attack");
+    is_limited(db.preview_fleet(next.clone()).await);
+    is_limited(db.launch_fleet(next).await);
+    bot_setting(&yard, 1, "bots.raids_by_player_per_day", "0").await;
+    db.launch_fleet(flight(1, "player-unlimited", &raider, &third, "attack"))
+        .await
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn pausing_stops_bots_at_their_next_decision() {
     let yard = Yard::create().await;

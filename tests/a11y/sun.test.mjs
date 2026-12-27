@@ -70,6 +70,9 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
     const dataTable=({rows,columns})=>rows.map(r=>columns.map(c=>c.html(r)).join('')).join('');
     const realtime={on(fn){window.news=fn; return ()=>{};}}, windowHistory={replaceState(){}};
     const galaxies=[{galaxy:1,systems:3,stars:'GGG'}];
+    const openDialog = card => card.showModal(), finish = () => {}, formatNumber = String;
+    const captureApi = async path => ({ok:path === '/api/users/42/profile',value:{username:'Tessa',scores:{total:145},ranks:{total:3}}});
+    const mentionIdentity = player => player.name + ' #' + player.rank;
     window.slots=[];
     const api=async path=>path==='/api/galaxy'?galaxies:{galaxy:1,system:2,positions:3,slots:window.slots,
       star:{letter:'G',kelvin:5900,radius:1,orbits:[.1,1,2]}};
@@ -82,12 +85,19 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
     const field=$('[name=system]');
     field.focus();
     field.value='3';
-    window.slots=[{position:1,planetName:'Haven',occupant:'Tessa'}];
+    window.slots=[{position:1,planetName:'Haven',occupant:'Tessa',playerId:42}];
   })()`);
   const chosen = 'document.querySelector("#slot-choice")';
   const inhabited = 'JSON.parse(document.querySelector(".system-sun").dataset.tipCard).rows[2][1]';
   assert(await page.until(chosen + '.innerText.includes("Haven")', 8000));
   assert.equal(await page.js(inhabited), '1 / 3');
+  assert.equal(await page.js("document.querySelectorAll('[data-orbit-player]').length"), 2);
+  await page.click('#slot-choice [data-orbit-player]');
+  assert.ok(await page.until("document.querySelector('dialog[open]')?.innerText.includes('Tessa #3')"));
+  assert.equal(await page.js("document.querySelector('dialog a').getAttribute('href')"), '/players?id=42');
+  assert.equal(await page.js("document.querySelector('dialog a:last-child').getAttribute('href')"), '/messages?to=Tessa');
+  await page.key('Escape');
+  await page.js("document.querySelector('[name=system]').focus()");
   assert.ok(await page.js(chosen + '.querySelector("a[href*=attack]") !== null'));
   assert.ok(await page.js("document.activeElement.value === '3'"));
   await page.js('(() => {window.slots=[];news({data:{eventType:"planet.moved"}})})()');

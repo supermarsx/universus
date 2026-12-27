@@ -129,6 +129,52 @@ impl Database {
 
         refuse_while_account_is_held(&transaction, job.universe_id, job.user_id).await?;
 
+        // A primary's approved erasure covers its linked characters on this shard.
+        // Lock and check each legal hold before committing any changes. Each
+        // character needs a separate tenant-scoped execution for backup replay.
+        let children = transaction
+            .query(
+                "SELECT id, universe_id FROM users WHERE season_owner_id=$1
+             AND privacy_erased_at IS NULL ORDER BY id",
+                &[&job.user_id],
+            )
+            .await
+            .map_err(database_error)?;
+        for child in children {
+            let child_id: i32 = child.get("id");
+            let world: i64 = child.get("universe_id");
+            lock_requests_and_alliance_of(&transaction, child_id).await?;
+            transaction
+                .query_one(
+                    "SELECT id FROM users WHERE id=$1 AND season_owner_id=$2 AND universe_id=$3
+                 AND privacy_erased_at IS NULL FOR UPDATE",
+                    &[&child_id, &job.user_id, &world],
+                )
+                .await
+                .map_err(database_error)?;
+            refuse_while_account_is_held(&transaction, world, child_id).await?;
+            let child_request: i32 = transaction.query_one(
+                "INSERT INTO gdpr_requests
+                    (universe_id,user_id,request_type,status,idempotency_key,request_source,
+                     requested_at,completed_at,cooling_off_until,approved_at,erasure_executed_at,retention_until)
+                 SELECT $1,$2,'erasure','completed','season-owner-' || r.id::text,'season_owner',
+                        r.requested_at,now(),r.cooling_off_until,r.approved_at,now(),r.retention_until
+                 FROM gdpr_requests r JOIN users c ON c.season_owner_id=r.user_id
+                 WHERE r.id=$3 AND r.user_id=$4 AND r.universe_id=$5 AND c.id=$2 AND c.universe_id=$1
+                   AND r.request_type='erasure' AND r.status='processing' AND NOT r.legal_hold_active
+                 RETURNING id",
+                &[&world,&child_id,&job.request_id,&job.user_id,&job.universe_id],
+            ).await.map_err(database_error)?.get(0);
+            erase_account(
+                &transaction,
+                world,
+                child_id,
+                child_request,
+                None,
+                evidence_key,
+            )
+            .await?;
+        }
         let erased = erase_account(
             &transaction,
             job.universe_id,
@@ -414,6 +460,7 @@ async fn erase_account(
         .execute(
             "UPDATE users
              SET username = $3::TEXT, bio = '',
+                 helpbot_requests = ARRAY[]::BIGINT[],
                  email = $3::TEXT || '@privacy.invalid',
                  password_hash = '!privacy-erased!',
                  phone_number = NULL,

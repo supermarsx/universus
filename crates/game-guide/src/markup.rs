@@ -252,6 +252,11 @@ impl Text {
         })
     }
 
+    /// Exact plain text of the player guide, without link targets or markup.
+    pub fn passages(&self) -> impl Iterator<Item = String> + '_ {
+        self.lines().map(|line| plain(line))
+    }
+
     /// Id and heading of each section.
     pub fn sections(&self) -> impl Iterator<Item = (&str, &str)> {
         self.blocks.iter().filter_map(|block| match block {

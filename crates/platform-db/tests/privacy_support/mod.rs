@@ -53,7 +53,11 @@ fn special(table: &str, column: &str) -> Option<&'static str> {
 const SPECIAL: &[(&str, &str, &str)] = &[
     ("auth_passkeys", "credential_id", "'Quillfeather-{n}'"),
     ("auth_passkeys", "name", "'Quillfeather Phone'"),
-    ("auth_passkey_challenges", "challenge_id", "'Quillfeather-{n}'"),
+    (
+        "auth_passkey_challenges",
+        "challenge_id",
+        "'Quillfeather-{n}'",
+    ),
     ("payment_gifts", "code_hash", "NULL"),
     ("shard_moves", "source_shard_id", "'moved-from'"),
     ("shard_moves", "target_shard_id", "'moved-to'"),
@@ -146,6 +150,8 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("auth_sessions", "session_id", "lpad('{n}', 64, '0')"),
     ("auth_sessions", "family_id", "lpad('{n}', 64, '0')"),
     ("auth_sessions", "expires_at", "now() + INTERVAL '1 hour'"),
+    ("auth_sessions", "season_owner_epoch", "0"),
+    ("auth_sessions", "staff_site", "false"),
     ("auth_oauth_flows", "issuer", "'https://issuer.example'"),
     ("user_sessions", "latitude", "12"),
     ("user_sessions", "longitude", "12"),

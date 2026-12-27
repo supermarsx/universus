@@ -245,6 +245,7 @@ td .storage-line { min-width: 6.5rem; }
 .requirements .need-badge .icon { margin: 0; flex: none; }
 .need-badge .need-count { --badge-tone: var(--warn); }
 .requirements .need-badge:is(:hover, :focus-visible, [aria-describedby]) .need-count { border-color: var(--warn); }
+.requirements li:has(.need-badge) { align-items: center; }
 .requirements li { min-width: 0; max-width: 100%; display: flex; align-items: start; gap: var(--space-2); }
 .requirements .icon { width: .95rem; height: .95rem; margin-block-start: .15rem; color: var(--warn); }
 .requirements .is-met .icon { color: var(--good); }
@@ -268,6 +269,8 @@ td .storage-line { min-width: 6.5rem; }
 }
 .unit-steps input::-webkit-inner-spin-button, .unit-steps input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .unit-steps .compact-button { min-width: 0; min-height: 2.5rem; border-radius: 0; padding: 0; }
+.unit-steps [data-unit-step] { touch-action: manipulation; user-select: none; -webkit-touch-callout: none; }
+.unit-steps [data-unit-step]:active { background: var(--line); }
 .unit-steps .icon { width: 1.15rem; height: 1.15rem; margin: 0; }
 .unit-steps button:first-child { border-start-start-radius: .55rem; border-end-start-radius: .55rem; }
 .unit-steps button:last-child { color: var(--ice); border-inline-start: 0; border-start-end-radius: .55rem; border-end-end-radius: .55rem; }

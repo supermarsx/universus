@@ -341,7 +341,7 @@ pub(super) fn provider_buttons(providers: &SignInProviders) -> Vec<serde_json::V
         .collect()
 }
 
-fn terms_settings() -> Result<TermsSettings, Rejection> {
+pub(super) fn terms_settings() -> Result<TermsSettings, Rejection> {
     TermsSettings::from_environment().map_err(|error| {
         tracing::error!(%error, "invalid terms settings");
         service_unavailable("Account service is unavailable").into()
@@ -936,6 +936,7 @@ async fn session_handler(
             second_factor_enrolled: false,
             conditions: Default::default(),
             staff_site: false,
+            seasonal: false,
         },
         |Extension(session)| session,
     ))
@@ -1517,6 +1518,8 @@ async fn revoke_all_sessions_handler(
 
 #[derive(Default)]
 pub(super) struct SessionOrigin {
+    pub(super) season_owner: Option<(i32, i64)>,
+    pub(super) season_session_id: Option<String>,
     registering: bool,
     pub(super) device_label: Option<String>,
     account_digest: Vec<u8>,
@@ -1633,6 +1636,8 @@ pub(super) async fn create_session_payload(
                 account_throttle_digest: origin.account_digest,
             },
             AuthSessionProof {
+                season_owner: origin.season_owner,
+                season_session_id: origin.season_session_id,
                 password_hash: Some(account.password_hash.clone()),
                 second_factor: origin.second_factor,
                 needs_step_up: origin.needs_step_up,
@@ -1774,7 +1779,7 @@ fn rate_limited(retry_after_seconds: i64) -> Response {
     )
 }
 
-fn registration_rate_limited(retry_after_seconds: i64) -> Response {
+pub(super) fn registration_rate_limited(retry_after_seconds: i64) -> Response {
     rate_limited_with_message(
         retry_after_seconds,
         "Too many registration attempts. Try again later.",
@@ -1888,7 +1893,7 @@ where
         .ok_or(KdfError::Failed)
 }
 
-fn valid_username(username: &str) -> bool {
+pub(super) fn valid_username(username: &str) -> bool {
     (3..=32).contains(&username.len())
         && username
             .bytes()

@@ -158,6 +158,8 @@ fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>, personal: bool
         "inactivity": player.inactivity.as_deref().filter(|_| personal),
         "warnings": player.warnings,
         "registeredAtUnix": player.registered_at_unix,
+        "online": personal.then_some(player.online),
+        "lastSeenAtUnix": player.last_seen_at_unix.filter(|_| personal),
         "sortKey": player.sort_key,
     })
 }

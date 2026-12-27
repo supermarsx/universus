@@ -17,6 +17,7 @@
   const boostPolicyLabel = (value) => boostPolicies.includes(value) ? t(`configuration.boosts.${value}`) : '–';
 
   const settingValue = (setting, value) => {
+    if (['chat.filter_action', 'chat.floating_position'].includes(setting?.key) && ['hide','refuse','report','left','right'].includes(value)) return t('configuration.settings.chat_' + value);
     if (setting?.key === 'gameplay.paid_boosts') return boostPolicyLabel(value);
     if (value === null || value === undefined) return t('configuration.settings.hidden_value');
     if (setting?.key === 'navigation.keyboard_keys') return keyboardSummary(value);
@@ -43,6 +44,8 @@
       : setting.minValue !== null ? t('configuration.settings.from', { min: settingValue(setting, setting.minValue) })
         : setting.maxValue !== null ? t('configuration.settings.up_to', { max: settingValue(setting, setting.maxValue) }) : '';
     const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
+    if (['chat.filter_action', 'chat.floating_position'].includes(setting.key)) return { ...base, type: 'choice', hint,
+      options: (setting.key === 'chat.filter_action' ? ['hide', 'refuse', 'report'] : ['left', 'right']).map(value => [value, settingValue(setting, value)]) };
     if (setting.key === 'navigation.keyboard_keys') return { ...base, type: 'keyboard', hint, original: setting.value };
     if (setting.key === 'gameplay.paid_boosts') return { ...base, type: 'choice', hint,
       options: boostPolicies.map(value => [value, boostPolicyLabel(value)]) };
@@ -88,6 +91,7 @@
           setting.description = t(`${label}_hint`);
         }
       }
+      if (setting.key === 'bots.enabled') setting.description = t('configuration.settings.bot_stop');
       if (setting.key === 'gameplay.paid_boosts') {
         setting.name = t('configuration.boosts.name');
         setting.description = t('configuration.boosts.hint');
@@ -95,6 +99,22 @@
       if (setting.key === 'gameplay.achievement_points_multiplier') {
         setting.name = t('configuration.settings.achievement_points_multiplier');
         setting.description = t('configuration.settings.achievement_points_multiplier_hint');
+      }
+      if (setting.key === 'gameplay.season_prize_transfers_enabled') {
+        setting.name = t('configuration.settings.season_prize_transfers_enabled');
+        setting.description = t('configuration.settings.season_prize_transfers_enabled_hint');
+      }
+      if (setting.key === 'gameplay.helpbot_enabled') {
+        setting.name = t('configuration.settings.helpbot_enabled');
+        setting.description = t('configuration.settings.helpbot_enabled_hint');
+      }
+      if (setting.key === 'gameplay.helpbot_questions_per_hour') {
+        setting.name = t('configuration.settings.helpbot_questions_per_hour');
+        setting.description = t('configuration.settings.helpbot_questions_per_hour_hint');
+      }
+      if (setting.key === 'gameplay.helpbot_max_chars') {
+        setting.name = t('configuration.settings.helpbot_max_chars');
+        setting.description = t('configuration.settings.helpbot_max_chars_hint');
       }
       if (setting.key === 'notifications.default_preset') {
         setting.name = t('configuration.preset.name');
@@ -1224,11 +1244,25 @@
   const botKey = bot => bot.shardId == null ? String(bot.id) : `${bot.shardId}:${bot.id}`;
   const manageableBot = bot => ['active', 'paused'].includes(bot.state);
   const batchLabel = (name, args) => t('configuration.bots.batch.' + name, args);
+  const botPaths = {
+    create: 'M12 5v14M5 12h14',
+    inspect: 'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+    turns: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2',
+    edit: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
+    pause: 'M8 5v14m8-14v14',
+    resume: 'M7 4v16l13-8z',
+    remove: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'
+  };
+  function botAction(act, id, label, about, tone = '') {
+    const name = label + ' · ' + about;
+    return `<button type="button" class="bot-action ${tone}" data-act="${act}" data-id="${escapeHtml(id)}" aria-label="${escapeHtml(name)}"${tipText(name)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${botPaths[act]}"/></svg></button>`;
+  }
   function botIdentity(bot) {
     const name = `<span dir="auto">${escapeHtml(bot.username)}</span>`;
     const params = new URLSearchParams({ id: bot.id });
     if (bot.shardId != null) params.set('shard', bot.shardId);
-    const link = can('user:read') ? `<a href="${escapeHtml(`${apiPrefix}/players?${params}`)}">${name}</a>` : name;
+    const link = can('user:read') ? `<a class="bot-player" href="${escapeHtml(`${apiPrefix}/players?${params}`)}"${tipText(t('people.list') + ' · ' + bot.username)}>${name}</a>` : name;
     return `${link}<span class="row-note">${escapeHtml(t('configuration.bots.universe'))} #${escapeHtml(bot.universeId)}</span>`;
   }
 
@@ -1376,7 +1410,7 @@
         rows: universes,
         empty: t('configuration.bots.no_universe'),
         columns: [
-          { label: t('configuration.bots.universe'), html: (one) => `${escapeHtml(one.name)}${one.paused ? ` ${statusChip(t('configuration.bots.state.paused'), 'warn')}` : ''}` },
+          { label: t('configuration.bots.universe'), html: (one) => `${escapeHtml(one.name)}${one.enabled === false ? ` ${statusChip(t('configuration.off'), 'warn')}` : ''}${one.paused ? ` ${statusChip(t('configuration.bots.state.paused'), 'warn')}` : ''}` },
           { label: t('configuration.bots.state.active'), number: true, value: (one) => formatNumber(one.active) },
           { label: t('configuration.bots.state.paused'), number: true, value: (one) => formatNumber(one.pausedBots) },
           { label: t('configuration.bots.state.removing'), number: true, value: (one) => formatNumber(one.removing) },
@@ -1384,9 +1418,9 @@
           { label: t('configuration.bots.late'), number: true, value: (one) => formatNumber(one.late) },
           { label: t('configuration.bots.turns'), number: true, value: (one) => formatNumber(one.turnsLastHour) },
           { label: t('configuration.actions'), html: (one) => actions(
-            can('universe:generate_bots') && actButton('create', one.universeId, t('configuration.bots.create'), one.name),
-            actButton(one.paused ? 'resume' : 'pause', one.universeId, t(one.paused ? 'configuration.bots.resume' : 'configuration.bots.pause'), one.name),
-            one.active + one.pausedBots > 0 && actButton('remove', one.universeId, t('configuration.bots.remove_all'), one.name, 'danger')
+            can('universe:generate_bots') && botAction('create', one.universeId, t('configuration.bots.create'), one.name),
+            botAction(one.paused ? 'resume' : 'pause', one.universeId, t(one.paused ? 'configuration.bots.resume' : 'configuration.bots.pause'), one.name),
+            one.active + one.pausedBots > 0 && botAction('remove', one.universeId, t('configuration.bots.remove_all'), one.name, 'danger')
           ) }
         ]
       })}`, { text: t('configuration.bots.text') });
@@ -1469,12 +1503,12 @@
             { label: t('configuration.bots.next'), value: (bot) => bot.state !== 'active' ? '–' : paused(bot) ? t('configuration.bots.state.paused') : seconds(bot.nextTurnAt) },
             { label: t('configuration.bots.failures'), html: (bot) => bot.failures ? `${statusChip(formatNumber(bot.failures), 'danger')} ${escapeHtml(bot.lastError || '')}` : '–' },
             { label: t('configuration.actions'), html: (bot) => actions(
-              bot.canViewGame && actButton('inspect', found.indexOf(bot) + 1, t('admin.view_bot'), bot.username),
-              actButton('turns', botKey(bot), t('configuration.bots.what'), bot.username),
-              can('bot:config') && ['active', 'paused'].includes(bot.state) && actButton('edit', botKey(bot), t('configuration.change'), bot.username),
-              bot.state === 'active' && actButton('pause', botKey(bot), t('configuration.bots.pause_one'), bot.username),
-              bot.state === 'paused' && actButton('resume', botKey(bot), t('configuration.bots.resume_one'), bot.username),
-              ['active', 'paused'].includes(bot.state) && actButton('remove', botKey(bot), t('configuration.bots.remove'), bot.username, 'danger')
+              bot.canViewGame && botAction('inspect', found.indexOf(bot) + 1, t('admin.view_bot'), bot.username),
+              botAction('turns', botKey(bot), t('configuration.bots.what'), bot.username),
+              can('bot:config') && ['active', 'paused'].includes(bot.state) && botAction('edit', botKey(bot), t('configuration.change'), bot.username),
+              bot.state === 'active' && botAction('pause', botKey(bot), t('configuration.bots.pause_one'), bot.username),
+              bot.state === 'paused' && botAction('resume', botKey(bot), t('configuration.bots.resume_one'), bot.username),
+              ['active', 'paused'].includes(bot.state) && botAction('remove', botKey(bot), t('configuration.bots.remove'), bot.username, 'danger')
             ) }
           ]
         })}${pageButtons(number, more)}`);

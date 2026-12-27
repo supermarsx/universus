@@ -56,6 +56,15 @@ async fn prizes(
     headers: HeaderMap,
 ) -> Result<Response, Rejection> {
     let (db, id, _) = player(&user.user_id, db).await?;
+    if !db
+        .prize_transfers_enabled(id)
+        .await
+        .map_err(|e| unavailable("prize policy", &e))?
+    {
+        return Ok(success(
+            json!({"enabled":false, "destination":null, "prizes":[]}),
+        ));
+    }
     let destination = match proof(&headers) {
         Some((target, secret)) => db
             .prize_destination(id, target, secret)
@@ -67,7 +76,9 @@ async fn prizes(
         .transferable_prizes(id)
         .await
         .map_err(|e| unavailable("prizes", &e))?;
-    Ok(success(json!({"destination":destination,"prizes":prizes})))
+    Ok(success(
+        json!({"enabled":true,"destination":destination,"prizes":prizes}),
+    ))
 }
 
 #[derive(Deserialize)]

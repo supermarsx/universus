@@ -11,12 +11,32 @@ pub(crate) async fn review(
     outbound: &Outbound,
     facts: &Value,
 ) -> Result<Opinion, LlmError> {
+    let (answer, text) = ask(config, outbound, INSTRUCTIONS, &question(facts)).await?;
+    let (score, opinion) = read_answer(&text)?;
+    Ok(Opinion {
+        score,
+        opinion,
+        input_tokens: answer["usage"]["prompt_tokens"]
+            .as_i64()
+            .filter(|n| *n >= 0),
+        output_tokens: answer["usage"]["completion_tokens"]
+            .as_i64()
+            .filter(|n| *n >= 0),
+    })
+}
+
+pub(crate) async fn ask(
+    config: &LlmConfig,
+    outbound: &Outbound,
+    instructions: &str,
+    content: &str,
+) -> Result<(Value, String), LlmError> {
     let body = json!({
         "model": config.model,
         "max_tokens": config.max_tokens,
         "messages": [
-            {"role": "system", "content": INSTRUCTIONS},
-            {"role": "user", "content": question(facts)},
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": content},
         ],
         "response_format": {"type": "json_object"},
     });
@@ -36,15 +56,6 @@ pub(crate) async fn review(
     let text = choice["message"]["content"]
         .as_str()
         .ok_or(LlmError("invalid_answer"))?;
-    let (score, opinion) = read_answer(text)?;
-    Ok(Opinion {
-        score,
-        opinion,
-        input_tokens: answer["usage"]["prompt_tokens"]
-            .as_i64()
-            .filter(|n| *n >= 0),
-        output_tokens: answer["usage"]["completion_tokens"]
-            .as_i64()
-            .filter(|n| *n >= 0),
-    })
+    let text = text.to_string();
+    Ok((answer, text))
 }

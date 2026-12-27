@@ -30,7 +30,7 @@ impl Database {
         let client = self.pool.get().await.map_err(db_error)?;
         let row = client
             .query_one(
-                "SELECT EXISTS (SELECT FROM users WHERE id = $1 AND email_login_enabled)",
+                "SELECT EXISTS (SELECT FROM users WHERE id = $1 AND season_owner_id IS NULL AND email_login_enabled)",
                 &[&user_id(account_id)?],
             )
             .await
@@ -41,7 +41,7 @@ impl Database {
     pub async fn email_login_allowed(&self, account_id: &str) -> DbResult<bool> {
         let client = self.pool.get().await.map_err(db_error)?;
         let row = client
-            .query_one("SELECT email_login_allowed($1)", &[&user_id(account_id)?])
+            .query_one("SELECT EXISTS (SELECT FROM users WHERE id=$1 AND season_owner_id IS NULL AND email_login_allowed(id))", &[&user_id(account_id)?])
             .await
             .map_err(db_error)?;
         Ok(row.get(0))
@@ -52,7 +52,7 @@ impl Database {
         let changed = client
             .execute(
                 "UPDATE users SET email_login_enabled = $2
-             WHERE id = $1 AND privacy_erased_at IS NULL AND (NOT $2 OR email_login_allowed(id))",
+             WHERE id = $1 AND season_owner_id IS NULL AND privacy_erased_at IS NULL AND (NOT $2 OR email_login_allowed(id))",
                 &[&user_id(account_id)?, &enabled],
             )
             .await
@@ -91,7 +91,7 @@ impl Database {
         let mut client = self.pool.get().await.map_err(db_error)?;
         let tx = client.transaction().await.map_err(db_error)?;
         let Some(account) = tx.query_opt(
-            "SELECT universe_id, email FROM users WHERE id = $1 AND (email_login_enabled OR $2) FOR UPDATE",
+            "SELECT universe_id, email FROM users WHERE id = $1 AND season_owner_id IS NULL AND (email_login_enabled OR $2) FOR UPDATE",
             &[&user, &binding.is_some()],
         ).await.map_err(db_error)? else { return Ok(false); };
         // A fresh snapshot after taking the lock sees any racing issuance.
@@ -169,7 +169,7 @@ impl Database {
         let tx = client.transaction().await.map_err(db_error)?;
         let Some(account) = tx
             .query_opt(
-                "SELECT email FROM users WHERE id = $1 AND (email_login_enabled OR $2) FOR UPDATE",
+                "SELECT email FROM users WHERE id = $1 AND season_owner_id IS NULL AND (email_login_enabled OR $2) FOR UPDATE",
                 &[&user, &binding.is_some()],
             )
             .await

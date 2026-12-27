@@ -104,7 +104,7 @@ impl Database {
         let account = transaction
             .query_opt(
                 "SELECT id, universe_id, email FROM users
-                 WHERE LOWER(BTRIM(email)) = $1 AND universe_id IS NOT NULL
+                 WHERE LOWER(BTRIM(email)) = $1 AND universe_id IS NOT NULL AND season_owner_id IS NULL
                    AND NOT is_banned AND NOT privacy_erasure_pending
                    AND privacy_erased_at IS NULL
                  FOR UPDATE",
@@ -203,7 +203,7 @@ impl Database {
         let usable = transaction
             .query_opt(
                 "SELECT 1 FROM users JOIN auth_sessions AS session ON session.user_id = users.id
-                 WHERE users.id = $1 AND users.password_hash = $2 AND NOT users.is_banned
+                 WHERE users.id = $1 AND users.season_owner_id IS NULL AND users.password_hash = $2 AND NOT users.is_banned
                    AND session.session_id = $3 AND session.revoked_at IS NULL
                    AND session.expires_at > now()",
                 &[&user_id, &input.checked_password_hash, &input.session_id],
@@ -276,7 +276,7 @@ impl Database {
         let account = transaction
             .query_opt(
                 "SELECT universe_id, email FROM users
-                 WHERE id = $1 AND NOT email_verified FOR UPDATE",
+                 WHERE id = $1 AND NOT email_verified AND season_owner_id IS NULL FOR UPDATE",
                 &[&user_id],
             )
             .await
@@ -474,7 +474,7 @@ async fn consume_token(
     let account = transaction
         .query_opt(
             "SELECT id, universe_id, email FROM users
-             WHERE id = (SELECT user_id FROM auth_action_tokens WHERE token_digest = $1)
+             WHERE season_owner_id IS NULL AND id = (SELECT user_id FROM auth_action_tokens WHERE token_digest = $1)
                AND NOT is_banned AND NOT privacy_erasure_pending
                AND privacy_erased_at IS NULL
              FOR UPDATE",

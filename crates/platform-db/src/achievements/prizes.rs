@@ -23,6 +23,7 @@ pub struct TransferablePrize {
 
 struct Pair {
     destination: PrizeDestination,
+    source: i64,
     digest: Vec<u8>,
     balance: i32,
 }
@@ -64,13 +65,30 @@ async fn accounts(
     if from == to || !b.get::<_, bool>("open") {
         return Ok(None);
     }
+    // Lock both the source override and the global setting until the proof
+    // or transfer commits. A receiver cannot opt in on a winner's behalf.
+    let Some(policy) = tx
+        .query_opt(
+            "SELECT policy_revision FROM enabled_season_prize_sources
+         WHERE universe_id=$1 AND EXISTS (SELECT FROM ladders
+             WHERE universe_id=$1 AND cancelled_at IS NULL)
+         FOR SHARE",
+            &[&from],
+        )
+        .await
+        .map_err(text)?
+    else {
+        return Ok(None);
+    };
+    let revision: &str = policy.get("policy_revision");
     let source_epoch: i64 = a.get("auth_epoch");
     let target_epoch: i64 = b.get("auth_epoch");
     let digest = platform_auth::refresh_token_digest(&format!(
-        "season:{winner}:{source_epoch}:{from}:{receiver}:{target_epoch}:{to}:{secret}"
+        "season:{winner}:{source_epoch}:{from}:{receiver}:{target_epoch}:{to}:{revision}:{secret}"
     ))
     .to_vec();
     Ok(Some(Pair {
+        source: from,
         destination: PrizeDestination {
             id: receiver,
             name: b.get("username"),
@@ -83,6 +101,30 @@ async fn accounts(
 }
 
 impl Database {
+    /// Also visible on an eligible destination even when that universe does
+    /// not allow its own prizes to leave. No winner or award data is exposed.
+    pub async fn prize_transfers_enabled(&self, player_id: i32) -> DbResult<bool> {
+        let client = self.pool.get().await.map_err(text)?;
+        client
+            .query_one(
+                "SELECT EXISTS (
+               SELECT FROM users p JOIN universes home ON home.id = p.universe_id
+               CROSS JOIN enabled_season_prize_sources source
+               JOIN ladders l ON l.universe_id = source.universe_id AND l.cancelled_at IS NULL
+               WHERE p.id=$1 AND p.email_verified AND NOT p.is_bot AND NOT p.is_banned
+                 AND p.account_status = 'active' AND NOT p.privacy_restriction_active
+                 AND NOT p.privacy_erasure_pending AND p.privacy_erased_at IS NULL
+                 AND home.id>0 AND home.merged_into IS NULL
+                 AND (home.id = source.universe_id OR
+                     (home.state='online' AND (home.launch_at IS NULL OR home.launch_at<=now())))
+             )",
+                &[&player_id],
+            )
+            .await
+            .map(|row| row.get(0))
+            .map_err(text)
+    }
+
     /// Called while signed into the receiving account. No prize moves here.
     pub async fn prepare_prize_destination(
         &self,
@@ -135,7 +177,11 @@ impl Database {
                 "SELECT l.id, l.name, COALESCE(e.reward_dark_matter,0) AS dm,
                   CASE WHEN e.reward_cosmetic_granted THEN e.reward_cosmetic END AS cosmetic
              FROM ladder_entries e JOIN ladders l ON e.ladder_id=l.id
+             JOIN enabled_season_prize_sources source ON source.universe_id=l.universe_id
+             JOIN users p ON p.id=e.user_id AND p.universe_id=l.universe_id
              WHERE e.user_id=$1 AND e.reward_paid_at IS NOT NULL AND e.reward_transferred_at IS NULL
+               AND p.email_verified AND NOT p.is_bot AND NOT p.is_banned AND p.account_status='active'
+               AND NOT p.privacy_restriction_active AND NOT p.privacy_erasure_pending AND p.privacy_erased_at IS NULL
                AND (e.reward_dark_matter>0 OR e.reward_cosmetic_granted) AND l.closed_at IS NOT NULL
              ORDER BY l.id DESC",
                 &[&winner],
@@ -183,11 +229,12 @@ impl Database {
         let Some(entry) = tx.query_opt("UPDATE ladder_entries e
             SET reward_transferred_at=clock_timestamp(), reward_destination_universe=$3
             FROM ladders l WHERE l.id=e.ladder_id AND e.user_id=$1 AND e.ladder_id=$2
+              AND l.universe_id=$4
               AND e.reward_paid_at IS NOT NULL AND e.reward_transferred_at IS NULL AND l.closed_at IS NOT NULL
               AND (e.reward_dark_matter>0 OR e.reward_cosmetic_granted)
             RETURNING COALESCE(e.reward_dark_matter,0) AS dm, l.universe_id,
                       CASE WHEN e.reward_cosmetic_granted THEN e.reward_cosmetic END AS cosmetic",
-            &[&winner,&season,&to]).await.map_err(text)? else {return Ok(Err("invalid"))};
+            &[&winner,&season,&to,&pair.source]).await.map_err(text)? else {return Ok(Err("invalid"))};
         let amount: i32 = entry.get("dm");
         let from: i64 = entry.get("universe_id");
         if amount > 0 {

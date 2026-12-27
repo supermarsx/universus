@@ -79,7 +79,7 @@ impl Database {
         {
             return Err(AllianceError::Conflict("You are already in an alliance"));
         }
-        let cost = alliance_setting(&*transaction, "alliance.creation_cost").await?;
+        let cost = alliance_setting(&*transaction, user_id, "alliance.creation_cost").await?;
         let planet = lock_planet(&transaction, user_id, input.planet_id, None).await?;
         if planet.crystal < cost {
             return Err(AllianceError::InsufficientResources);
@@ -978,7 +978,7 @@ async fn admit(
             "This player is already in an alliance",
         ));
     }
-    let limit = alliance_setting(&**transaction, "alliance.max_members").await?;
+    let limit = alliance_setting(&**transaction, user_id, "alliance.max_members").await?;
     let members = member_ids(transaction, alliance_id).await?.len();
     if i64::try_from(members).unwrap_or(i64::MAX) >= limit {
         return Err(AllianceError::Conflict("The alliance is full"));

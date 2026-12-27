@@ -343,6 +343,7 @@ dependencies = [
 name = "app-api-gateway"
 version = "0.1.0"
 dependencies = [
+ "adapter-provider-llm",
  "adapter-provider-oidc",
  "adapter-provider-payments",
  "aes-gcm 0.10.3",
@@ -355,6 +356,7 @@ dependencies = [
  "game-combat",
  "game-economy",
  "game-galaxy",
+ "game-guide",
  "game-leaderboard",
  "game-messaging",
  "game-notifications",

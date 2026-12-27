@@ -356,7 +356,13 @@
         catch (error) { if (![502, 503].includes(response.status)) throw error; }
       }
       if (!changes && press) await press.over;
-      if (sessionChanged()) return startAgain();
+      if (sessionChanged()) {
+        if (path === '/api/achievements/worlds/enter' && response.ok) {
+          leaveSession('/overview');
+          return new Promise(() => {});
+        }
+        return startAgain();
+      }
       if (response.status === 401 && !SIGN_IN_PATHS.test(path) && document.body.classList.contains('app')) {
         sessionEnded();
       }

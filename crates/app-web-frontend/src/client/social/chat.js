@@ -142,6 +142,83 @@
     return { configure, incoming, remove, read, paint, remember, reset, ready: () => userId != null };
   })();
 
+  // Reserve invocations even if this channel has no bot or the feature was
+  // switched off mid-draft. A private question must never fall back to /lines.
+  function helpBotQuestion(text) {
+    const match = /^\s*[@/]helpbot\b[\s,:-]*/i.exec(text);
+    if (match) return text.slice(match[0].length).trim();
+    return /[@/]helpbot\b/i.test(text) ? '' : null;
+  }
+
+  function helpBotReply(reply) {
+    const answer = typeof reply?.answer === 'string' ? reply.answer.trim() : '';
+    const chapter = reply?.chapter;
+    const guide = answer && typeof chapter === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(chapter)
+      && typeof reply.title === 'string' && reply.title.trim()
+      ? `<a href="/help/${chapter}">${escapeHtml(reply.title)}</a>` : '';
+    return `<strong>${escapeHtml(t('social.chat.bot_private'))}</strong><p dir="auto">${escapeHtml(answer || t('social.chat.bot_unknown'))}</p>${guide}`;
+  }
+
+  function wireHelpBot(form, input, current) {
+    form.insertAdjacentHTML('afterbegin', `<div class="chat-helpbot" hidden>
+      <div><button type="button" class="secondary compact-button" data-ask-bot aria-describedby="bot-privacy">@HelpBot</button>
+        <span id="bot-privacy">${escapeHtml(t('social.chat.bot_privacy'))}</span></div>
+      <aside hidden><div role="status" aria-live="polite"></div>
+        <button type="button" class="tool" data-close-bot aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></aside>
+      </div>`);
+    const panel = $('.chat-helpbot', form);
+    const result = $('aside', panel);
+    const body = $('[role="status"]', result);
+    const ask = $('[data-ask-bot]', panel);
+    const sendButton = $('[type="submit"]', form);
+    const limit = () => current().kind === 'help' ? numeric(current().helpBotMaxChars) || 0 : 0;
+    let generation = 0;
+    function clear() {
+      generation++;
+      body.replaceChildren();
+      result.hidden = true;
+    }
+    function label() {
+      const asking = limit() > 0 && helpBotQuestion(input.value) !== null;
+      sendButton.textContent = t(asking ? 'social.chat.bot_ask' : 'social.chat.send');
+      input.maxLength = asking ? Math.max(limit() + 16, numeric(current().maxLength) || 500) : numeric(current().maxLength) || 500;
+    }
+    input.addEventListener('input', label);
+    ask.addEventListener('click', () => {
+      if (helpBotQuestion(input.value) === null) input.value = '@HelpBot ' + input.value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+    $('[data-close-bot]', panel).addEventListener('click', () => { clear(); input.focus(); });
+    function refresh() {
+      clear();
+      panel.hidden = limit() <= 0;
+      ask.disabled = input.disabled;
+      label();
+    }
+    async function submit(channel, question) {
+      if (channel !== current() || limit() <= 0 || input.disabled) throw new Error(t('social.chat.bot_disabled'));
+      if (!question || Array.from(question).length > limit()) {
+        feedback(form, t('social.chat.bot_length', { count: limit() }), true);
+        return false;
+      }
+      const ticket = ++generation;
+      result.hidden = false;
+      body.textContent = t('gameplay.loading');
+      try {
+        const reply = await send(`/api/chat/channels/${id(channel.id)}/helpbot`, { question, locale: document.documentElement.lang });
+        if (generation !== ticket || current() !== channel || !form.isConnected) return false;
+        body.innerHTML = helpBotReply(reply);
+        return !!reply?.answer;
+      } catch (error) {
+        if (generation === ticket) clear();
+        throw error;
+      }
+    }
+    return { refresh, submit, label };
+  }
+
   async function loadChat(root, drafts = new Map()) {
     root._chatStop?.();
     const reload = () => loadChat(root, drafts);
@@ -182,6 +259,7 @@
     const actions = wireChatActions(root, log, input, () => current);
     const refreshTrade = wireChatTrade(root, input, () => current);
     const refreshRequests = wireAllianceRequests(root, input, () => current);
+    const bot = wireHelpBot(form, input, () => current);
     const restoreDraft = () => {
       root.dataset.channel = current.id;
       actions.reset();
@@ -215,6 +293,7 @@
       input.disabled = Boolean(current.mute);
       refreshTrade();
       refreshRequests();
+      bot.refresh();
       refuse($('[type="submit"]', form), current.mute ? muteText(current.mute) : '');
       feedback(form, current.mute ? muteText(current.mute) : '', Boolean(current.mute));
     }
@@ -278,6 +357,11 @@
       const text = input.value.trim();
       const replyToId = actions.target();
       if (!text) return input.focus();
+      const question = helpBotQuestion(text);
+      if (question !== null && (channel.kind !== 'help' || !(numeric(channel.helpBotMaxChars) > 0) || input.disabled)) {
+        feedback(form, t('social.chat.bot_disabled'), true);
+        return input.focus();
+      }
       if (allianceCommand(text) && channel.kind !== 'alliance') {
         feedback(form, t('social.chat.alliance_only'), true);
         return input.focus();
@@ -285,6 +369,14 @@
       withButtonLock($('[type="submit"]', form), async () => {
         feedback(form, '');
         try {
+          if (question !== null) {
+            if (await bot.submit(channel, question)) {
+              if (drafts.get(channel.id)?.trim() === text) drafts.delete(channel.id);
+              if (input.value.trim() === text) { input.value = ''; bot.label(); }
+            }
+            if (channel === current) input.focus();
+            return;
+          }
           const { line } = await send(`/api/chat/channels/${id(channel.id)}/lines`, keys.sign({ text, ...(replyToId ? { replyToId } : {}) }));
           keys.done();
           if (drafts.get(channel.id)?.trim() === text) drafts.delete(channel.id);

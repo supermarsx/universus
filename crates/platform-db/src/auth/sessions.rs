@@ -43,13 +43,14 @@ impl Database {
                            AND column_name IN ('auth_epoch', 'is_banned',
                                                'privacy_restriction_active',
                                                'privacy_erasure_pending', 'password_hash'))
-                    AND (SELECT COUNT(*) = 8
+                    AND (SELECT COUNT(*) = 10
                          FROM information_schema.columns
                          WHERE table_schema = 'public'
                            AND table_name = 'auth_sessions'
                            AND column_name IN ('session_id', 'family_id', 'user_id',
                                                'auth_epoch_at_issue', 'expires_at', 'revoked_at',
-                                               'authenticated_at', 'second_factor_at'))
+                                               'authenticated_at', 'second_factor_at',
+                                               'season_owner_id', 'season_owner_epoch'))
                     AS ready",
                 &[],
             )
@@ -94,7 +95,45 @@ impl Database {
             .map_err(|error| AuthSessionError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(database_error)?;
 
-        let account = locked_principal(&transaction, account_id).await?;
+        let (owner_id, owner_epoch) = proof.season_owner.unzip();
+        let account = if let Some((id, epoch)) = proof.season_owner {
+            let sid = proof
+                .season_session_id
+                .as_ref()
+                .ok_or(AuthSessionError::AccountDisabled)?;
+            // Lock the actual source session as well as the owner. A fresh
+            // login elsewhere cannot be presented in place of its proof.
+            let recent = platform_auth::SessionRequirement::RECENT_PROOF
+                .recent_proof_seconds
+                .unwrap_or(0);
+            if proof.staff_site || proof.second_factor || transaction.query_opt(
+                "SELECT 1 FROM users JOIN auth_sessions AS s ON s.user_id=users.id
+                 WHERE users.id = $1 AND users.auth_epoch = $2 AND eligible_season_owner(users)
+                   AND s.session_id=$3 AND s.auth_epoch_at_issue=$2 AND s.universe_id=users.universe_id
+                   AND s.season_owner_id IS NULL AND NOT s.staff_site
+                   AND s.revoked_at IS NULL AND s.expires_at>now()
+                   AND s.authenticated_at BETWEEN now()-$4::BIGINT * interval '1 second' AND now()
+                   AND NOT EXISTS (SELECT FROM auth_second_factors f WHERE f.user_id=users.id
+                       AND f.confirmed_at IS NOT NULL AND (s.second_factor_at IS NULL OR s.second_factor_at < f.confirmed_at))
+                 FOR SHARE OF users,s", &[&id,&epoch,sid,&recent]
+            ).await.map_err(database_error)?.is_none() {
+                return Err(AuthSessionError::AccountDisabled);
+            }
+            let row = transaction
+                .query_opt(
+                    "SELECT id::TEXT AS principal_id, username, email, 'player'::TEXT AS role,
+                        universe_id, auth_epoch FROM users
+                 WHERE id = $1 AND season_owner_id = $2 AND valid_season_session(users,$2,$3)
+                 FOR UPDATE",
+                    &[&account_id, &id, &epoch],
+                )
+                .await
+                .map_err(database_error)?
+                .ok_or(AuthSessionError::AccountDisabled)?;
+            map_principal(&row)
+        } else {
+            locked_principal(&transaction, account_id).await?
+        };
         if principal_disabled(&transaction, account_id, proof.password_hash.as_deref()).await? {
             return Err(AuthSessionError::AccountDisabled);
         }
@@ -113,11 +152,14 @@ impl Database {
                 "INSERT INTO auth_sessions (
                     session_id, family_id, user_id, universe_id, auth_epoch_at_issue,
                     device_label, ip_digest, user_agent_digest, expires_at,
-                    authenticated_at, second_factor_at, staff_site, client_network
+                    authenticated_at, second_factor_at, staff_site, client_network,
+                    season_owner_id, season_owner_epoch
                  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                            now() + ($9::BIGINT * interval '1 second'),
-                           CASE WHEN NOT $11 THEN now() END,
-                           CASE WHEN $10 THEN now() END, $12, $13)
+                           CASE WHEN $14::INTEGER IS NOT NULL THEN
+                               (SELECT authenticated_at FROM auth_sessions WHERE session_id=$16)
+                               WHEN NOT $11 THEN now() END,
+                           CASE WHEN $10 THEN now() END, $12, $13, $14, $15)
                  RETURNING EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix",
                 &[
                     &input.session_id,
@@ -130,9 +172,12 @@ impl Database {
                     &input.user_agent_digest,
                     &input.refresh_expiry_seconds,
                     &proof.second_factor,
-                    &proof.needs_step_up,
+                    &(proof.needs_step_up || owner_id.is_some()),
                     &proof.staff_site,
                     &proof.client_network,
+                    &owner_id,
+                    &owner_epoch,
+                    &proof.season_session_id,
                 ],
             )
             .await
@@ -217,7 +262,8 @@ impl Database {
                         users.id::TEXT AS principal_id, users.username, users.email,
                         CASE WHEN users.is_admin THEN 'admin' ELSE 'player' END AS role,
                         users.universe_id, users.auth_epoch, users.is_banned,
-                        users.privacy_erasure_pending
+                        users.privacy_erasure_pending,
+                        valid_season_session(users, session.season_owner_id,session.season_owner_epoch) IS TRUE AS owner_valid
                  FROM auth_refresh_tokens AS token
                  JOIN auth_sessions AS session ON session.session_id = token.session_id
                  JOIN users ON users.id = session.user_id
@@ -239,7 +285,8 @@ impl Database {
             transaction.commit().await.map_err(database_error)?;
             return Err(AuthSessionError::ReplayDetected);
         }
-        let invalid = row.get::<_, bool>("token_revoked")
+        let invalid = !row.get::<_, bool>("owner_valid")
+            || row.get::<_, bool>("token_revoked")
             || row.get::<_, bool>("token_expired")
             || row.get::<_, bool>("session_revoked")
             || row.get::<_, bool>("session_expired")
@@ -376,6 +423,7 @@ impl Database {
                         COALESCE(session.second_factor_at >= factor.confirmed_at, FALSE)
                             AS second_factor_verified,
                         session.staff_site,
+                        session.season_owner_id IS NOT NULL AS seasonal,
                         session.last_used_at <= now() - ($5::BIGINT * interval '1 second')
                             AS touch
                  FROM auth_sessions AS session
@@ -385,13 +433,14 @@ impl Database {
                            ON factor.user_id = users.id AND factor.confirmed_at IS NOT NULL
                  LEFT JOIN LATERAL (
                     SELECT terms_version, minimum_age FROM account_terms_acceptances
-                    WHERE user_id = users.id ORDER BY accepted_at DESC LIMIT 1
+                    WHERE user_id = COALESCE(session.season_owner_id, users.id) ORDER BY accepted_at DESC LIMIT 1
                  ) AS accepted ON TRUE
                  WHERE session.session_id = $1
                    AND session.user_id = $2
                    AND users.auth_epoch = $3
                    AND session.auth_epoch_at_issue = $3
                    AND session.universe_id = $4
+                   AND valid_season_session(users,session.season_owner_id,session.season_owner_epoch)
                    AND NOT users.is_banned
                    AND NOT users.privacy_erasure_pending
                    AND session.revoked_at IS NULL
@@ -438,6 +487,7 @@ impl Database {
                     }),
             },
             staff_site: row.get("staff_site"),
+            seasonal: row.get("seasonal"),
         }))
     }
 
@@ -459,7 +509,7 @@ impl Database {
                 "UPDATE auth_sessions
                  SET authenticated_at = now(),
                      second_factor_at = CASE WHEN $3 THEN now() ELSE second_factor_at END
-                 WHERE session_id = $1 AND user_id = $2
+                 WHERE session_id = $1 AND user_id = $2 AND season_owner_id IS NULL
                    AND revoked_at IS NULL AND expires_at > now()",
                 &[&session_id, &account_id, &second_factor],
             )
@@ -552,6 +602,14 @@ impl Database {
             .await
             .map_err(|error| AuthSessionError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(database_error)?;
+        // Serialize against both primary and linked issuance before revoking.
+        transaction
+            .query_opt(
+                "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+                &[&account_id],
+            )
+            .await
+            .map_err(database_error)?;
         let updated = transaction
             .execute(
                 "UPDATE auth_sessions
@@ -574,6 +632,9 @@ impl Database {
             )
             .await
             .map_err(database_error)?;
+        // A single-session logout (including a switch into a season) leaves
+        // the owner epoch alone. Signing out everywhere also ends linked play.
+        transaction.execute("UPDATE users SET auth_epoch = auth_epoch + 1 WHERE id = $1 AND season_owner_id IS NULL", &[&account_id]).await.map_err(database_error)?;
         transaction.commit().await.map_err(database_error)?;
         Ok(updated)
     }
@@ -614,7 +675,7 @@ pub(crate) async fn locked_principal(
             "SELECT id::TEXT AS principal_id, username, email,
                     CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
                     universe_id, auth_epoch
-             FROM users WHERE id = $1 FOR UPDATE",
+             FROM users WHERE id = $1 AND season_owner_id IS NULL AND password_hash <> '!season!' FOR UPDATE",
             &[&account_id],
         )
         .await

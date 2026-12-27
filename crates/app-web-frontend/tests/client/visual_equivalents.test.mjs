@@ -50,7 +50,7 @@ test('the galaxy offers a system for every star and a row for every orbit, with 
     })
   });
   $('#galaxy-controls').elements = { galaxy: {}, system: {} };
-  const root = { isConnected: true };
+  const root = Object.assign(new EventTarget(), { isConnected: true });
   const page = galaxyPage(root, {
     planets: [{ galaxy: 1, system: 2, name: '<Haven>' }, { galaxy: 2, system: 2, name: 'Elsewhere' }],
     moons: [], galaxies: [{ galaxy: 1, systems: 3, stars: 'MGR' }], rules: {}, here: { galaxy: 1, system: 2 }
@@ -122,7 +122,7 @@ test('the open system follows colonization, removal and reconnect without overwr
   });
   const here = { galaxy: 1, system: 2, position: 1 };
   const fields = $('#galaxy-controls').elements = { galaxy: {}, system: {} };
-  const page = galaxyPage({ isConnected: true }, { planets: [], moons: [], galaxies, rules: {}, here });
+  const page = galaxyPage(Object.assign(new EventTarget(), { isConnected: true }), { planets: [], moons: [], galaxies, rules: {}, here });
   await page.open();
   page.watch();
   assert.equal(ms, 5000);

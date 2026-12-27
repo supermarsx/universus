@@ -266,8 +266,8 @@
   function banPlayer(row, caseId) {
     const span = lasting(BAN_CHOICES);
     return change(`/api/admin/users/${row.id}/block`, {
-      title: t('people.ban.title'),
-      target: player(row.id, row.username),
+      shardId: row.shardId, title: t('people.ban.title'),
+      target: player(row.id, row.username, row.shardId),
       fields: [...span.fields, ...caseField(row, caseId)],
       wire: span.wire,
       effect: (form) => span.text(form, { open: 'people.ban.effect', until: 'people.ban.until', good: 'people.ban.good' }),
@@ -278,15 +278,15 @@
   }
 
   const warnPlayer = (row, caseId) => change(`/api/admin/users/${row.id}/warn`, {
-    title: t('people.warn.title'), target: player(row.id, row.username), fields: caseField(row, caseId), effect: t('people.warn.effect'),
+    shardId: row.shardId, title: t('people.warn.title'), target: player(row.id, row.username, row.shardId), fields: caseField(row, caseId), effect: t('people.warn.effect'),
     reasonHint: t('people.reason.player_reads'), confirm: t('people.warn'), body: caseOf
   });
 
   function mutePlayer(row, channelId = null) {
     const span = lasting(MUTE_CHOICES);
     return change(`/api/admin/users/${row.id}/mute`, {
-      title: t('people.mute.title'),
-      target: `${player(row.id, row.username)}${channelId ? ` &middot; ${say('people.mute.channel', { id: String(channelId) })}` : ` &middot; ${say('people.mute.everywhere')}`}`,
+      shardId: row.shardId, title: t('people.mute.title'),
+      target: `${player(row.id, row.username, row.shardId)}${channelId ? ` &middot; ${say('people.mute.channel', { id: String(channelId) })}` : ` &middot; ${say('people.mute.everywhere')}`}`,
       fields: span.fields,
       wire: span.wire,
       effect: (form) => span.text(form, { open: 'people.mute.effect', until: 'people.mute.until', good: 'people.mute.good' }),
@@ -319,6 +319,7 @@
       const levels = Object.entries(row.research || {}).filter(([, level]) => numeric(level) > 0);
       root.innerHTML = `${back('/players', t('people.back'))}
         <section class="panel player-head"><h2>${written(row.username)}</h2>
+          ${playerPresence(row, true)}
           ${awards ? `<div class="profile-awards">${awards}</div>` : ''}
           ${own ? `<p class="callout">${say('people.own')}</p>` : ''}
           ${facts([[t('people.id'), escapeHtml(String(row.id))], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
@@ -350,6 +351,13 @@
         await load();
       };
       wireActions(root, {
+        'refresh-presence': async pressed => {
+          const updated = await rowApi(`/api/admin/users/${id}`);
+          if (!pressed.isConnected) return;
+          const line = pressed.closest('.button-row');
+          line.outerHTML = playerPresence(updated, true);
+          $('[data-act="refresh-presence"]', root)?.focus({ preventScroll: true });
+        },
         research: async () => after(await changeResearch(row), t('people.research.done')),
         view: () => viewGame(row),
         'verify-email': async () => after(await change(`/api/admin/users/${row.id}/verify-email`, {

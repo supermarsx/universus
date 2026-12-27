@@ -258,6 +258,7 @@ async fn staff_run_the_bots_over_http() {
     println!("{overview:#}");
     assert_eq!(overview["data"]["enabled"], false);
     let universe = &overview["data"]["universes"][0];
+    assert_eq!(universe["enabled"], false);
     assert_eq!(
         (&universe["paused"], &universe["pausedBots"]),
         (&json!(true), &json!(1))

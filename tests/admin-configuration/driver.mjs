@@ -216,7 +216,7 @@ async function connect(address) {
     }
     return false;
   };
-  page.click = async (selector) => {
+  page.click = async (selector, holdMs = 0) => {
     // What a person would hit there. Right after a change of size the page may
     // still move below the pointer.
     let at = [];
@@ -236,6 +236,7 @@ async function connect(address) {
       await sleep(50);
     }
     await mouse('mousePressed');
+    if (holdMs) await sleep(holdMs);
     await mouse('mouseReleased');
     // A page that moves between press and release swallows the click.
     if (await js('window.clickSeen').catch(() => true) === false) console.log(`     the click on ${selector} was lost`);

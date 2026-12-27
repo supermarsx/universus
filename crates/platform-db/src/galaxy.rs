@@ -29,6 +29,7 @@ pub struct GalaxyPlanetRow {
     pub visual_archetype: String,
     pub visual_seed: i64,
     pub owner: String,
+    pub player_id: i32,
     pub alliance_tag: Option<String>,
     pub on_vacation: bool,
     /// The planet belongs to the player who asks.
@@ -120,7 +121,7 @@ impl Database {
              SELECT jsonb_build_object(
                'neighbors', COALESCE((SELECT jsonb_agg(jsonb_build_object(
                  'galaxy',p.galaxy,'system',p.system,'position',p.position,'planetName',p.name,
-                 'occupant',u.username,'allianceTag',a.tag,'isVacation',u.vacation_mode,
+                 'occupant',u.username,'playerId',u.id,'allianceTag',a.tag,'isVacation',u.vacation_mode,
                  'moon',m.name) ORDER BY p.position)
                FROM (SELECT DISTINCT galaxy,system FROM mine) home
                JOIN planets p USING(galaxy,system)
@@ -182,7 +183,7 @@ impl Database {
                 "WITH here AS (
                      SELECT planet.id, planet.position, planet.name,
                             planet.visual_archetype, planet.visual_seed,
-                            planet.user_id = $2 AS own, owner.username AS owner,
+                            planet.user_id = $2 AS own, owner.username AS owner, owner.id AS player_id,
                             owner.vacation_mode, alliance.tag AS alliance_tag
                      FROM planets AS planet
                      JOIN users AS owner ON owner.id = planet.user_id
@@ -197,7 +198,7 @@ impl Database {
                        AND (metal > 0 OR crystal > 0 OR deuterium > 0)
                  )
                  SELECT COALESCE(here.position, debris.position) AS position,
-                        here.name, here.owner, here.own, here.vacation_mode,
+                        here.name, here.owner, here.player_id, here.own, here.vacation_mode,
                         here.alliance_tag, here.visual_archetype, here.visual_seed,
                         COALESCE(moon.visual_seed, moon_visual_seed(moon.id, moon.planet_id))
                             AS moon_seed,
@@ -302,6 +303,7 @@ fn map_slot(row: &Row) -> GalaxySlotRow {
             visual_archetype: row.get("visual_archetype"),
             visual_seed: row.get("visual_seed"),
             owner: row.get("owner"),
+            player_id: row.get("player_id"),
             alliance_tag: row.get("alliance_tag"),
             on_vacation: row.get("vacation_mode"),
             own: row.get("own"),

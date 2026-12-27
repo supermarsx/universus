@@ -35,6 +35,33 @@ fn unconditional(parts: &Parts) -> bool {
     })
 }
 
+/// A linked player is a game character, not another identity. Match the
+/// router's canonical path so encoded path parameters cannot change policy.
+fn seasonal_route(method: &axum::http::Method, path: &str) -> bool {
+    use axum::http::Method;
+    if path.starts_with("/api/auth/") {
+        return (method == Method::GET
+            && matches!(
+                path,
+                "/api/auth/me" | "/api/auth/session" | "/api/auth/conditions"
+            ))
+            || (method == Method::POST && path == "/api/auth/logout");
+    }
+    if path.starts_with("/api/payments/") || path.starts_with("/api/privacy/") {
+        return method == Method::GET
+            && matches!(
+                path,
+                "/api/payments/offer"
+                    | "/api/privacy/advertising"
+                    | "/api/privacy/consents"
+                    | "/api/privacy/communications"
+            );
+    }
+    !path.starts_with("/api/mcp/")
+        && !path.starts_with("/api/account/phone")
+        && path != "/api/account/household"
+}
+
 /// Cached auth configuration loaded once from environment.
 fn auth_config() -> AuthConfig {
     AuthConfig::from_env()
@@ -74,7 +101,33 @@ where
                 return Err(refused);
             }
         }
-        if let Some(session) = session {
+        if let Some(mut session) = session {
+            // Entering a season carries the original proof only for its pass
+            // and prizes. It is never a new proof of the character's identity.
+            if session.seasonal
+                && !parts.extensions.get::<MatchedPath>().is_some_and(|path| {
+                    matches!(
+                        path.as_str(),
+                        "/api/season-pass"
+                            | "/api/achievements/prizes/prepare"
+                            | "/api/achievements/prizes/transfer"
+                    )
+                })
+            {
+                session.proof_age_seconds = None;
+            }
+            if session.seasonal
+                && !parts
+                    .extensions
+                    .get::<MatchedPath>()
+                    .is_some_and(|path| seasonal_route(&parts.method, path.as_str()))
+            {
+                return Err(refusal(
+                    StatusCode::FORBIDDEN,
+                    "account_restricted",
+                    "Use your primary account to manage your identity.",
+                ));
+            }
             if !unconditional(parts) {
                 crate::terms::require_conditions(&session).map_err(IntoResponse::into_response)?;
             }
@@ -381,4 +434,48 @@ async fn authenticate(
         },
     };
     Ok((accepted.claims, accepted.session, found))
+}
+
+#[cfg(test)]
+mod seasonal_tests {
+    use super::seasonal_route;
+    use axum::http::Method;
+
+    #[test]
+    fn linked_characters_play_but_have_no_separate_identity() {
+        for path in [
+            "/api/auth/email/change",
+            "/api/auth/password/change",
+            "/api/auth/step-up",
+            "/api/auth/second-factor/enrolment",
+            "/api/auth/passkeys/register/options",
+            "/api/auth/oauth/link",
+            "/api/auth/terms",
+            "/api/account/phone",
+            "/api/account/household",
+            "/api/privacy/requests",
+            "/api/mcp/oauth/approve",
+            "/api/mcp/tokens",
+            "/api/payments/orders",
+        ] {
+            assert!(!seasonal_route(&Method::POST, path), "{path}");
+        }
+        for path in [
+            "/api/auth/session",
+            "/api/auth/me",
+            "/api/season-pass",
+            "/api/achievements/worlds",
+            "/api/achievements/prizes",
+            "/api/planets",
+        ] {
+            assert!(seasonal_route(&Method::GET, path), "{path}");
+        }
+        for path in [
+            "/api/auth/logout",
+            "/api/achievements/prizes/transfer",
+            "/api/shipyard/build",
+        ] {
+            assert!(seasonal_route(&Method::POST, path), "{path}");
+        }
+    }
 }

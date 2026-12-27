@@ -918,6 +918,24 @@ async fn player_pages_keep_personal_sort_private_and_use_an_id_tie_breaker() {
         assert_eq!(rows[0]["id"], first);
         assert_eq!(rows[0]["sortKey"], key);
         assert!(rows[0]["inactivity"].is_null());
+        assert!(rows[0]["online"].is_null());
+        assert!(rows[0]["lastSeenAtUnix"].is_null());
+    }
+    let boss = site.staff("Boss", "superadmin").await;
+    site.sign_in(a).await;
+    let route = format!("GET /api/admin/users/{a}");
+    for expected in [true, false] {
+        let (status, body) = site.call(&route, &boss, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["online"], expected, "{body}");
+        assert!(body["data"]["lastSeenAtUnix"].is_number());
+        site.sql
+            .execute(
+                "UPDATE auth_sessions SET last_used_at=now()-interval '6 minutes' WHERE user_id=$1",
+                &[&a],
+            )
+            .await
+            .unwrap();
     }
 }
 

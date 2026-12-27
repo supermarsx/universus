@@ -34,6 +34,8 @@ pub struct PlayerSummary {
     pub on_vacation: bool,
     pub inactivity: Option<String>,
     pub warnings: i64,
+    pub online: bool,
+    pub last_seen_at_unix: Option<i64>,
     pub registered_at_unix: Option<i64>,
     /// Lowercase UTF-8 bytes in hex for names/tags, decimal integer otherwise.
     pub sort_key: String,
@@ -108,6 +110,7 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
     // inline so the cursor uses the same visibility filters and snapshot as the
     // page. Unreferenced unique joins drop out of the plan. Materialize at most
     // one page before computing warning counts and the inactivity policy.
+    let online_seconds = super::figures::ONLINE_SECONDS;
     Ok(format!(
         "WITH policy AS (
             SELECT jsonb_object_agg(substr(parameter_key, length('auth.inactivity_') + 1), current_value) AS rules
@@ -153,6 +156,8 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
                 COALESCE(u.vacation_mode, false) AS vacation_mode,
                 account_inactivity(u, (SELECT rules FROM policy)) AS inactivity,
                 (SELECT COUNT(*) FROM user_blocks WHERE user_id = u.id AND block_type = 'warning') AS warnings,
+                presence.online AND NOT u.is_banned AS online,
+                EXTRACT(EPOCH FROM GREATEST(presence.last_seen, u.last_login))::BIGINT AS last_seen,
                 EXTRACT(EPOCH FROM u.created_at)::BIGINT AS registered_at,
                 CASE $9::TEXT
                     WHEN 'username' THEN encode(convert_to(page.ordering::TEXT, 'UTF8'), 'hex')
@@ -160,6 +165,14 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
                     WHEN 'registered' THEN ((EXTRACT(EPOCH FROM COALESCE(u.created_at, 'epoch')) * 1000000)::BIGINT)::TEXT
                     ELSE page.ordering::TEXT END AS sort_key
          FROM page JOIN users u ON u.id = page.id
+         LEFT JOIN LATERAL (
+            SELECT MAX(last_used_at) AS last_seen,
+                   COALESCE(BOOL_OR(revoked_at IS NULL AND expires_at > now()
+                       AND auth_epoch_at_issue = u.auth_epoch AND universe_id = u.universe_id
+                       AND last_used_at > now() - make_interval(secs => {online_seconds})
+                       AND valid_season_session(u, season_owner_id, season_owner_epoch)), FALSE) AS online
+            FROM auth_sessions WHERE user_id = u.id
+         ) presence ON TRUE
          LEFT JOIN alliances a ON a.id = u.alliance_id
          LEFT JOIN player_scores s ON s.user_id = u.id
          ORDER BY page.ordering {direction}, page.id {direction}"
@@ -178,6 +191,8 @@ fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
         on_vacation: row.get("vacation_mode"),
         inactivity: row.get("inactivity"),
         warnings: row.get("warnings"),
+        online: row.get("online"),
+        last_seen_at_unix: row.get("last_seen"),
         registered_at_unix: row.get("registered_at"),
         sort_key: row.get("sort_key"),
     }

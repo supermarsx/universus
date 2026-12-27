@@ -528,6 +528,7 @@ async fn remaining_today(
 ) -> AllianceResult<i64> {
     let limit = alliance_setting(
         &**transaction,
+        user_id,
         match direction {
             TreasuryMove::Deposit => "alliance.treasury_daily_deposit",
             TreasuryMove::Withdrawal => "alliance.treasury_daily_withdrawal",

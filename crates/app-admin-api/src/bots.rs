@@ -153,6 +153,7 @@ async fn overview(State(state): State<AppState>, Extension(staff): Extension<Sta
                 .map(|one| json!({
                     "universeId": one.universe_id,
                     "name": one.name,
+                    "enabled": one.enabled,
                     "paused": one.paused,
                     "active": one.active,
                     "pausedBots": one.bots_paused,

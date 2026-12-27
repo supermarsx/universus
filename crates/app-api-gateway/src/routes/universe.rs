@@ -1007,6 +1007,7 @@ mod tests {
             second_factor_verified: true,
             second_factor_enrolled: true,
             conditions: Default::default(),
+            seasonal: false,
             staff_site: false,
         };
         router()

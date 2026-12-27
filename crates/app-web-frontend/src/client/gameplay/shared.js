@@ -81,7 +81,7 @@
     const text = t('gameplay.levels.current') + ' → ' + t('gameplay.required_level');
     const tip = tipCard({ icon: 'lock', title, text, rows });
     const label = [title, missing.length, ...missing.map(requirementText)].join(' · ');
-    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}><span class="need-count">${icon('lock')}<bdi>${missing.length}</bdi></span></button></li>${complete}</ul>`;
+    return `<ul class="requirements"><li><span class="order-caption">${escapeHtml(title)}</span><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}><span class="need-count">${icon('lock')}<bdi>${missing.length}</bdi></span></button></li>${complete}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
@@ -270,6 +270,65 @@
     if (!reason) button.dataset.tip = t('gameplay.most', { amount: most });
   }
 
+  // Number controls also accept signs, decimals and exponents. Reject the
+  // entire edit so pasting "1.5" never silently becomes an order for 15.
+  const unitCountField = target => target?.matches?.('.unit-steps input, input[data-ship], input[data-jump], input[data-unit], #launch-missiles');
+  if (typeof document !== 'undefined') {
+    const previous = new WeakMap();
+    document.addEventListener?.('focusin', ({ target }) => {
+      if (unitCountField(target)) previous.set(target, target.value);
+    }, true);
+    for (const kind of ['beforeinput', 'paste', 'drop']) {
+      document.addEventListener?.(kind, event => {
+        if (!unitCountField(event.target)) return;
+        const text = event.data ?? (event.clipboardData || event.dataTransfer)?.getData('text/plain');
+        if (text && /[^0-9]/.test(text)) event.preventDefault();
+      }, true);
+    }
+    document.addEventListener?.('input', ({ target }) => {
+      if (!unitCountField(target)) return;
+      if (target.validity.badInput || /[^0-9]/.test(target.value)) target.value = previous.get(target) || '';
+      else previous.set(target, target.value);
+    }, true);
+  }
+
+  function repeatUnitStep(button, change) {
+    let repeated = false;
+    button.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0 || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+      repeated = false;
+      const controller = new AbortController();
+      const options = { signal: controller.signal, capture: true };
+      const stop = () => { clearTimeout(timer); controller.abort(); };
+      const release = next => { if (next.pointerId === event.pointerId) stop(); };
+      let delay = 165;
+      const tick = () => {
+        if (!button.isConnected || document.hidden || button.disabled || button.getAttribute('aria-disabled') === 'true') return stop();
+        repeated = true;
+        change();
+        delay = Math.max(75, delay - 12);
+        timer = setTimeout(tick, delay);
+      };
+      let timer = setTimeout(tick, 370);
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) window.addEventListener(type, release, options);
+      // A price update can resize the row under a stationary pointer.
+      // Keep tracking the actual press until release or a deliberate drag away.
+      if (button.hasPointerCapture?.(event.pointerId) === false && event.isTrusted) button.setPointerCapture(event.pointerId);
+      button.addEventListener('pointermove', next => {
+        if (next.pointerId !== event.pointerId) return;
+        const rect = button.getBoundingClientRect();
+        if (next.clientX < rect.left - 10 || next.clientX > rect.right + 10 ||
+            next.clientY < rect.top - 10 || next.clientY > rect.bottom + 10) stop();
+      }, options);
+      window.addEventListener('blur', stop, { signal: controller.signal });
+      document.addEventListener('visibilitychange', stop, options);
+    });
+    button.addEventListener('click', event => {
+      if (!repeated || !event.detail) change();
+      repeated = false;
+    });
+  }
+
   function wireUnitQuantity(container, input, units) {
     const steps = $$('[data-unit-step]', container);
     const name = $('.unit-steps', container).dataset.unitName;
@@ -292,15 +351,17 @@
     input.addEventListener('input', update);
     update();
     for (const button of [...steps, $('[data-most]', container)]) {
-      button.addEventListener('click', () => {
-        if (button.getAttribute('aria-disabled') === 'true') return;
+      const change = () => {
+        if (button.disabled || button.getAttribute('aria-disabled') === 'true') return;
         const direction = Number(button.dataset.unitStep);
         const amount = direction ? unitStepTarget(quantity(), direction, units.max) : Number(button.dataset.most);
         if (amount === 0 && direction < 0) input.focus({ preventScroll: true });
         else if (unitBlock(units, amount)) return;
         input.value = amount ? String(amount) : '';
         input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
+      };
+      if (button.hasAttribute('data-unit-step')) repeatUnitStep(button, change);
+      else button.addEventListener('click', change);
     }
   }
 

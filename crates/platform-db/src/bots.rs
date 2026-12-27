@@ -46,11 +46,19 @@ fn text(error: impl std::fmt::Display) -> String {
 
 // --- Limits -----------------------------------------------------------------
 
-async fn whole_setting(transaction: &Transaction<'_>, key: &str) -> Result<i64, FleetWriteError> {
+async fn whole_setting(
+    transaction: &Transaction<'_>,
+    attacker: i32,
+    key: &str,
+) -> Result<i64, FleetWriteError> {
     let row = transaction
         .query_opt(
-            "SELECT current_value FROM config_parameters WHERE parameter_key = $1",
-            &[&key],
+            "SELECT COALESCE(world.game_settings ->> setting.parameter_key, setting.current_value)
+             FROM users AS player
+             JOIN universes AS world ON world.id = player.universe_id
+             JOIN config_parameters AS setting ON setting.parameter_key = $1
+             WHERE player.id = $2 AND setting.retired_at IS NULL",
+            &[&key, &attacker],
         )
         .await
         .map_err(map_fleet_db_error)?;
@@ -126,7 +134,8 @@ pub(crate) async fn ensure_bot_limits(
     if from_bot {
         longest = wait(1, "user_id = $1 AND target_owner_id = $2").await?;
         if !to_bot {
-            let limit = whole_setting(transaction, "bots.attacks_on_one_player_per_day").await?;
+            let limit =
+                whole_setting(transaction, attacker, "bots.attacks_on_one_player_per_day").await?;
             if limit == 0 {
                 return Err(FleetWriteError::TargetProtected);
             }
@@ -151,7 +160,7 @@ pub(crate) async fn ensure_bot_limits(
                  AND EXISTS (SELECT 1 FROM users WHERE id = target_owner_id AND is_bot)",
             ),
         ] {
-            let limit = whole_setting(transaction, key).await?;
+            let limit = whole_setting(transaction, attacker, key).await?;
             if limit > 0 {
                 longest = longest.max(wait(limit, matching).await?);
             }
@@ -254,10 +263,13 @@ fn queue_of(kind: &str) -> Option<&'static str> {
     }
 }
 
+// Pause-all is an emergency stop, even in a universe explicitly set to true.
+// A scoped false is independent of the operational pause/resume switch.
 const MAY_PLAY: &str = "EXISTS (
         SELECT 1 FROM config_parameters
         WHERE parameter_key = 'bots.enabled' AND current_value = 'true'
-    ) AND NOT universe.bots_paused AND universe.state = 'online'
+    ) AND COALESCE(universe.game_settings ->> 'bots.enabled', 'true') = 'true'
+      AND NOT universe.bots_paused AND universe.state = 'online'
       AND (universe.launch_at IS NULL OR universe.launch_at <= statement_timestamp())";
 
 impl Database {
@@ -893,6 +905,8 @@ pub struct BotRow {
 pub struct BotUniverseRow {
     pub universe_id: i64,
     pub name: String,
+    /// Effective configuration, independent of temporary operational pauses.
+    pub enabled: bool,
     pub paused: bool,
     pub active: i64,
     pub bots_paused: i64,
@@ -982,7 +996,9 @@ impl Database {
             .get(0);
         let rows = client
             .query(
-                "SELECT universe.id, universe.name, universe.bots_paused AS paused,
+                &format!("SELECT universe.id, universe.name, universe.bots_paused AS paused,
+                        COALESCE(universe.game_settings ->> 'bots.enabled', 'true') = 'true' AS locally_enabled,
+                        ({MAY_PLAY}) AS may_play,
                         COUNT(bot.*) FILTER (WHERE bot.state = 'active') AS active,
                         COUNT(bot.*) FILTER (WHERE bot.state = 'paused') AS bots_paused,
                         COUNT(bot.*) FILTER (WHERE bot.state = 'removing') AS removing,
@@ -999,7 +1015,7 @@ impl Database {
                    ON account.universe_id = universe.id AND account.is_bot
                  LEFT JOIN bots AS bot ON bot.user_id = account.id
                  WHERE universe.id > 0
-                 GROUP BY universe.id ORDER BY universe.id",
+                 GROUP BY universe.id ORDER BY universe.id"),
                 &[],
             )
             .await
@@ -1010,12 +1026,21 @@ impl Database {
                 .map(|row| BotUniverseRow {
                     universe_id: row.get("id"),
                     name: row.get("name"),
+                    enabled: enabled && row.get::<_, bool>("locally_enabled"),
                     paused: row.get("paused"),
                     active: row.get("active"),
                     bots_paused: row.get("bots_paused"),
                     removing: row.get("removing"),
-                    late: row.get("late"),
-                    failing: row.get("failing"),
+                    late: if row.get("may_play") {
+                        row.get("late")
+                    } else {
+                        0
+                    },
+                    failing: if row.get("may_play") {
+                        row.get("failing")
+                    } else {
+                        0
+                    },
                     turns_last_hour: row.get("turns_last_hour"),
                 })
                 .collect(),

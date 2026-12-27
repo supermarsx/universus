@@ -23,6 +23,7 @@ mod missiles;
 mod moons;
 mod notifications;
 mod prizes;
+mod season_worlds;
 mod oauth;
 mod passkeys;
 mod payments;
@@ -97,6 +98,7 @@ pub(crate) const POLICY_GROUPS: &[&[RouteAuthorization]] = &[
     moons::POLICIES,
     notifications::POLICIES,
     prizes::POLICIES,
+    season_worlds::POLICIES,
     oauth::POLICIES,
     passkeys::POLICIES,
     payments::POLICIES,
@@ -145,6 +147,7 @@ fn feature_routes() -> Router {
         .merge(moons::router())
         .merge(notifications::router())
         .merge(prizes::router())
+        .merge(season_worlds::router())
         .merge(oauth::router())
         .merge(passkeys::router())
         .merge(payments::router())

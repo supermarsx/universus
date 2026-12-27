@@ -289,6 +289,97 @@ impl Database {
             .collect()
     }
 
+    /// Only expose the question length. Provider settings stay on the server.
+    pub async fn helpbot_limit(&self, user_id: i32) -> ChatResult<Option<i32>> {
+        let client = self.pool.get().await?;
+        Ok(helpbot_rules(&**client, user_id)
+            .await?
+            .map(|(limit, _)| limit))
+    }
+
+    /// Reserve one request before contacting the provider. Neither the question
+    /// nor the answer enters public chat or the quota record.
+    pub async fn admit_helpbot(
+        &self,
+        user_id: i32,
+        channel_id: i32,
+        question: &str,
+    ) -> ChatResult<String> {
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        // Same lock as a normal send. Read the clock only after acquiring it.
+        let account = tx
+            .query_opt(
+                "SELECT email_verified, helpbot_requests FROM users
+             WHERE id=$1 AND NOT is_bot AND NOT is_banned AND account_status='active'
+               AND NOT privacy_restriction_active AND NOT privacy_erasure_pending
+               AND privacy_erased_at IS NULL AND deleted_at IS NULL FOR NO KEY UPDATE",
+                &[&user_id],
+            )
+            .await?
+            .ok_or(ChatError::Restricted)?;
+        let channel = tx.query_opt(
+            "SELECT id, channel_type, max_message_length, rate_limit_seconds
+             FROM chat_channels WHERE id=$1 AND channel_type='help' AND chat_channel_is_open_to(id,$2)",
+            &[&channel_id, &user_id],
+        ).await?.ok_or(ChatError::ChannelNotFound)?;
+        let (max_chars, hourly) = helpbot_rules(&*tx, user_id)
+            .await?
+            .ok_or(ChatError::ChannelNotFound)?;
+        if !account.get::<_, bool>("email_verified") {
+            return Err(ChatError::EmailUnverified);
+        }
+        if let Some(wait) = crate::account_age::wait(&tx, user_id, crate::account_age::CHAT).await?
+        {
+            return Err(ChatError::AccountTooNew(wait));
+        }
+        let channel = channel_row(&channel, &active_chat_mutes(&*tx, user_id).await?)?;
+        if let Some(mute) = channel.mute {
+            return Err(ChatError::Muted(mute));
+        }
+        let text = check_line(question, max_chars as usize).map_err(ChatError::Invalid)?;
+        if helpbot_contact(&text) {
+            return Err(ChatError::Invalid(
+                "Remove contact details from the question".into(),
+            ));
+        }
+        // Even a word normally masked or reported must not leave the server.
+        if keyword_filter(&tx, user_id).await?.0.matches(&text) {
+            return Err(ChatError::BlockedWord);
+        }
+        ensure_pause(&tx, user_id, channel_id, channel.seconds_between_lines).await?;
+        let now: i64 = tx
+            .query_one(
+                "SELECT floor(extract(epoch FROM clock_timestamp()))::BIGINT",
+                &[],
+            )
+            .await?
+            .get(0);
+        let mut requests: Vec<i64> = account.get("helpbot_requests");
+        requests.retain(|at| *at > now - 3600);
+        requests.sort_unstable();
+        let mut wait = requests.last().map_or(0, |at| {
+            at - now + i64::from(channel.seconds_between_lines.max(10))
+        });
+        // If the quota was reduced, wait for enough older admissions to expire.
+        if requests.len() >= hourly {
+            wait = wait.max(requests[requests.len() - hourly] - now + 3600);
+        }
+        if wait > 0 {
+            return Err(ChatError::RateLimited {
+                retry_after_seconds: wait,
+            });
+        }
+        requests.push(now);
+        tx.execute(
+            "UPDATE users SET helpbot_requests=$2 WHERE id=$1",
+            &[&user_id, &requests],
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(text)
+    }
+
     /// Stores one line. `Ok` means stored.
     pub async fn send_chat_line(
         &self,
@@ -402,7 +493,7 @@ impl Database {
         )
         .await?;
 
-        let (filter, action) = keyword_filter(&transaction).await?;
+        let (filter, action) = keyword_filter(&transaction, user_id).await?;
         let blocked = filter.matches(&text);
         let text = match action {
             FilterAction::Refuse if blocked => return Err(ChatError::BlockedWord),
@@ -838,6 +929,9 @@ pub struct ChatLogSearch<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatLogLine {
+    pub channel: String,
+    pub reply_to_id: Option<i32>,
+    pub avatar: Option<String>,
     pub id: i64,
     pub channel_id: i32,
     pub author_id: i32,
@@ -924,6 +1018,7 @@ pub async fn open_reported_chat_line(
                    ON line.channel_id = reported.channel_id
                   AND (line.sent_at, line.id) <= (reported.sent_at, reported.id)
                  JOIN users AS author ON author.id = line.user_id
+                 JOIN chat_channels AS channel ON channel.id = line.channel_id
                  WHERE reported.id = $1::BIGINT
                  ORDER BY line.sent_at DESC, line.id DESC LIMIT $2",
                 log_columns()
@@ -944,6 +1039,53 @@ pub async fn open_reported_chat_line(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+async fn helpbot_rules(
+    client: &impl GenericClient,
+    user_id: i32,
+) -> ChatResult<Option<(i32, usize)>> {
+    let rows = client.query(
+        "SELECT parameter_key, COALESCE(u.game_settings ->> parameter_key, current_value) AS value
+         FROM users p JOIN universes u ON p.universe_id=u.id CROSS JOIN config_parameters
+         WHERE p.id=$1 AND p.privacy_erased_at IS NULL AND retired_at IS NULL
+           AND parameter_key IN ('gameplay.helpbot_enabled','gameplay.helpbot_questions_per_hour','gameplay.helpbot_max_chars')",
+        &[&user_id],
+    ).await?;
+    let value = |key| {
+        rows.iter()
+            .find(|r| r.get::<_, &str>(0) == key)
+            .map(|r| r.get::<_, &str>(1))
+    };
+    if value("gameplay.helpbot_enabled") != Some("true") {
+        return Ok(None);
+    }
+    let chars = value("gameplay.helpbot_max_chars")
+        .and_then(|v| v.parse::<i32>().ok())
+        .filter(|n| (50..=800).contains(n));
+    let hourly = value("gameplay.helpbot_questions_per_hour")
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| (1..=60).contains(n));
+    Ok(chars.zip(hourly))
+}
+
+fn helpbot_contact(text: &str) -> bool {
+    if text.contains(['@', '＠', '﹫']) {
+        return true;
+    }
+    let mut digits = 0;
+    for ch in text.chars() {
+        if ch.is_numeric() {
+            digits += 1;
+            if digits >= 7 {
+                return true;
+            }
+        } else if !ch.is_whitespace() && !matches!(ch, '+' | '-' | '.' | '(' | ')' | '–' | '‑')
+        {
+            digits = 0;
+        }
+    }
+    false
+}
 
 /// One line per player, channel and pause. The caller holds the lock on the
 /// player. Deleted lines count too, as their rows stay.
@@ -971,15 +1113,19 @@ async fn ensure_pause(
 }
 
 /// Read for every line, so a change of the setting counts at once.
-async fn keyword_filter(transaction: &Transaction<'_>) -> ChatResult<(WordFilter, FilterAction)> {
+async fn keyword_filter(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+) -> ChatResult<(WordFilter, FilterAction)> {
     let row = transaction
         .query_one(
-            "SELECT
-                (SELECT current_value FROM config_parameters
-                 WHERE parameter_key = 'chat.blocked_words') AS words,
-                (SELECT current_value FROM config_parameters
-                 WHERE parameter_key = 'chat.filter_action') AS action",
-            &[],
+            "SELECT COALESCE(u.game_settings ->> words.parameter_key, words.current_value) AS words,
+                    COALESCE(u.game_settings ->> action.parameter_key, action.current_value) AS action
+             FROM users sender JOIN universes u ON u.id = sender.universe_id
+             JOIN config_parameters words ON words.parameter_key = 'chat.blocked_words'
+             JOIN config_parameters action ON action.parameter_key = 'chat.filter_action'
+             WHERE sender.id = $1 AND words.retired_at IS NULL AND action.retired_at IS NULL",
+            &[&user_id],
         )
         .await?;
     let words = row
@@ -1053,13 +1199,19 @@ fn chat_mute(row: &Row) -> ChatMute {
 
 fn log_columns() -> String {
     format!(
-        "line.id, line.channel_id, line.user_id, line.message, line.is_deleted, {SENT_AT},
+        "line.id, line.channel_id, channel.channel_type, line.user_id, line.message, line.is_deleted, {SENT_AT},
+         line.reply_to_id, CASE WHEN author.privacy_erased_at IS NULL THEN
+             (SELECT cosmetic_code FROM player_cosmetics WHERE user_id = line.user_id AND kind='avatar' AND worn)
+         END AS avatar,
          CASE WHEN author.privacy_erased_at IS NULL THEN author.username END AS username"
     )
 }
 
 fn log_line(row: &Row) -> ChatLogLine {
     ChatLogLine {
+        channel: row.get("channel_type"),
+        reply_to_id: row.get("reply_to_id"),
+        avatar: row.get("avatar"),
         id: i64::from(row.get::<_, i32>("id")),
         channel_id: row.get("channel_id"),
         author_id: row.get("user_id"),

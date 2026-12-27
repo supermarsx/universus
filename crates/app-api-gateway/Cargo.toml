@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+adapter-provider-llm = { path = "../adapter-provider-llm" }
+game-guide = { path = "../game-guide" }
 platform-tls = { path = "../platform-tls", features = ["amqp", "redis"] }
 axum = { workspace = true }
 aes-gcm = "0.10"

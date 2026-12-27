@@ -283,15 +283,30 @@ pub struct FloatingChat {
 
 impl Database {
     /// Read all defaults from one snapshot on the global settings shard.
-    pub async fn floating_chat(&self, look: &PlayerLook) -> Result<FloatingChat, PremiumShopError> {
+    pub async fn floating_chat(
+        &self,
+        look: &PlayerLook,
+        local: &Database,
+        universe: Option<i64>,
+    ) -> Result<FloatingChat, PremiumShopError> {
+        let overrides: Value = local
+            .cosmetic_client()
+            .await?
+            .query_opt(
+                "SELECT game_settings FROM universes WHERE id=$1",
+                &[&universe],
+            )
+            .await?
+            .map(|row| row.get(0))
+            .unwrap_or_else(|| json!({}));
         let row = self.cosmetic_client().await?.query_one(
-            "SELECT (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_enabled'),
-                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_default'),
-                    (SELECT current_value FROM config_parameters WHERE parameter_key = 'chat.floating_position'),
-                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_unread'),
-                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.auto_scroll_enabled'),
-                    (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'chat.auto_scroll_default')",
-            &[],
+            "SELECT (SELECT COALESCE($1::jsonb ->> parameter_key, current_value) = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_enabled'),
+                    (SELECT COALESCE($1::jsonb ->> parameter_key, current_value) = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_default'),
+                    (SELECT COALESCE($1::jsonb ->> parameter_key, current_value) FROM config_parameters WHERE parameter_key = 'chat.floating_position'),
+                    (SELECT COALESCE($1::jsonb ->> parameter_key, current_value) = 'true' FROM config_parameters WHERE parameter_key = 'chat.floating_unread'),
+                    (SELECT COALESCE($1::jsonb ->> parameter_key, current_value) = 'true' FROM config_parameters WHERE parameter_key = 'chat.auto_scroll_enabled'),
+                    (SELECT COALESCE($1::jsonb ->> parameter_key, current_value) = 'true' FROM config_parameters WHERE parameter_key = 'chat.auto_scroll_default')",
+            &[&overrides],
         ).await?;
         Ok(FloatingChat {
             allowed: row.get::<_, Option<bool>>(0).unwrap_or(false),

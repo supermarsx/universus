@@ -166,6 +166,103 @@ impl World {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn helpbot_is_private_help_only_and_uses_a_rolling_account_quota() {
+    let world = World::new().await;
+    let db = &world.database;
+    let anna = world.player("Anna").await;
+    let help = world.channel(anna, ChatChannelKind::Help).await.unwrap();
+    let global = world.channel(anna, ChatChannelKind::Global).await.unwrap();
+    let ask = || db.admit_helpbot(anna, help, "  What is a moon?  ");
+    assert_eq!(db.helpbot_limit(anna).await.unwrap(), None);
+    assert_eq!(ask().await, Err(ChatError::ChannelNotFound));
+    world
+        .setting("gameplay.helpbot_enabled", "true")
+        .await
+        .unwrap();
+    assert_eq!(db.helpbot_limit(anna).await.unwrap(), Some(350));
+    world.client.batch_execute("UPDATE universes SET game_settings=game_settings ||
+        '{\"gameplay.helpbot_questions_per_hour\":\"2\",\"gameplay.helpbot_max_chars\":\"50\"}'::jsonb WHERE id=1").await.unwrap();
+    assert_eq!(db.helpbot_limit(anna).await.unwrap(), Some(50));
+    assert_eq!(
+        db.admit_helpbot(anna, global, "Question?").await,
+        Err(ChatError::ChannelNotFound)
+    );
+    for bad in [
+        "",
+        "line\nbreak",
+        "mail@example.test",
+        "＠handle",
+        "https://example.test",
+        "call +44 (0) 1234 567890",
+        &"é".repeat(51),
+    ] {
+        assert!(
+            matches!(
+                db.admit_helpbot(anna, help, bad).await,
+                Err(ChatError::Invalid(_))
+            ),
+            "{bad}"
+        );
+    }
+    let unverified = world.unverified_player("Other").await;
+    assert_eq!(
+        db.admit_helpbot(unverified, help, "Question?").await,
+        Err(ChatError::EmailUnverified)
+    );
+    world
+        .setting("chat.blocked_words", r#"{"en-US":["dreck"]}"#)
+        .await
+        .unwrap();
+    world.setting("chat.filter_action", "hide").await.unwrap();
+    assert_eq!(
+        db.admit_helpbot(anna, help, "dreck").await,
+        Err(ChatError::BlockedWord)
+    );
+    world
+        .setting("access.chat_min_age_hours", "1")
+        .await
+        .unwrap();
+    assert!(matches!(ask().await, Err(ChatError::AccountTooNew(_))));
+    world
+        .setting("access.chat_min_age_hours", "0")
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(ask(), ask());
+    let results = [a, b];
+    assert_eq!(
+        results
+            .iter()
+            .filter(|x| matches!(x,Ok(line) if line=="What is a moon?"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        results
+            .iter()
+            .filter(|x| matches!(x, Err(ChatError::RateLimited { .. })))
+            .count(),
+        1
+    );
+    world.client.execute("UPDATE users SET helpbot_requests=ARRAY[helpbot_requests[1]-3601,helpbot_requests[1]-30] WHERE id=$1",&[&anna]).await.unwrap();
+    assert_eq!(ask().await.unwrap(), "What is a moon?");
+    assert!(matches!(
+        ask().await,
+        Err(ChatError::RateLimited {
+            retry_after_seconds: 3500..=3600
+        })
+    ));
+    assert!(world.texts(anna, help).await.is_empty());
+    world.mute(anna, Some(help), "test", None).await;
+    assert!(matches!(ask().await, Err(ChatError::Muted(_))));
+    world
+        .client
+        .execute("UPDATE users SET is_banned=true WHERE id=$1", &[&anna])
+        .await
+        .unwrap();
+    assert_eq!(ask().await, Err(ChatError::Restricted));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cht_001_lines_are_stored_paged_and_sent_once() {
     let world = World::new().await;
     let (anna, ben) = (world.player("Anna").await, world.player("Ben").await);
@@ -490,6 +587,95 @@ async fn a_line_waits_for_a_mute_in_progress() {
     assert!(!sending.is_finished());
     transaction.commit().await.unwrap();
     assert!(matches!(sending.await.unwrap(), Err(ChatError::Muted(_))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scoped_chat_filters_apply_per_sender_to_lines_and_helpbot() {
+    let world = World::new().await;
+    let anna = world.player("Anna").await;
+    let ben = world.player("Ben").await;
+    let db = &world.database;
+    world
+        .client
+        .batch_execute(&format!(
+            "INSERT INTO universes (id, name, speed) VALUES (2, 'Other', 1);
+         SET session_replication_role = replica;
+         UPDATE users SET universe_id = 2 WHERE id = {ben};
+         SET session_replication_role = DEFAULT;"
+        ))
+        .await
+        .unwrap();
+    world.no_pause().await;
+    let here = world.channel(anna, ChatChannelKind::Global).await.unwrap();
+    let there = world.channel(ben, ChatChannelKind::Global).await.unwrap();
+    let help = world.channel(ben, ChatChannelKind::Help).await.unwrap();
+    world
+        .setting("gameplay.helpbot_enabled", "true")
+        .await
+        .unwrap();
+    world
+        .setting("chat.blocked_words", r#"{"en-US":["nova"]}"#)
+        .await
+        .unwrap();
+    let scoped = db.universe_settings(2).await.unwrap();
+    for (key, bad) in [
+        ("chat.blocked_words", r#"{"en-US":[42]}"#),
+        ("chat.filter_action", "ignore"),
+    ] {
+        assert!(scoped.iter().any(|row| row.key == key && !row.is_public));
+        assert!(matches!(
+            db.set_setting(key, bad, anna, None).await,
+            Err(platform_db::SettingChangeError::Invalid(_))
+        ));
+    }
+    // Override the words only. The action still follows the global setting.
+    world.client.execute(
+        "UPDATE universes SET game_settings = game_settings || jsonb_build_object('chat.blocked_words',$1::TEXT) WHERE id = 2",
+        &[&r#"{"fr-FR":["étoile"]}"#],
+    ).await.unwrap();
+    assert_eq!(
+        world.send(anna, here, "nova today").await,
+        Err(ChatError::BlockedWord)
+    );
+    world.send(ben, there, "nova today").await.unwrap();
+    assert_eq!(
+        world.send(ben, there, "ETOILE today").await,
+        Err(ChatError::BlockedWord)
+    );
+    world.setting("chat.filter_action", "hide").await.unwrap();
+    world.send(ben, there, "ETOILE tomorrow").await.unwrap();
+    assert_eq!(
+        world.texts(ben, there).await,
+        ["nova today", "****** tomorrow"]
+    );
+    assert_eq!(
+        db.admit_helpbot(ben, help, "ETOILE?").await,
+        Err(ChatError::BlockedWord)
+    );
+    // Reset only the words and override the action. The other world still hides.
+    world
+        .client
+        .execute(
+            "UPDATE universes SET game_settings = (game_settings - 'chat.blocked_words') ||
+           jsonb_build_object('chat.filter_action','refuse') WHERE id = 2",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        world.send(ben, there, "nova tomorrow").await,
+        Err(ChatError::BlockedWord)
+    );
+    world.send(anna, here, "nova tomorrow").await.unwrap();
+    assert_eq!(world.texts(anna, here).await, ["**** tomorrow"]);
+    assert_eq!(
+        db.admit_helpbot(ben, help, "nova?").await,
+        Err(ChatError::BlockedWord)
+    );
+    assert_eq!(
+        db.admit_helpbot(ben, help, "ETOILE?").await.unwrap(),
+        "ETOILE?"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

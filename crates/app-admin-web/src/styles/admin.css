@@ -54,6 +54,19 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .lines, .comparison td { white-space: pre-line; }
 .admin table code { font-size: var(--text-s); overflow-wrap: anywhere; }
 .row-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.admin .bot-player { font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+.admin .row-actions:has(.bot-action) { gap: .125rem; flex-wrap: nowrap; }
+.admin .row-actions .bot-action {
+  display: inline-grid; place-items: center; padding: 0; min-height: 2rem; min-width: 2rem;
+  background: transparent; border: 0; box-shadow: none; color: var(--muted);
+}
+.admin .bot-action svg { width: 1.1rem; height: 1.1rem; }
+.admin .row-actions .bot-action.danger { color: var(--danger); }
+.admin .row-actions .bot-action:is(:hover, :focus-visible) { background: color-mix(in srgb, currentColor 12%, transparent); }
+@media (pointer: coarse) {
+  .admin .row-actions .bot-action { min-height: 2.75rem; min-width: 2.75rem; }
+  .admin .row-actions:has(.bot-action) { flex-wrap: wrap; }
+}
 .admin td .row-note { margin-block-start: .1rem; }
 .admin .toolbar { margin-block-end: var(--space-3); }
 .admin .toolbar label, .admin .toolbar .field { width: 11rem; }
@@ -186,6 +199,22 @@ td .details > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .evidence { margin-block: .5rem; }
 .finding > .button-row, .sanctions { margin-block-start: .6rem; }
 .talk { display: grid; gap: .75rem; }
+/* Public chat moderation. Keep the text readable at narrow panel widths. */
+.public-log { padding: 0; list-style: none; grid-template-columns: minmax(0, 1fr); margin-block-start: var(--gap); }
+.public-log .log-entry { min-width: 0; display: grid; gap: .6rem; grid-template-columns: minmax(0, 1fr); }
+.public-log .log-entry + .log-entry { padding-block-start: .85rem; border-top: 1px solid var(--line); }
+.log-meta, .log-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .6rem; }
+.log-meta { font-size: var(--text-s); color: var(--muted); overflow-wrap: anywhere; }
+.log-meta strong { font-size: var(--text-m); }
+.log-meta time, .log-actions details { margin-inline-start: auto; }
+.log-initial { flex: 0 0 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; background: var(--line); font-weight: 700; }
+.public-log .written { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.log-actions details[open] { flex: 1 1 100%; }
+.log-actions summary { cursor: pointer; font-weight: 600; padding-block: .4rem; }
+.log-actions .button-row { gap: .5rem; }
+.public-log [data-context] { padding-inline-start: .8rem; border-inline-start: 2px solid var(--line); }
+.public-log [data-context] ol { margin: 0; padding: 0; list-style: none; grid-template-columns: minmax(0, 1fr); }
+.public-log .log-entry.is-deleted [data-context] li:not(.is-deleted) .written { text-decoration: none; color: inherit; }
 .talk .is-deleted .written { text-decoration: line-through; color: var(--muted); }
 .talk .is-reported { padding: .5rem; border: 1px solid var(--warn); border-radius: var(--radius); }
 .subnav ul { display: flex; flex-wrap: wrap; gap: .5rem; }

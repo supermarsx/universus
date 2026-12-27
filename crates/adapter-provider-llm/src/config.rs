@@ -63,33 +63,40 @@ impl LlmConfig {
     }
 
     pub(crate) fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, String> {
+        Self::read_for(variable, "ANTICHEAT_LLM")
+    }
+
+    pub(crate) fn read_for(
+        variable: impl Fn(&str) -> Option<String>,
+        prefix: &str,
+    ) -> Result<Option<Self>, String> {
+        let help = prefix == "HELPBOT_LLM";
         let text = |name: &str| {
-            variable(name)
+            variable(&format!("{prefix}_{name}"))
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
         };
-        let provider = match text("ANTICHEAT_LLM_PROVIDER").as_deref() {
+        let provider = match text("PROVIDER").as_deref() {
             None | Some("off") => return Ok(None),
             Some("anthropic") => ProviderKind::Anthropic,
             Some("generic") => ProviderKind::Generic,
             Some(_) => {
-                return Err("ANTICHEAT_LLM_PROVIDER must be off, anthropic or generic".to_string())
+                return Err(format!(
+                    "{prefix}_PROVIDER must be off, anthropic or generic"
+                ))
             }
         };
-        let api_key = match (
-            text("ANTICHEAT_LLM_API_KEY"),
-            text("ANTICHEAT_LLM_API_KEY_FILE"),
-        ) {
+        let api_key = match (text("API_KEY"), text("API_KEY_FILE")) {
             (Some(_), Some(_)) => {
-                return Err(
-                    "set ANTICHEAT_LLM_API_KEY or ANTICHEAT_LLM_API_KEY_FILE, not both".to_string(),
-                )
+                return Err(format!(
+                    "set {prefix}_API_KEY or {prefix}_API_KEY_FILE, not both"
+                ))
             }
             (Some(key), None) => Some(Zeroizing::new(key)),
             (None, Some(path)) => {
                 let content = Zeroizing::new(
                     std::fs::read_to_string(path)
-                        .map_err(|_| "ANTICHEAT_LLM_API_KEY_FILE cannot be read".to_string())?,
+                        .map_err(|_| format!("{prefix}_API_KEY_FILE cannot be read"))?,
                 );
                 Some(Zeroizing::new(content.trim().to_string()))
             }
@@ -97,12 +104,14 @@ impl LlmConfig {
         };
         let api_key = api_key.filter(|key| !key.is_empty());
         if provider == ProviderKind::Anthropic && api_key.is_none() {
-            return Err("ANTICHEAT_LLM_API_KEY is required for anthropic".to_string());
+            return Err(format!("{prefix}_API_KEY is required for anthropic"));
         }
         let needed = |name: &str, default: &str| match (text(name), provider) {
             (Some(value), _) => Ok(value),
             (None, ProviderKind::Anthropic) => Ok(default.to_string()),
-            (None, ProviderKind::Generic) => Err(format!("{name} is required for generic")),
+            (None, ProviderKind::Generic) => {
+                Err(format!("{prefix}_{name} is required for generic"))
+            }
         };
         let number = |name: &str, default: i64, least: i64, most: i64| match text(name) {
             None => Ok(default),
@@ -110,25 +119,35 @@ impl LlmConfig {
                 .parse::<i64>()
                 .ok()
                 .filter(|value| (least..=most).contains(value))
-                .ok_or_else(|| format!("{name} must be from {least} to {most}")),
+                .ok_or_else(|| format!("{prefix}_{name} must be from {least} to {most}")),
         };
-        let allow_private = match text("ANTICHEAT_LLM_ALLOW_PRIVATE").as_deref() {
+        let allow_private = match text("ALLOW_PRIVATE").as_deref() {
             None | Some("false") => false,
             Some("true") => true,
-            Some(_) => return Err("ANTICHEAT_LLM_ALLOW_PRIVATE must be true or false".to_string()),
+            Some(_) => return Err(format!("{prefix}_ALLOW_PRIVATE must be true or false")),
         };
         let config = Self {
             provider,
-            model: needed("ANTICHEAT_LLM_MODEL", DEFAULT_ANTHROPIC_MODEL)?,
-            endpoint: needed("ANTICHEAT_LLM_ENDPOINT", ANTHROPIC_ENDPOINT)?,
+            model: needed("MODEL", DEFAULT_ANTHROPIC_MODEL)?,
+            endpoint: needed("ENDPOINT", ANTHROPIC_ENDPOINT)?,
             api_key,
             allow_private,
-            timeout: Duration::from_secs(number("ANTICHEAT_LLM_TIMEOUT_SECS", 60, 5, 120)? as u64),
-            daily_limit: number("ANTICHEAT_LLM_DAILY_LIMIT", 50, 0, 1_000)?,
-            max_tokens: number("ANTICHEAT_LLM_MAX_TOKENS", 8_000, 1_000, 32_000)?,
+            timeout: Duration::from_secs(
+                number("TIMEOUT_SECS", if help { 15 } else { 60 }, 5, 120)? as u64,
+            ),
+            daily_limit: if help {
+                0
+            } else {
+                number("DAILY_LIMIT", 50, 0, 1_000)?
+            },
+            max_tokens: if help {
+                256
+            } else {
+                number("MAX_TOKENS", 8_000, 1_000, 32_000)?
+            },
         };
         if config.model.len() > 200 {
-            return Err("ANTICHEAT_LLM_MODEL is too long".to_string());
+            return Err(format!("{prefix}_MODEL is too long"));
         }
         Ok(Some(config))
     }

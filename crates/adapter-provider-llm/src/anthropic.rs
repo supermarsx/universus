@@ -26,13 +26,39 @@ pub(crate) async fn review(
     outbound: &Outbound,
     facts: &Value,
 ) -> Result<Opinion, LlmError> {
+    let (answer, text) = ask(
+        config,
+        outbound,
+        INSTRUCTIONS,
+        &question(facts),
+        answer_schema(),
+    )
+    .await?;
+    let (score, opinion) = read_answer(&text)?;
+    Ok(Opinion {
+        score,
+        opinion,
+        input_tokens: answer["usage"]["input_tokens"].as_i64().filter(|n| *n >= 0),
+        output_tokens: answer["usage"]["output_tokens"]
+            .as_i64()
+            .filter(|n| *n >= 0),
+    })
+}
+
+pub(crate) async fn ask(
+    config: &LlmConfig,
+    outbound: &Outbound,
+    instructions: &str,
+    content: &str,
+    schema: Value,
+) -> Result<(Value, String), LlmError> {
     let with_fallback = WITH_FALLBACK.contains(&config.model.as_str());
     let mut body = json!({
         "model": config.model,
         "max_tokens": config.max_tokens,
-        "system": INSTRUCTIONS,
-        "messages": [{"role": "user", "content": question(facts)}],
-        "output_config": {"format": {"type": "json_schema", "schema": answer_schema()}},
+        "system": instructions,
+        "messages": [{"role": "user", "content": content}],
+        "output_config": {"format": {"type": "json_schema", "schema": schema}},
     });
     let mut headers = vec![("anthropic-version", VERSION)];
     if with_fallback {
@@ -60,13 +86,6 @@ pub(crate) async fn review(
         .filter_map(|block| block["text"].as_str())
         .next_back()
         .ok_or(LlmError("invalid_answer"))?;
-    let (score, opinion) = read_answer(text)?;
-    Ok(Opinion {
-        score,
-        opinion,
-        input_tokens: answer["usage"]["input_tokens"].as_i64().filter(|n| *n >= 0),
-        output_tokens: answer["usage"]["output_tokens"]
-            .as_i64()
-            .filter(|n| *n >= 0),
-    })
+    let text = text.to_string();
+    Ok((answer, text))
 }

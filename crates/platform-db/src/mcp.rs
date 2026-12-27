@@ -506,6 +506,7 @@ impl Database {
                             minimum_age: row.get("minimum_age"),
                         }),
                 },
+                seasonal: false,
                 staff_site: false,
             },
         }))

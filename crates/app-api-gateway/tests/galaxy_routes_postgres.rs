@@ -109,6 +109,7 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
     assert_eq!(nearby.len(), 2);
     assert_eq!(nearby[0]["occupant"], "Admin");
     assert_eq!(nearby[1]["occupant"], "Bertil");
+    assert_eq!(nearby[1]["playerId"], bertil.id);
     assert_eq!(board["data"]["orders"], json!([]));
     let system = "/api/galaxy/1/1";
     let names = |body: &Value| {
@@ -122,6 +123,7 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
     let (status, seen_by_ada) = call(&app, "GET", system, &ada, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(names(&seen_by_ada), ["Admin", "Ada", "Bertil"]);
+    assert_eq!(seen_by_ada["data"]["slots"][2]["playerId"], bertil.id);
     let star = &seen_by_ada["data"]["star"];
     assert_eq!(
         (&star["letter"], &star["kelvin"], &star["radius"]),
@@ -161,6 +163,7 @@ async fn two_players_see_each_other_and_nobody_from_another_universe() {
             "occupant",
             "picturesPending",
             "planetName",
+            "playerId",
             "position",
             "status",
             "worldKind"

@@ -114,8 +114,8 @@
     return Number.isFinite(at) ? time(at / 1000) : escapeHtml(value ?? '');
   };
 
-  async function deleteLine(id) {
-    if (!await change(`/api/admin/chat/lines/${Number(id)}/delete`, { title: t('safety.chat.delete_title'), target: say('safety.chat.line', { id: String(id) }), effect: t('safety.chat.delete_effect'), confirm: t('safety.chat.delete') })) return false;
+  async function deleteLine(id, shardId) {
+    if (!await change(`/api/admin/chat/lines/${Number(id)}/delete`, { shardId, title: t('safety.chat.delete_title'), target: say('safety.chat.line', { id: String(id) }), effect: t('safety.chat.delete_effect'), confirm: t('safety.chat.delete') })) return false;
     done(t('safety.chat.delete_done'));
     return true;
   }
@@ -165,30 +165,131 @@
 
   // --- Chat log -------------------------------------------------------------------
 
-  registerView('chat-log', async (root) => {
+  const publicRooms = ['global', 'trade', 'help'];
+  const lineName = line => t('safety.chat.line', { id: String(line.id) });
+  const chatRoom = line => publicRooms.includes(line.channel)
+    ? named('safety.channel', line.channel) : t('people.mute.channel', { id: String(line.channelId) });
+
+  function logAuthor(line, shardId) {
+    return `<strong>${player(line.authorId, line.author, shardId)}</strong> <span>#${escapeHtml(line.authorId)}</span>`;
+  }
+
+  function logEntry(line, shardId) {
+    const tool = (action, label, tone) => button(action, t(label), { id: line.id, about: lineName(line), tone });
+    const target = line.authorId && line.authorId !== ownId;
+    const tools = [
+      target && can('user:warn') && tool('warn', 'people.warn'),
+      target && can('user:mute') && tool('mute-room', 'safety.chat.mute_room'),
+      target && can('user:mute') && tool('mute', 'safety.chat.mute_all'),
+      target && can('user:ban') && tool('ban', 'people.ban', 'danger'),
+      !line.deleted && can('content:moderate') && tool('delete-line', 'safety.chat.delete', 'danger')
+    ].filter(Boolean).join('');
+    return `<li class="log-entry${line.deleted ? ' is-deleted' : ''}" data-line="${escapeHtml(line.id)}">
+      <div class="log-meta"><span class="log-initial" aria-hidden="true">${escapeHtml(Array.from(line.author || '?')[0].toUpperCase())}</span>
+        ${logAuthor(line, shardId)} ${statusChip(chatRoom(line))}
+        <span>${escapeHtml(lineName(line))}</span>
+        ${line.replyToId ? `<span>${say('safety.chat.reply', { id: String(line.replyToId) })}</span>` : ''}
+        ${line.deleted ? statusChip(t('safety.chat.deleted'), 'warn') : ''} ${sent(line.sentAt)}</div>
+      ${quote(line.text)}
+      <div class="log-actions">${tool('copy', 'safety.chat.copy')}${tool('by-author', 'safety.chat.by_author')}
+        ${publicRooms.includes(line.channel) ? tool('context', 'safety.chat.earlier') : ''}
+        ${tools ? `<details><summary>${say('safety.chat.moderate')}<span class="sr-only"> ${escapeHtml(lineName(line))}</span></summary>
+          <div class="button-row">${tools}</div></details>` : ''}</div>
+      <div data-context hidden></div></li>`;
+  }
+
+  const logCounts = page => say('safety.chat.counts', {
+    lines: page.length, players: new Set(page.map(line => line.authorId)).size, deleted: page.filter(line => line.deleted).length
+  });
+
+  registerView('chat-log', async function chatLog(root) {
+    let places;
+    try { [places] = await Promise.all([staffApi('/api/admin/places'), knowMyself()]); }
+    catch (error) { return failure(root, error, () => chatLog(root)); }
+    const worlds = places.universes.filter(world => world.shardId);
     const bar = filterBar(['universe', 'channel', 'author'], [
-      { name: 'universe', label: t('people.universe'), value: '1', required: true, attributes: 'inputmode="numeric" pattern="[0-9]+"' },
-      { name: 'channel', label: t('safety.chat.channel'), options: [['', t('safety.chat.all')], ...['global', 'trade', 'help'].map((name) => [name, named('safety.channel', name)])] },
-      { name: 'author', label: t('safety.chat.author'), attributes: 'inputmode="numeric" pattern="[0-9]*"' },
+      { name: 'universe', label: t('people.universe'), required: true,
+        value: String(worlds.find(world => world.id === 1)?.id ?? worlds[0]?.id ?? ''),
+        options: [['', t('people.universe')], ...worlds.map(world => [world.id, `${world.name} (#${world.id})`])] },
+      { name: 'channel', label: t('safety.chat.channel'), options: [['', t('safety.chat.all')], ...publicRooms.map(name => [name, named('safety.channel', name)])] },
+      { name: 'author', label: t('safety.chat.author'), attributes: 'inputmode="numeric" pattern="[1-9][0-9]*"' },
       // Not kept in the address: it may quote somebody.
-      { name: 'text', label: t('safety.chat.text'), attributes: 'maxlength="200" autocomplete="off"' }
+      { name: 'text', label: t('safety.chat.text'), type: 'search', attributes: 'maxlength="200" autocomplete="off"' }
     ]);
-    root.innerHTML = `<p class="field-hint">${say('safety.chat.recorded')}</p>${bar.html}<section class="panel"><div data-list></div></section>`;
+    root.innerHTML = `<section class="panel">${missingShards(places.unavailableShards || [])}${bar.html}<p class="field-hint">${say('safety.chat.recorded')}</p></section><section class="panel"><div data-list></div></section>`;
     const form = $('form', root);
     const list = $('[data-list]', root);
     const show = () => {
       const { universe, channel, author } = bar.read(form);
+      const world = worlds.find(item => String(item.id) === universe);
+      if (!world) return;
+      const { shardId } = world;
+      const text = form.elements.text.value.trim();
+      const read = async filters => (await staffApi(`/api/admin/chat${search({ universeId: universe, ...filters })}`,
+        { headers: { 'X-Universus-Universe': universe } })).lines;
+      let rows;
+      const picked = pressed => rows.find(row => String(row.id) === pressed.dataset.id);
+      const sanction = async (pressed, action, kind) => {
+        const line = picked(pressed);
+        if (!line?.authorId || line.authorId === ownId || !can('user:' + kind)) return;
+        if (await action({ id: line.authorId, username: line.author, shardId }, line)) done(t(`people.${kind}.done`));
+      };
+      wireActions(list, {
+        warn: pressed => sanction(pressed, row => warnPlayer(row), 'warn'),
+        ban: pressed => sanction(pressed, row => banPlayer(row), 'ban'),
+        mute: pressed => sanction(pressed, row => mutePlayer(row), 'mute'),
+        'mute-room': pressed => sanction(pressed, (row, line) => mutePlayer(row, line.channelId), 'mute'),
+        'delete-line': async pressed => {
+          const line = picked(pressed);
+          if (line.deleted || !can('content:moderate') || !await deleteLine(line.id, shardId)) return;
+          line.deleted = true;
+          const item = pressed.closest('[data-line]');
+          if (item?.isConnected) {
+            item.outerHTML = logEntry(line, shardId);
+            $('[data-counts]', list).innerHTML = logCounts(rows);
+            $(`[data-line="${Number(line.id)}"] [data-act="copy"]`, list).focus();
+          }
+        },
+        copy: async pressed => {
+          try { await navigator.clipboard.writeText(picked(pressed).text); }
+          catch { throw new Error(t('safety.chat.no_copy')); }
+          done(t('safety.chat.copied'));
+        },
+        'by-author': pressed => {
+          form.elements.universe.value = universe;
+          form.elements.channel.value = '';
+          form.elements.author.value = String(picked(pressed).authorId);
+          form.elements.text.value = '';
+          form.requestSubmit();
+        },
+        context: async pressed => {
+          const line = picked(pressed);
+          const target = $('[data-context]', pressed.closest('[data-line]'));
+          if (target.hidden && !target.childElementCount) {
+            const lines = await read({ channel: line.channel, beforeId: line.id, limit: 8 });
+            if (!target.isConnected) return;
+            target.innerHTML = lines.length ? `<ol class="talk">${lines.reverse().map(item =>
+              `<li${item.deleted ? ' class="is-deleted"' : ''}><div class="log-meta">${logAuthor(item, shardId)} ${escapeHtml(lineName(item))} ${sent(item.sentAt)} ${item.deleted ? statusChip(t('safety.chat.deleted')) : ''}</div>${quote(item.text)}</li>`).join('')}</ol>` : emptyState(t('safety.chat.none'));
+          }
+          target.hidden = !target.hidden;
+          pressed.setAttribute('aria-expanded', String(!target.hidden));
+        }
+      });
       return pagedList(list, {
         label: t('safety.chat.log'),
-        load: async ({ from, limit }) => (await staffApi(`/api/admin/chat${search({ universeId: universe, channel, authorId: author, text: form.elements.text.value.trim(), beforeId: from, limit })}`, { headers: { 'X-Universus-Universe': universe } })).lines,
-        draw: (rows) => rows.length ? chatLines(rows) : emptyState(t('safety.chat.none'))
+        load: ({ from, limit }) => read({ channel, authorId: author, text, beforeId: from, limit }),
+        draw: page => {
+          rows = page;
+          if (!page.length) return emptyState(t('safety.chat.none'));
+          return `<div class="panel-heading"><h2>${escapeHtml(world.name)} · ${say('safety.chat.log')}</h2>
+            <span class="field-hint" data-counts>${logCounts(page)}</span></div>
+            <ol class="talk public-log">${page.map(line => logEntry(line, shardId)).join('')}</ol>`;
+        }
       });
     };
-    wireActions(list, { 'delete-line': async (pressed) => { if (await deleteLine(pressed.dataset.id)) await show(); } });
     bar.wire(form, show);
-    root.setAttribute('aria-busy', 'false');
+    finish(root);
     // Reading the log is put on record, so it opens only when somebody asks.
-    if (window.location.search) await show();
+    if (query().has('universe') && form.checkValidity()) await show();
     else list.innerHTML = emptyState(t('safety.chat.ask'));
   });
-

@@ -70,7 +70,7 @@ impl Database {
             .execute(
                 "INSERT INTO auth_second_factors (
                     user_id, secret_key_id, secret_nonce, secret_ciphertext
-                 ) VALUES ($1, $2, $3, $4)
+                 ) SELECT id, $2, $3, $4 FROM users WHERE id = $1 AND season_owner_id IS NULL
                  ON CONFLICT (user_id) DO UPDATE
                  SET secret_key_id = EXCLUDED.secret_key_id,
                      secret_nonce = EXCLUDED.secret_nonce,

@@ -2,6 +2,7 @@
 
 mod access;
 pub use access::*;
+mod characters;
 mod landing;
 mod merge;
 

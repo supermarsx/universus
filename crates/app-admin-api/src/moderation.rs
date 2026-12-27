@@ -207,6 +207,9 @@ fn lines_json(lines: &[ChatLogLine]) -> Value {
             json!({
                 "id": line.id,
                 "channelId": line.channel_id,
+                "channel": line.channel,
+                "replyToId": line.reply_to_id,
+                "avatar": line.avatar,
                 "authorId": line.author_id,
                 "author": line.author,
                 "text": line.text,

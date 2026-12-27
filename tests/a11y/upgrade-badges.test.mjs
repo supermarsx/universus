@@ -47,6 +47,7 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
     assert.ok(result[0].includes(expected), result[0]);
     if (selector === '.need-badge') {
       assert.equal(await page.js("document.querySelectorAll('.need-badge').length"), 1);
+      assert.equal(await page.js("document.querySelector('.requirements .order-caption').innerText.trim()"), 'Missing requirements');
       assert.equal(await page.js("document.querySelector('.need-badge').innerText.trim()"), '2');
       assert.ok(await page.js("Math.abs(document.querySelector('.need-count').getBoundingClientRect().height-28.8)<1"));
       assert.match(result[0], /Research laboratory/);
@@ -353,6 +354,20 @@ test('unit quantity buttons preview without submitting, respect limits and use l
     input.value='';input.dispatchEvent(new Event('input'));
     return document.querySelector('[data-unit-total]').hidden;
   })()`));
+  await page.click('.unit-form input');
+  await page.type('7');
+  for (const invalid of ['e3', '-4', '+', '1.5', '12abc', '1,2']) {
+    await page.type(invalid);
+    assert.equal(await page.js("document.querySelector('.unit-form input').value"), '7');
+  }
+  await page.click('.unit-form [data-unit-step="1"]', 820);
+  const held = await page.js("document.querySelector('.unit-form input').valueAsNumber");
+  assert.ok(held >= 15, held);
+  await page.js('new Promise(resolve=>setTimeout(resolve,240))');
+  assert.equal(await page.js("document.querySelector('.unit-form input').valueAsNumber"), held);
+  await page.click('.unit-form [data-unit-step="-1"]', 740);
+  assert.ok(await page.js("Number(document.querySelector('.unit-form input').value)") < held);
+  assert.equal(await page.js('window.sent'), 0);
   for (const width of [320, 390, 768, 1024]) {
     await page.size(width, 740, width < 500);
     assert.ok(await page.js(`[...document.querySelectorAll('.unit-steps')].every(group => {

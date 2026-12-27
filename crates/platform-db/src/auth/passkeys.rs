@@ -32,7 +32,7 @@ fn validate_challenge(id: &str, kind: &str) -> Result<(), Error> {
 async fn enrolled(tx: &Transaction<'_>, user: i32) -> Result<Option<(i64, String)>, Error> {
     let Some(account) = tx
         .query_opt(
-            "SELECT auth_epoch FROM users WHERE id = $1 AND NOT is_banned
+            "SELECT auth_epoch FROM users WHERE id = $1 AND season_owner_id IS NULL AND NOT is_banned
          AND NOT privacy_erasure_pending AND privacy_erased_at IS NULL
          AND universe_id IS NOT NULL FOR SHARE",
             &[&user],

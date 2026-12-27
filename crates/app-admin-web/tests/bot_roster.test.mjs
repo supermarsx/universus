@@ -7,10 +7,11 @@ const game = read('game.js'), shared = read('common.js');
 const script = shared.slice(shared.indexOf('  const shardOf'), shared.indexOf('  const universeOf'))
   + game.slice(game.indexOf('  const PERSONALITIES'), game.indexOf('  const BOT_TONES'))
   + game.slice(game.indexOf('  const botKey'), game.indexOf("  registerView('bots'"))
-  + 'return { botSelection, botKey, botIdentity, botBatchPlan, submitBotBatch };';
+  + 'return { botSelection, botKey, botIdentity, botAction, botBatchPlan, submitBotBatch };';
 function load(options = {}) {
   const env = {
     apiPrefix: '/staff', escapeHtml: v => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+    tipText: label => ` data-tip="${label.replaceAll('<', '&lt;')}"`,
     t: key => key, formatNumber: String, can: () => true, jsonBody: JSON.stringify,
     readRevision: async shard => 'rev-' + shard['X-Universus-Shard'],
     $: (selector, list) => list[selector], $$: (_, list) => list.boxes, ...options
@@ -21,6 +22,16 @@ const one = { id: 8, username: '<Ada>', shardId: 'west', universeId: 1, state: '
 const two = { ...one, universeId: 2, shardId: 'east', state: 'paused' };
 const three = { ...two, id: 10, username: 'C' };
 const roster = (...items) => new Map(items.map(item => [load().botKey(item), item]));
+
+test('bot row actions use a named icon and tooltip without a visible text label', () => {
+  for (const act of ['create','inspect','turns','edit','pause','resume','remove']) {
+    const html = load().botAction(act, 'west:8', act, one.username);
+    assert.ok(html.includes(`aria-label="${act} · &lt;Ada>"`));
+    assert.ok(html.includes(`data-tip="${act} · &lt;Ada>"`));
+    assert.match(html, /<path d="M/);
+    assert.equal(html.replace(/^<button[\s\S]*?<svg/, '<svg').replace(/<[^>]*>/g, '').trim(), '');
+  }
+});
 
 test('select page preserves other shards even for identical ids, and clear removes hidden selections', () => {
   const { botSelection, botIdentity } = load();

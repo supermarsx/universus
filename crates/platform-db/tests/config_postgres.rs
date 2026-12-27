@@ -22,6 +22,48 @@ async fn admin(database: &Database) -> i32 {
 }
 
 #[tokio::test]
+async fn helpbot_settings_are_private_scoped_and_bounded() {
+    let site = TestDatabase::create().await;
+    let db = site.database();
+    let editor = admin(&db).await;
+    let scoped = db.universe_settings(1).await.unwrap();
+    for (name, initial, valid, invalid) in [
+        ("helpbot_enabled", "false", vec!["true"], vec!["maybe"]),
+        (
+            "helpbot_questions_per_hour",
+            "6",
+            vec!["1", "60"],
+            vec!["0", "61", "3.5"],
+        ),
+        (
+            "helpbot_max_chars",
+            "350",
+            vec!["50", "800"],
+            vec!["49", "801", "100.5"],
+        ),
+    ] {
+        let key = format!("gameplay.{name}");
+        let row = scoped.iter().find(|row| row.key == key).unwrap();
+        assert!(row.is_editable && !row.is_public && !row.is_modified);
+        assert_eq!(row.value.as_deref(), Some(initial));
+        for value in invalid {
+            assert!(matches!(
+                db.set_setting(&key, value, editor, None).await,
+                Err(SettingChangeError::Invalid(_))
+            ));
+        }
+        for value in valid {
+            db.set_setting(&key, value, editor, None).await.unwrap();
+            let settings = db.universe_settings(1).await.unwrap();
+            let inherited = settings.iter().find(|row| row.key == key).unwrap();
+            assert_eq!(inherited.value.as_deref(), Some(value));
+            assert!(!inherited.is_modified);
+        }
+        db.reset_setting(&key, editor, None).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn shipped_defaults_match_the_rules_crates_and_the_specification() {
     let db = TestDatabase::create().await;
     let settings = db.database().balance_settings().await.expect("settings");

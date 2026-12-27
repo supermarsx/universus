@@ -1,11 +1,9 @@
-//! Asks a language model for its opinion on an anti-cheat case (ANT-014 to
-//! ANT-018).
+//! Separate adapters for selecting game documentation and reviewing anti-cheat
+//! cases (ANT-014 to ANT-018).
 //!
-//! It is off unless the settings name a provider. The caller passes facts
-//! without names and gets a number and a text, or a word that says why not.
-//! This crate cannot do anything else with an answer: whatever a player has
-//! written into an appeal, and whatever the model makes of it, a person reads
-//! the result.
+//! Both are off by default. HelpBot returns only a validated index into
+//! caller-provided documentation. A Reviewer receives anonymised facts and
+//! returns an opinion for a staff member to consider.
 #![forbid(unsafe_code)]
 
 mod anthropic;
@@ -13,6 +11,8 @@ mod config;
 #[cfg(feature = "fake")]
 pub mod fake;
 mod generic;
+mod help;
+pub use help::HelpBot;
 mod http;
 
 use serde_json::{json, Value};

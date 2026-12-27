@@ -7,7 +7,44 @@
     const tag = slot.allianceTag ? `<bdi class="slot-alliance">[${escapeHtml(slot.allianceTag)}]</bdi>` : '';
     const you = slot.isOwn ? `<span class="status-chip good">${icon('account')}${escapeHtml(t('gameplay.galaxy.yours'))}</span>` : '';
     const away = slot.isVacation ? tipWord(`<span class="status-chip warn">${icon('vacation')}${escapeHtml(t('gameplay.galaxy.on_vacation'))}</span>`, tipText(t('tooltips.vacation'))) : '';
-    return `<span class="slot-player">${tag}${playerName(slot.occupant)}${you}${away}</span>`;
+    const name = playerName(slot.occupant);
+    const identity = slot.playerId ? `<button type="button" class="link-button player-link" data-orbit-player="${Number(slot.playerId)}" aria-haspopup="dialog"${slot.isOwn ? ' data-self' : ''}>${name}</button>` : name;
+    return `<span class="slot-player">${tag}${identity}${you}${away}</span>`;
+  }
+
+  // Fetch only the selected player's public card, never their private intel.
+  function galaxyProfile(root) {
+    let dialog;
+    async function show(event) {
+      const button = event.target.closest('[data-orbit-player]');
+      if (!button || dialog?.open) return;
+      const who = button.dataset.orbitPlayer;
+      const card = document.createElement('dialog');
+      dialog = card;
+      card.className = 'orbit-profile';
+      card.setAttribute('aria-label', button.textContent);
+      card.innerHTML = `<div class="panel-heading"><div data-identity>${escapeHtml(button.textContent)}</div>
+        <button type="button" class="tool" data-close aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
+        <p role="status">${escapeHtml(t('gameplay.loading'))}</p>
+        <div class="button-row"><a class="button secondary compact" href="/players?id=${id(who)}">${escapeHtml(t('page.players'))}</a></div>`;
+      card.addEventListener('close', () => card.remove(), { once: true });
+      root.append(card);
+      openDialog(card);
+      const result = await captureApi('/api/users/' + id(who) + '/profile');
+      if (!card.isConnected || !card.open) return;
+      const status = $('[role="status"]', card);
+      if (!result.ok) { status.textContent = result.error; return; }
+      const player = result.value;
+      $('[data-identity]', card).innerHTML = mentionIdentity({ name: player.username, rank: player.ranks?.total,
+        allianceTag: player.alliance?.tag, avatar: player.avatar, badges: player.badges }, true);
+      status.textContent = [player.scores?.total != null ? t('social.points') + ' · ' + formatNumber(player.scores.total) : '',
+        player.onVacation ? t('social.on_vacation') : ''].filter(Boolean).join(' · ');
+      if (!button.hasAttribute('data-self')) $('.button-row', card).insertAdjacentHTML('beforeend',
+        `<a class="button compact" href="/messages?to=${id(player.username)}">${icon('messages')}${escapeHtml(t('social.profile.write'))}</a>`);
+      finish(card);
+    }
+    root.addEventListener('click', show);
+    return () => { root.removeEventListener('click', show); if (dialog?.open) dialog.close(); };
   }
 
   /** What a player can send to a place, as links into the fleet form. */
@@ -90,6 +127,7 @@
 
   function galaxyPage(root, { planets, moons, galaxies, rules, here }) {
     let tags;
+    const stopProfile = galaxyProfile(root);
     const form = $('#galaxy-controls', root);
     const { galaxy: galaxyField, system: systemField } = form.elements;
     const systemMap = systemCanvas($('#system-map', root), (position) => choose(position, true));
@@ -357,7 +395,7 @@
       if (tab === 'stars') { drawStars(); starMap.resize(); }
       if (tab === 'debris') drawDebris(null).catch((error) => notify({ tone: 'danger', id: 'galaxy', text: error.message }));
     });
-    return { open, watch, refreshSystem, stop: () => { round++; stopWatching(); systemMap.stop(); starMap.stop(); } };
+    return { open, watch, refreshSystem, stop: () => { round++; stopProfile(); stopWatching(); systemMap.stop(); starMap.stop(); } };
   }
 
   function colonyBoard(planets, moons, galaxies, snapshot) {

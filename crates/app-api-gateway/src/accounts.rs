@@ -981,6 +981,7 @@ impl AccountRepository {
                     second_factor_verified: false,
                     second_factor_enrolled: false,
                     conditions: Default::default(),
+                    seasonal: false,
                     staff_site: false,
                 }))
             }

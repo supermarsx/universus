@@ -375,6 +375,19 @@ async fn all_002_two_foundations_with_one_tag_give_one_alliance() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scoped_alliance_cost_uses_the_founders_universe() {
+    let world = World::new().await;
+    let founder = world.player("Founder").await;
+    world.client.batch_execute("UPDATE universes SET game_settings=game_settings||jsonb_build_object('alliance.creation_cost','4321')").await.unwrap();
+    world
+        .database
+        .found_alliance(founder.id, &foundation(founder, "ABC"))
+        .await
+        .unwrap();
+    assert_eq!(world.crystal(founder).await, STOCK - 4321);
+}
+
+#[tokio::test]
 async fn all_001_founding_costs_crystal_and_needs_a_free_player() {
     let world = World::new().await;
     let founder = world.player("Founder").await;

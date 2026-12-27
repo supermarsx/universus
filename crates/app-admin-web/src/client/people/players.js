@@ -56,9 +56,20 @@
     };
   }
 
+  function playerPresence(row, detail = false) {
+    if (typeof row.online !== 'boolean') return '';
+    const when = row.lastSeenAtUnix == null ? say('people.unseen') : time(row.lastSeenAtUnix);
+    const label = t(row.online ? 'people.online' : 'people.offline');
+    const hint = t('people.last_seen') + ' · ' + (row.lastSeenAtUnix == null ? t('people.unseen') : formatDateTime(row.lastSeenAtUnix * 1000));
+    const status = tipWord(statusChip(label, row.online ? 'good' : ''), tipCard({ title: label, text: hint, note: t('people.online_hint') }));
+    if (!detail) return ' ' + status;
+    return `<div class="button-row">${status}<span class="field-hint">${say('people.last_seen')} · ${when}</span>
+      <button type="button" class="secondary compact-button" data-act="refresh-presence" aria-label="${say('overview.refresh')}"${tipText(t('overview.refresh'))}>${icon('refresh')}</button></div>`;
+  }
+
   function playerColumns(several) {
     return [
-      ['username', t('people.name'), row => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}${row.isBot ? ' ' + statusChip(t('people.bot')) : ''}</div></div>`],
+      ['username', t('people.name'), row => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}${row.isBot ? ' ' + statusChip(t('people.bot')) : ''}${playerPresence(row)}</div></div>`],
       ['id', t('people.id'), row => String(Number(row.id))],
       ['universe', t('people.universe'), row => String(Number(row.universeId))],
       ['score', t('people.score'), row => formatNumber(row.totalScore)],

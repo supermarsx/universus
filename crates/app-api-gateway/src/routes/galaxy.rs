@@ -70,6 +70,7 @@ struct SystemSlot {
     #[serde(flatten)]
     pictures: Option<PublicPictures>,
     occupant: Option<String>,
+    player_id: Option<i32>,
     alliance_tag: Option<String>,
     is_own: bool,
     is_vacation: bool,
@@ -319,6 +320,7 @@ fn slot_view(row: GalaxySlotRow) -> SystemSlot {
         planet_name: None,
         pictures: None,
         occupant: None,
+        player_id: None,
         alliance_tag: None,
         is_own: false,
         is_vacation: false,
@@ -335,6 +337,7 @@ fn slot_view(row: GalaxySlotRow) -> SystemSlot {
         };
         slot.planet_name = Some(planet.name);
         slot.occupant = Some(planet.owner);
+        slot.player_id = Some(planet.player_id);
         slot.alliance_tag = planet.alliance_tag;
         slot.is_own = planet.own;
         slot.is_vacation = planet.on_vacation;

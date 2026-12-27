@@ -218,7 +218,8 @@ test('locked cards explain each outstanding facility and research level', () => 
   const html = requirementList(needs, { onlyMissing: true });
   assert.equal(html.match(/need-badge/g).length, 1);
   assert.match(html, /Missing requirements.*<bdi>2/);
-  assert.doesNotMatch(html, /class="(?:need-level|order-caption)"/);
+  assert.match(html, /class="order-caption">Missing requirements<\/span>/);
+  assert.doesNotMatch(html, /class="need-level"/);
   assert.equal(tips[0].title, 'Missing requirements');
   assert.equal(tips.length, 1);
   assert.deepEqual(tips[0].rows, [

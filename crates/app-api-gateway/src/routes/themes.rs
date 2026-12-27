@@ -107,7 +107,7 @@ async fn chat_settings(
         .map(|router| router.first_shard().database())
         .unwrap_or(local);
     if !is_view(claims) {
-        match settings.floating_chat(look).await {
+        match settings.floating_chat(look, local, claims.universe_id).await {
             Ok(chat) => return chat,
             Err(error) => tracing::warn!(%error, "floating chat settings unavailable"),
         }

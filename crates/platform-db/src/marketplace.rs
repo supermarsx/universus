@@ -252,28 +252,48 @@ struct MarketSettings {
 }
 
 impl MarketSettings {
-    async fn load(transaction: &Transaction<'_>) -> MarketResult<Self> {
+    async fn load(transaction: &Transaction<'_>, universe_id: i64) -> MarketResult<Self> {
         Ok(Self {
-            fee_percent_milli: setting_milli(transaction, "marketplace.fee_percent").await?,
-            duration_hours: setting_milli(transaction, "marketplace.listing_duration_hours")
+            fee_percent_milli: setting_milli(transaction, universe_id, "marketplace.fee_percent")
+                .await?,
+            duration_hours: setting_milli(
+                transaction,
+                universe_id,
+                "marketplace.listing_duration_hours",
+            )
+            .await?
+                / 1_000,
+            ratio_factor_milli: setting_milli(
+                transaction,
+                universe_id,
+                "marketplace.max_ratio_factor",
+            )
+            .await?,
+            max_open: setting_milli(transaction, universe_id, "marketplace.max_open_listings")
                 .await?
                 / 1_000,
-            ratio_factor_milli: setting_milli(transaction, "marketplace.max_ratio_factor").await?,
-            max_open: setting_milli(transaction, "marketplace.max_open_listings").await? / 1_000,
-            per_hour: setting_milli(transaction, "marketplace.listings_per_hour").await? / 1_000,
+            per_hour: setting_milli(transaction, universe_id, "marketplace.listings_per_hour")
+                .await?
+                / 1_000,
         })
     }
 }
 
 /// Thousandths of a number. Missing or malformed is an error, never a silent
 /// default.
-async fn setting_milli(transaction: &Transaction<'_>, key: &str) -> MarketResult<i64> {
+async fn setting_milli(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+    key: &str,
+) -> MarketResult<i64> {
     transaction
         .query_opt(
             "SELECT CASE WHEN current_value ~ '^[0-9]{1,12}([.][0-9]{1,3}0*)?$'
                          THEN (current_value::NUMERIC * 1000)::BIGINT END AS milli
-             FROM config_parameters WHERE parameter_key = $1",
-            &[&key],
+             FROM (SELECT COALESCE(u.game_settings ->> p.parameter_key,p.current_value) AS current_value
+                   FROM config_parameters p JOIN universes u ON u.id=$2
+                   WHERE p.parameter_key=$1 AND p.retired_at IS NULL) effective",
+            &[&key, &universe_id],
         )
         .await?
         .and_then(|row| row.get::<_, Option<i64>>("milli"))
@@ -543,7 +563,7 @@ impl Database {
             };
         }
         require_trading_age(&transaction, user_id).await?;
-        let settings = MarketSettings::load(&transaction).await?;
+        let settings = MarketSettings::load(&transaction, universe_id).await?;
         terms
             .check(settings.ratio_factor_milli)
             .map_err(|error| MarketError::Invalid(error.to_string()))?;

@@ -64,6 +64,9 @@ pub struct LiveSession {
     /// Opened at the admin site. Such a session does not play.
     #[serde(default)]
     pub staff_site: bool,
+    /// Linked character, with gameplay but no login identity of its own.
+    #[serde(default)]
+    pub seasonal: bool,
 }
 
 impl LiveSession {
@@ -376,6 +379,7 @@ mod tests {
             second_factor_verified: false,
             second_factor_enrolled: false,
             conditions: AccountConditions::default(),
+            seasonal: false,
             staff_site: false,
         }
     }

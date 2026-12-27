@@ -459,6 +459,7 @@ impl BalanceValues {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SettingRule {
     data_type: String,
+    chat_filter: bool,
     notification_preset: bool,
     keyboard_keys: bool,
     paid_boosts: bool,
@@ -506,6 +507,10 @@ impl SettingRule {
         };
         Ok(Self {
             data_type: row.get("data_type"),
+            chat_filter: matches!(
+                row.get::<_, &str>("parameter_key"),
+                "chat.filter_action" | "chat.blocked_words"
+            ),
             paid_boosts: row.get::<_, &str>("parameter_key") == "gameplay.paid_boosts",
             bonus_dates: row.get::<_, &str>("parameter_key") == "gameplay.daily_bonus_dates",
             keyboard_keys: row.get::<_, &str>("parameter_key") == "navigation.keyboard_keys",
@@ -544,6 +549,9 @@ impl SettingRule {
                 "false" | "0" => Ok("false".to_string()),
                 _ => Err("must be true or false".to_string()),
             },
+            "string" if self.chat_filter => game_chat::FilterAction::parse(value)
+                .map(|_| value.to_string())
+                .ok_or_else(|| "use hide, refuse or report".to_string()),
             "string" if self.bonus_dates => {
                 if value.trim().is_empty() {
                     return Ok(String::new());
@@ -598,6 +606,11 @@ impl SettingRule {
             "json" => {
                 if value.len() > MAX_JSON_LENGTH {
                     Err(format!("must have at most {MAX_JSON_LENGTH} bytes"))
+                } else if self.chat_filter {
+                    // Universe overrides don't pass through the global SQL constraint.
+                    serde_json::from_str::<BTreeMap<String, Vec<String>>>(value)
+                        .map(|_| value.to_string())
+                        .map_err(|_| "use an object of word lists by language".to_string())
                 } else if serde_json::from_str::<serde_json::Value>(value).is_err() {
                     Err("must be valid JSON".to_string())
                 } else {
@@ -1164,6 +1177,7 @@ mod tests {
     fn number(is_integer: bool, min: Option<i64>, max: Option<i64>) -> SettingRule {
         SettingRule {
             data_type: "number".to_string(),
+            chat_filter: false,
             paid_boosts: false,
             bonus_dates: false,
             notification_preset: false,

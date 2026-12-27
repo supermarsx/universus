@@ -20,10 +20,35 @@ fn keys() -> Vec<&'static str> {
             crate::account_age::CHAT,
             crate::account_age::ATTACK,
             "notifications.default_preset",
+            "alliance.creation_cost",
+            "alliance.max_members",
+            "alliance.treasury_daily_deposit",
+            "alliance.treasury_daily_withdrawal",
+            "marketplace.fee_percent",
+            "marketplace.listing_duration_hours",
+            "marketplace.max_ratio_factor",
+            "marketplace.max_open_listings",
+            "marketplace.listings_per_hour",
+            "bots.enabled",
+            "bots.attacks_on_one_player_per_day",
+            "bots.raids_by_player_per_day",
+            "bots.raids_per_bot_per_day",
+            "chat.blocked_words",
+            "chat.filter_action",
+            "chat.auto_scroll_enabled",
+            "chat.auto_scroll_default",
+            "chat.floating_enabled",
+            "chat.floating_default",
+            "chat.floating_position",
+            "chat.floating_unread",
             "navigation.keyboard_enabled",
             "navigation.keyboard_keys",
             "gameplay.paid_boosts",
             "gameplay.achievement_points_multiplier",
+            "gameplay.season_prize_transfers_enabled",
+            "gameplay.helpbot_enabled",
+            "gameplay.helpbot_questions_per_hour",
+            "gameplay.helpbot_max_chars",
             "gameplay.gift_code_days",
             "gameplay.daily_reward_enabled",
             "gameplay.daily_reward_dm",
@@ -108,6 +133,11 @@ pub(crate) async fn apply_universe_setting(
                 let normalized = SettingRule::from_row(row)
                     .and_then(|rule| rule.accept(value))
                     .map_err(SettingChangeError::Invalid)?;
+                if name == "chat.floating_position"
+                    && !crate::CHAT_POSITIONS.contains(&normalized.as_str())
+                {
+                    return Err(StaffError::Invalid("value_not_accepted"));
+                }
                 local[name] = Value::String(normalized);
             }
             SettingChange::Reset => {

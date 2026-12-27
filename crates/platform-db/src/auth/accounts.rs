@@ -85,7 +85,7 @@ impl Database {
                             CASE WHEN is_admin THEN 'admin' ELSE 'player' END AS role,
                             universe_id, is_banned
                      FROM users
-                     WHERE LOWER(BTRIM(email)) = $1
+                     WHERE LOWER(BTRIM(email)) = $1 AND season_owner_id IS NULL
                      LIMIT 1",
                     &[&email],
                 )
@@ -157,7 +157,7 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         client
             .execute(
-                "UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2",
+                "UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2 AND season_owner_id IS NULL",
                 &[&id, &account.password_hash, &replacement],
             )
             .await

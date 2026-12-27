@@ -150,12 +150,13 @@ const WORK: &str = "WITH work AS (
                COUNT(*) FILTER (WHERE bot.next_turn_at < now() - INTERVAL '1 minute'
                                   AND plays),
                MIN(bot.next_turn_at) FILTER (WHERE bot.next_turn_at < now() AND plays),
-               COUNT(*) FILTER (WHERE bot.failures > 0), 0, 0
+               COUNT(*) FILTER (WHERE bot.failures > 0 AND plays), 0, 0
         FROM bots AS bot
         JOIN users ON users.id = bot.user_id
         JOIN universes ON universes.id = users.universe_id
         CROSS JOIN LATERAL (
             SELECT NOT universes.bots_paused AND NOT universe_is_held(universes.id)
+                   AND COALESCE(universes.game_settings ->> 'bots.enabled', 'true') = 'true'
                    AND EXISTS (SELECT 1 FROM config_parameters
                                WHERE parameter_key = 'bots.enabled' AND current_value = 'true')
                    AS plays

@@ -3,13 +3,17 @@
   function showPrizeTransfer(root) {
     const area = $('[data-season-transfer]', root);
     if (!area || meta('staff-view')) return;
-    area.innerHTML = `<details class="panel"><summary>${escapeHtml(t('prizes.title'))}</summary><div data-prizes></div></details>`;
+    area.innerHTML = `<details class="panel"><summary>${escapeHtml(t('prizes.optional'))}</summary><div data-prizes></div></details>`;
     const details = $('details', area);
     const content = $('[data-prizes]', details);
     const load = async () => {
       loading(content, t('gameplay.loading'));
       try {
-        const { destination, prizes } = await api('/api/achievements/prizes', { cache: 'no-store' });
+        const { enabled, destination, prizes } = await api('/api/achievements/prizes', { cache: 'no-store', fresh: true });
+        if (!enabled) {
+          area.innerHTML = `<p class="field-hint">${escapeHtml(t('prizes.local'))}</p>`;
+          return;
+        }
         const items = prizes.map(p => [String(p.seasonId), [p.season, p.darkMatter && darkMatterText(p.darkMatter),
           p.cosmetic && cosmeticName({ code: p.cosmetic })].filter(Boolean).join(' · ')]);
         const target = destination && `${destination.name} · ${destination.universe}`;

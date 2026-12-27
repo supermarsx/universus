@@ -57,6 +57,7 @@ pub fn reserved_player_name(name: &str) -> bool {
                 "soporte",
                 "assistenzatecnica",
                 "heipdesk",
+                "heipbot",
             ]
             .iter()
             .any(|title| key.contains(title))
@@ -78,6 +79,8 @@ mod tests {
     fn public_names_reserve_staff_titles_and_disguised_role_tags() {
         for name in [
             "Admin",
+            "HelpBot",
+            "He1p_B0t",
             "R00t",
             "A_d-m1n93",
             "uSer_4DM1N",

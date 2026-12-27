@@ -340,14 +340,16 @@ where
 
 /// A whole number from the balance settings. Missing or malformed is an error,
 /// never a silent default.
-async fn alliance_setting<C>(client: &C, key: &str) -> AllianceResult<i64>
+async fn alliance_setting<C>(client: &C, user_id: i32, key: &str) -> AllianceResult<i64>
 where
     C: GenericClient + Sync,
 {
     let value = client
         .query_opt(
-            "SELECT current_value FROM config_parameters WHERE parameter_key = $1",
-            &[&key],
+            "SELECT COALESCE(u.game_settings ->> p.parameter_key,p.current_value) AS current_value
+             FROM config_parameters p JOIN users a ON a.id=$2 JOIN universes u ON u.id=a.universe_id
+             WHERE p.parameter_key=$1 AND p.retired_at IS NULL",
+            &[&key, &user_id],
         )
         .await?
         .and_then(|row| row.get::<_, Option<String>>("current_value"));

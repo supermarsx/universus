@@ -35,6 +35,9 @@ pub struct AuthSessionCreateInput {
 /// How the person behind a new session proved who they are, and from where.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct AuthSessionProof {
+    /// Set only when switching from a verified primary session on this shard.
+    pub season_owner: Option<(i32, i64)>,
+    pub season_session_id: Option<String>,
     /// The hash the password was checked against. The session is refused if it
     /// was replaced in the meantime, so a login that races a password change
     /// cannot outlive it.

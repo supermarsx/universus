@@ -4,6 +4,8 @@
 //! them. New lines also reach open windows through the realtime gateway; after a
 //! gap a window asks for the lines `after` the last one it has.
 
+mod helpbot;
+
 use axum::extract::{Path, Query};
 use axum::http::{header, StatusCode};
 use axum::response::IntoResponse;
@@ -20,6 +22,11 @@ use crate::authorization::{rule, ActorPolicy, RouteAuthorization};
 use crate::response::{bad_request, conflict, not_found, service_unavailable, success, Rejection};
 
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!(
+        "POST",
+        "/api/chat/channels/:channel_id/helpbot",
+        ActorPolicy::Player
+    ),
     rule!("GET", "/api/chat/mentions", ActorPolicy::Player),
     rule!("GET", "/api/chat/channels", ActorPolicy::Player),
     rule!(
@@ -51,6 +58,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
+        .route("/api/chat/channels/:channel_id/helpbot", post(helpbot::ask))
         .route("/api/chat/mentions", get(mentions_handler))
         .route("/api/chat/channels", get(channels_handler))
         .route("/api/chat/channels/:channel_id/lines", get(history_handler))
@@ -167,8 +175,24 @@ async fn mentions_handler(
 async fn channels_handler(AuthUser(user): AuthUser, Extension(database): Db) -> Handled {
     let (user_id, database) = caller(&user, database)?;
     let channels = database.chat_channels(user_id).await.map_err(refuse)?;
+    let max = if helpbot::provider().is_some() {
+        database.helpbot_limit(user_id).await.unwrap_or_default()
+    } else {
+        None
+    };
     Ok(success(
-        channels.iter().map(channel_payload).collect::<Vec<_>>(),
+        channels
+            .iter()
+            .map(|channel| {
+                let mut item = channel_payload(channel);
+                if channel.kind.key() == "help" && channel.mute.is_none() {
+                    if let Some(limit) = max {
+                        item["helpBotMaxChars"] = json!(limit);
+                    }
+                }
+                item
+            })
+            .collect::<Vec<_>>(),
     ))
 }
 

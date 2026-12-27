@@ -66,6 +66,41 @@ async fn two_verified_logins_move_a_paid_prize_only_once() {
     .unwrap();
     let input = json!({"winnerName":"Winner"});
     let change = json!({"seasonId":id,"destinationId":receiver.id});
+    for who in [&winner, &receiver] {
+        let (status, _, response) = ask(&app, who, "", "", Value::Null).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            response["data"],
+            json!({"enabled":false, "prizes":[], "destination":null})
+        );
+    }
+    let refused = ask(&app, &receiver, "/prepare", "", input.clone()).await;
+    assert_eq!(refused.0, 409);
+    assert_eq!(refused.1, "");
+    assert_eq!(refused.2["code"], "prize_invalid");
+    assert_eq!(
+        refused.2,
+        ask(
+            &app,
+            &receiver,
+            "/prepare",
+            "",
+            json!({"winnerName":"Unknown"})
+        )
+        .await
+        .2
+    );
+    sql.batch_execute(
+        "UPDATE universes SET game_settings = game_settings ||
+        jsonb_build_object('gameplay.season_prize_transfers_enabled', 'true'),
+        game_settings_revision=game_settings_revision+1 WHERE id=1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ask(&app, &receiver, "", "", Value::Null).await.2["data"]["enabled"],
+        true
+    );
     assert_eq!(
         ask(&app, &other, "/prepare", "", input.clone()).await.0,
         409
@@ -74,6 +109,7 @@ async fn two_verified_logins_move_a_paid_prize_only_once() {
     assert_eq!(status, 200, "{result}");
     assert!(!proof.is_empty() && !result.to_string().contains(&proof));
     let (_, _, list) = ask(&app, &winner, "", &proof, Value::Null).await;
+    assert_eq!(list["data"]["enabled"], true);
     assert_eq!(list["data"]["destination"]["id"], receiver.id, "{list}");
     assert_eq!(list["data"]["prizes"][0]["darkMatter"], 123);
     assert_eq!(
