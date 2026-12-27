@@ -71,16 +71,22 @@
     try {
       const { planet, planets } = await chosenPlanet(root);
       const [levels, queue, tree, costs] = await Promise.all([
-        api('/api/research'), api('/api/research/queue'), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), api('/api/research/costs')
+        api('/api/research'), api('/api/research/queue'), api('/api/research/tech-tree'), api('/api/research/costs')
       ]);
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
       const running = queue.find(isRunning);
+      const labId = costs.find(cost => cost.planetId)?.planetId;
+      const labOrders = labId && !queue.length ? await api(`/api/planets/${id(labId)}/build-queue`) : [];
+      const demolishing = labOrders.some(order => order.isDemolition);
+      const upgrading = labOrders.some(order => ruleKey(order.buildingType ?? order.itemType) === 'research_lab');
+      const blocked = queue.length ? t('tooltips.research_busy') : demolishing ? t('gameplay.buildings.demolition_busy') : upgrading ? t('refusals.laboratory_upgrading') : '';
       pageHead.fill({
-        place: planet,
+        place: planets.find(item => String(item.id) === String(running?.planetId ?? labId)) || planet,
         running: running && { symbol: 'research', text: t('gameplay.to_level', { name: techName(running.techId), level: numeric(running.levelTarget) }), endsIn: running.finishesInSeconds },
         facts: [
           levelFact(nodes, 'research_lab'),
-          ['research', t('page.research'), t('gameplay.of', { amount: levels.filter((tech) => numeric(tech.level) > 0).length, total: levels.length })]
+          !running && ['research', t('gameplay.research.queue'), t(queue.length ? 'gameplay.paused' : upgrading || demolishing ? 'gameplay.buildings.building' : 'gameplay.idle')],
+          ['tech-tree', t('gameplay.research.list'), t('gameplay.of', { amount: levels.filter((tech) => numeric(tech.level) > 0).length, total: levels.length })]
         ].filter(Boolean)
       });
       const isOpen = (tech) => (nodes.get(ruleKey(tech.techId))?.requirements || []).every((item) => item.met);
@@ -93,19 +99,19 @@
         const quote = quotes.get(key);
         const node = nodes.get(key);
         const level = numeric(tech.level);
-        const { levels: table, badge } = catalogueInfo(quote?.levels, node, techName(key), level);
+        const { levels: table, badge, tree: treeButton } = catalogueInfo(quote?.levels, node, techName(key), level);
         const info = researchBenefits(key, level, nodes) + table;
         if (!isOpen(tech)) return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true,
-          badge, body: requirementList(node.requirements, { onlyMissing: true }) + info
+          badge, tree: treeButton, body: requirementList(node.requirements, { onlyMissing: true }) + info
         });
-        if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true, badge, body: info + `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
+        if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true, badge, tree: treeButton, body: info + `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
         const payer = planets.find((item) => String(item.id) === String(quote.planetId)) || planet;
         const cost = priceOf(quote);
         return orderCard({
-          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, badge, cost, targetLevel: quote.nextLevel, stock: stockOf(payer), seconds: quote.timeSeconds,
+          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, badge, tree: treeButton, cost, targetLevel: quote.nextLevel, stock: stockOf(payer), seconds: quote.timeSeconds,
           body: info + (payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`),
-          action: `<button type="button" data-research="${escapeHtml(tech.techId)}"${queue.length ? ' data-queue-busy' + refusal(t('tooltips.research_busy')) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
+          action: `<button type="button" data-research="${escapeHtml(tech.techId)}"${blocked ? ' data-queue-busy' + refusal(blocked) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
         });
       };
       const tab = (name, label) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${researchTab === name}" data-tab="${name}">${escapeHtml(label)}</button>`;

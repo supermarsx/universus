@@ -117,7 +117,7 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
       mark: '<li class="resource-energy energy-mark"><button type="button" class="tip-word" data-tip="Energy">' + icon('energy') + '<span>82</span></button></li>',
       forecastTime: '<span class="order-time">' + icon('clock') + '<button type="button" class="tip-word" data-tip="Build duration">3h 25m</button></span>',
       forecasts: '<button class="forecast-badge" data-tip="Production">' + icon('metal') + '<span>+2,450/h</span></button>',
-      badge: catalogueInfo([], {}, title, 11, '<div class="building-actions"><button data-build>Build level 12</button><button data-output>' + icon('energy') + '</button><button data-demolish>' + icon('demolish') + '</button></div>').badge
+      ...catalogueInfo([], {}, title, 11), action: '<div class="building-actions"><button data-build>Build level 12</button><button data-output>' + icon('energy') + '</button><button data-demolish>' + icon('demolish') + '</button></div>'
     });
     document.body.style.padding = '12px';
     document.body.innerHTML = '<div hidden>' + ${JSON.stringify(read('static/icons.svg'))} + '</div>' +
@@ -134,9 +134,10 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
     await page.size(width, 940, width < 500);
     const problems = await page.js(`(() => {
       const bad = [];
-      for (const head of document.querySelectorAll('.order-head')) {
+      for (const head of document.querySelectorAll('.building-tools')) {
+        if (head.getBoundingClientRect().top < head.parentElement.querySelector('.order-pay').getBoundingClientRect().bottom) bad.push('actions above costs');
         const [tree, build, output, demolish] = [...head.querySelectorAll('button')].map(button => button.getBoundingClientRect());
-        if (build.left < tree.right || build.left - tree.right > 7 || Math.abs(build.y - tree.y) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('header controls');
+        if (build.left < tree.right || build.left - tree.right > 1 || Math.abs(build.y - tree.y) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('footer controls');
       }
       const boxes = '.cost li, .wait-mark, .order-time, .forecast-badge';
       for (const pay of document.querySelectorAll('.order-pay')) {
@@ -191,4 +192,44 @@ test('queued upgrade details separate a single payment from running demand and s
       $('[data-step="next"] th', dialog).textContent, $('.level-change',dialog).textContent];
   })()`);
   assert.deepEqual(result, ['200 metal','Enough in 20s','Uses 7 energy','Metal/h','4 Next','Change +6']);
+});
+
+test('a busy lab explains the lock without ordering, even after prices update', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(360, 760, true);
+  await page.js(`(() => {
+    document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + read('src/styles/order_readiness.css'))};
+    const texts = { ...${read('locales/en-US/gameplay.json')}, ...${read('locales/en-US/tooltips.json')} };
+    const t = (key, vars = {}) => texts[key].replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
+    const language = 'en-US', signedOutHandlers = new Set(), numeric = Number, escapeHtml = String, icon = String;
+    const $ = (s, root = document) => root.querySelector(s), $$ = (s, root) => root.querySelectorAll(s);
+    ${read('src/client/tooltip.js')}
+    ${shared.slice(0, shared.indexOf('  const FLYING'))}
+    ${shared.slice(shared.indexOf('  function wireOrder'), shared.indexOf('  // --- Unit orders'))}
+    ${buildings.slice(buildings.indexOf('  function buildingActions'), buildings.indexOf('  function wireDemolition'))}
+    ${forecast.slice(forecast.indexOf('  function describeOrder'), forecast.indexOf('  function drawWays'))}
+    const drawWait = line => describeOrder(line, {}, '');
+    const withButtonLock = (_, send) => send(), shell = { refresh() {} };
+    window.operations = [];
+    const notify = () => operations.push('notice');
+    window.showLab = upgradeBusy => {
+      const lab = buildingActions({ buildingType: 'researchLab', currentLevel: 3, nextLevel: 4, quote: {}, upgradeBusy }, 'Laboratory', false, false, null, 0);
+      document.body.innerHTML = '<div class="order-card"><div class="order-action"><p data-shortfall></p>' + lab + '</div><div data-wait></div></div>';
+      wireOrder(document.body, '[data-build]', () => operations.push('order'), () => {});
+      drawWait($('[data-wait]'));
+    };
+    showLab(true);
+  })()`);
+  await page.key('Tab');
+  assert.match(await page.js("document.querySelector('#tip')?.innerText || ''"), /laboratory is busy/);
+  assert.equal(await page.js("getComputedStyle(document.activeElement).filter.includes('grayscale')"), true);
+  await page.key('Enter');
+  await page.js("document.querySelector('[data-build]').click()");
+  assert.deepEqual(await page.js('operations'), []);
+  await page.js("showLab(false), document.querySelector('[data-build]').click()");
+  assert.deepEqual(await page.js('operations'), ['order', 'notice']);
+  assert.deepEqual(page.errors, []);
 });

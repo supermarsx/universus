@@ -21,8 +21,9 @@
     try {
       const { planet } = await chosenPlanet(root);
       const at = `/api/shipyard/${id(planet.id)}`;
-      const [options, queue, tree, preferences] = await Promise.all([
+      const [options, queue, tree, builds, preferences] = await Promise.all([
         api(`${at}/build-options?locked=true`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`),
+        api(`/api/planets/${id(planet.id)}/build-queue`),
         view.note && !root.dataset.siloDismissed && captureApi('/api/themes/current')
       ]);
       const stock = stockOf(planet);
@@ -41,7 +42,7 @@
       root.innerHTML = `
         ${queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) })}
         ${preferences && preferences.value?.showSiloNotice !== false ? view.note() : ''}
-        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0)).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
+        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0, { queue, builds })).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
         ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`;
       const notice = $('[data-silo-notice]', root);
       if (notice) wireDismissibleNotice(notice, 'showSiloNotice', () => {

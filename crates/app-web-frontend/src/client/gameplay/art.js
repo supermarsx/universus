@@ -99,14 +99,14 @@
      * nothing to a screen reader. The same input gives the same text: a page may
      * compare it.
      */
-    function html(key, { size = 88, level = 0, place = null, light = forms.get(key) === 'n' ? currentLight : 'day', lazy = true, catalogue = false } = {}) {
+    function html(key, { size = 88, level = 0, place = null, light = forms.get(key) === 'n' ? currentLight : 'day', lazy = true, catalogue = false, detailArrow = false } = {}) {
       const form = forms.get(key);
       if (!form || !digest || size <= 48) return '';
       if (form === 'p' || form === 'n') {
         const idle = RESTING.get(key);
         const paired = form === 'n';
         const timing = paired ? ` data-portrait-light="${light === 'night' ? 'night' : 'day'}"` : '';
-        return `<span class="art" data-art="${key}"${timing}${catalogue ? ' data-catalogue' : ''}>${image(paired ? variant(key, light) : key, size, lazy)}${idle && forms.has(idle) ? `<span class="rest-frame">${image(idle, size, lazy)}</span>` : ''}</span>`;
+        return `<span class="art" data-art="${key}"${timing}${catalogue ? ' data-catalogue' : ''}>${image(paired ? variant(key, light) : key, size, lazy)}${detailArrow ? '<span aria-hidden="true" class="detail-arrow">↗</span>' : ''}${idle && forms.has(idle) ? `<span class="rest-frame">${image(idle, size, lazy)}</span>` : ''}</span>`;
       }
       const name = form === 's' ? `${key}-${stageOf(level)}-${light}` : `${key}-${light}`;
       return `<span class="art art-ground">${image(`${groundOf(key, place)}-${light}`, size, lazy)}${image(name, size, lazy)}</span>`;

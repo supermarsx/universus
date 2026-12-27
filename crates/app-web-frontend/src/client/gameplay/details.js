@@ -284,7 +284,7 @@
     if (button) return openThing(button);
     // Keep one keyboard stop and return focus to the same card after closing.
     const tree = event.target.closest?.('button[data-building-tree]');
-    if (tree) return openThing(tree.closest('.order-head').querySelector('[data-thing]'), true);
+    if (tree) return openThing(tree.closest('.order-card').querySelector('[data-thing]'), true);
     const image = event.target.closest?.('.order-card > .art, .order-card > .order-icon, .unit-tiles > li > :first-child');
     const title = image?.parentElement.querySelector('button.thing-link[data-thing]');
     if (title) {

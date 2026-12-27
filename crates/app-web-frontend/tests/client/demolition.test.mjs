@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = Object.assign({}, ...['gameplay', 'refusals', 'forecast'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const texts = Object.assign({}, ...['gameplay', 'refusals', 'forecast', 'tooltips'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
 const parts = ['shared', 'fleet', 'buildings', 'moons'].map((part) => read(`src/client/gameplay/${part}.js`)).join('\n');
 const lock = read('src/client/core.js').match(/async function withButtonLock\([\s\S]*?\n {2}\}/)[0];
 const tips = read('src/client/tooltip.js').match(/^  const (?:tipText|refusal) = .*$/gm).join('\n');
@@ -60,9 +60,27 @@ test('only built levels with demolition enabled offer removal, even when no upgr
   assert.match(card({ quote: {} }), /data-build="metalMine".*data-demolish="metalMine"/);
 });
 
-test('the header keeps the tree, build and demolition controls together', () => {
+test('local and linked facility locks stay focusable and clear when the catalogue refreshes', () => {
+  for (const [buildingType, hint] of [['researchLab', 'The laboratory is busy.'], ['shipyard', 'Shipyard is in use']]) {
+    const { card } = page({ buildingType });
+    const upgrade = item => card({ quote: { timeSeconds: 30 }, demolitionBusy: true, ...item })
+      .match(/<button[^>]+data-build="[^"]+"[^>]*>/)[0];
+    const locked = upgrade({ upgradeBusy: true });
+    assert.match(locked, /data-queue-busy aria-disabled="true" data-tip-refused/);
+    assert.ok(locked.includes(hint), locked);
+    const noQuote = card({ upgradeBusy: true, demolitionEnabled: false });
+    assert.ok(noQuote.includes(hint));
+    assert.doesNotMatch(noQuote, /data-build=/);
+    assert.doesNotMatch(locked, / disabled[ >]/);
+    assert.doesNotMatch(upgrade({ upgradeBusy: false }), /aria-disabled|data-queue-busy/);
+    assert.doesNotMatch(upgrade({}), /aria-disabled|data-queue-busy/);
+  }
+  assert.doesNotMatch(page().card({ quote: {}, demolitionBusy: true }), /data-build="metalMine" data-queue-busy/);
+});
+
+test('the footer keeps the tree, build and demolition controls together', () => {
   const html = page().card({ quote: {} }, false, false, new Map([['metal_mine', { requirements: [] }]]));
-  assert.match(html, /class="order-head".*class="building-tools".*data-building-tree.*class="order-action".*data-build="metalMine".*data-demolish=.*class="order-about"/);
+  assert.match(html, /class="order-head".*class="order-about".*class="order-pay".*class="order-action building-tools".*data-building-tree.*data-build="metalMine".*data-demolish=/s);
   assert.equal(html.split('data-build=').length, 2);
 });
 

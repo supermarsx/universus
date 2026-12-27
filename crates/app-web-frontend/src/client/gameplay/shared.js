@@ -81,14 +81,14 @@
     const text = t('gameplay.levels.current') + ' → ' + t('gameplay.required_level');
     const tip = tipCard({ icon: 'lock', title, text, rows });
     const label = [title, ...missing.map(requirementText)].join(' · ');
-    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(t('gameplay.locked'))}</span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
+    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(title)}</span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
-  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, targetLevel = 0, body = '', mark = '', forecasts = '', forecastTime = '', action = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol, portrait = '' }) {
+  function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, targetLevel = 0, body = '', mark = '', forecasts = '', forecastTime = '', action = '', tree = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol, portrait = '' }) {
     const panoramic = /^[btu]-/.test(thing);
     if (portrait && !panoramic && !thing.startsWith('o-')) thing = 'p-' + key;
-    const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic }) : '');
+    const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic, detailArrow: thing.startsWith('b-') }) : '');
     const caption = key => `<span class="order-caption">${escapeHtml(t('gameplay.' + key))}</span>`;
     const duration = cost && (forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''));
     const waiting = cost && stock && !locked ? priceLine(cost, stock, units, key) : '';
@@ -97,7 +97,7 @@
       ${waiting}
       ${duration || forecasts ? `<div class="order-line${forecasts ? ' with-forecasts' : ''}">${duration ? caption('duration') + duration : ''}${forecasts ? `<div class="order-effects">${caption('effects')}<div class="effect-values">${forecasts}</div></div>` : ''}</div>` : ''}
     </div>` : '';
-    return `<li class="order-card${portrait ? ' shop-card' : ''}${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${payment}${action ? `<div class="order-action">${cost && stock && !locked ? '<p class="sr-only" data-shortfall></p>' : ''}${action}</div>` : ''}</li>`;
+    return `<li class="order-card${portrait ? ' shop-card' : ''}${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${payment}${action || tree ? `<div class="order-action${tree ? ' building-tools' : ''}">${cost && stock && !locked ? '<p class="sr-only" data-shortfall></p>' : ''}${tree}${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
   /** The level of a building, for the header of a page. `nodes` are those of the tech tree. */
@@ -178,26 +178,55 @@
 
   // --- Unit orders, used by the shipyard, the defences, the silo and moons ---
 
-  /** How many of a unit the stock pays for, and `space` is left for. */
-  function mostUnits(option, stock, held, space = Infinity) {
-    const paid = ['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => Math.floor(numeric(stock[name]) / numeric(option[name])));
-    const limit = option.maxPerPlanet ?? option.maxPerMoon;
-    const room = limit === undefined || limit === null ? Infinity : Math.max(0, numeric(limit) - held);
-    return Math.min(room, space, ...paid, 100000);
+  /** Queue reservations survive stock ticks. Delivered units already count in held. */
+  function unitLimits(option, held, { queue = [], builds = [], silo } = {}) {
+    const key = ruleKey(option.shipType);
+    const reserved = queue.filter(o => ruleKey(o.shipType ?? o.itemType) === key)
+      .reduce((sum, o) => sum + Math.max(0, numeric(o.count ?? o.quantity) - numeric(o.delivered)), 0);
+    const limit = option.maxPerPlanet ?? option.maxPerMoon ?? (option.class === 'defence' ? 2147483647 : Infinity);
+    const room = Math.max(0, limit - held - reserved);
+    const max = Math.min(option.maxPerOrder ?? 100000, room, silo ? Math.floor(silo.free / silo.perUnit) : Infinity);
+    let reason = '';
+    if (option.available === false) reason = t('gameplay.locked');
+    else if (option.onVacation) reason = t('refusals.on_vacation');
+    else if (builds.some(o => o.isDemolition)) reason = t('gameplay.buildings.demolition_busy');
+    else if (builds.some(o => ruleKey(o.buildingType ?? o.itemType) === 'shipyard')) reason = t('refusals.shipyard_upgrading');
+    else if (queue.length && queue.filter(o => o.status === 'waiting').length >= option.maxWaitingOrders)
+      reason = t('refusals.shipyard_queue_full', { limit: option.maxWaitingOrders });
+    else if (!room) reason = t('refusals.unit_count_full');
+    return { max, reason, silo };
   }
 
-  function unitCard(option, stock, held, space) {
+  function unitBlock(units, quantity) {
+    if (units.reason) return units.reason;
+    const { max, silo } = units;
+    const valid = Number.isSafeInteger(quantity) && quantity > 0;
+    const needed = silo && (valid ? quantity : 1) * silo.perUnit;
+    if (silo && needed > silo.free) return t('refusals.silo_full', { ...silo, needed });
+    if (!max) return t('tooltips.unit_limit');
+    if (!valid) return t('gameplay.whole_number');
+    return quantity > max ? t('refusals.quantity_out_of_range', { max }) : '';
+  }
+
+  function mostUnits(option, stock, units) {
+    if (units.reason) return 0;
+    const paid = ['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => Math.floor(numeric(stock[name]) / numeric(option[name])));
+    return Math.max(0, Math.min(units.max, ...paid));
+  }
+
+  function unitCard(option, stock, held, context) {
     const key = ruleKey(option.shipType);
-    const most = mostUnits(option, stock, held, space);
+    const units = unitLimits(option, held, context);
+    const most = mostUnits(option, stock, units);
     const field = `count-${key}`;
     const name = unitName(key);
-    const why = most >= 1 ? '' : refusal(t(affordable(option, stock) ? 'tooltips.unit_limit' : 'tooltips.unit_short'));
+    const why = most >= 1 ? '' : refusal(unitBlock(units, 1) || t('tooltips.unit_short'));
     const short = formatCompact(most);
     return orderCard({
       symbol: `u-${key}`, title: name, about: aboutUnit(key), key,
       badge: ownedChip(held),
-      cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, units: { held, space, maxPerPlanet: option.maxPerPlanet, maxPerMoon: option.maxPerMoon }, seconds: option.buildTimeSeconds,
-      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" placeholder="0"><button type="button" class="secondary compact-button" data-most="${most}"${why || (short === formatNumber(most) ? '' : tipText(formatNumber(most)))} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: short }))}</button><button type="submit"${why} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
+      cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, units, seconds: option.buildTimeSeconds,
+      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" required max="${units.max}" placeholder="0"><button type="button" class="secondary compact-button" data-most="${most}"${why || (short === formatNumber(most) ? '' : tipText(formatNumber(most)))} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: short }))}</button><button type="submit"${refusal(unitBlock(units, 0) || t('gameplay.whole_number'))} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
     });
   }
 
@@ -215,21 +244,26 @@
       const input = $('input', form);
       const option = options.find((item) => item.shipType === form.dataset.unit);
       const total = () => {
-        const count = Math.floor(numeric(input.value));
-        feedback(form, count > 0 ? t('gameplay.order_total', {
+        const count = Number(input.value);
+        feedback(form, Number.isSafeInteger(count) && count > 0 && count <= Number(input.max) ? t('gameplay.order_total', {
           price: listFormat.format(['metal', 'crystal', 'deuterium'].filter((name) => numeric(option[name]) > 0).map((name) => t('gameplay.amount_of', { amount: option[name] * count, name: resourceName(name) }))),
           time: formatDuration(option.buildTimeSeconds * count)
         }) : '');
         const line = $('[data-wait]', form.closest('.order-card'));
-        line.dataset.count = Math.max(1, count);
         drawWait(line);
       };
       input.addEventListener('input', total);
-      $('[data-most]', form).addEventListener('click', (event) => { input.value = event.currentTarget.dataset.most; total(); input.focus(); });
+      $('[data-most]', form).addEventListener('click', (event) => {
+        if (event.currentTarget.getAttribute('aria-disabled') === 'true') return;
+        input.value = event.currentTarget.dataset.most;
+        total();
+        input.focus();
+      });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         const quantity = Number(input.value);
-        if (!Number.isInteger(quantity) || quantity < 1) {
+        if (!Number.isSafeInteger(quantity) || quantity < 1) {
+          total();
           feedback(form, t('gameplay.whole_number'), true);
           return input.focus();
         }
@@ -246,6 +280,8 @@
           }
           shell.refresh();
           reload();
+        }).finally(() => {
+          if (form.isConnected) drawWait($('[data-wait]', form.closest('.order-card')));
         });
       });
     });

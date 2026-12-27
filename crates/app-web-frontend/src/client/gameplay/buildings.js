@@ -135,13 +135,10 @@
     return `<button class="secondary" type="button" data-output="${field}" aria-haspopup="dialog" aria-label="${escapeHtml(label + ' · ' + name)}"${tipText(label)}${output.paused ? ' disabled' : ''}>${icon('adjust-output')}</button>`;
   }
 
-  function catalogueInfo(rows, node, name, level, controls = '') {
+  function catalogueInfo(rows, node, name, level) {
     const levels = rows?.length ? `<template data-levels="${escapeHtml(JSON.stringify(rows))}"></template>` : '';
     const tree = node ? `<button type="button" class="tool building-tree" data-building-tree aria-haspopup="dialog" aria-label="${escapeHtml(t('gameplay.research.tree') + ' · ' + name)}"${tipText(t('gameplay.research.tree'))}>${icon('tech-tree')}</button>` : '';
-    const badge = controls
-      ? levelChip(level) + `<div class="building-tools">${tree}<div class="order-action">${controls}</div></div>`
-      : tree + levelChip(level);
-    return { levels, badge };
+    return { levels, badge: levelChip(level), tree };
   }
 
   function wireCatalogueTrees(root, nodes) {
@@ -303,14 +300,13 @@
     const name = buildingName(key);
     const action = buildingActions(item, name, busy, demolishing, output, queueSize);
     const node = nodes?.get(key);
-    const shortfall = item.quote && stock ? '<p class="sr-only" data-shortfall></p>' : '';
-    const { levels, badge } = catalogueInfo(item.levels, node, name, item.currentLevel, shortfall + action);
+    const { levels, badge, tree } = catalogueInfo(item.levels, node, name, item.currentLevel);
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
       const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
         : item.missingRequirements?.length ? requirementList(item.missingRequirements)
           : `<p class="order-reason">${icon('info')}${escapeHtml(moonRefusal(item.refusalCode, item) || item.unavailableReason || '')}</p>`;
-      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge, body: reason + levels });
+      return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge, tree, action, body: reason + levels });
     }
     const comparison = plan && !demolishing ? buildingEstimates(item, key, energy, plan) : null;
     const figures = comparison?.figures ?? buildingFigures(key, energy);
@@ -318,7 +314,7 @@
       forecastBadge(resource, label, before, after, deficit, comparison?.hint));
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + improvementBadge(item, key, comparison ? plan : null), body: levels
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, tree, action, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + improvementBadge(item, key, comparison ? plan : null), body: levels
     });
   }
 
@@ -328,9 +324,16 @@
     const level = numeric(item.currentLevel);
     const seconds = numeric(item.demolitionSeconds);
     const type = escapeHtml(item.buildingType);
-    const unavailable = demolishing ? ' data-queue-busy' + refusal(t('gameplay.buildings.demolition_busy'))
-      : item.queueLimit > 0 && queueSize >= item.queueLimit ? ' data-queue-busy' + refusal(t('refusals.building_queue_full', { limit: item.queueLimit })) : '';
-    const build = item.quote ? `<button type="button" data-build="${type}"${unavailable} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
+    // A linked laboratory can be busy even if this colony has no orders.
+    // Keep the quote visible, but never let stock updates clear the refusal.
+    let reason = '';
+    if (item.upgradeBusy) {
+      reason = ruleKey(item.buildingType) === 'research_lab'
+        ? t('tooltips.research_busy') : t('refusals.building_in_use', { building: name });
+    } else if (demolishing) reason = t('gameplay.buildings.demolition_busy');
+    else if (item.queueLimit > 0 && queueSize >= item.queueLimit) reason = t('refusals.building_queue_full', { limit: item.queueLimit });
+    const unavailable = reason ? ' data-queue-busy' + refusal(reason) : '';
+    const build = item.quote || item.upgradeBusy ? `<button type="button"${item.quote ? ` data-build="${type}"` : ''}${unavailable} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
     const adjust = output && level > 0 ? buildingOutput(ruleKey(item.buildingType), name, output) : '';
     const canDemolish = item.demolitionEnabled && level > 0 && seconds > 0;
     if (!adjust && !canDemolish) return build;

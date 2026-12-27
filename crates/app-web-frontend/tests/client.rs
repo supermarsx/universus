@@ -34,6 +34,7 @@ fn browser_script_tests_pass() {
             "status.test.mjs",
             "tooltip.test.mjs",
             "forecast.test.mjs",
+            "unit_orders.test.mjs",
             "answers.test.mjs",
             "energy.test.mjs",
             "page_head.test.mjs",

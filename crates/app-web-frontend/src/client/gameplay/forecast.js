@@ -250,11 +250,15 @@
     // Older gateways only send the raw stock for the other colonies.
     const outlook = outlookFor(stock) ?? outlookOf(stock.place ?? stock, {});
     const now = serverNow();
-    const count = Math.max(1, numeric(line.dataset.count));
+    // Use the live field even after browser restoration or an autofill. Keep
+    // the one-unit price forecast visible until a valid amount is entered.
+    const quantity = units ? Number($('.unit-form input', line.closest('.order-card')).value) : 1;
+    const blocked = units && (outlook.onVacation ? t('refusals.on_vacation') : unitBlock(units, quantity));
+    const count = units ? (blocked ? 1 : quantity) : Math.max(1, numeric(line.dataset.count));
     const whole = Object.fromEntries(Object.entries(cost).map(([name, amount]) => [name, numeric(amount) * count]));
     const wait = waitFor(whole, outlook, now);
     const present = Object.fromEntries(STOCKS.map((name) => [name, Math.floor(stockAt(outlook, name, now))]));
-    const most = units ? mostUnits({ ...cost, ...units }, present, units.held, units.space ?? Infinity) : 0;
+    const most = units && !outlook.onVacation ? mostUnits(cost, present, units) : 0;
     const isShort = wait.seconds !== 0;
     const isMoon = Boolean(stock.moon);
     const reasons = blockers(whole, wait.missing, outlook);
@@ -262,17 +266,19 @@
     line.classList.toggle('is-stuck', Boolean(wait.why));
     const mark = $('[data-mark]', line);
     if (!isShort) drawMark(mark, {});
-    else if (wait.why) drawMark(mark, { icons: [noWaitIcon(wait, isMoon), 'warning'], label: noWaitName(wait, isMoon) });
+    else if (wait.why) {
+      const label = [...new Set((reasons.length ? reasons : [wait]).map(reason => noWaitName(reason, isMoon)))].join(' · ');
+      drawMark(mark, { icons: ['warning'], text: label, label });
+    }
     else {
       const label = t('forecast.enough_in', { time: waitText(wait.seconds) });
       drawMark(mark, { icons: ['wait'], text: label, label });
     }
     drawWays($('[data-ways]', line), isShort ? shortcuts(wait, outlook.planet) : []);
     const shortfall = orderShortfall(wait);
-    const limit = units && count > most && !shortfall ? t('tooltips.unit_limit') : '';
-    describeOrder(line, mark, shortfall || limit);
+    describeOrder(line, mark, blocked || shortfall);
     drawPrice(line, cost, { ...present, energy: outlook.energy });
-    if (units) drawMost(line, most, cost, present);
+    if (units) drawMost(line, most, outlook.onVacation ? t('refusals.on_vacation') : unitBlock(units, 1));
   }
 
   /** Show the whole order's exact shortfall, including free energy when required. */
@@ -296,7 +302,7 @@
     }
     // A stock update cannot cancel a queue restriction or a command in flight.
     if (button.dataset.pending === 'true' || button.hasAttribute('data-queue-busy')) return;
-    if ((button.dataset.tip ?? '') !== reason) refuse(button, reason);
+    if ((button.dataset.tip ?? '') !== reason || (button.getAttribute('aria-disabled') === 'true') !== Boolean(reason)) refuse(button, reason);
   }
 
   /** Recheck at activation too. A reactor can burn fuel between two clock ticks. */
@@ -330,14 +336,14 @@
   }
 
   /** The form beside it: how many can be ordered, and why none. */
-  function drawMost(line, most, cost, present) {
+  function drawMost(line, most, blocked) {
     const form = $('.unit-form', line.closest('.order-card'));
     const button = form && $('[data-most]', form);
-    if (!button || button.dataset.most === String(most)) return;
+    const why = most ? '' : blocked || t('tooltips.unit_short');
+    if (!button || (button.dataset.most === String(most) && (!why || button.dataset.tip === why))) return;
     button.dataset.most = most;
     button.textContent = t('gameplay.most', { amount: formatCompact(most) });
     button.setAttribute('aria-label', t('gameplay.most_named', { name: unitName(form.dataset.unit), amount: most }));
-    const why = most ? '' : t(affordable(cost, present) ? 'tooltips.unit_limit' : 'tooltips.unit_short');
     refuse(button, why);
     if (most && formatCompact(most) !== formatNumber(most)) button.dataset.tip = formatNumber(most);
   }
