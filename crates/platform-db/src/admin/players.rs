@@ -282,6 +282,19 @@ impl Database {
             .await?
             .map_or(Value::Null, |row| row.get("levels"));
         let personal = if parts.personal {
+            // Enrollment dates only. Never return phone numbers, factor secrets,
+            // credential IDs or session proofs in the verification summary.
+            let verification: Value = transaction.query_one(
+                "SELECT jsonb_build_object(
+                    'emailAtUnix', CASE WHEN u.email_verified THEN EXTRACT(EPOCH FROM u.email_verified_at)::BIGINT END,
+                    'phoneVerified', COALESCE(u.phone_verified, FALSE),
+                    'phoneAtUnix', CASE WHEN u.phone_verified THEN EXTRACT(EPOCH FROM u.phone_verified_at)::BIGINT END,
+                    'authenticatorAtUnix', EXTRACT(EPOCH FROM f.confirmed_at)::BIGINT,
+                    'passkeys', (SELECT COUNT(*) FROM auth_passkeys p WHERE p.user_id = u.id),
+                    'lastPasskeyAtUnix', (SELECT EXTRACT(EPOCH FROM MAX(p.created_at))::BIGINT FROM auth_passkeys p WHERE p.user_id = u.id)
+                 ) FROM users u LEFT JOIN auth_second_factors f ON f.user_id = u.id WHERE u.id = $1",
+                &[&user_id],
+            ).await?.get(0);
             let sessions = transaction
                 .query(
                     "SELECT jsonb_build_object(
@@ -296,6 +309,7 @@ impl Database {
                 .await?;
             Some(json!({
                 "email": account.get::<_, String>("email"),
+                "verification": verification,
                 "emailVerified": account.get::<_, bool>("email_verified"),
                 "isBot": account.get::<_, bool>("is_bot"),
                 "lastLoginAtUnix": account.get::<_, Option<i64>>("last_login"),

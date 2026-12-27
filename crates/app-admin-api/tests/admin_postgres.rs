@@ -1181,6 +1181,7 @@ async fn act_001_personal_data_is_for_those_who_may_see_it_and_viewing_is_record
         assert_eq!(player["personal"].is_object(), personal);
         assert_eq!(player["darkMatterLedger"].is_array(), ledger);
         assert_eq!(player.to_string().contains("example.test"), personal);
+        assert_eq!(player["personal"]["verification"].is_object(), personal);
         assert!(!player.to_string().contains("argon2"));
         let entry = site.audited().await;
         assert_eq!(
@@ -3225,5 +3226,10 @@ async fn superadmin_verifies_only_the_reviewed_address_with_a_fresh_proof_and_re
     assert_eq!(site.number("SELECT COUNT(*) FROM communication_verified_contacts WHERE verification_method='admin_override' AND version=1").await,1);
     let result = site.read(&path, &owner).await;
     assert_eq!(result["personal"]["emailVerified"], true);
+    let verification = &result["personal"]["verification"];
+    assert!(verification["emailAtUnix"].as_i64().unwrap() > 0);
+    assert_eq!(verification["passkeys"], 0);
+    assert_eq!(verification["phoneVerified"], false);
+    assert!(verification["phoneAtUnix"].is_null());
     assert_eq!(result["canVerifyEmail"], false);
 }

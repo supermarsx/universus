@@ -43,3 +43,17 @@
 @media (max-height: 32rem) {
   .player-results .several { position: static; }
 }
+
+.player-actions, .player-checks {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .6rem; margin: 0;
+}
+.player-actions > div, .player-checks > div {
+  padding: .7rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--deck); min-width: 0; overflow-wrap: anywhere;
+}
+.player-actions h3, .player-checks dt { font-size: .85rem; font-weight: 600; margin: 0 0 .45rem; }
+.player-actions .button-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+.player-actions button { min-width: 0; max-width: 100%; white-space: normal; }
+.player-checks dd { margin: 0; }
+.player-checks small { display: block; margin-block-start: .4rem; color: var(--muted); font-variant-numeric: tabular-nums; }

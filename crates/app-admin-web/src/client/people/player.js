@@ -49,6 +49,46 @@
     ].join('');
   }
 
+  function playerActions(row) {
+    const group = (title, items) => {
+      const actions = items.filter(Boolean).join('');
+      return actions ? `<div><h3>${escapeHtml(title)}</h3><div class="button-row">${actions}</div></div>` : '';
+    };
+    const groups = [
+      group(t('people.controls.access'), [
+        row.canViewGame && button('view', t('people.view')),
+        row.canVerifyEmail && row.personal?.email && button('verify-email', t('people.verify_email'), { tone: 'danger' })
+      ]),
+      group(t('people.controls.moderation'), [
+        can('user:warn') && button('warn', t('people.warn')),
+        can('user:mute') && button('mute', t('people.mute')),
+        can('user:ban') && (row.banned ? button('unban', t('people.unban')) : button('ban', t('people.ban'), { tone: 'danger' }))
+      ]),
+      group(t('people.controls.payments'), [
+        can('payments:refund') && button('dark-matter', t('people.dark_matter')),
+        can('payments:refund') && button('gift', t('people.gift'))
+      ])
+    ].join('');
+    return groups ? section(t('people.controls.title'), `<div class="player-actions">${groups}</div>`) : '';
+  }
+
+  function playerChecks(row) {
+    const v = row.personal?.verification;
+    if (!v || row.personal.isBot) return '';
+    const check = (title, active, date, isFactor = false, extra = '') => {
+      const label = isFactor ? t(active ? 'people.controls.active' : 'people.controls.inactive')
+        : t(active ? 'people.controls.verified' : 'people.verify_email.pending');
+      const when = date ? extra + time(date) : say('people.controls.unknown');
+      return `<div><dt>${escapeHtml(title)}</dt><dd>${statusChip(label, active ? 'good' : '')}${active ? `<small>${when}</small>` : ''}</dd></div>`;
+    };
+    return section(t('people.controls.checks'), `<dl class="player-checks">${[
+      check(t('people.email'), row.personal.emailVerified, v.emailAtUnix),
+      check(t('people.controls.phone'), v.phoneVerified, v.phoneAtUnix),
+      check(t('people.controls.totp'), Boolean(v.authenticatorAtUnix), v.authenticatorAtUnix, true),
+      check(t('people.controls.keys') + ' · ' + formatNumber(v.passkeys), v.passkeys > 0, v.lastPasskeyAtUnix, true, say('people.controls.latest') + ' · ')
+    ].join('')}</dl>`);
+  }
+
   function personalOf(row) {
     if (!row.personal) return `<p>${say('people.personal.hidden')}</p>`;
     const { email, lastLoginAtUnix, sessions } = row.personal;
@@ -225,21 +265,14 @@
       try { [row] = await Promise.all([rowApi(`/api/admin/users/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
       const own = row.id === ownId;
-      const tools = own ? '' : [
-        row.canViewGame ? button('view', t('people.view')) : '',
-        row.canVerifyEmail && row.personal?.email ? button('verify-email', t('people.verify_email'), { tone: 'danger' }) : '',
-        can('user:warn') ? button('warn', t('people.warn')) : '',
-        can('user:mute') ? button('mute', t('people.mute')) : '',
-        can('payments:refund') ? button('dark-matter', t('people.dark_matter')) : '',
-        can('payments:refund') ? button('gift', t('people.gift')) : '',
-        can('user:ban') ? (row.banned ? button('unban', t('people.unban')) : button('ban', t('people.ban'), { tone: 'danger' })) : ''
-      ].join('');
+      const tools = own ? '' : playerActions(row);
       const levels = Object.entries(row.research || {}).filter(([, level]) => numeric(level) > 0);
       root.innerHTML = `${back('/players', t('people.back'))}
-        <section class="panel player-head"><div class="panel-heading"><h2>${written(row.username)} ${row.banned ? statusChip(t('people.banned'), 'danger') : ''}${row.onVacation ? statusChip(t('people.vacation')) : ''}${inactivityChip(row)}${row.roles.length ? statusChip(row.roles.map(pretty).join(', '), 'good') : ''}</h2><div class="button-row">${tools}</div></div>
+        <section class="panel player-head"><div class="panel-heading"><h2>${written(row.username)} ${row.banned ? statusChip(t('people.banned'), 'danger') : ''}${row.onVacation ? statusChip(t('people.vacation')) : ''}${inactivityChip(row)}${row.roles.length ? statusChip(row.roles.map(pretty).join(', '), 'good') : ''}</h2></div>
           ${own ? `<p class="callout">${say('people.own')}</p>` : ''}
           ${facts([[t('people.id'), escapeHtml(String(row.id))], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
         </section>
+        ${tools}${playerChecks(row)}
         <section class="panel">${tabbed(t('people.parts'), [
           ['colonies', t('people.colonies'), `<div class="sites">${row.planets.map((site) => siteCard(site, false)).join('')}${row.moons.map((site) => siteCard(site, true)).join('')}</div>${row.planets.length ? '' : emptyState(t('people.colonies.none'))}`],
           ['work', t('people.work'), `${dataTable({

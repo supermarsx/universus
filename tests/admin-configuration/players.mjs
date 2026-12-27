@@ -6,6 +6,7 @@ import { browser } from './driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-admin-web/' + file, import.meta.url), 'utf8');
 const common = read('src/client/people/common.js');
+const playerDetail = read('src/client/people/player.js');
 const components = read('../app-web-frontend/src/client/components.js');
 const css = ['tokens', 'base', 'components'].map(file => read('../app-web-frontend/src/styles/' + file + '.css'))
   .concat(read('src/styles/admin.css'), read('src/styles/players.css')).join('\n')
@@ -43,6 +44,9 @@ try {
     ${common.slice(common.indexOf('const DAY ='),common.indexOf('  function act('))}
     ${common.slice(common.indexOf('function wireActions('),common.indexOf('  /** Tabs.'))}
     ${read('src/client/people/players.js')}
+    ${components.split('\n').find(line => line.includes('const statusChip ='))}
+    ${playerDetail.slice(playerDetail.indexOf('  function playerActions'), playerDetail.indexOf('  function personalOf'))}
+    window.summary = row => { $('main').innerHTML = playerActions(row) + playerChecks(row); };
     window.draw=()=>showPlayers($('main'));
     await draw();
   })()`);
@@ -65,6 +69,19 @@ try {
   await tab.js('(rights=["user:read"], draw())');
   assert(await tab.js('!document.querySelector("[data-select-page],[data-pick],[name=email],[name=inactivity]")'));
   for (const width of [320, 680, 1024, 1440]) {
+    await tab.size(width, 800, width < 680);
+    assert(await tab.js(fits), String(width));
+  }
+  await tab.js('summary({})');
+  assert(await tab.js('!document.querySelector(".player-actions, .player-checks")'));
+  await tab.js(`rights=['user:warn','user:ban','user:personal'], summary({
+    canVerifyEmail:true, canViewGame:true, personal:{email:'hidden@example.test', emailVerified:false,
+      verification:{phoneVerified:true,phoneAtUnix:1700000000,authenticatorAtUnix:1700000001,passkeys:2,lastPasskeyAtUnix:1700000002}}
+  })`);
+  assert(await tab.js('document.querySelectorAll(".player-checks time").length === 3'));
+  assert(await tab.js('!!document.querySelector("[data-act=verify-email]") && !document.querySelector("[data-act=gift]")'));
+  assert(await tab.js('!document.body.innerText.includes("hidden@example.test")'));
+  for (const width of [320, 680, 1440]) {
     await tab.size(width, 800, width < 680);
     assert(await tab.js(fits), String(width));
   }
