@@ -1,0 +1,35 @@
+name: Documentation correction
+description: Report missing, misleading or outdated guidance.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. For vulnerabilities use [private reporting](https://github.com/supermarsx/universus/security/advisories/new). For account or billing help contact your game operator.
+  - type: textarea
+    id: location
+    attributes:
+      label: Document or guide chapter
+      description: Give a repository path, heading or in-game help chapter and language.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is unclear or incorrect?
+      description: Explain what you tried to learn and where the instructions fell short.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested correction
+      description: Optional replacement text or example.
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public information
+      options:
+        - label: I removed credentials, server addresses, admin URLs and player data from this report and its attachments.
+          required: true

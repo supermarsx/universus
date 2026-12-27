@@ -1,0 +1,49 @@
+name: Bug report
+description: Report an ordinary, reproducible software defect.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. For vulnerabilities use [private reporting](https://github.com/supermarsx/universus/security/advisories/new). For account or billing help contact your game operator.
+  - type: textarea
+    id: version
+    attributes:
+      label: Version and environment
+      description: Commit or release, browser and OS, or deployment mode. Omit real hostnames.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Start from a test account or a clean local installation.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What should happen?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What happened instead? Include only redacted messages.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Additional evidence
+      description: Optional sanitized screenshots, workarounds or last working version.
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public information
+      options:
+        - label: I removed credentials, server addresses, admin URLs and player data from this report and its attachments.
+          required: true

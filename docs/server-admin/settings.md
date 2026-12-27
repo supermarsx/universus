@@ -242,6 +242,11 @@ What counts as suspicious is not set here but on the page "Cheating rules" of th
 | --- | --- | --- |
 | `ANTICHEAT_INTERVAL_SECS` | `300` | Rest between two rounds of the rules |
 | `ANTICHEAT_SLICE_INTERVAL_SECS` | `2` | Rest between two short slices of a round |
+| `HELPBOT_LLM_PROVIDER` | `off` | Set `generic` or `anthropic` to match questions against guide passages. Also enable HelpBot in the game settings for the intended universe. See [HelpBot configuration](../seasonal-play-and-helpbot.md) |
+| `HELPBOT_LLM_API_KEY`, `HELPBOT_LLM_API_KEY_FILE` | empty | Supply a key or a mounted file containing it. Choose one method only |
+| `HELPBOT_LLM_MODEL`, `HELPBOT_LLM_ENDPOINT` | empty | The generic provider requires both |
+| `HELPBOT_LLM_ALLOW_PRIVATE` | `false` | Allow an endpoint on a private network only for a trusted provider you operate |
+| `HELPBOT_LLM_TIMEOUT_SECS` | `15` | Seconds to wait for a guide match |
 | `ANTICHEAT_LLM_PROVIDER` | `off` | `anthropic` or `generic`: a language model comments on cases, for staff only. It decides nothing |
 | `ANTICHEAT_LLM_API_KEY` | empty | Its key |
 | `ANTICHEAT_LLM_MODEL`, `ANTICHEAT_LLM_ENDPOINT` | empty | `generic` needs both |

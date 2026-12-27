@@ -161,3 +161,10 @@ test('a test in the table of requirements must exist, also under a short name', 
   assert.equal(wrong.length, 3, String(wrong));
   assert.match(wrong[0], /:3: there is no test one\/it::it_work$/);
 });
+
+test('provider prefixes count as the keys read by the settings reader', () => {
+  const keys = programSettings('Self::read_for(variable, "TEST_LLM"); variable(&format!("{prefix}_{name}")); text("API_KEY_FILE"); needed("MODEL", "");');
+  assert.ok(keys.has('TEST_LLM_API_KEY_FILE'));
+  assert.ok(keys.has('TEST_LLM_MODEL'));
+  assert.ok(!keys.has('TEST_LLM'));
+});

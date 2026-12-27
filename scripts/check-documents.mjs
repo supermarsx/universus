@@ -277,7 +277,12 @@ export function programSettings(source) {
   const word = '"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"';
   const names = new Set();
   for (const [, call, name] of body.matchAll(new RegExp(`(\\w+)!?\\(\\s*(?:&?\\w+,\\s*)?${word}`, 'g'))) {
-    if (!NO_SETTINGS.has(call)) names.add(name);
+    // The provider reader builds keys from the prefix and literal suffixes.
+    if (call === 'read_for' && name.endsWith('_LLM') && body.includes('format!("{prefix}_{name}")')) {
+      for (const [, suffix] of body.matchAll(/\b(?:text|needed|number)\("([A-Z][A-Z_0-9]*)"/g)) {
+        names.add(`${name}_${suffix}`);
+      }
+    } else if (!NO_SETTINGS.has(call)) names.add(name);
   }
   for (const [, name] of body.matchAll(new RegExp(`(?:const \\w+: &(?:'static )?str =|interval_env:)\\s*${word}`, 'g'))) {
     names.add(name);
@@ -320,7 +325,10 @@ function settingsOf(known) {
     if (!/^crates\/(?!platform-testkit\/)[\w-]+\/src\/.*\.rs$/.test(file)) continue;
     const text = known.textOf(file);
     for (const [, name] of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g)) written.add(name);
-    if (!/(^|\/)(tests?|fake)(\/|\.rs$)|_tests?\.rs$/.test(file)) for (const name of programSettings(text)) asked.add(name);
+    if (!/(^|\/)(tests?|fake)(\/|\.rs$)|_tests?\.rs$/.test(file)) for (const name of programSettings(text)) {
+      asked.add(name);
+      written.add(name);
+    }
   }
   const example = new Set([...known.textOf('.env.example').matchAll(/^#? ?([A-Z][A-Z0-9_]+)=/gm)].map((one) => one[1]));
   return { compose: composeSettings(compose), asked, written, example };

@@ -8,8 +8,6 @@ Mine metal, crystal and deuterium. Raise buildings, research technologies, send 
 
 You play in a browser and install nothing. Whoever runs the game hosts it on their own server, with Docker Compose.
 
-> **In testing, not released.** You can play it on your own machine, but it is not ready for real players yet. [What is still missing](#state-of-the-project)
-
 [Try it](#try-it-on-your-machine) · [Run it on a server](#run-it-on-a-server) · [How it is built](#how-it-is-built) · [Change it](#change-it) · [All documents](docs/README.md)
 
 <!-- SCREENSHOTS: three or four from the final version go here: overview with the home world, galaxy map, battle report, admin site. Each with an alternative text. -->
@@ -39,17 +37,6 @@ New and weaker players are protected from strong ones, and holidays can be taken
 - **Privacy tools:** export, correction and erasure of an account, legal holds, and deletion of old records.
 - **Encrypted backups** that are restored on trial, with recovery to a chosen minute; monitoring with dashboards and alerts.
 - **Computer players** to fill a new universe, always marked as such.
-
-## State of the project
-
-The game is complete enough to play from the first mine to a war between alliances, and it has automatic tests that run against a real database. These things are missing before a release:
-
-- **Tried only against imitations:** the payment providers, mail and SMS providers, and sign-in through Google, Discord and GitHub. Nobody has made a real payment yet. Sign-in through authentik was tested with the real program.
-- **Translations** were written by machine. Native speakers have not reviewed them yet.
-- **Terms and privacy policy** are placeholders. Each operator has to write their own, with legal advice.
-- **The last proofs** have not been passed: a full journey through the game with two databases, twice in a row, and a load run with a million actions. So there is no promise here about how many players a server can carry.
-
-[Before launch](docs/before-launch.md) lists what an operator has to supply and decide. [Where the program differs](specification/spec.md#8-where-the-program-differs) lists what is still missing compared with the specification.
 
 ## Try it on your machine
 
@@ -150,6 +137,8 @@ More in [Architecture](docs/architecture.md) and [Crates](specification/spec-rus
 
 ## Change it
 
+See the [contribution guide](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md) and [support options](SUPPORT.md). Use the [issue forms](https://github.com/supermarsx/universus/issues/new/choose) for public bugs and suggestions.
+
 You need Rust through [rustup](https://rustup.rs/), which installs the version that `rust-toolchain.toml` names, Node 24 for the scripts of the pages, and Docker for tests with a database.
 
 Before a push, run what CI runs first:
@@ -172,6 +161,8 @@ node scripts/check-documents.mjs
 **A new ship or defence.** Its costs, strength and requirements go into the table in `crates/game-economy/src/units.rs`, the only place for them; engines are in `crates/game-fleet`. It also needs columns in a new database step, its name in every language, and an icon. Searching for `light_fighter` shows every place.
 
 ## Security
+
+Read the [security policy](SECURITY.md) for reporting instructions and supported versions.
 
 **Found a weakness?** Please do not open a public issue. [Report it privately on GitHub](https://github.com/supermarsx/universus/security/advisories/new), or use "Report a vulnerability" on the Security tab of the repository.
 
