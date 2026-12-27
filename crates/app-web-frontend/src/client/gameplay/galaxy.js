@@ -65,7 +65,7 @@
           <p class="field-hint" id="galaxy-status" role="status"></p>
         </form>
         <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.galaxy'))}">${tab('system', t('gameplay.galaxy.system_map'), true)}${tab('stars', t('gameplay.galaxy.galaxy_map'), false)}${tab('colonies', t('gameplay.galaxy.colonies'), false)}${tab('debris', t('gameplay.galaxy.debris'), false)}</div>
-        <div id="panel-system" role="tabpanel" aria-labelledby="tab-system"><div class="map-frame"><canvas id="system-map" aria-hidden="true"></canvas></div><div id="slot-choice" aria-live="polite"></div><section class="panel" id="system-list"></section></div>
+        <div id="panel-system" role="tabpanel" aria-labelledby="tab-system"><div class="map-frame"><canvas id="system-map" aria-hidden="true"></canvas><button type="button" class="tip-word system-sun" hidden></button></div><div id="slot-choice" aria-live="polite"></div><section class="panel" id="system-list"></section></div>
         <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p>
           <div class="inline-form">
             <label>${escapeHtml(t('gameplay.galaxy.system'))}<select id="star-system" required></select></label>
@@ -398,8 +398,34 @@
   /** How large a star is drawn, 0 to 1: a giant is not a hundred times a dwarf on paper. */
   const starSize = (radius) => Math.max(0, Math.min(1, (Math.log10(Math.max(.2, numeric(radius))) + .6) / 2.05));
 
+  function describeSun(button, view) {
+    const { letter, kelvin, radius, orbits = [] } = view.star;
+    const amount = n => numeric(n).toLocaleString(language, { maximumFractionDigits: 3 });
+    const title = `[${view.galaxy}:${view.system}] · ${letter} · ${t(`gameplay.galaxy.star_${letter.toLowerCase()}`)}`;
+    const rows = [
+      [t('gameplay.overview.temperature'), amount(kelvin) + ' K'],
+      [t('gameplay.galaxy.solar_radius'), amount(radius) + ' R☉'],
+      [t('gameplay.galaxy.inhabited'), view.slots.filter(slot => slot.planetName).length + ' / ' + view.positions]
+    ];
+    if (orbits.length) rows.push([t('gameplay.galaxy.orbit_span'), amount(orbits[0]) + ' – ' + amount(orbits.at(-1)) + ' AU']);
+    button.setAttribute('aria-label', title);
+    button.dataset.tipCard = JSON.stringify({ icon: 'energy', title, rows });
+  }
+
+  // The star is clipped by the canvas edge. Keep its input area on the
+  // visible segment and short of the innermost planet as the map rotates.
+  function positionSun(button, along, disc, tall) {
+    const depth = Math.max(40, disc - along * .05 + 4);
+    const span = 2 * Math.sqrt(Math.max(0, disc ** 2 - (along * .05) ** 2));
+    button.style.width = (tall ? span : depth) + 'px';
+    button.style.height = (tall ? depth : span) + 'px';
+    button.classList.toggle('is-tall', tall);
+    button.hidden = false;
+  }
+
   /** The planets of one system on their orbits, the sun at one side. */
   function systemCanvas(canvas, onPick) {
+    const sunButton = canvas.nextElementSibling;
     let view = null;
     let stopClocks = [];
     function release() {
@@ -441,6 +467,7 @@
       const [face, limb, halo] = starTones(view.star.letter);
       // It lies half outside the map; the largest still ends before the first planet.
       const disc = along * (.068 + .042 * starSize(view.star.radius));
+      positionSun(sunButton, along, disc, tall);
       const glow = context.createRadialGradient(centre.x, centre.y, disc * .9, centre.x, centre.y, along * .24);
       glow.addColorStop(0, limb);
       glow.addColorStop(.18, halo);
@@ -556,6 +583,7 @@
       draw(next, moved) {
         release();
         view = next;
+        describeSun(sunButton, view);
         for (const body of next.slots.flatMap((slot) => [slot, slot.moon])) {
           if (body?.day) stopClocks.push(daytime.watch(body, map.redraw));
         }

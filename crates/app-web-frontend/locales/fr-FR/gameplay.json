@@ -538,6 +538,9 @@
     "other": "{count} joueurs"
   },
   "gameplay.galaxy.star": "Étoile\u00a0: {star}, {kelvin}\u00a0K.",
+  "gameplay.galaxy.solar_radius": "Rayon stellaire",
+  "gameplay.galaxy.inhabited": "Positions occupées",
+  "gameplay.galaxy.orbit_span": "Étendue des orbites",
   "gameplay.galaxy.star_m": "naine rouge",
   "gameplay.galaxy.star_k": "étoile orange",
   "gameplay.galaxy.star_g": "étoile jaune",

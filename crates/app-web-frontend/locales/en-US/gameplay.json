@@ -528,6 +528,9 @@
     "other": "{count} players"
   },
   "gameplay.galaxy.star": "Star: {star}, {kelvin} K.",
+  "gameplay.galaxy.solar_radius": "Stellar radius",
+  "gameplay.galaxy.inhabited": "Occupied positions",
+  "gameplay.galaxy.orbit_span": "Orbit range",
   "gameplay.galaxy.star_m": "red dwarf",
   "gameplay.galaxy.star_k": "orange star",
   "gameplay.galaxy.star_g": "yellow star",

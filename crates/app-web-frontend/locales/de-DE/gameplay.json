@@ -528,6 +528,9 @@
     "other": "{count} Spieler"
   },
   "gameplay.galaxy.star": "Stern: {star}, {kelvin} K.",
+  "gameplay.galaxy.solar_radius": "Sternradius",
+  "gameplay.galaxy.inhabited": "Belegte Positionen",
+  "gameplay.galaxy.orbit_span": "Umlaufbahnen",
   "gameplay.galaxy.star_m": "Roter Zwerg",
   "gameplay.galaxy.star_k": "Orangefarbener Stern",
   "gameplay.galaxy.star_g": "Gelber Stern",

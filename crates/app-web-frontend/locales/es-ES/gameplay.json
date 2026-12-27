@@ -538,6 +538,9 @@
     "other": "{count} jugadores"
   },
   "gameplay.galaxy.star": "Estrella: {star}, {kelvin} K.",
+  "gameplay.galaxy.solar_radius": "Radio estelar",
+  "gameplay.galaxy.inhabited": "Posiciones ocupadas",
+  "gameplay.galaxy.orbit_span": "Intervalo orbital",
   "gameplay.galaxy.star_m": "enana roja",
   "gameplay.galaxy.star_k": "estrella naranja",
   "gameplay.galaxy.star_g": "estrella amarilla",
