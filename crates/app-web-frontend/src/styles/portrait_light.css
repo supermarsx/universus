@@ -725,10 +725,14 @@
   --effect: collector-glint; --cycle: 6.8s; --trace-direction: normal;
 }
 .art[data-art="solar_plant"][data-portrait-light="night"] {
-  --trace: radial-gradient(ellipse 1% 1.4% at 64.2% 7%, var(--fx-laser-red), transparent),
-    radial-gradient(ellipse 4% 3% at 90% 55%, white, transparent),
-    radial-gradient(ellipse 4% 2% at 82% 61%, var(--ice), transparent),
-    radial-gradient(ellipse 5% 2% at 68% 71%, var(--ice), transparent);
+  /* Only the obstruction light on the tower blinks. The road lights stay steady. */
+  --light-at: 64.35% 6.85%;
+  --trace: radial-gradient(ellipse .9% 1.35% at var(--light-at), white 4%, var(--fx-laser-red) 24%, transparent 95%);
+  --effect: solar-beacon; --cycle: 4.8s;
+}
+@keyframes solar-beacon {
+  0%, 62%, 79%, 100% { opacity: 0; }
+  69% { opacity: .76; }
 }
 @keyframes collector-glint {
   0%, 18%, 88%, 100% { opacity: .04; }

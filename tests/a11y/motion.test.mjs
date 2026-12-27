@@ -13,6 +13,7 @@ const resources = ['metal', 'crystal', 'deuterium', 'energy', 'darkMatter'];
 const weapons = ['gauss_cannon', 'light_laser', 'heavy_laser', 'ion_cannon', 'plasma_turret'];
 const effects = [
   ...portraits.map(name => `<div class="order-card"><div class="art" data-art="${name}" data-effects-ready>${weapons.includes(name) ? '<span class="rest-frame"></span>' : ''}</div></div>`),
+  '<div class="order-card"><div class="art" data-art="solar_plant" data-portrait-light="night" data-effects-ready></div></div>',
   ...resources.map(name => `<div class="resource"><span class="i-${name} resource-picture" data-effects-ready><img alt=""></span></div>`),
   '<div class="shop-card"><div class="shop-art"></div></div>',
   '<div class="page-head" data-head="buildings"><div class="page-picture" data-effects-ready></div></div>',
@@ -75,7 +76,7 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
     }).sort(([a], [b]) => a - b);
     return { name: animation.animationName, duration, direction, frames };
   })`);
-  for (const name of ['wing-burst', 'deck-salvo', 'spinal-cannon', 'tank-vent', 'loading-bay', 'crane-beacon', 'collector-glint', 'fortress-focus', 'fortress-fire', 'bomb-release', 'shield-waver', 'shield-volley', 'missile-exhaust', 'ignition', 'metal-sheen', 'crystal-glint', 'deuterium-rise', 'energy-flare', 'dark-orbit', 'shop-glint', 'scene-light']) {
+  for (const name of ['wing-burst', 'deck-salvo', 'spinal-cannon', 'tank-vent', 'loading-bay', 'crane-beacon', 'collector-glint', 'solar-beacon', 'fortress-focus', 'fortress-fire', 'bomb-release', 'shield-waver', 'shield-volley', 'missile-exhaust', 'ignition', 'metal-sheen', 'crystal-glint', 'deuterium-rise', 'energy-flare', 'dark-orbit', 'shop-glint', 'scene-light']) {
     assert.ok(tracks.some(track => track.name === name), name);
   }
   assert.equal(Math.max(...tracks.filter(track => track.name === 'deck-salvo').map(pulses)), 3);
