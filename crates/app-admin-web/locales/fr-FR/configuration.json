@@ -1,4 +1,9 @@
 {
+  "configuration.guard.path": "Sondages de chemins",
+  "configuration.guard.agent": "Agents de scan",
+  "configuration.guard.anonymous": "Agent absent",
+  "configuration.guard.blocks": "Blocages temporaires",
+  "configuration.guard.denied": "Requêtes refusées",
   "configuration.boosts.name": "Avantages payants",
   "configuration.boosts.hint": "Choisissez les achats en Matière noire. Les cosmétiques et les récompenses gagnées restent disponibles.",
   "configuration.boosts.none": "Cosmétiques uniquement",

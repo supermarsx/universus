@@ -1,4 +1,9 @@
 {
+  "configuration.guard.path": "Path probes",
+  "configuration.guard.agent": "Scanner agents",
+  "configuration.guard.anonymous": "Missing agent",
+  "configuration.guard.blocks": "Temporary blocks",
+  "configuration.guard.denied": "Requests denied",
   "configuration.boosts.name": "Paid advantages",
   "configuration.boosts.hint": "Choose what players may buy with Dark Matter. Cosmetics and earned rewards remain available.",
   "configuration.boosts.none": "Cosmetics only",

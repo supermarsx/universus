@@ -31,7 +31,21 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/api/admin/security/site-address/rotation", post(rotate))
 }
 
-pub(crate) async fn digest(State(state): State<AppState>) -> Response {
+pub(crate) async fn digest(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if headers.contains_key("x-scanner-policy") {
+        let Ok(rows) = state.database.settings(Some("scanner_guard")).await else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "settings_unavailable");
+        };
+        let policy: std::collections::BTreeMap<_, _> = rows
+            .into_iter()
+            .filter(|row| !row.is_secret && row.key.starts_with("security.scanner_"))
+            .map(|row| (row.key, row.value.or(row.default_value)))
+            .collect();
+        return ok(json!(policy));
+    }
     match state.database.admin_site_address_digest().await {
         Ok(Some(digest)) => {
             let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();

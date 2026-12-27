@@ -6,7 +6,7 @@
     combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat', acs: 'game:config:combat',
     universe: 'game:config:universe',
     alliances: 'game:config:features', events: 'game:config:features', gameplay: 'game:config:features', leaderboards: 'game:config:features', moderation: 'game:config:features',
-    notifications: 'config:write', legal: 'config:write', inactivity: 'security:manage'
+    notifications: 'config:write', legal: 'config:write', inactivity: 'security:manage', scanner_guard: 'security:manage'
   };
   const PROTECTIVE_SETTING = /^(gameplay[.])?(auth|security|login|captcha|bot_protection|anticheat)[._]/;
   const mayChangeCategory = (category) => can('game:config') && can(SETTING_RIGHTS[category] || 'game:config:write');
@@ -126,11 +126,15 @@
     const source = (setting) => universe
       ? statusChip(t(setting.inherited ? 'configuration.settings.inherited' : 'configuration.settings.override'), setting.inherited ? '' : 'warn')
       : setting.modified ? statusChip(t('configuration.settings.changed'), 'warn') : '';
-    return loadPanel(target, () => readSettings(scope, category.category), ({ settings }, seen, reload) => {
+    return loadPanel(target, () => readSettings(scope, category.category), ({ settings, scanner }, seen, reload) => {
       const options = { seen, command: true, reload, shard, seenOnShard: true };
       const find = (key) => settings.find((setting) => setting.key === key);
       const modified = settings.filter((setting) => setting.modified && !setting.secret);
-      target.innerHTML = section(category.displayName, dataTable({
+      const counts = scanner === undefined ? '' : scanner === null
+        ? `<p class="field-hint">${escapeHtml(t('configuration.settings.unavailable'))}</p>`
+        : `<dl class="facts">${['path','agent','anonymous','blocks','denied'].map(key =>
+          `<div><dt>${escapeHtml(t(`configuration.guard.${key}`))}</dt><dd>${formatNumber(scanner[key])}</dd></div>`).join('')}</dl>`;
+      target.innerHTML = section(category.displayName, counts + dataTable({
         caption: t('configuration.settings.caption'),
         rows: settings,
         empty: t('configuration.settings.none'),
@@ -232,7 +236,7 @@
       ['growth', ['resources', 'economy', 'buildings', 'research']],
       ['conflict', ['ships', 'fleet', 'combat', 'defense', 'acs']],
       ['world', ['universe', 'gameplay', 'alliances', 'events', 'leaderboards']],
-      ['people', ['account_age', 'inactivity', 'security', 'moderation', 'notifications', 'chat', 'legal']],
+      ['people', ['account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal']],
       ['other', []]
     ];
     return groups.map(([name, keys]) => ({

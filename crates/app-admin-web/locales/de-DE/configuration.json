@@ -1,4 +1,9 @@
 {
+  "configuration.guard.path": "Pfadscans",
+  "configuration.guard.agent": "Scanner-Kennungen",
+  "configuration.guard.anonymous": "Fehlende Kennung",
+  "configuration.guard.blocks": "Temporäre Sperren",
+  "configuration.guard.denied": "Abgelehnte Anfragen",
   "configuration.boosts.name": "Bezahlte Vorteile",
   "configuration.boosts.hint": "Lege fest, was Spieler mit Dunkler Materie kaufen dürfen. Kosmetik und erspielte Belohnungen bleiben verfügbar.",
   "configuration.boosts.none": "Nur Kosmetik",

@@ -1,4 +1,9 @@
 {
+  "configuration.guard.path": "Sondeos de rutas",
+  "configuration.guard.agent": "Agentes de escaneo",
+  "configuration.guard.anonymous": "Agente ausente",
+  "configuration.guard.blocks": "Bloqueos temporales",
+  "configuration.guard.denied": "Solicitudes rechazadas",
   "configuration.boosts.name": "Ventajas de pago",
   "configuration.boosts.hint": "Elige qué pueden comprar los jugadores con Materia Oscura. Los cosméticos y las recompensas obtenidas siguen disponibles.",
   "configuration.boosts.none": "Solo cosméticos",

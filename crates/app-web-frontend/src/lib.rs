@@ -39,6 +39,7 @@ mod pages;
 mod planet_images;
 mod provider_sign_in;
 mod proxy;
+mod scanner;
 mod security;
 mod session;
 mod staff_view;
@@ -208,6 +209,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
     let (https, captcha) = (state.secure_cookies, state.captcha);
     let shared = Arc::new(state);
     let renewing = Arc::clone(&shared);
+    let guard = scanner::Guard::new(shared.clone());
     let looking = Arc::clone(&shared);
     let renew_session = middleware::from_fn(move |req, next| {
         session::renew_session(Arc::clone(&renewing), req, next)
@@ -302,6 +304,9 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .fallback(get(pages::errors::unknown_page).layer(renew_session))
         .layer(middleware::from_fn(move |request, next| {
             staff_view::carry(Arc::clone(&looking), request, next)
+        }))
+        .layer(middleware::from_fn(move |request, next| {
+            scanner::check(guard.clone(), request, next)
         }))
         .layer(Extension(shared))
         .layer(middleware::from_fn(move |request, next| {

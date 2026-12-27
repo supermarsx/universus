@@ -1,4 +1,9 @@
 {
+  "configuration.guard.path": "Scansioni dei percorsi",
+  "configuration.guard.agent": "Agenti scanner",
+  "configuration.guard.anonymous": "Agente assente",
+  "configuration.guard.blocks": "Blocchi temporanei",
+  "configuration.guard.denied": "Richieste rifiutate",
   "configuration.boosts.name": "Vantaggi a pagamento",
   "configuration.boosts.hint": "Scegli cosa acquistare con la Materia Oscura. Gli oggetti estetici e le ricompense ottenute restano disponibili.",
   "configuration.boosts.none": "Solo oggetti estetici",

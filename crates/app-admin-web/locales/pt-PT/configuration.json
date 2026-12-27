@@ -1,4 +1,9 @@
 {
+  "configuration.guard.path": "Sondagens de caminhos",
+  "configuration.guard.agent": "Agentes de análise",
+  "configuration.guard.anonymous": "Agente em falta",
+  "configuration.guard.blocks": "Bloqueios temporários",
+  "configuration.guard.denied": "Pedidos recusados",
   "configuration.boosts.name": "Vantagens pagas",
   "configuration.boosts.hint": "Escolhe o que os jogadores podem comprar com Matéria Negra. Os cosméticos e as recompensas ganhas continuam disponíveis.",
   "configuration.boosts.none": "Só cosméticos",
