@@ -229,6 +229,9 @@
 .reaction-options { background: var(--surface); padding: .4rem; border-radius: var(--radius); }
 .chat-line:focus { outline: 1px solid var(--ice); outline-offset: -1px; }
 .chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+.chat-form:has(.chat-reference:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto auto; }
+.chat-form .chat-reference { min-width: 2rem; padding-inline: .35rem; }
+.chat-reference .icon { margin: 0; }
 .chat-form .form-feedback { grid-column: 1 / -1; min-height: 0; }
 .chat-form .form-feedback:empty { display: none; }
 .new-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--sun); }
@@ -606,14 +609,20 @@ a + .status-chip { margin-inline-start: var(--space-2); }
   gap: .375rem; padding: .5rem; border: 0; box-shadow: none;
   grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(3rem, 1fr) auto;
 }
+.chat .tab { display: inline-flex; gap: .35rem; align-items: center; justify-content: center; }
+.chat-kind { display: inline-flex; flex: none; pointer-events: none; }
+.chat-kind .icon { width: 1.05rem; height: 1.05rem; margin: 0; }
+.chat .tab[aria-selected="true"] .chat-kind { color: var(--sun); }
 .chat-compact .tabs { margin: 0; }
+.chat-compact .tab { flex-wrap: wrap; row-gap: .15rem; }
+.chat-compact .chat-kind { flex-basis: 100%; justify-content: center; }
 .chat-compact .tab { flex: 1; padding-inline: .625rem; font-size: var(--text-s); }
 .chat-compact .chat-line { font-size: var(--text-s); }
 .chat-line.is-mine .chat-meta .player-link { color: var(--sun-bright); }
 .chat-compact .chat-form input { min-width: 0; font-size: max(1rem, 16px); }
 .chat-compact .chat-form button { padding-inline: .75rem; }
 .chat-compact .chat-scroll { scrollbar-gutter: stable; }
-.chat-dock:has(.chat-bubble:not([hidden])) { inset-block-end: calc(var(--chat-edge) + var(--notice-room, 0px)); }
+.chat-dock > .chat-bubble { top: calc(var(--chat-y, 100%) + var(--chat-shift, 0px)); }
 html[data-motion="full"] .chat-popup { animation: chat-open .16s ease-out; }
 @keyframes chat-open { from { opacity: .5; transform: translateY(.375rem); } }
 @media print { .chat-dock { display: none; } }

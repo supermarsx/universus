@@ -168,8 +168,9 @@
       return finish(root);
     }
     current ||= channels[0];
+    const channelSymbols = new Map([['global', 'galaxy'], ['trade', 'swap'], ['alliance', 'alliance'], ['help', 'help']]);
     const channelName = (channel) => named(`social.chat.channel_${channel.kind}`, channel.kind);
-    root.innerHTML = `<div class="chat"><div class="tabs" role="tablist" aria-label="${escapeHtml(t('social.chat.channels'))}">${channels.map((channel) => `<button type="button" class="tab" role="tab" id="channel-${escapeHtml(channel.id)}" aria-controls="chat-room" aria-selected="${channel === current}" data-channel="${escapeHtml(channel.id)}">${escapeHtml(channelName(channel))} <span class="new-dot" data-new hidden><span class="sr-only">${escapeHtml(t('social.chat.new_lines'))}</span></span></button>`).join('')}</div>
+    root.innerHTML = `<div class="chat"><div class="tabs" role="tablist" aria-label="${escapeHtml(t('social.chat.channels'))}">${channels.map((channel) => `<button type="button" class="tab" role="tab" id="channel-${escapeHtml(channel.id)}" aria-controls="chat-room" aria-selected="${channel === current}" data-channel="${escapeHtml(channel.id)}"><span class="chat-kind" aria-hidden="true">${icon(channelSymbols.get(channel.kind) ?? 'chat')}</span>${escapeHtml(channelName(channel))} <span class="new-dot" data-new hidden><span class="sr-only">${escapeHtml(t('social.chat.new_lines'))}</span></span></button>`).join('')}</div>
       <section class="panel chat-room" id="chat-room" role="tabpanel" aria-labelledby="channel-${escapeHtml(current.id)}"><div class="chat-scroll" tabindex="0" role="region" aria-label="${escapeHtml(t('social.chat.lines'))}"><button type="button" class="secondary compact-button" data-older hidden>${escapeHtml(t('social.older'))}</button><div class="chat-log" role="log" aria-live="polite" aria-relevant="additions"></div></div>
       <form method="post" id="chat-form" class="chat-form" novalidate><label class="sr-only" for="chat-text">${escapeHtml(t('social.chat.your_line'))}</label><input id="chat-text" name="text" autocomplete="off" placeholder="${escapeHtml(t('social.chat.your_line'))}" required><button type="submit">${escapeHtml(t('social.chat.send'))}</button><p class="form-feedback" role="status"></p></form></section></div>`;
     const log = $('.chat-log', root);
@@ -339,12 +340,49 @@
     let queued;
     let saving = false;
     let timer;
+    let avoidNotices;
+    // Page padding can outlast notices and says nothing about where they are.
+    // Check the saved position, never the temporary displacement or the popup.
+    function watchNotices(bubble) {
+      const stack = $('#notices');
+      if (!stack) return;
+      let point;
+      function place() {
+        if (!point || bubble.hidden || !bubble.isConnected) return;
+        bubble.style.removeProperty('--chat-shift');
+        if (!stack.childElementCount || dock.hasAttribute('data-moving')) return;
+        const bounds = dock.getBoundingClientRect();
+        const box = stack.getBoundingClientRect();
+        if (!box.width || !box.height) return;
+        const width = bubble.offsetWidth, height = bubble.offsetHeight;
+        const left = bounds.left + point[0] * (bounds.width - width) / 1000;
+        const top = bounds.top + point[1] * (bounds.height - height) / 1000;
+        if (left >= box.right || left + width <= box.left || top >= box.bottom || top + height <= box.top) return;
+        const above = box.top - height - 8;
+        const below = box.bottom + 8;
+        const target = below + height <= bounds.bottom && (above < bounds.top || below - top < top - above)
+          ? below : Math.max(bounds.top, above);
+        bubble.style.setProperty('--chat-shift', target - top + 'px');
+      }
+      const sizes = new ResizeObserver(place);
+      sizes.observe(stack);
+      sizes.observe(dock);
+      sizes.observe(bubble);
+      const changes = new MutationObserver(place);
+      changes.observe(stack, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+      avoidNotices = {
+        at(position) { point = position; place(); },
+        place,
+        stop() { sizes.disconnect(); changes.disconnect(); }
+      };
+    }
     function locate(point) {
       if (!dock) return;
       const [x, y] = point || [look.chatPosition === 'left' ? 0 : 1000, 1000];
       dock.dataset.resizeCorner = (y >= 500 ? 'n' : 's') + (x >= 500 ? 'w' : 'e');
       dock.style.setProperty('--chat-x', x / 10 + '%');
       dock.style.setProperty('--chat-y', y / 10 + '%');
+      avoidNotices?.at([x, y]);
     }
 
     // The corner furthest from the dock anchor always has room to grow.
@@ -499,6 +537,7 @@
       $('.chat-popup', dock).hidden = true;
       button.setAttribute('aria-expanded', 'false');
       button.hidden = false;
+      avoidNotices?.place();
       if (look?.chatUnread && chatUnread.ready()) chatUnread.paint($('[data-new]', button));
       if (refocus) button.focus({ preventScroll: true });
     }
@@ -549,6 +588,7 @@
         if (room && event.key === 'Escape') { event.preventDefault(); close(true); }
       });
       document.body.append(dock);
+      watchNotices(bubble);
       // Resolve the global channel lazily. IDs vary between universes.
       let checking;
       stop = realtime.on(async (event) => {
@@ -571,6 +611,8 @@
 
     function remove() {
       if (!dock) return;
+      avoidNotices?.stop();
+      avoidNotices = null;
       close();
       stop();
       dock.remove();

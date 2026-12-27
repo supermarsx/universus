@@ -23,7 +23,7 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
   const chat = read('src/client/social/chat.js');
   await page.js(`(() => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    document.body.innerHTML = '<div id="content"></div>';
+    document.body.innerHTML = '<div id="content"></div><div class="notices" id="notices"></div>';
     const $ = (s, r = document) => r.querySelector(s), t = String, escapeHtml = String, icon = () => '', tipText = () => '';
     const meta = () => '', signedOut = false, realtime = { on(f) { window.live = f; return () => {}; } }, loadChat = () => {}, formatNumber = String;
     const jsonBody = JSON.stringify;
@@ -40,6 +40,11 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
       chatAllowed:true, floatingChat:true, chatUnread:true, chatPosition:'right',chatDock:point,chatDockWidth,chatDockHeight
     });
     window.sizeOf = () => [$('.chat-popup').offsetWidth, $('.chat-popup').offsetHeight];
+    window.bubbleTop = () => $('.chat-bubble').getBoundingClientRect().top;
+    window.toast = (kind = '') => {
+      document.documentElement.style.setProperty('--notice-room', '150px');
+      $('#notices').innerHTML = '<div class="notice ' + kind + '" style="height:120px">Saved</div>';
+    };
     window.corner = () => { const r = $('[data-resize-chat]').getBoundingClientRect(); return {x:r.x+10,y:r.y+10}; };
     restore(null);
   })()`);
@@ -50,7 +55,26 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
     await mouse('mouseMoved', {x,y});
     await mouse('mouseReleased', {x,y});
   };
-  await page.js('incoming(9,42)');
+  const home = await page.js('bubbleTop()');
+  await page.js('toast("danger")');
+  assert.equal(await page.js('bubbleTop()'), home, 'centered notice does not move a right-side bubble');
+  await page.js('toast()');
+  const clear = 'document.querySelector(".chat-bubble").getBoundingClientRect().bottom < document.querySelector("#notices").getBoundingClientRect().top';
+  assert(await page.until(clear));
+  await page.js('document.querySelector("#notices").classList.add("is-high")');
+  assert.equal(await page.js('bubbleTop()'), home, 'notice moved to the top');
+  await page.js('document.querySelector("#notices").classList.remove("is-high"), restore([0,1000])');
+  assert.equal(await page.js('bubbleTop()'), home, 'opposite side stays still');
+  await page.js('restore([1000,400])');
+  const middle = await page.js('bubbleTop()');
+  await page.js('document.querySelector("#notices").replaceChildren(), document.documentElement.style.removeProperty("--notice-room")');
+  assert.equal(await page.js('bubbleTop()'), middle, 'custom position above a notice stays still');
+  await page.js('restore(null), toast()');
+  assert(await page.until(clear));
+  await page.js('document.querySelector("#notices").replaceChildren()');
+  assert.equal(await page.js('bubbleTop()'), home, 'reserved page space can remain after dismissal');
+  assert(await page.js('window.saved === undefined'));
+  await page.js('document.documentElement.style.removeProperty("--notice-room"), incoming(9,42)');
   const bubble = 'document.querySelector(".chat-bubble [data-new]")';
   assert.equal(await page.js(bubble + '.hidden'), true);
   await page.js('Promise.all([incoming(10,11), incoming(10,11), incoming(11,11), incoming(12,21,51)])');
@@ -115,16 +139,18 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     document.body.innerHTML = '<div id="root"></div>';
     const texts = ${JSON.stringify(words)}, t = (k, v = {}) => (texts[k] || k).replace(/\\{(\\w+)\\}/g, (_, key) => v[key]);
     const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-    const escapeHtml = s => String(s).replaceAll('<', '&lt;'), icon = n => '<i></i>', tipText = () => '';
+    const escapeHtml = s => String(s).replaceAll('<', '&lt;'), icon = n => '<i data-symbol="' + n + '"></i>', tipText = () => '';
     const playerName = n => '<bdi>' + escapeHtml(n) + '</bdi>', named = t, id = String, shortOf = () => '12:00', numeric = Number;
     const formatNumber = String, query = () => new URLSearchParams(), serverNow = Date.now, unixOf = Number;
     const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, refuse = () => {}, feedback = () => {};
     const floatingChat = { ready() {}, follows: () => true }, wireTabs = (tabs, fn) => tabs.onclick = e => fn(e.target);
     const orderKeys = () => ({sign: a => a, done() {}}), realtime = { on: f => { window.pushLine = f; return () => {}; } };
     const TRADE_GOODS = ['metal','crystal','deuterium'], RESOURCE_LABELS = Object.fromEntries(TRADE_GOODS.map(k => [k, () => k]));
-    const one = { id: 8, avatar: 'catpilot-avatar', author: 'Mira', authorId: 7, text: '<img> Scout', staffBadge: 'moderator', sentAt: Date.now()/1000 };
-    const channels = [{id:1,kind:'global'}, {id:2,kind:'trade'}, {id:3,kind:'alliance'}];
-    const api = async path => path.endsWith('channels') ? channels : path.endsWith('/me') ? {id: 42, username:'Joe'} : { lines:path.includes('/channels/2/') ? [one, {...one,id:11,text:'A'.repeat(650)}, {...one,id:12,replyToId:8,text:'test'}, {...one,id:13,avatar:null,staffBadge:'admin',author:'A'.repeat(32), text:'test'}] : [one], hasMore:false };
+    const one = { id: 8, avatar: 'catpilot-avatar', author: 'Mira', authorId: 7, text: '<img> Scout [2:177:6] [universe:3] [U:0] [2:1:4:5]', staffBadge: 'moderator', sentAt: Date.now()/1000 };
+    const channels = [{id:1,kind:'global'}, {id:2,kind:'trade'}, {id:3,kind:'alliance'}, {id:4,kind:'help'}];
+    const universe = {id:3,name:'Lyra <img>',speed:4,playerCount:23};
+    const openDialog = dialog => dialog.showModal();
+    const api = async path => path === '/api/universe' ? [universe] : path === '/api/universe/3' ? universe : path.endsWith('channels') ? channels : path.endsWith('/me') ? {id: 42, username:'Joe'} : { lines:path.includes('/channels/2/') ? [one, {...one,id:11,text:'A'.repeat(650)}, {...one,id:12,replyToId:8,text:'test'}, {...one,id:13,avatar:null,staffBadge:'admin',author:'A'.repeat(32), text:'test'}] : [one], hasMore:false };
     ${read('src/client/commerce/shared.js').split('  const shopLine =')[0]}
     const badgeName = badge => badge.name, badgePicture = () => '<i class="goal-picture"></i>';
     const custom = { avatar:'solar-avatar', badges:[{name:'Admiral'}],rank:16,allianceTag:'A<bc>' };
@@ -152,6 +178,7 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     const galaxyLink = at => '<a href="/galaxy?at='+at.galaxy+':'+at.system+':'+at.position+'">'+place()+'</a>';
     const amountOf = ({resource,amount}) => amount + ' ' + resource;
     const formDialog = ({task,fields,opened}) => {
+      if (fields.includes('trade-link')) return task({token:{value:'[universe:3]'}});
       if (!fields.includes('aid-type')) return task({subject:{value:'About chat'},body:{value:'Private answer'}});
       const box = document.createElement('dialog');
       box.innerHTML = '<form>' + fields + '<button type="submit">Insert</button></form>';
@@ -167,7 +194,17 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   })()`);
   const hit = selector => page.js('hit(' + JSON.stringify(selector) + ')');
   assert.equal(await page.js('document.documentElement.scrollWidth'), 320);
+  assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".chat-kind i"), i => i.dataset.symbol)'), ['galaxy','swap','alliance','help']);
   assert.equal(await page.js('document.querySelector(".chat-role").textContent'), 'Moderator');
+  assert.equal(await page.js('document.querySelector("[data-chat-body] a").getAttribute("href")'), '/galaxy?at=2:177:6');
+  assert.equal(await page.js('document.querySelectorAll("[data-chat-universe]").length'), 1);
+  await hit('[data-chat-universe]');
+  assert(await page.until('!!document.querySelector("#chat-universe-title")'));
+  assert.equal(await page.js('document.querySelector("dialog img")'), null);
+  await page.js('document.querySelector("dialog").close()');
+  await hit('.chat-reference');
+  assert(await page.until('document.querySelector("#chat-text").value.trim() === "[universe:3]"'));
+  await page.js('document.querySelector("#chat-text").value = ""');
   const portraitVisible = selector => page.js(`(() => {
     const rect = document.querySelector(${JSON.stringify(selector + ' .chat-initial .shop-art')})?.getBoundingClientRect();
     return !!rect && rect.width >= 24 && Math.abs(rect.width - rect.height) < 1;

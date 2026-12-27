@@ -65,16 +65,16 @@ test('review before matching or reserving, bind quoted caps, and draft only an u
 test('the toolbar only inserts drafts in the trade room and honours the message length', async () => {
   let listener, bar, kind = 'global', writes = 0, warned = false;
   const { wireChatTrade } = trade({
-    document: { createElement: () => ({}) }, tipText: () => '',
+    document: { createElement: () => ({ dataset: {}, setAttribute() {} }) }, tipText: () => '',
     $: () => ({ addEventListener: (_, fn) => { listener = fn; } }),
     orderKeys: () => ({}), notify: () => { warned = true; }, withButtonLock: (_, fn) => fn()
   });
   const input = {
-    form: { prepend: element => { bar = element; } }, isConnected: true, value: 'Hi', maxLength: 10,
+    after() {}, form: { prepend: element => { bar = element; } }, isConnected: true, value: 'Hi', maxLength: 10,
     setRangeText(value) { this.value += value; }, focus() {}, dispatchEvent(event) { assert.equal(event.type, 'input'); writes++; }
   };
   const refresh = wireChatTrade({}, input, () => ({ kind, id: 1 }));
-  const click = () => listener({ target: { closest: () => ({ dataset: { trade: 'metal' } }) } });
+  const click = () => listener({ target: { closest: selector => selector.includes('[data-trade]') ? { dataset: { trade: 'metal' } } : null } });
   refresh();
   assert.equal(bar.hidden, true);
   click();

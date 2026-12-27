@@ -186,6 +186,13 @@ fn fold(text: &str) -> Vec<(char, usize)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn in_game_references_survive_plain_text_validation() {
+        let line = "@Lyra meet at [1:207:6] in [universe:3]";
+        assert_eq!(super::check_line(line, 200).unwrap(), line);
+        assert!(super::check_line("[universe:3] https://example.com", 200).is_err());
+    }
+
     use super::*;
 
     fn filter(words: &[(&str, &[&str])]) -> WordFilter {

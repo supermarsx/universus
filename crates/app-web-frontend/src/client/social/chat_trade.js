@@ -1,3 +1,30 @@
+  // References are plain text. Only generate local destinations from bounded numbers.
+  function globalChatText(text, mine) {
+    const tags = /\[(?:([1-9]\d{0,3}):([1-9]\d{0,3}):([1-9]\d?)|(?:u|universe):([1-9]\d{0,8}))\]/gi;
+    let html = '', start = 0;
+    for (const match of text.matchAll(tags)) {
+      html += chatText(text.slice(start, match.index), mine);
+      const [, galaxy, system, position, universe] = match;
+      html += universe
+        ? `<button type="button" class="link-button" data-chat-universe="${universe}" aria-haspopup="dialog">${escapeHtml(t('social.chat.universe'))} #${universe}</button>`
+        : galaxyLink({ galaxy, system, position });
+      start = match.index + match[0].length;
+    }
+    return html + chatText(text.slice(start), mine);
+  }
+
+  function showChatUniverse(item) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'thing-window';
+    dialog.setAttribute('aria-labelledby', 'chat-universe-title');
+    const info = t('social.chat.universe_info', { speed: formatNumber(item.speed), players: formatNumber(item.playerCount) });
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="chat-universe-title">${escapeHtml(item.name)} · #${numeric(item.id)}</h2>
+      <button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div><p>${escapeHtml(info)}</p>`;
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    openDialog(dialog);
+  }
+
   // Trade tokens remain plain text until a trade room renders them. Never act
   // on a player's description: open the current listing by id before accepting.
   function chatTradeText(line, mine) {
@@ -84,9 +111,18 @@
       + button('share', 'market', t('commerce.trade.share'), true)
       + button('auto', 'swap', t('commerce.trade.auto'));
     input.form.prepend(bar);
+    const reference = document.createElement('button');
+    reference.type = 'button';
+    reference.className = 'secondary compact-button chat-reference';
+    reference.setAttribute('aria-label', t('social.chat.reference'));
+    reference.setAttribute('aria-haspopup', 'dialog');
+    reference.dataset.tip = t('social.chat.reference');
+    reference.innerHTML = icon('galaxy');
+    reference.hidden = true;
+    input.after(reference);
 
-    function insert(text) {
-      if (!input.isConnected || current().kind !== 'trade' || input.disabled) return;
+    function insert(text, room = null) {
+      if (!input.isConnected || (room === null ? current().kind !== 'trade' : current().id !== room) || input.disabled) return;
       const start = input.selectionStart ?? input.value.length;
       const end = input.selectionEnd ?? start;
       const value = (start && !/\s/.test(input.value[start - 1]) ? ' ' : '') + text + ' ';
@@ -99,16 +135,36 @@
       input.focus();
     }
 
-    function share(label, options) {
+    function share(label, options, room = null) {
       if (!options.length) throw new Error(t('social.market.none_mine'));
       formDialog({
         title: label, submit: t('commerce.trade.insert'),
         fields: choiceHtml({ fieldId: 'trade-link', name: 'token', label, options }),
-        task: fields => insert(fields.token.value)
+        task: fields => insert(fields.token.value, room)
       });
     }
 
     $('.chat-room', root).addEventListener('click', event => {
+      const link = event.target.closest('[data-chat-universe], .chat-reference');
+      if (link && current().kind === 'global') {
+        const room = current().id;
+        const active = () => input.isConnected && current().id === room;
+        return withButtonLock(link, async () => {
+          try {
+            if (link === reference) {
+              if (input.disabled) return;
+              const [{ planets }, universes] = await Promise.all([chosenPlanet(root), api('/api/universe')]);
+              if (active()) share(t('social.chat.reference'), [
+                ...planets.map(at => [place(at), `${at.name} ${place(at)}`]),
+                ...universes.map(item => [`[universe:${item.id}]`, `${t('social.chat.universe')} #${item.id} · ${item.name}`])
+              ], room);
+            } else {
+              const item = await api('/api/universe/' + id(link.dataset.chatUniverse));
+              if (active()) showChatUniverse(item);
+            }
+          } catch (error) { if (active()) tellRefusal(error, 'chat'); }
+        });
+      }
       const target = event.target.closest('[data-trade], [data-chat-listing]');
       if (!target || current().kind !== 'trade') return;
       const room = current().id;
@@ -141,5 +197,8 @@
         } catch (error) { tellRefusal(error, 'market'); }
       });
     });
-    return () => { bar.hidden = current().kind !== 'trade' || Boolean(current().mute); };
+    return () => {
+      bar.hidden = current().kind !== 'trade' || Boolean(current().mute);
+      reference.hidden = current().kind !== 'global' || Boolean(current().mute);
+    };
   }

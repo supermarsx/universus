@@ -1,4 +1,7 @@
 {
+  "social.chat.universe": "Universum",
+  "social.chat.reference": "Koordinaten oder Universum einfügen",
+  "social.chat.universe_info": "Tempo ×{speed} · Spieler {players}",
   "social.chat.reply": "{name} im Chat antworten",
   "social.chat.private": "Privatnachricht an {name}",
   "social.chat.private_note": "Nur {name} erhält diese Nachricht. Antworten findest du im Posteingang.",
