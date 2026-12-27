@@ -65,6 +65,8 @@
   "gameplay.amount_of": "{amount} {name}",
   "gameplay.count_of": "{amount} × {name}",
   "gameplay.to_level": "{name} al livello {level}",
+  "gameplay.required_level": "Livello richiesto",
+  "gameplay.level_gap": "Livelli mancanti",
   "gameplay.requirement": "{name} livello {level} (ora {current})",
   "gameplay.duration": "Durata",
   "gameplay.cancel": "Annulla",

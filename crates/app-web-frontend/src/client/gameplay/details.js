@@ -122,6 +122,7 @@
   }
 
   function showBuildingTree(dialog, nodes, key, focus) {
+    if (nodes.get(key).requirements.length) $('.thing-facts .requirements', dialog)?.remove();
     const { direct, later } = buildingUnlocks(nodes, key);
     const section = (rows, label, immediate) => {
       if (!rows.length) return '';

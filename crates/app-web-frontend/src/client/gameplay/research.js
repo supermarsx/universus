@@ -97,7 +97,7 @@
         const info = researchBenefits(key, level, nodes) + table;
         if (!isOpen(tech)) return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true,
-          badge, body: info + requirementList(node.requirements, { onlyMissing: true })
+          badge, body: requirementList(node.requirements, { onlyMissing: true }) + info
         });
         if (quote.code) return orderCard({ symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true, badge, body: info + `<p class="order-reason">${icon('info')}${escapeHtml(requestError(400, quote.code, quote.error, 0, quote).message)}</p>` });
         const payer = planets.find((item) => String(item.id) === String(quote.planetId)) || planet;

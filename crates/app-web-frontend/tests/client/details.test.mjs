@@ -34,7 +34,7 @@ function page(drawn = '') {
     $: () => null, $$: (_, source) => source.facts ?? []
   };
   const parts = ['art', 'shared', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits };`)(...Object.values(known));
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList };`)(...Object.values(known));
   made.tips = tips;
   made.image = (thing, name) => {
     let focused = false;
@@ -157,4 +157,20 @@ test('technology badges show base bonuses, next capacity milestones and actual r
   assert.match(researchBenefits('laser_technology', 3, nodes), /Level 6/);
   assert.deepEqual(tips.at(-1).rows.map(row => row[1]), ['Level 3', 'Level 6']);
   assert.match(researchBenefits('laser_technology', 7, nodes), /Required by/);
+});
+
+test('locked cards explain each outstanding facility and research level', () => {
+  const { requirementList, tips } = page();
+  const needs = [{ id: 'researchLab', currentLevel: 1, level: 4, met: false },
+    { id: 'laser_technology', currentLevel: 0, level: 2, met: false },
+    { id: 'metal_mine', currentLevel: 4, level: 1, met: true }];
+  const html = requirementList(needs, { onlyMissing: true });
+  assert.equal(html.match(/need-badge/g).length, 2);
+  assert.match(html, /Research laboratory.*1 \/ 4/);
+  assert.match(html, /Laser technology.*0 \/ 2/);
+  assert.equal(tips[0].rows[2][1], '3');
+  assert.match(tips[0].note, /Build level 2/);
+  assert.match(tips[1].note, /Research level 1/);
+  assert.ok(tips.every(tip => tip.text.length > 10));
+  assert.equal(requirementList([needs[2]], { onlyMissing: true }), '');
 });
