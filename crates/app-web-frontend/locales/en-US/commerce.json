@@ -224,6 +224,7 @@
   "commerce.ledger_kind.promotion": "Promotion code",
   "commerce.ledger_kind.registration": "Welcome",
   "commerce.ledger_kind.achievement": "Achievement",
+  "commerce.ledger_kind.daily_check_in": "Daily check-in",
   "commerce.ledger_kind.season": "Season reward",
   "commerce.ledger_kind.expedition": "Expedition",
   "commerce.ledger_kind.matrix": "Matrix",

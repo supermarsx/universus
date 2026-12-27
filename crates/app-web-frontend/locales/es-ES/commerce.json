@@ -229,6 +229,7 @@
   "commerce.ledger_kind.promotion": "Código promocional",
   "commerce.ledger_kind.registration": "Bienvenida",
   "commerce.ledger_kind.achievement": "Logro",
+  "commerce.ledger_kind.daily_check_in": "Recompensa diaria",
   "commerce.ledger_kind.season": "Recompensa de temporada",
   "commerce.ledger_kind.expedition": "Expedición",
   "commerce.ledger_kind.matrix": "Matrix",

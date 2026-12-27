@@ -125,6 +125,46 @@
     return cards.join('');
   }
 
+  function checkInPanel(status) {
+    if (!status.enabled) return '';
+    const bonus = !status.claimed && status.bonus > 0
+      ? ' · ' + escapeHtml(t('social.check_in.bonus', { amount: formatNumber(status.bonus) })) : '';
+    const action = status.claimed
+      ? statusChip(t('social.check_in.done'), 'good')
+      : `<button type="button" data-claim-day>${escapeHtml(t('social.check_in.claim'))}</button>`;
+    return `<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('commerce.ledger_kind.daily_check_in'))}</h2>${action}</div>
+      <p>${darkMatterNamed(status.amount)}${bonus}</p>
+      <small class="field-hint">${escapeHtml(t('social.check_in.reset'))}</small></section>`;
+  }
+
+  function showCheckIn(root) {
+    const target = $('[data-check-in]', root);
+    if (!target || meta('staff-view')) return;
+    const endpoint = '/api/achievements/check-in';
+    let timer;
+    let revision = 0;
+    async function update(day) {
+      const mine = ++revision;
+      try {
+        const status = day ? await send(endpoint, { day }) : await api(endpoint, { fresh: true });
+        if (mine !== revision || !target.isConnected) return;
+        target.innerHTML = checkInPanel(status);
+        const button = $('[data-claim-day]', target);
+        if (button) button.addEventListener('click', () => withButtonLock(button, () => update(status.day)));
+        if (day && status.claimed) shell.refresh();
+        if (day) (button || target).focus({ preventScroll: true });
+        clearTimeout(timer);
+        timer = setTimeout(() => update(), 86401000 - serverNow() % 86400000);
+      } catch (error) {
+        if (mine !== revision || !target.isConnected) return;
+        if (day) tellRefusal(error);
+        else failure(target, error, () => update());
+      }
+    }
+    whenLeft(root, () => { revision++; clearTimeout(timer); });
+    update();
+  }
+
   async function loadAchievements(root) {
     const reload = () => loadAchievements(root);
     loading(root, t('gameplay.loading'));
@@ -141,7 +181,7 @@
       const tracks = [];
       const groups = [...new Set(list.map((item) => item.category))].sort((a, b) => Number(!a) - Number(!b));
       const running = ladders.find((season) => season.isRunning) || ladders[0];
-      root.innerHTML = `${tabStrip(t('page.achievements'), tabs, chosen)}
+      root.innerHTML = `<div data-check-in role="status" tabindex="-1"></div>${tabStrip(t('page.achievements'), tabs, chosen)}
         ${tabPanel('goals', chosen, `<section class="panel achievement-sum"><p class="big-number">${escapeHtml(t('social.achievements.points', { count: earned.reduce((total, item) => total + numeric(item.points), 0) }))}</p><p>${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}</p><progress max="${list.length}" value="${earned.length}" aria-label="${escapeHtml(t('social.achievements.sum', { earned: earned.length, total: list.length }))}"></progress></section>${groups.map((group) => `<section class="panel"><h2>${escapeHtml(group ? named(`social.achievement_group.${group}`, group) : t('social.achievements.secret'))}</h2><ul class="achievement-list">${goalList(list.filter((item) => item.category === group), tracks)}</ul></section>`).join('')}`)}
         ${tabPanel('badges', chosen, `<section class="panel">${panelHead(t('social.badges'))}${badges.length ? `<p>${escapeHtml(t('social.badges_text'))}</p><form method="post" id="badge-form" class="badge-form" novalidate><ul class="badge-choice">${badges.map((badge) => `<li><label class="field-check"><input type="checkbox" name="badge" value="${escapeHtml(badge.id)}"${badge.displaySlot ? ' checked' : ''}><span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></label></li>`).join('')}</ul><p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.badges_save'))}</button></form>` : emptyState(t('social.badges_none'))}</section>`)}
         ${tabPanel('seasons', chosen, `<div data-season-transfer></div><section class="panel">${panelHead(t('social.seasons'))}${ladders.length ? `<div class="season-pick">${choiceHtml({ fieldId: 'season', name: 'season', label: t('social.season'), value: running.id, options: ladders.map((season) => [season.id, season.name]) })}</div><div id="season-table"></div>` : emptyState(t('social.seasons_none'))}</section>`)}
@@ -151,6 +191,7 @@
         details.insertAdjacentHTML('beforeend', `<ul>${tracks[Number(details.dataset.career)].map(achievementItem).join('')}</ul>`);
       }));
       keepTab(root);
+      showCheckIn(root);
       const form = $('#badge-form', root);
       if (form) {
         // At most three are shown, so a fourth cannot be ticked.

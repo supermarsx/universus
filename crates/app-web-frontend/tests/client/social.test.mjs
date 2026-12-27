@@ -788,3 +788,17 @@ test('season notices show the localized cosmetic, paid amount and duplicate stat
   assert.match(duplicate, /Old Guard.*You have it/);
   assert.doesNotMatch(duplicate, /Dark Matter/);
 });
+
+test('daily check-in previews, bonus and redeemed state keep one explicit claim action', () => {
+  const { checkInPanel } = functions(['commerce/shared.js','social/players.js'], ['checkInPanel'], { statusChip: String });
+  const state = { enabled: true, day: '2026-12-27', amount: 10, bonus: 5, claimed: false };
+  assert.equal(checkInPanel({enabled:false}), '');
+  const open = checkInPanel(state);
+  assert.match(open, /data-claim-day/);
+  assert.match(open, /10 Dark Matter/);
+  assert.match(open, /bonus of 5/);
+  assert.match(open, /00:00 UTC/);
+  const closed = checkInPanel({...state,claimed:true});
+  assert.match(closed, /Claimed today/);
+  assert.doesNotMatch(closed, /data-claim-day|bonus of/);
+});
