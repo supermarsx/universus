@@ -26,7 +26,7 @@
     return value;
   };
 
-  const isLegalDocument = (setting) => setting.key === 'legal.terms_text' || setting.key === 'legal.privacy_text';
+  const isLegalDocument = (setting) => ['legal.terms_text', 'legal.privacy_text', 'legal.returns_text'].includes(setting.key);
   function settingSummary(setting) {
     if (setting.secret) return t('configuration.settings.hidden_value');
     const text = settingValue(setting, setting.value);

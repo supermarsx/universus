@@ -51,7 +51,7 @@
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.hasAttribute('download')) return;
     const path = link.pathname;
     const title = new Map([['/terms', 'shell.terms'], ['/privacy-policy', 'shell.privacy'],
-      ['/impressum', 'page.impressum'], ['/status', 'public.status.link']]).get(path);
+      ['/returns', 'page.returns'], ['/impressum', 'page.impressum'], ['/status', 'public.status.link']]).get(path);
     if (!title) return;
     event.preventDefault();
     const menu = link.closest('.footer-legal');

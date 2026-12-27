@@ -511,7 +511,7 @@ impl SettingRule {
                 == "notifications.default_preset",
             legal_document: matches!(
                 row.get::<_, &str>("parameter_key"),
-                "legal.terms_text" | "legal.privacy_text" | "legal.footer_links"
+                "legal.terms_text" | "legal.privacy_text" | "legal.returns_text" | "legal.footer_links"
             ),
             is_integer: row.get("is_integer"),
             min_milli: bound("min_value")?,
@@ -1020,7 +1020,7 @@ async fn change_one(
     }
     if matches!(
         key.as_str(),
-        "legal.terms_url" | "legal.privacy_url" | "legal.complaints_url"
+        "legal.terms_url" | "legal.privacy_url" | "legal.returns_url" | "legal.complaints_url"
     ) && !new_value.is_empty()
         && crate::https_host(&new_value).is_none()
     {

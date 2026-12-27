@@ -11,7 +11,7 @@ use platform_auth::AuthConfig;
 use tower::ServiceExt;
 
 /// Address and shown title.
-const PUBLIC: [(&str, &str); 16] = [
+const PUBLIC: [(&str, &str); 17] = [
     ("/help", "Help"),
     ("/help/battles", "Battles"),
     ("/", "Space strategy in your browser"),
@@ -25,6 +25,7 @@ const PUBLIC: [(&str, &str); 16] = [
     ("/undo-email", "Undo the address change"),
     ("/appeal", "Appeal against a ban"),
     ("/terms", "Terms of use"),
+    ("/returns", "Returns and refunds"),
     ("/privacy-policy", "Privacy policy"),
     ("/impressum", "Legal notice"),
     ("/status", "Status of the game"),

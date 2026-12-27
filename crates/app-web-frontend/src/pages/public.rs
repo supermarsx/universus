@@ -47,6 +47,7 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     // code after `#` is traded for one. Its handler is in `staff_view.rs`.
     public("/staff-view", "Staff View"),
     public("/terms", "Terms"),
+    public("/returns", "Returns and Refunds"),
     public("/privacy-policy", "Privacy Policy"),
     public("/impressum", "Legal Notice"),
     public("/status", "Status"),
@@ -408,8 +409,8 @@ async fn disclosures(state: &AppState) -> Option<Disclosures> {
     answer.success.then_some(answer.data)
 }
 
-/// Accept a local document or an HTTPS publication. Neither policy can point
-/// to itself or the other redirect on this site, even via dot segments.
+/// Accept a local document or an HTTPS publication. No policy can point
+/// to itself or another redirect on this site, even via dot segments.
 fn policy_target(value: &str, headers: &HeaderMap) -> Option<String> {
     if value.contains('\\') || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
@@ -442,7 +443,7 @@ fn policy_target(value: &str, headers: &HeaderMap) -> Option<String> {
     if same_site
         && matches!(
             url.path().trim_end_matches('/'),
-            "/terms" | "/privacy-policy"
+            "/terms" | "/privacy-policy" | "/returns"
         )
     {
         return None;
@@ -560,6 +561,8 @@ pub(crate) async fn legal_page(
             "public.terms.read_terms",
             "public.draft.terms_topics",
         )
+    } else if path == "/returns" {
+        ("returnsText", "returnsUrl", "page.returns", "")
     } else {
         (
             "privacyText",
@@ -590,6 +593,24 @@ pub(crate) async fn legal_page(
             ));
         }
         return ([(header::CACHE_CONTROL, "no-store")], Redirect::to(&target)).into_response();
+    }
+    if path == "/returns" {
+        let mut policy = locale.render(
+            r#"<div class="returns-policy"><p>{{public.returns.scope}}</p>
+            <h2>{{public.returns.withdraw}}</h2><p>{{public.returns.period}}</p>
+            <h2>{{public.returns.problems}}</h2><p>{{public.returns.fault}}</p>
+            <h2>{{public.returns.request}}</h2><p>{{public.returns.contact}}</p>
+            <p><a href="/impressum">{{page.impressum}}</a></p>"#,
+        );
+        for field in ["email", "withdrawal"] {
+            if let Some(value) = details.get(field).filter(|s| !s.trim().is_empty()) {
+                policy.push_str(&format!(r#"<p class="legal-document" dir="auto">{}</p>"#, escape(value)));
+            }
+        }
+        policy.push_str(&locale.render(
+            r#"<h2>{{public.returns.refunds}}</h2><p>{{public.returns.credit}}</p></div>"#,
+        ));
+        return render(policy);
     }
     let mut body = locale.render(&format!(
         r#"<div class="callout" role="note"><p><strong>{{{{public.draft.title}}}}</strong></p><p>{{{{public.draft.text}}}}</p></div><p>{{{{{topics}}}}}</p>"#
@@ -866,6 +887,7 @@ mod tests {
             "//elsewhere.test",
             "/a/..//elsewhere.test",
             "/\\elsewhere.test",
+            "/returns?reader=1",
             "/terms#topic",
             "/privacy-policy?lang=en",
             "https://GAME.example/a/../terms",
@@ -892,6 +914,7 @@ mod tests {
                 "operator": "<b>Games & Co</b> {{shell.login}}",
                 "address": "First line\nSecond line", "email": "support@example.org", "phone": "+1234",
                 "notice": "<script>alert(1)</script>", "vat": "   ", "unexpected": "private",
+                "returnsUrl": "https://docs.example/returns",
                 "termsUrl": "https://docs.example/terms",
                 "privacyUrl": "/help/privacy"
             }}))
@@ -905,6 +928,7 @@ mod tests {
         state.api_gateway_url = format!("http://{address}");
         let site = crate::build_router_with_state(state);
         for (path, target) in [
+            ("/returns", Some("https://docs.example/returns")),
             ("/terms", Some("https://docs.example/terms")),
             ("/privacy-policy", Some("/help/privacy")),
             ("/impressum", None),
@@ -996,6 +1020,7 @@ mod tests {
                 axum::Json(serde_json::json!({"success": true, "data": {
                     "termsUrl": "https://docs.example/terms",
                     "privacyUrl": "https://docs.example/privacy",
+                    "returnsText": "Returns\n\n<script> & {{shell.login}}",
                     "termsText": "Conditions\n\n<script> & {{shell.login}}",
                     "privacyText": "Privacy\n\n<script> & {{shell.login}}"
                 }}))
@@ -1009,7 +1034,11 @@ mod tests {
         let mut state = test_state();
         state.api_gateway_url = format!("http://{address}");
         let site = crate::build_router_with_state(state);
-        for (path, label) in [("/terms", "Conditions"), ("/privacy-policy", "Privacy")] {
+        for (path, label) in [
+            ("/returns", "Returns"),
+            ("/terms", "Conditions"),
+            ("/privacy-policy", "Privacy"),
+        ] {
             let fragment = legal_reader(&site, path).await;
             assert!(fragment.contains(&format!(
                 "{label}\n\n&lt;script&gt; &amp; {{{{shell.login}}}}"
@@ -1026,7 +1055,12 @@ mod tests {
             assert!(!html.contains("docs.example"));
             assert!(!html.contains("Placeholder"));
             let (_, draft) = page(Request::get(format!("{path}?reader=1"))).await;
-            assert!(draft.contains("Placeholder"));
+            if path == "/returns" {
+                assert!(draft.contains("14 days") && draft.contains("gift recipient"));
+                assert!(draft.contains(r#"href="/impressum""#));
+            } else {
+                assert!(draft.contains("Placeholder"));
+            }
             assert!(!draft.contains("/register"));
         }
         server.abort();
@@ -1048,6 +1082,7 @@ mod tests {
             ("/oauth/second-factor", r#"data-auth-form="provider-code""#),
             ("/conditions", r#"data-auth-form="conditions""#),
             ("/terms", "Placeholder"),
+            ("/returns", "14 days"),
             ("/privacy-policy", "Placeholder"),
             (
                 "/impressum",

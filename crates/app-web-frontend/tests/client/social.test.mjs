@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = Object.assign({}, ...['social', 'commerce', 'shell', 'gameplay', 'tooltips'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const texts = Object.assign({}, ...['social', 'commerce', 'shell', 'gameplay', 'tooltips', 'public'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
 
 /** Functions of the scripts by name, with the parts of the page they use. */
 function functions(files, names, given = {}) {
@@ -570,6 +570,7 @@ test('older servers cannot sell a gift as an ordinary order and enabled checkout
   const fields = { code: { value: '' }, delivery: { value: 'player' }, recipient: { value: 'Nina' }, currency: { value: 'USD' },
     provider: { value: 'stripe' }, country: { value: 'US' }, terms: { checked: true }, now: { checked: true } };
   openCheckout(offer, pack);
+  assert.match(dialog.fields, /href="\/returns"[^>]*>Returns and refunds<\/a>/);
   assert.doesNotMatch(dialog.fields, /name="delivery"/);
   openCheckout({ ...offer, supportsGifts: true }, pack);
   assert.match(dialog.fields, /name="delivery"/);

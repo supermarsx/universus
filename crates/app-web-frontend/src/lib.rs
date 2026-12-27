@@ -248,6 +248,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         )
         .route("/conditions", get(pages::public::conditions_page))
         .route("/terms", get(pages::public::legal_page))
+        .route("/returns", get(pages::public::legal_page))
         .route("/privacy-policy", get(pages::public::legal_page))
         .route("/impressum", get(pages::public::legal_page))
         .route("/appeal", get(pages::public::appeal_page))

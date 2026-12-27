@@ -67,3 +67,30 @@ test('public status and in-game reader fit narrow screens, refresh in place and 
   await page.key('Escape');
   assert.ok(await page.until("document.activeElement.id === 'open' && !document.querySelector('dialog')", 2000));
 });
+
+test('opening returns from checkout keeps the order and leaves consent unchecked', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(320, 680);
+  const words = Object.assign({}, ...['public', 'shell', 'gameplay'].map(name => JSON.parse(read('locales/en-US/' + name + '.json'))));
+  assert.match(read('src/client/commerce/checkout.js'), /consent\('now'.*href="\/returns"/);
+  await page.js(`(() => {
+    document.documentElement.lang = 'en-US';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<dialog id="order"><input value="123"><label><input id="consent" type="checkbox"><a id="returns" href="https://example.test/returns" target="_blank">Returns</a></label></dialog>';
+    const location = { origin: 'https://example.test' };
+    globalThis.universusText = ${JSON.stringify(words)};
+    const registerView = () => {}, finish = () => {}, loading = () => {};
+    const fetch = async path => ({ok: path === '/returns?reader=1',text:async()=>'<div class="returns-policy"><p>14 days</p></div>'});
+    ${client}
+    document.addEventListener('click', gameReader);
+    document.querySelector('#order').showModal();
+    document.querySelector('#returns').focus();
+  })()`);
+  await page.key('Enter');
+  assert.ok(await page.until("document.querySelector('.game-reader[open] h2')?.textContent === 'Returns and refunds' && !!document.querySelector('.returns-policy')", 2000));
+  await page.key('Escape');
+  assert.ok(await page.until("document.activeElement.id === 'returns' && !document.querySelector('.game-reader')", 2000));
+  assert.ok(await page.js("document.querySelector('#order[open] input').value === '123' && !document.querySelector('#consent').checked"));
+});

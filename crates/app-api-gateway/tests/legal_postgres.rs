@@ -34,7 +34,7 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
     let path = "/api/auth/legal";
     let defaults = get(&app, path).await;
     let terms = get(&app, "/api/auth/options").await;
-    assert_eq!(defaults.as_object().unwrap().len(), 22);
+    assert_eq!(defaults.as_object().unwrap().len(), 24);
     for url in ["termsUrl", "privacyUrl"] {
         assert_eq!(defaults[url], terms["terms"][url]);
     }
@@ -49,6 +49,7 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
         ),
         ("legal.complaints_url", ""),
         ("legal.adr", "Contact the office for mediation."),
+        ("legal.returns_url", "https://legal.example.test/returns"),
         ("legal.terms_url", "https://legal.example.test/terms?v=2"),
         ("legal.privacy_url", "https://legal.example.test/privacy"),
     ] {
@@ -58,6 +59,7 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
             .unwrap();
     }
     for key in [
+        "legal.returns_url",
         "legal.terms_url",
         "legal.privacy_url",
         "legal.complaints_url",
@@ -82,7 +84,7 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
          UPDATE config_parameters SET is_secret=TRUE,current_value='hidden' WHERE parameter_key='legal.phone';"
     ).await.unwrap();
     let shown = get(&app, path).await;
-    assert_eq!(shown.as_object().unwrap().len(), 22);
+    assert_eq!(shown.as_object().unwrap().len(), 24);
     assert_eq!(shown["complaintsUrl"], "");
     assert_eq!(
         shown["footerLinks"],
@@ -94,6 +96,7 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
     assert_eq!(shown["privacyUrl"], "https://legal.example.test/privacy");
     assert!(!shown.to_string().contains("hidden"));
     for (key, field, url, local) in [
+        ("legal.returns_text", "returnsText", "returnsUrl", "/returns"),
         ("legal.terms_text", "termsText", "termsUrl", "/terms"),
         (
             "legal.privacy_text",

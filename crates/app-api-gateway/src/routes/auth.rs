@@ -282,6 +282,13 @@ async fn legal_handler(
             "privacy",
             "/privacy-policy",
         ),
+        (
+            "returnsUrl",
+            "legal.returns_url",
+            String::new(),
+            "returns",
+            "/returns",
+        ),
     ] {
         let text = value(&format!("legal.{document}_text"));
         details.insert(format!("{document}Text"), text.into());

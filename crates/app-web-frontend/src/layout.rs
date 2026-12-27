@@ -257,6 +257,7 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
     <details class="footer-legal"><summary>@info<span>{{shell.legal}}</span></summary>
       <div class="footer-menu">
         <a href="/impressum">{{page.impressum}}</a>
+        <a href="/returns">{{page.returns}}</a>
         <a href="/terms">{{shell.terms}}</a>
         <a href="/privacy-policy">{{shell.privacy}}</a>
         <button type="button" class="link-button" data-cookie-settings aria-haspopup="dialog">{{shell.cookies}}</button>
