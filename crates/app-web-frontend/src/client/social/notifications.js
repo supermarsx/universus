@@ -215,7 +215,7 @@
     while (current()) {
       visited.add(before);
       const limit = mode === 'reload' ? Math.min(100, Math.max(NOTICE_PAGE, previous.items.length - rows.size)) : NOTICE_PAGE;
-      const page = await api(`/api/notifications?paged=true&limit=${limit}${unread ? '&unreadOnly=true' : ''}${before ? `&before=${id(before)}` : ''}`);
+      const page = await api(`/api/notifications?paged=true&limit=${limit}${unread ? '&unreadOnly=true' : ''}${before ? `&before=${id(before)}` : ''}`, { fresh: true });
       if (!current()) return;
       if (!Array.isArray(page?.items) || (page.nextCursor !== null && (!page.items.length || !page.nextCursor || visited.has(page.nextCursor)))) {
         throw new Error(t('shell.error.request_refused'));
@@ -236,6 +236,39 @@
     return { items: [...rows.values()], nextCursor: before };
   }
 
+  // A read on another tab may change any previously loaded page. It must take
+  // precedence over a simultaneous arrival, which only needs the newest rows.
+  function watchNotices(load) {
+    let timer;
+    let pending;
+    function schedule(mode) {
+      if (pending !== 'reload') pending = mode;
+      if (timer || document.hidden) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (document.hidden) return;
+        const next = pending;
+        pending = null;
+        load(next);
+      }, 180);
+    }
+    const unsubscribe = realtime.on(event => {
+      const type = event.data?.eventType || '';
+      if (type === 'notification.created') schedule('live');
+      else if (event.type === 'resync' || type.startsWith('notification.')) schedule('reload');
+    });
+    const visible = () => { if (!document.hidden) schedule('reload'); };
+    document.addEventListener('visibilitychange', visible);
+    // Cover a dropped feed or a server-side write without a realtime event.
+    const check = setInterval(() => { if (!document.hidden) schedule('live'); }, 30000);
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+      clearInterval(check);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }
+
   async function loadNotifications(root) {
     const tabs = [['list', t('page.notifications')], ['choices', t('social.notices.choices')]];
     const chosen = wantedTab(root, tabs);
@@ -253,7 +286,6 @@
     let pending = null;
     let stopped = false;
     let auto = 0;
-    let timer;
     // A group of hundreds can fit on a single screen. Stop after three
     // automatic pages until the player explicitly asks for more.
     const observer = globalThis.IntersectionObserver && new IntersectionObserver((entries) => {
@@ -263,10 +295,11 @@
       }
     }, { rootMargin: '280px 0px' });
     root._stopNotices?.();
+    const unwatch = watchNotices(load);
     root._stopNotices = () => {
       stopped = true;
       observer?.disconnect();
-      clearTimeout(timer);
+      unwatch();
     };
     whenLeft(root, root._stopNotices);
 
@@ -319,10 +352,14 @@
       more.setAttribute('aria-disabled', 'true');
       problem.replaceChildren();
       list.setAttribute('aria-busy', 'true');
-      status.textContent = t('gameplay.loading');
+      if (mode !== 'live') status.textContent = t('gameplay.loading');
       try {
         const page = await noticePage(history, mode, onlyUnread.checked, current);
         if (!current()) return;
+        if (mode === 'live' && JSON.stringify(history) === JSON.stringify(page)) {
+          if (!more.hidden && auto < 3) observer?.observe(more);
+          return;
+        }
         const focusId = mode === 'older' ? page.items[history.items.length]?.id : null;
         history = page;
         render(focusId);
@@ -383,13 +420,6 @@
       load('initial');
     });
     wireDeeds(root, '[data-read-all]', async () => { await send('/api/notifications/read-all'); shell.refresh(); return t('social.notices.all_read'); }, () => load('reload'));
-    follow(root, ['notification'], (_, type) => {
-      if (stopped || !list.isConnected || timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        load(type === 'resync' ? 'reload' : 'live');
-      }, 250);
-    });
     showNoticeChoices($('#notice-choices', root));
     await load('initial');
     root.setAttribute('aria-busy', 'false');

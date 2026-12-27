@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens', 'base', 'components', 'shell', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n');
+const css = ['tokens', 'base', 'components', 'shell', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n')
+  .replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
 const scripts = ['mentions', 'chat_actions', 'chat_history', 'chat_trade', 'chat']
   .map(name => read('src/client/social/' + name + '.js').split('  // One shell per document.')[0]).join('\n');
 const words = Object.assign({}, ...['social', 'gameplay', 'shell', 'commerce'].map(area => JSON.parse(read('locales/en-US/' + area + '.json'))));
@@ -13,6 +14,48 @@ const allianceFields = ['fieldHtml', 'choiceHtml'].map(name => {
   const start = shared.indexOf('  function ' + name + '(');
   return shared.slice(start, shared.indexOf('\n  }', start) + 4);
 }).join('\n');
+
+test('drag the folded toggle and caption, restore across resizes and reset from keyboard', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  await page.size(1300, 900);
+  const chat = read('src/client/social/chat.js');
+  await page.js(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div id="content"></div>';
+    const $ = (s, r = document) => r.querySelector(s), t = String, escapeHtml = String, icon = () => '', tipText = () => '';
+    const meta = () => '', signedOut = false, realtime = { on: () => () => {} }, loadChat = () => {};
+    const jsonBody = JSON.stringify;
+    const captureApi = async (path, req) => { window.saved = JSON.parse(req.body).chatDock; return {ok:true}; };
+    ${chat.slice(chat.indexOf('  const floatingChat ='))}
+    window.restore = point => floatingChat.apply({chatAllowed:true, floatingChat:true, chatPosition:'right',chatDock:point});
+    restore(null);
+  })()`);
+  const drag = async (selector, x, y) => {
+    const point = await page.js(`(() => {const r=document.querySelector('${selector}').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+    const mouse = (type, where) => page.cdp('Input.dispatchMouseEvent', {type, ...where, button:'left', buttons:type === 'mouseReleased' ? 0 : 1, clickCount:1});
+    await mouse('mousePressed', point);
+    await mouse('mouseMoved', {x,y});
+    await mouse('mouseReleased', {x,y});
+  };
+  await drag('.chat-bubble', 100, 200);
+  assert(await page.until('window.saved?.[0] < 200'));
+  assert.equal(await page.js('document.querySelector(".chat-popup").hidden'), true);
+  await page.click('.chat-bubble');
+  await drag('#chat-caption', 1200, 780);
+  assert(await page.until('window.saved?.[0] > 800'));
+  await page.js('restore(saved)');
+  await page.size(320, 620);
+  const fits = '(() => {const r=document.querySelector(".chat-popup").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;})()';
+  assert(await page.until(fits));
+  await page.js('document.querySelector("#chat-caption").focus()');
+  await page.key('Home');
+  assert(await page.until('saved[0] === 1000 && saved[1] === 1000'));
+  await page.key('ArrowLeft');
+  assert(await page.until('saved[0] === 950'));
+  assert.deepEqual(page.errors, []);
+});
 
 test('public replies, private replies, reports, staff labels, trade shortcuts, member-only alliance requests and global reactions', async t => {
   const b = await browser();
@@ -70,13 +113,12 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   await hit('[data-react="clap"]');
   assert.equal(await page.js(`document.querySelector('[data-react="clap"]').getAttribute('aria-pressed')`), 'true');
   await page.click('[data-chat-more]');
-  assert.equal(await page.js('document.activeElement.hasAttribute("data-chat-private")'), true);
+  assert.equal(await page.js('document.activeElement.hasAttribute("data-block-author")'), true);
   await page.key('Escape');
   assert.equal(await page.js('document.activeElement.hasAttribute("data-chat-more") && document.querySelector(".chat-extra").hidden'), true);
-  await page.click('[data-chat-more]');
+  assert.equal(await page.js('document.querySelectorAll(".line-tools :is([data-chat-private],[data-report-line])").length'), 2);
   await page.click('[data-report-line]');
   assert.equal(await page.js('window.report'), '/api/chat/lines/8/report');
-  await page.click('[data-chat-more]');
   await page.click('[data-chat-private]');
   await hit('[data-chat-reply]');
   await page.js('document.querySelector("#chat-text").value = "Public answer"');

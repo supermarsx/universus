@@ -33,11 +33,11 @@
     let more = '';
     if (!mine && line.author && line.authorId) {
       const label = t('social.manage.actions') + ' · ' + name;
+      tools.push(tool('data-chat-private', t('social.chat.private', { name }), 'messages'),
+        tool(`data-report-line="${escapeHtml(line.id)}"`, t('social.chat.report_line', { name }), 'flag'));
       tools.push(`<button type="button" class="tool" data-chat-more aria-expanded="false" aria-label="${escapeHtml(label)}"${tipText(label)}><span aria-hidden="true">•••</span></button>`);
       const action = (attr, title, symbol, text) => `<button type="button" class="secondary compact-button" ${attr} aria-label="${escapeHtml(title)}">${icon(symbol)}${escapeHtml(t(text))}</button>`;
       more = `<div class="chat-extra" hidden>
-        ${action('data-chat-private', t('social.chat.private', { name }), 'messages', 'social.messages.write')}
-        ${action(`data-report-line="${escapeHtml(line.id)}"`, t('social.chat.report_line', { name }), 'flag', 'social.report.open')}
         ${action(`data-block-author="${escapeHtml(name)}"`, t('social.block.title', { name }), 'block', 'social.block.open')}
       </div>`;
     }

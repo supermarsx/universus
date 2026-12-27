@@ -263,6 +263,82 @@
     let preferences;
     let channel = '';
     const drafts = new Map();
+    let queued;
+    let saving = false;
+    let timer;
+    function locate(point) {
+      if (!dock) return;
+      const [x, y] = point || [look.chatPosition === 'left' ? 0 : 1000, 1000];
+      dock.style.setProperty('--chat-x', x / 10 + '%');
+      dock.style.setProperty('--chat-y', y / 10 + '%');
+    }
+
+    async function persist() {
+      if (saving || !queued || signedOut) return;
+      saving = true;
+      try {
+        while (queued && !signedOut) {
+          const point = queued;
+          queued = null;
+          const answer = await captureApi('/api/themes/user/preferences', { method: 'PUT', body: jsonBody({ chatDock: point }) });
+          if (!answer.ok && !signedOut && !queued) notify({ tone: 'warn', id: 'chat', text: answer.error });
+        }
+      } finally { saving = false; }
+    }
+
+    function movable(handle, box) {
+      let grab;
+      let moved = false;
+      const clamp = value => Math.max(0, Math.min(1000, Math.round(value)));
+      const remember = point => {
+        look.chatDock = queued = point;
+        locate(point);
+        clearTimeout(timer);
+        timer = setTimeout(persist, 220);
+      };
+      handle.addEventListener('pointerdown', event => {
+        if (!event.isPrimary || event.button !== 0 || (box !== handle && event.target.closest('button,a'))) return;
+        const rect = box.getBoundingClientRect();
+        moved = false;
+        grab = { pointer: event.pointerId, x: event.clientX, y: event.clientY, left: rect.left, top: rect.top };
+        handle.setPointerCapture(event.pointerId);
+      });
+      handle.addEventListener('pointermove', event => {
+        if (grab?.pointer !== event.pointerId || !dock) return;
+        const dx = event.clientX - grab.x;
+        const dy = event.clientY - grab.y;
+        if (!moved && Math.hypot(dx, dy) < 5) return;
+        moved = true;
+        dock.dataset.moving = '';
+        const bounds = dock.getBoundingClientRect();
+        const width = bounds.width - box.offsetWidth;
+        const height = bounds.height - box.offsetHeight;
+        const [x, y] = look.chatDock || [look.chatPosition === 'left' ? 0 : 1000, 1000];
+        grab.point = [width > 1 ? clamp((grab.left + dx - bounds.left) * 1000 / width) : x,
+          height > 1 ? clamp((grab.top + dy - bounds.top) * 1000 / height) : y];
+        locate(grab.point);
+      });
+      const end = event => {
+        if (grab?.pointer !== event.pointerId || !dock) return;
+        delete dock.dataset.moving;
+        if (event.type === 'pointerup' && grab.point) remember(grab.point);
+        else locate(look.chatDock);
+        grab = null;
+      };
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(type, end);
+      handle.addEventListener('click', event => {
+        if (moved && event.detail) { event.preventDefault(); event.stopImmediatePropagation(); }
+        moved = false;
+      }, true);
+      handle.addEventListener('keydown', event => {
+        if (event.target.closest('a,[data-fold]')) return;
+        const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+        if (!direction && event.key !== 'Home') return;
+        event.preventDefault();
+        const initial = [look.chatPosition === 'left' ? 0 : 1000, 1000];
+        remember(direction ? (look.chatDock || initial).map((value, i) => clamp(value + direction[i] * 50)) : initial);
+      });
+    }
 
     function close(refocus = false) {
       if (!room) return;
@@ -303,7 +379,18 @@
           <a href="/chat">${escapeHtml(t('social.chat.full'))}</a>
           <button type="button" class="tool" data-fold aria-label="${escapeHtml(t('shell.close'))}"${tipText(t('shell.close'))}>${icon('close')}</button></div>
         </section>`;
-      $('.chat-bubble', dock).addEventListener('click', open);
+      const bubble = $('.chat-bubble', dock);
+      const title = $('#chat-caption', dock);
+      title.tabIndex = 0;
+      const hint = document.createElement('span');
+      hint.id = 'chat-move-hint';
+      hint.className = 'sr-only';
+      hint.textContent = t('social.chat.move');
+      dock.append(hint);
+      for (const handle of [bubble, title]) handle.setAttribute('aria-describedby', hint.id);
+      movable(bubble, bubble);
+      movable($('.chat-caption', dock), $('.chat-popup', dock));
+      bubble.addEventListener('click', open);
       $('[data-fold]', dock).addEventListener('click', () => close(true));
       dock.addEventListener('keydown', (event) => {
         if (room && event.key === 'Escape') { event.preventDefault(); close(true); }
@@ -334,6 +421,7 @@
       if ($('#content [data-view="chat"]')) return remove();
       if (!dock) mount();
       dock.dataset.side = look.chatPosition === 'left' ? 'left' : 'right';
+      locate(look.chatDock);
       if (!look.chatUnread) $('[data-new]', dock).hidden = true;
     }
 
@@ -368,6 +456,8 @@
       window.visualViewport?.addEventListener('scroll', keyboard);
       const sync = realtime.on((event) => { if (event.type === 'resync') read(); });
       signedOutHandlers.add(() => {
+        clearTimeout(timer);
+        queued = null;
         observer.disconnect();
         sync();
         document.removeEventListener('pointerdown', outside);

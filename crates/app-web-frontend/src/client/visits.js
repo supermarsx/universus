@@ -283,8 +283,14 @@
     if (!page?.view.live) return;
     const [topic] = (event.data?.eventType || '').split('.');
     if (['message', 'chat'].includes(topic) || (topic === 'notification' && !page.view.notices)) return;
-    window.clearTimeout(refreshSoon);
-    refreshSoon = window.setTimeout(refreshPage, 300);
+    // Keep a steady cadence even when changes arrive more often than the
+    // refresh delay. Do not refresh a different page after a navigation.
+    if (refreshSoon) return;
+    const target = page;
+    refreshSoon = window.setTimeout(() => {
+      refreshSoon = 0;
+      if (page === target && target.root.isConnected) refreshPage();
+    }, 300);
   }
 
   /** Shows the view that is in the document now. */

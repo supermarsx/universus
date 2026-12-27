@@ -236,6 +236,7 @@
   "social.chat.channel_global": "Para todos",
   "social.chat.channel_trade": "Comercio",
   "social.chat.channel_help": "Ayuda",
+  "social.chat.move": "Arrastra el chat o usa las flechas para moverlo. Pulsa Inicio para restablecer la posición.",
   "social.chat.members": "Solo miembros",
   "social.chat.request": "Nueva solicitud",
   "social.chat.support": "Pedir ayuda",
