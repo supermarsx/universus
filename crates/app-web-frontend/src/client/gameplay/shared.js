@@ -81,7 +81,7 @@
     const text = t('gameplay.levels.current') + ' → ' + t('gameplay.required_level');
     const tip = tipCard({ icon: 'lock', title, text, rows });
     const label = [title, ...missing.map(requirementText)].join(' · ');
-    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(title)}</span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
+    return `<ul class="requirements"><li><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}>${icon('lock')}<span>${escapeHtml(t('gameplay.locked'))}</span><bdi>${missing.length}</bdi></button></li>${complete}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
@@ -89,7 +89,15 @@
     const panoramic = /^[btu]-/.test(thing);
     if (portrait && !panoramic && !thing.startsWith('o-')) thing = 'p-' + key;
     const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic }) : '');
-    return `<li class="order-card${portrait ? ' shop-card' : ''}${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${cost ? `<div class="order-pay">${costList(cost, stock, mark)}${stock && !locked ? priceLine(cost, stock, units, key) : ''}${seconds || forecasts ? `<div class="order-line${forecasts ? ' with-forecasts' : ''}">${forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : '')}${forecasts}</div>` : ''}</div>` : ''}${action ? `<div class="order-action">${cost && stock && !locked ? '<p class="sr-only" data-shortfall></p>' : ''}${action}</div>` : ''}</li>`;
+    const caption = key => `<span class="order-caption">${escapeHtml(t('gameplay.' + key))}</span>`;
+    const duration = cost && (forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.duration'))}</span>${escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), planet: stock?.planet ?? null }))}</span>` : ''));
+    const waiting = cost && stock && !locked ? priceLine(cost, stock, units, key) : '';
+    const payment = cost ? `<div class="order-pay">
+      <div class="order-prices">${caption('levels.cost')}${costList(cost, stock, mark)}</div>
+      ${waiting}
+      ${duration || forecasts ? `<div class="order-line${forecasts ? ' with-forecasts' : ''}">${duration ? caption('duration') + duration : ''}${forecasts ? `<div class="order-effects">${caption('effects')}<div class="effect-values">${forecasts}</div></div>` : ''}</div>` : ''}
+    </div>` : '';
+    return `<li class="order-card${portrait ? ' shop-card' : ''}${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${payment}${action ? `<div class="order-action">${cost && stock && !locked ? '<p class="sr-only" data-shortfall></p>' : ''}${action}</div>` : ''}</li>`;
   }
   const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
   /** The level of a building, for the header of a page. `nodes` are those of the tech tree. */

@@ -55,7 +55,7 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
   }
 });
 
-test('the affordability countdown sits with costs and stays compact at phone widths', async t => {
+test('the affordability countdown sits directly below costs and stays compact at phone widths', async t => {
   const chrome = await browser();
   t.after(() => chrome.close());
   const page = await chrome.tab();
@@ -64,19 +64,20 @@ test('the affordability countdown sits with costs and stays compact at phone wid
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const escapeHtml = s => String(s).replaceAll('"','&quot;'), thingLink = String, icon = () => '<i class="icon"></i>';
+    const t = key => ({'gameplay.levels.cost':'Cost', 'gameplay.effects':'Effects'})[key];
     const costList = () => '<ul class="cost"><li>1,100</li><li>750</li><li>150</li></ul>';
     const tipLive = () => '', $ = (s, root) => root.querySelector(s);
     ${shared.slice(shared.indexOf('  function orderCard'), shared.indexOf('  const levelChip'))}
     ${forecast.slice(forecast.indexOf('  const waitMark'), forecast.indexOf('  /** A moon has'))}
     document.body.innerHTML = '<ul>' + orderCard({symbol:'test',title:'Mine',cost:{},stock:{},forecasts:'Speed'}) + '</ul>';
     const mark = document.querySelector('[data-mark]');
-    drawMark(mark, {icons:['wait'],text:'2h 16m',label:'Enough in 2h 16m'});
+    drawMark(mark, {icons:['wait'],text:'Enough in 2h 16m',label:'Enough in 2h 16m'});
     window.clearMark = () => drawMark(mark, {});
   })()`);
   const result = await page.js(`(() => {
     const rect = selector => document.querySelector(selector).getBoundingClientRect();
-    const cost = rect('.cost'), mark = rect('.cost + .order-wait .wait-mark');
-    return [mark.left > cost.right, Math.abs(mark.top + mark.height / 2 - cost.top - cost.height / 2) < 2,
+    const cost = rect('.order-prices'), mark = rect('.order-prices + .order-wait .wait-mark');
+    return [Math.abs(mark.left - cost.left) < 1, Math.abs(mark.top - cost.bottom - 6) < 1,
       mark.height < 30, mark.right <= innerWidth, rect('.order-line').top > mark.bottom];
   })()`);
   assert.deepEqual(result, [true, true, true, true, true]);
@@ -123,7 +124,7 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
       queueList([{ title: 'Metal mine', detail: 'Level 11', remaining: 6330, total: 7200, action: '<button class="secondary compact-button">Cancel</button>' }]) +
       '<ul class="order-grid">' + scene('Metal mine', 'metal_mine', { metal: 34000, crystal: 8110, deuterium: 75 }) +
       scene('Shipyard', 'shipyard', { metal: 123456789012, crystal: 1234567890, deuterium: 12345678 }) + '</ul>';
-    document.querySelectorAll('[data-mark]').forEach(mark => drawMark(mark, {icons:['wait'],text:'2h 16m',label:'Enough in 2h 16m'}));
+    document.querySelectorAll('[data-mark]').forEach(mark => drawMark(mark, {icons:['wait'],text:'Enough in 2h 16m',label:'Enough in 2h 16m'}));
     $('.queue-time').tabIndex = 0;
     $('.queue-time').dataset.tipLive = 'end';
     await Promise.all([...document.images].map(img => img.decode()));

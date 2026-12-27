@@ -62,7 +62,7 @@
       add('tech-tree', label, rows, t('gameplay.benefit.unlock'), true);
     }
     if (!badges.length) add('research', name, []);
-    return `<div class="effects research-benefits">${badges.join('')}</div>`;
+    return `<div class="effects research-benefits"><span class="order-caption">${escapeHtml(t('gameplay.effects'))}</span>${badges.join('')}</div>`;
   }
 
   async function loadResearch(root) {

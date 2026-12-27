@@ -263,7 +263,10 @@
     const mark = $('[data-mark]', line);
     if (!isShort) drawMark(mark, {});
     else if (wait.why) drawMark(mark, { icons: [noWaitIcon(wait, isMoon), 'warning'], label: noWaitName(wait, isMoon) });
-    else drawMark(mark, { icons: ['wait'], text: waitText(wait.seconds), label: t('forecast.enough_in', { time: waitText(wait.seconds) }) });
+    else {
+      const label = t('forecast.enough_in', { time: waitText(wait.seconds) });
+      drawMark(mark, { icons: ['wait'], text: label, label });
+    }
     drawWays($('[data-ways]', line), isShort ? shortcuts(wait, outlook.planet) : []);
     const shortfall = orderShortfall(wait);
     const limit = units && count > most && !shortfall ? t('tooltips.unit_limit') : '';

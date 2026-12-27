@@ -65,6 +65,7 @@
   "gameplay.count_of": "{amount} × {name}",
   "gameplay.to_level": "{name} auf Stufe {level}",
   "gameplay.missing_requirements": "Fehlende Voraussetzungen",
+  "gameplay.effects": "Effekte",
   "gameplay.prerequisite": "Voraussetzung",
   "gameplay.required_level": "Erforderliche Stufe",
   "gameplay.level_gap": "Fehlende Stufen",
