@@ -1333,14 +1333,22 @@ async fn cosmetics_from_the_old_tables_are_carried_over() {
             "DROP TABLE shop_discount_uses, promotion_attempts, promotion_settings, shop_sales,
                         promotion_codes, matrix_claims, matrix_progress, matrix_levels,
                         matrix_sources, player_cosmetics, cosmetics CASCADE;
-             DELETE FROM universus_schema_migrations WHERE version IN (180, 181, 182, 240);
              INSERT INTO user_cosmetics (user_id, cosmetic_item_id)
              SELECT {player}, id FROM shop_cosmetic_items
              WHERE item_code IN ('matrix_badge', 'matrix_battleship');
              INSERT INTO matrix_theme_progress (user_id, matrix_points) VALUES ({player}, 60);"
         ))
         .await;
-    bazaar.db.migrate().await;
+    // Replay the real legacy conversion SQL without punching holes in the
+    // migration ledger of a current database. Production rejects gaps.
+    for sql in [
+        include_str!("../../../database/sql/steps/180_cosmetics.sql"),
+        include_str!("../../../database/sql/steps/181_promotions_and_sales.sql"),
+        include_str!("../../../database/sql/steps/182_matrix_track.sql"),
+        include_str!("../../../database/sql/steps/240_shop_prices_and_refunds.sql"),
+    ] {
+        bazaar.sql(sql).await;
+    }
     assert_eq!(
         bazaar.owns(player).await,
         ["matrix-badge", "matrix-battleship"]
