@@ -723,10 +723,19 @@ async fn shop_grants_require_review_without_spending_or_creating_a_purchase() {
     office.done(&decide, &boss, json!({"approve":true})).await;
     assert_eq!(office.number(&effects).await, 1);
     assert_eq!(office.change(&path, &finance, gift).await.0, 409);
+    let beam = json!({"code":"fleet-pink","cosmetic":true,"expectedPrice":850});
+    assert_eq!(office.change(&path, &finance, beam.clone()).await.0, 409);
+    office
+        .run(&format!(
+            "INSERT INTO matrix_progress(user_id,source,points) VALUES ({},'earlier',120)",
+            ada.id
+        ))
+        .await;
     office
         .run("UPDATE cosmetics SET stock_limit=1 WHERE code='comet-avatar'")
         .await;
     for gift in [
+        beam,
         json!({"code":"comet-avatar","cosmetic":true,"expectedPrice":300}),
         json!({"code":"pack-starter","cosmetic":false,"expectedPrice":1000,"planetId":ada.planet}),
     ] {
@@ -734,6 +743,10 @@ async fn shop_grants_require_review_without_spending_or_creating_a_purchase() {
         let decision = format!("POST /api/admin/grants/{}/decision", request["grantId"]);
         office.done(&decision, &boss, json!({"approve":true})).await;
     }
+    assert_eq!(office.number(&format!(
+        "SELECT COUNT(*) FROM player_cosmetics WHERE user_id={} AND kind='fleet_beam' AND cosmetic_code='fleet-pink'",
+        ada.id
+    )).await,1);
     assert_eq!(
         office
             .number("SELECT stock_used FROM cosmetics WHERE code='comet-avatar'")

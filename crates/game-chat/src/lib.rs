@@ -54,6 +54,7 @@ pub struct ChatLine {
     pub avatar: Option<String>,
     pub text: String,
     pub sent_at: String,
+    pub edited_at: Option<String>,
     /// Reference only. No duplicate of text that might be deleted or hidden.
     pub reply_to_id: Option<i32>,
     pub staff_badge: Option<String>,

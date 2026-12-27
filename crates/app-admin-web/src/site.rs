@@ -24,6 +24,7 @@ const LOCAL_AUDIENCE: &str = "universus";
 #[derive(Debug, Clone)]
 pub struct AdminSiteConfig {
     pub site_url: SiteUrl,
+    pub shared_port: bool,
     /// Where players open the game, for the link of a staff view. `None`: the
     /// site offers no link.
     pub game_url: Option<String>,
@@ -44,7 +45,11 @@ impl AdminSiteConfig {
         let game_url = setting(platform_auth::PUBLIC_SITE_URL_ENV)
             .map(|url| SiteUrl::parse(platform_auth::PUBLIC_SITE_URL_ENV, &url))
             .transpose()?;
-        Self::new(SiteUrl::parse("ADMIN_SITE_URL", &site_url)?, game_url)
+        Self::new(
+            SiteUrl::parse("ADMIN_SITE_URL", &site_url)?,
+            game_url,
+            false,
+        )
     }
 
     /// For the player site: `None` unless `ADMIN_SITE_SHARED_PORT` is true. The
@@ -60,10 +65,14 @@ impl AdminSiteConfig {
         let name = platform_auth::PUBLIC_SITE_URL_ENV;
         let site_url = setting(name).ok_or_else(|| format!("{name} is required"))?;
         let site_url = SiteUrl::parse(name, &site_url)?;
-        Self::new(site_url.clone(), Some(site_url)).map(Some)
+        Self::new(site_url.clone(), Some(site_url), true).map(Some)
     }
 
-    fn new(site_url: SiteUrl, game_url: Option<SiteUrl>) -> Result<Self, String> {
+    fn new(
+        site_url: SiteUrl,
+        game_url: Option<SiteUrl>,
+        shared_port: bool,
+    ) -> Result<Self, String> {
         let upstream = |name: &str, default: &str| {
             setting(name)
                 .unwrap_or_else(|| default.to_string())
@@ -72,6 +81,7 @@ impl AdminSiteConfig {
         };
         Ok(Self {
             site_url,
+            shared_port,
             game_url: game_url.map(|url| url.origin()),
             admin_api_url: upstream("ADMIN_API_URL", "http://127.0.0.1:3001"),
             gateway_url: upstream("API_GATEWAY_URL", "http://127.0.0.1:3000"),

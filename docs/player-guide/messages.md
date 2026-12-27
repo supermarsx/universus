@@ -4,7 +4,7 @@ You can read everything from the start. To write you need a [confirmed email add
 
 ## Messages
 
-On the page Messages you write to one player. A message can have 5,000 characters, and you can send 10\* in a minute. If you delete a message, it is gone for you, not for the other player.
+On the page Messages you write to one player. A message can have 5,000 characters, and you can send 10\* in a minute. You can edit your own chat and direct messages for 30 minutes or delete them for everyone for 5 minutes after sending. Editing does not restart either timer. Delete for me only hides a direct message in your inbox.
 
 ## Chat
 

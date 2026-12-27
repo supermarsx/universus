@@ -256,7 +256,7 @@ fn action_of(method: &Method, path: &str) -> Option<Action> {
             replay_flag: "idempotentReplay",
             unavailable: "Fleet repository is unavailable",
         }),
-        "/api/messages/send" => Some(Action {
+        "/api/messages/send" | "/api/messages/:message_id/edit" => Some(Action {
             command: RepeatableCommand::Message,
             setting: MESSAGES,
             seconds: 60,
@@ -264,7 +264,7 @@ fn action_of(method: &Method, path: &str) -> Option<Action> {
             replay_flag: "alreadySent",
             unavailable: "Messages are unavailable",
         }),
-        "/api/chat/channels/:channel_id/lines" => Some(Action {
+        "/api/chat/channels/:channel_id/lines" | "/api/chat/lines/:line_id/edit" => Some(Action {
             command: RepeatableCommand::ChatLine,
             setting: CHAT,
             seconds: 60,
@@ -570,6 +570,7 @@ mod tests {
             "/api/acs/:group_id/join",
             "/api/messages/send",
             "/api/chat/channels/:channel_id/lines",
+            "/api/chat/lines/:line_id/edit",
             NOTICES,
         ] {
             assert!(exists("POST", path), "{path}");

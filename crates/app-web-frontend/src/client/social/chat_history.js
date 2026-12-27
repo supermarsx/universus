@@ -3,6 +3,8 @@
   // oldest first, and both cursors are exclusive. A new room owns a new reader.
   const CHAT_PAGE = 50;
   const CHAT_KEPT = 5000;
+  const CHAT_EDIT_WINDOW = 30 * 60000;
+  const CHAT_DELETE_WINDOW = 5 * 60000;
   const CHAT_AGE = 48 * 60 * 60 * 1000;
 
   // Only fold adjacent messages from the same identity within two minutes.
@@ -35,11 +37,13 @@
     };
   }
 
-  function chatHistory({ root, log, scroll, older, channel, lineHtml, toEnd }) {
+  function chatHistory({ root, log, scroll, older, channel, lineHtml, toEnd, updateLine, expireTools }) {
     const live = () => !stopped && root.isConnected && log.isConnected;
     const deleted = new Set();
     const blocked = new Set();
     const expires = new Map();
+    const editable = new Set();
+    const edits = new Map();
     let list;
     let stopped = false;
     let loadingOlder = false;
@@ -84,7 +88,43 @@
         pruneChatReplies(root);
         restore();
       }
+      // Share the history timer across the entire room, including open menus.
+      for (const row of editable) {
+        const sent = Number(row.dataset.sent) * 1000;
+        const del = $('[data-delete-line]', row);
+        if (!row.isConnected || now >= sent + CHAT_EDIT_WINDOW || (now >= sent + CHAT_DELETE_WINDOW && !$('[data-edit-line]', row))) {
+          expireTools(row);
+          $('[data-chat-more]', row).remove();
+          $('.chat-extra', row).remove();
+          delete row.originalText;
+          editable.delete(row);
+          continue;
+        }
+        next = Math.min(next, sent + CHAT_EDIT_WINDOW);
+        if (del && now >= sent + CHAT_DELETE_WINDOW) del.remove();
+        else if (del) next = Math.min(next, sent + CHAT_DELETE_WINDOW);
+      }
       if (Number.isFinite(next)) expiryTimer = window.setTimeout(prune, Math.max(1, next - now));
+    }
+
+    function edit(change) {
+      const key = String(change.lineId);
+      const at = unixOf(change.editedAt);
+      if (!live() || deleted.has(key) || !Number.isFinite(at) || typeof change.text !== 'string') return;
+      const row = list?.querySelector(`[data-line="${CSS.escape(key)}"]`);
+      if (!row) {
+        // A live edit can overtake the history response containing the original.
+        if ((!list || loadingOlder || catchingUp) && at > (edits.get(key)?.at ?? 0)) edits.set(key, { at, change });
+        if (edits.size > CHAT_KEPT) edits.delete(edits.keys().next().value);
+        return;
+      }
+      if (at <= row.editedAt) return;
+      const restore = chatAnchor(scroll, list.children);
+      row.editedAt = at;
+      if (editable.has(row)) row.originalText = change.text;
+      updateLine(row, change);
+      pruneChatReplies(root);
+      restore();
     }
 
     function insert(lines, before = false) {
@@ -95,13 +135,24 @@
         const until = unixOf(line.sentAt) * 1000 + CHAT_AGE;
         if (expires.has(key) || deleted.has(key) || blocked.has(String(line.authorId)) || !(until > now)) continue;
         expires.set(key, until);
-        fresh.push(line);
+        const pendingEdit = edits.get(key);
+        edits.delete(key);
+        fresh.push(pendingEdit && (!line.editedAt || pendingEdit.at > unixOf(line.editedAt))
+          ? { ...line, text: pendingEdit.change.text, editedAt: pendingEdit.change.editedAt } : line);
       }
       if (!fresh.length) return;
       $('.empty-state', log)?.remove();
       const rows = list.children;
       const start = before ? 0 : rows.length;
       list.insertAdjacentHTML(before ? 'afterbegin' : 'beforeend', fresh.map(lineHtml).join(''));
+      fresh.forEach((line, i) => {
+        const row = rows[start + i];
+        row.editedAt = line.editedAt ? unixOf(line.editedAt) : 0;
+        if (row.classList?.contains('is-mine') && $('[data-chat-more]', row)) {
+          row.originalText = line.text;
+          editable.add(row);
+        }
+      });
       const end = before ? Math.min(fresh.length + 1, rows.length) : rows.length;
       for (let i = start; i < end; i++) groupChatLine(rows[i], rows[i - 1]);
       prune();
@@ -194,8 +245,8 @@
     older.addEventListener('click', earlier);
     scroll.addEventListener('scroll', onScroll, { passive: true });
     return {
-      loaded, append, catchUp, stop,
-      remove(key) { deleted.add(String(key)); prune(); },
+      loaded, append, catchUp, stop, edit,
+      remove(key) { edits.delete(String(key)); deleted.add(String(key)); prune(); },
       block(author) {
         blocked.add(String(author));
         for (const row of list?.children ?? []) if (row.dataset.author === String(author)) deleted.add(row.dataset.line);

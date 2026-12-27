@@ -389,6 +389,12 @@ async fn alliance_chat_reaches_members_and_stops_when_they_leave() {
     assert_eq!(payload["author"], "Anna");
     assert_eq!(payload["text"], "secret plan");
     assert_eq!(payload["avatar"], "catpilot-avatar");
+    let update = world
+        .database
+        .change_own_chat_line(anna.id, line, Some("new plan"))
+        .await
+        .unwrap();
+    assert_eq!(member.event("chat.edited").await.1, update);
 
     let mut staff = world.db.client().await;
     let transaction = staff.transaction().await.unwrap();
@@ -436,8 +442,14 @@ async fn global_chat_passes_over_those_who_blocked_the_author() {
         .unwrap();
     let gateway = Gateway::start(world.database.clone(), None).await;
     let (mut blocker, mut reader) = (gateway.open(&ben).await, gateway.open(&eve).await);
-    world.say(&anna, channel, "hello").await;
+    let id = world.say(&anna, channel, "hello").await;
     assert_eq!(reader.event("chat.line").await.1["text"], "hello");
+    let update = world
+        .database
+        .change_own_chat_line(anna.id, id, Some("corrected"))
+        .await
+        .unwrap();
+    assert_eq!(reader.event("chat.edited").await.1, update);
     assert!(blocker.rest().await.is_empty());
 }
 

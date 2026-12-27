@@ -16,6 +16,11 @@
     destroy: { kinds: ['moon'], needs: 'deathstar' },
     acs_defend: { kinds: ['planet', 'moon'], holds: true }
   };
+  // Accept the same alias as the dispatch API, keeping one mission in the form.
+  function linkedMission(value) {
+    if (value === 'recycle') return 'harvest';
+    return Object.hasOwn(MISSIONS, value) ? value : 'transport';
+  }
   /** How many a link to spy brings along, if there are so many. */
   const USUAL_PROBES = 5;
   /** The ships a link to a mission brings along, from those at the place. */
@@ -135,6 +140,11 @@
   function flightResult(result) {
     if (!result) return '';
     const link = (path, label) => `<a href="${path}">${escapeHtml(label)}</a>`;
+    if (result.mission === 'harvest' && result.collected) {
+      // The return clears cargo. The stored result excludes supplies carried out.
+      const collected = Object.fromEntries(Object.entries(result.collected).filter(([, amount]) => numeric(amount) > 0));
+      return escapeHtml(t('social.notice.harvest_collected') + ' · ' + (sum(collected) ? amountsText(collected) : formatNumber(0)));
+    }
     if (result.combatReportId) return link(`/reports?battle=${id(result.combatReportId)}`, t('gameplay.fleet.open_battle'))
       + (result.salvaged ? ' · ' + escapeHtml(unitName('salvager') + ' ' + amountsText(result.salvaged)) : '');
     if (result.espionageReportId) return link(`/reports?spy=${id(result.espionageReportId)}`, t('gameplay.fleet.open_spy'));
@@ -232,7 +242,7 @@
         facts: [['fleet', t('gameplay.fleet.under_way'), formatNumber(movements.fleets.filter(isFlying).length)], ['shipyard', t('gameplay.overview.stationed'), formatNumber(sum(own.ships))]],
         action: { path: '/galaxy', label: t('page.galaxy') }
       });
-      const mission = Object.hasOwn(MISSIONS, wanted.get('mission')) ? wanted.get('mission') : 'transport';
+      const mission = linkedMission(wanted.get('mission'));
       const targets = places.map((item) => `<option value="${placeKey(item)}|${item.kind}" dir="auto">${escapeHtml(item.name)} ${place(item)}${item.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</option>`).join('');
       const number = (name, label, value, extra = '') => `<div class="field"><label for="fleet-${name}">${escapeHtml(label)}</label><input id="fleet-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${escapeHtml(value)}" ${extra}></div>`;
       root.innerHTML = `

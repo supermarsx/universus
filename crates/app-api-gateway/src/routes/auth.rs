@@ -19,9 +19,11 @@ use serde::{Deserialize, Serialize};
 
 use super::appeals::offer as offer_appeal;
 use super::oauth::AlreadyRegistered;
+use super::passkeys::StaffBinding;
 use crate::accounts::{
     AccountRepository, IdentityKeys, RegistrationError, RepositoryError, SessionSecurityConfig,
 };
+use crate::auth_guard::SharedStaffSite;
 use crate::auth_guard::{
     refusal, universe_is_moving, AuthUser as AuthenticatedUser, AuthenticatedClaims, BearerToken,
 };
@@ -393,6 +395,7 @@ async fn accept_terms_handler(
 async fn login_handler(
     Extension(accounts): Extension<AccountRepository>,
     Extension(providers): Extension<SignInProviders>,
+    shared: Option<Extension<SharedStaffSite>>,
     connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     payload: Result<Json<LoginRequest>, JsonRejection>,
@@ -433,7 +436,14 @@ async fn login_handler(
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
             })
-            .map(|value| security.digest_account_id(&format!("staff-login:{value}")))
+            .map(|value| {
+                let context = if shared.is_some() {
+                    "shared-staff-login"
+                } else {
+                    "staff-login"
+                };
+                security.digest_account_id(&format!("{context}:{value}"))
+            })
             .unwrap_or_default()
     });
     if link.is_some() && !binding.as_ref().is_some_and(|v| !v.is_empty()) {
@@ -562,6 +572,10 @@ async fn login_handler(
             URL_SAFE_NO_PAD.encode(bytes)
         )
     });
+    let audience = audience.as_deref().map(|proof| StaffBinding {
+        proof,
+        shared: shared.is_some(),
+    });
     let factor = if let Some(proof) = link {
         complete_staff_link(
             &on_shard,
@@ -570,7 +584,7 @@ async fn login_handler(
             input.code.as_deref(),
             proof,
             binding.as_deref().unwrap_or_default(),
-            audience.as_deref(),
+            audience,
         )
         .await
     } else if staff {
@@ -579,7 +593,7 @@ async fn login_handler(
             &security,
             &account.id,
             input.code.as_deref(),
-            audience.as_deref(),
+            audience,
         )
         .await
     } else {
@@ -946,6 +960,7 @@ async fn session_handler(
 async fn step_up_handler(
     Extension(accounts): Extension<AccountRepository>,
     AuthenticatedClaims(claims): AuthenticatedClaims,
+    shared: Option<Extension<SharedStaffSite>>,
     session: Option<Extension<LiveSession>>,
     payload: Result<Json<StepUpRequest>, JsonRejection>,
 ) -> Response {
@@ -969,7 +984,10 @@ async fn step_up_handler(
             &security,
             &claims.sub,
             input.code.as_deref(),
-            binding.as_deref(),
+            binding.as_deref().map(|proof| StaffBinding {
+                proof,
+                shared: shared.is_some(),
+            }),
         )
         .await?;
         let renewed = database
@@ -1154,7 +1172,7 @@ async fn complete_staff_link(
     code: Option<&str>,
     proof: &str,
     binding: &[u8],
-    audience: Option<&str>,
+    audience: Option<StaffBinding<'_>>,
 ) -> Result<bool, Rejection> {
     let code = code.map(str::trim).filter(|v| !v.is_empty());
     // A recovery code cannot be combined with a passwordless link.
@@ -1280,7 +1298,7 @@ async fn confirm_bound_factor(
     security: &SessionSecurityConfig,
     account_id: &str,
     code: Option<&str>,
-    binding: Option<&str>,
+    binding: Option<StaffBinding<'_>>,
 ) -> Result<bool, Rejection> {
     // The in-memory repository of development has no second factors.
     if !accounts.is_durable() {

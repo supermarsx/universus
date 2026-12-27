@@ -209,6 +209,26 @@
   const combatFields = [['attack','spec.attack'], ['shield','spec.shield'], ['structure','spec.integrity']];
   const statNumber = value => numeric(value).toLocaleString(language, { maximumFractionDigits: 2 });
 
+  // Mirror the combat engine's stopping probability of 1 / RF per shot.
+  function rapidMatchups(option, catalog = []) {
+    const label = key => escapeHtml(t(`gameplay.spec.${key}`));
+    const against = option.stats.rapidFire || [];
+    const incoming = catalog.flatMap(other => (other.stats?.rapidFire || [])
+      .filter(row => row.shipType === option.shipType)
+      .map(row => ({ shipType: other.shipType, value: row.value })));
+    const percent = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 2 });
+    const section = (key, entries) => {
+      const rows = entries.filter(row => row.value > 1).sort((a,b) => b.value - a.value);
+      if (!rows.length) return '';
+      return `<details open><summary>${label(key)} · ${formatNumber(rows.length)}</summary>
+        <table><thead><tr><th>${label('unit')}</th><th>${label('rapid')}</th><th>${label('again')}</th></tr></thead><tbody>
+        ${rows.map(({shipType, value}) => `<tr><th scope="row">${escapeHtml(unitName(shipType))}</th><td>×${formatNumber(value)}</td><td class="modified">${percent.format(1 - 1 / value)}</td></tr>`).join('')}
+        </tbody></table></details>`;
+    };
+    const tables = section('against', against) + section('incoming', incoming);
+    return tables ? `<p class="field-hint">${label('rapidHint')}</p>${tables}` : `<p class="field-hint">${label('noRapid')}</p>`;
+  }
+
   function showUnitSpecs(dialog, source) {
     const data = unitDetails.get(source);
     if (!data) return;
@@ -220,14 +240,13 @@
     const { option, held } = data;
     const { stats, baseStats } = option;
     const fields = [...combatFields, ['hull','spec.hp']];
-    if (stats.speed) fields.push(['speed','fleet.speed'], ['cargo','spec.cargo'], ['fuel','fleet.fuel']);
+    if (stats.speed) fields.push(['speed','fleet.speed'], ['cargo','spec.cargo'], ['fuel','spec.fuelRate']);
     const label = key => escapeHtml(t(`gameplay.spec.${key}`));
     const rows = fields.map(([field, key]) => `<tr><th scope="row">${escapeHtml(t('gameplay.' + key))}</th><td>${statNumber(baseStats[field])}</td><td${stats[field] !== baseStats[field] ? ' class="modified"' : ''}>${statNumber(stats[field])}</td></tr>`).join('');
-    const rapid = stats.rapidFire.map(({ shipType, value }) => `<li>${escapeHtml(unitName(shipType))} <b>×${formatNumber(value)}</b></li>`).join('');
     dialog.insertAdjacentHTML('beforeend', `<div class="unit-data">
       <section><h3>${label('specs')}${stats.speed ? '' : ' · ' + label('stationary')}</h3>
       <table><thead><tr><th></th><th>${label('base')}</th><th>${label('current')}</th></tr></thead><tbody>${rows}</tbody></table>
-      ${rapid ? `<details><summary>${label('rapid')} · ${stats.rapidFire.length}</summary><ul>${rapid}</ul></details>` : ''}</section>
+      ${rapidMatchups(option, data.options)}</section>
       <section><h3>${label('locations')}</h3><div data-inventory role="status">${escapeHtml(t('gameplay.loading'))}</div></section></div>`);
     const target = $('[data-inventory]', dialog);
     Promise.all([api('/api/planets'), api('/api/moons'), stats.speed ? api('/api/fleet') : []]).then(([planets, moons, fleets]) => {

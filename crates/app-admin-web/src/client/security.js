@@ -48,7 +48,8 @@
     const list = info.keys.map(({ name }, index) => `<li><bdi>${escapeHtml(name)}</bdi>
       <button type="button" class="secondary compact-button" data-remove-key="${index}" aria-label="${label('account.passkey.remove_named', { name })}">${label('account.passkey.remove')}</button></li>`).join('');
     target.innerHTML = (list ? `<ul class="plain-list">${list}</ul>` : '') +
-      (!info.available || !supportsPasskeys(true) ? `<p>${label('account.passkey.unsupported')}</p>`
+      (!info.available ? `<p>${label('public.passkey.unavailable')}</p>`
+       : !supportsPasskeys(true) ? `<p>${label('account.passkey.unsupported')}</p>`
        : info.keys.length >= 10 ? `<p>${label('account.passkey.limit')}</p>`
        : `<form class="stacked-form" method="post" novalidate>
             <div class="field"><label for="key-name">${label('account.passkey.name')}</label>

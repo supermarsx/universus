@@ -18,13 +18,16 @@ use crate::promotions::{
 use crate::{Database, PremiumShopError, RunningSale};
 
 /// The kinds, of which a player wears one each.
-pub const COSMETIC_KINDS: [&str; 6] = [
+pub const COSMETIC_KINDS: [&str; 9] = [
     "ship_skin",
     "building_skin",
     "theme",
     "decoration",
     "badge",
     "avatar",
+    "fleet_beam",
+    "defense_beam",
+    "dome_shield",
 ];
 pub const COSMETIC_RARITIES: [&str; 4] = ["common", "rare", "epic", "legendary"];
 /// Players that one request can ask about.

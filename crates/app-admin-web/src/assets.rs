@@ -22,6 +22,10 @@ type File = (Cow<'static, str>, Cow<'static, [u8]>);
 static FILES: LazyLock<Vec<(Cow<'static, str>, PackedFile)>> = LazyLock::new(|| {
     let mut files: Vec<File> = [
         ("site.css", styles::style_sheet().into_bytes().into()),
+        (
+            "picker.css",
+            Cow::Borrowed(&include_bytes!("../../app-web-frontend/src/styles/picker.css")[..]),
+        ),
         ("site.js", client::script().into_bytes().into()),
         (
             "sky.js",
@@ -167,6 +171,7 @@ mod tests {
             let html = std::str::from_utf8(&bytes).unwrap();
             assert!(html.contains(r#"<footer class="site-footer">"#));
             for name in [
+                "picker.css",
                 "sky.js",
                 "sky-surface.webp",
                 "sky-band.webp",

@@ -99,7 +99,13 @@ async fn profile_art_is_plain_text_and_only_the_owner_can_change_it() {
     let uri = format!("/api/users/{}/profile", ada.id);
     let put = |body| call(&app, "PUT", "/api/users/me/bio", &ada, Some(body));
     let art = "   /|\\   \r\n\t<=>  \r\n";
+    assert_eq!(
+        put(json!({"bio":"","flag":"ZZ"})).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(put(json!({"bio":"","flag":"PT"})).await.0, StatusCode::OK);
     let (status, response) = put(json!({"bio":art})).await;
+    assert_eq!(read(&app, &uri, &ben).await["data"]["flag"], "PT");
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["data"]["bio"], art.replace("\r\n", "\n"));
     let (rejected, _) = call(
@@ -126,7 +132,8 @@ async fn profile_art_is_plain_text_and_only_the_owner_can_change_it() {
         response["data"]["bio"]
     );
     assert_eq!(put(json!({"bio":"*".repeat(5000)})).await.0, StatusCode::OK);
-    assert_eq!(put(json!({"bio":""})).await.0, StatusCode::OK);
+    assert_eq!(put(json!({"bio":"","flag":""})).await.0, StatusCode::OK);
+    assert!(read(&app, &uri, &ben).await["data"].get("flag").is_none());
     assert_eq!(read(&app, &uri, &ada).await["data"]["bio"], "");
 }
 
@@ -416,7 +423,10 @@ async fn achievements_badges_history_and_seasons_are_read_and_chosen() {
     assert_eq!(list[0]["unlocked"], false);
     assert_eq!(list[0]["art"], "moonrise");
     assert_eq!(list[0]["translations"]["de-DE"]["name"], "Start");
-    assert_eq!(list[0]["translations"]["de-DE"]["description"], "Erster Start");
+    assert_eq!(
+        list[0]["translations"]["de-DE"]["description"],
+        "Erster Start"
+    );
     let profile = read(&app, &format!("/api/users/{}/profile", ada.id), &ben).await;
     let recent = &profile["data"]["recentAchievements"][0];
     assert_eq!(recent["names"]["de-DE"], "Start");

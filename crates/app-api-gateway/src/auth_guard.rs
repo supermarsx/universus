@@ -154,6 +154,10 @@ pub async fn require_bearer_auth(
     next.run(request).await
 }
 
+/// Only issued for a configured, directly connected shared-site proxy.
+#[derive(Clone, Copy)]
+pub(crate) struct SharedStaffSite;
+
 /// Makes `ConnectInfo` name the real client: the address a configured proxy
 /// reports, or the peer itself if it is no such proxy. Wraps the whole app, so
 /// limits, sessions and privacy evidence all see the same address.
@@ -166,6 +170,27 @@ pub fn with_client_address(app: Router, proxies: TrustedProxies) -> Router {
                     .extensions()
                     .get::<ConnectInfo<SocketAddr>>()
                     .map(|ConnectInfo(address)| *address);
+                // Verify the actual peer before forwarded addresses replace it.
+                // The marker selects one of two configured sites, never a URL.
+                if request
+                    .headers()
+                    .contains_key(platform_auth::SHARED_STAFF_HEADER)
+                {
+                    let Some(peer) = peer else {
+                        return unauthorized("Unauthorized");
+                    };
+                    let mode = request
+                        .headers()
+                        .get_all(platform_auth::SHARED_STAFF_HEADER);
+                    if mode.iter().count() != 1
+                        || request.headers()[platform_auth::SHARED_STAFF_HEADER] != "1"
+                        || std::env::var("ADMIN_SITE_SHARED_PORT").as_deref() != Ok("true")
+                        || !proxies.trusts(peer.ip().to_canonical()).await
+                    {
+                        return unauthorized("Unauthorized");
+                    }
+                    request.extensions_mut().insert(SharedStaffSite);
+                }
                 if let Some(peer) = peer {
                     let forwarded: Vec<String> = request
                         .headers()

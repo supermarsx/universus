@@ -83,6 +83,7 @@ async fn nothing_typed_is_lost_or_in_an_address_while_the_script_is_missing() {
     state.developer_pages = true;
     let own_url = SiteUrl::parse("SITE", &site_url).unwrap();
     state.admin_site = Some(AdminSiteConfig {
+        shared_port: true,
         site_url: own_url,
         game_url: None,
         admin_api_url: api_url.clone(),

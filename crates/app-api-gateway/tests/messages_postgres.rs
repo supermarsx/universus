@@ -41,6 +41,72 @@ fn letter(key: &str, to: &str) -> Option<Value> {
 }
 
 #[tokio::test]
+async fn sender_only_edits_and_retractions_expire_from_original_send_time() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = sign_in(&db, "Anna", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let sent = ok(&app, "POST", SEND, &anna, letter("k1", "Ben")).await;
+    let id = sent["messageId"].as_i64().unwrap() as i32;
+    let path = format!("/api/messages/{id}");
+    let edit = format!("{path}/edit");
+    let retract = format!("{path}/delete");
+    let change = Some(json!({"subject":"Correction","body":"Corrected text"}));
+    let empty = Some(json!({}));
+    for (uri, body) in [(&edit, change.clone()), (&retract, empty.clone())] {
+        assert_eq!(
+            refused(&app, "POST", uri, &ben, body).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let initial = ok(&app, "GET", &path, &ben, None).await;
+    let saved = ok(&app, "POST", &edit, &anna, change.clone()).await;
+    let row = ok(&app, "GET", &path, &ben, None).await;
+    assert_eq!(row["subject"], "Correction");
+    assert_eq!(row["body"], "Corrected text");
+    assert_eq!(row["sentAt"], initial["sentAt"]);
+    assert!(saved["editedAt"].is_string());
+    assert_eq!(row["editedAt"], saved["editedAt"]);
+    let list = ok(&app, "GET", "/api/messages", &ben, None).await;
+    assert_eq!(list[0]["editedAt"], saved["editedAt"]);
+    assert_eq!(list[0]["unread"], false);
+    let client = db.client().await;
+    client
+        .execute(
+            "UPDATE messages SET sent_at=now()-interval '6 minutes' WHERE id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    ok(&app, "POST", &edit, &anna, change.clone()).await;
+    let (status, response) = call(&app, "POST", &retract, &anna, empty.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(response["code"], "message_delete_expired");
+    client
+        .execute(
+            "UPDATE messages SET sent_at=now()-interval '31 minutes' WHERE id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    let (status, response) = call(&app, "POST", &edit, &anna, change).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(response["code"], "message_edit_expired");
+    let sent = ok(&app, "POST", SEND, &anna, letter("k2", "Ben")).await;
+    let path = format!("/api/messages/{}", sent["messageId"]);
+    assert_eq!(
+        ok(&app, "POST", &format!("{path}/delete"), &anna, empty).await["retracted"],
+        true
+    );
+    for actor in [&anna, &ben] {
+        assert_eq!(
+            refused(&app, "GET", &path, actor, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_message_goes_from_one_inbox_to_the_other() {
     let db = TestDatabase::create().await;
     let app = router(&db);

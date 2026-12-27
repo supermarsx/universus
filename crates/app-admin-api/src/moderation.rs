@@ -215,6 +215,8 @@ fn lines_json(lines: &[ChatLogLine]) -> Value {
                 "text": line.text,
                 "sentAt": line.sent_at,
                 "deleted": line.deleted,
+                "editedAt": line.edited_at,
+                "editHistory": line.edit_history,
             })
         })
         .collect()

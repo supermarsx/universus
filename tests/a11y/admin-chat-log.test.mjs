@@ -35,7 +35,7 @@ test('staff search, context and confirmed moderation stay on the selected shard'
     Object.defineProperty(navigator,'clipboard',{value:{writeText: async text => window.copied = text}});
     Object.defineProperty(crypto,'randomUUID',{value:() => 'confirmed'});
     window.all = true; window.calls = [];
-    const line = {id:25, authorId:9, author:'Cal<img>', channel:'help', channelId:23, replyToId:18, sentAt:1234, text:'<img> ' + 'x'.repeat(250)};
+    const line = {id:25, authorId:9, author:'Cal<img>', channel:'help', channelId:23, replyToId:18, sentAt:1234, editHistory:[{from:1234,text:'Prior <img>'}], text:'<img> ' + 'x'.repeat(250)};
     const staffApi = async (path,options) => {
       if (path === '/api/admin/places') return {universes:[{id:1,name:'First',shardId:'a'},{id:2,name:'Second',shardId:'b'}]};
       calls.push({path, ...options});
@@ -61,9 +61,10 @@ test('staff search, context and confirmed moderation stay on the selected shard'
   assert.match(await page.js('calls[0].path'), /text=private\+phrase/);
   assert.doesNotMatch(await page.js('address'), /phrase/);
   assert.equal(await page.js('document.querySelector(".log-meta a").getAttribute("href")'), '/staff/players?id=9&shard=b');
-  assert.equal(await page.js('document.querySelector("main img, .is-deleted details")'), null);
+  assert.equal(await page.js('document.querySelector("main img, .is-deleted details:not(.line-edits)")'), null);
   assert(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   await page.js('run("copy")');
+  assert.match(await page.js('document.querySelector(".line-edits").textContent'), /Prior <img>/);
   assert.match(await page.js('copied'), /^<img>/);
   await page.js('run("context")');
   assert.match(await page.js('calls.at(-1).path'), /universeId=2&channel=help&beforeId=25&limit=8/);

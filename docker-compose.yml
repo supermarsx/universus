@@ -352,6 +352,7 @@ services:
       # built from it, never from a request.
       PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
       ADMIN_SITE_URL: ${ADMIN_SITE_URL:-http://localhost:${ADMIN_WEB_PORT:-4305}}
+      ADMIN_SITE_SHARED_PORT: ${ADMIN_SITE_SHARED_PORT:-false}
       # Terms, challenges and sign-in through other sites. All are explained in
       # .env.example; a provider is off until it has a client id.
       TERMS_VERSION: ${TERMS_VERSION:-}

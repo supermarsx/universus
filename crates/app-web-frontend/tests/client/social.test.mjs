@@ -304,6 +304,9 @@ test('all shop products have a fixed square tile independent of sort order or lo
       assert.doesNotMatch(tile, /style=|<img/);
     });
   }
+  ['fleet-pink', 'defense-pink', 'dome-pink', 'fleet-green', 'defense-green', 'dome-green'].forEach((code, index) => {
+    assert.ok(shopArt(code, 'cosmetic').includes(`shop-beams shop-x${index % 3} shop-y${Math.floor(index / 3)}`), code);
+  });
   assert.match(shopArt('custom"><script>', 'pack'), /shop-matter shop-x1 shop-y1/);
   assert.doesNotMatch(shopArt('"><script>', 'unknown'), /script/);
 });
@@ -868,4 +871,15 @@ test('expanded Architect goals show I before II once, separate from the level 15
   details.open = true;
   toggleCareer(details, tracks[0]);
   assert.equal(details.html.match(/<h3>Architect/g).length, 2);
+});
+
+test('the public profile flag is optional, localized and limited to the local atlas', () => {
+  const { profileFlag, flagChooser } = functions(['social/players.js'], ['profileFlag', 'flagChooser']);
+  assert.equal(profileFlag(), '');
+  assert.equal(profileFlag('<script>'), '');
+  assert.match(profileFlag('PT'), /aria-label="Portugal"/);
+  const choices = flagChooser('PT');
+  assert.match(choices, /value=""\>No flag/);
+  assert.match(choices, /value="PT" selected>Portugal/);
+  assert.equal(choices.match(/<option /g).length, 250);
 });

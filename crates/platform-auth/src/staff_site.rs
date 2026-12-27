@@ -9,6 +9,8 @@ pub const STAFF_COOKIE: &str = "universus_staff";
 /// Set by the admin site on a sign-in at the API gateway, which then demands a
 /// staff role and issues a token for the staff audiences.
 pub const STAFF_SITE_HEADER: &str = "x-universus-staff-site";
+/// Fixed mode sent by the shared admin proxy. Never contains a URL or secret path.
+pub const SHARED_STAFF_HEADER: &str = "x-universus-shared-staff";
 /// The state of the data on which a page of the admin site was built. The admin
 /// API refuses a change of something that somebody else changed after it.
 pub const SEEN_REVISION_HEADER: &str = "x-universus-seen-revision";

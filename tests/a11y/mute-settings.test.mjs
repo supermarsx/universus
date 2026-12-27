@@ -55,3 +55,58 @@ test('private messages and per-player mutes can be changed independently', async
   assert.equal(await page.js('calls.at(-1)[1]'), 'DELETE');
   assert.equal(await page.js("document.querySelector('select').value"), 'nobody');
 });
+
+test('sent mail can be corrected or retracted only within the original time windows', async t => {
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(390, 844);
+  await page.js(`(async () => {
+    const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+    const query = () => new URLSearchParams('tab=outbox'), id = String, t = String, icon = () => '';
+    const escapeHtml = x => String(x).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"','&quot;');
+    const playerName = escapeHtml, moment = String, shortMoment = String, numeric = Number, formatNumber = String, emptyState = String;
+    const wireTabs = () => {}, finish = () => {}, loading = () => {}, failure = (_, e) => { throw e; };
+    const openDialog = dialog => dialog.showModal(), withButtonLock = (_, task) => task(), validateForm = () => true;
+    const notify = () => {}, feedback = () => {}, shell = { refresh() {} }, texts = {};
+    const captureApi = async () => ({ ok:false }), confirmAction = async () => window.confirmed;
+    const realtime = { on(cb) { window.live = (eventType) => cb({data:{eventType,payload:{messageId:17}}}); } };
+    window.calls = [];
+    window.age = 0;
+    const sentAt = '2026-01-01T10:00:00Z', serverNow = () => Date.parse(sentAt) + age;
+    const item = {id:17,subject:'First',body:'Original',kind:'player',sentAt,toUserId:2,to:'Ada'};
+    const api = async path => path.includes('?') ? [item] : item;
+    const send = async (path, body) => {
+      calls.push({path,body});
+      if (path.endsWith('/edit')) Object.assign(item,body,{editedAt:sentAt});
+    };
+    ${shared}
+    ${messages}
+    window.rights = overrides => messageDeadlines({...item,...overrides});
+    window.item = item;
+    await loadMessages(document.body);
+  })()`);
+  await page.click('[data-message]');
+  await page.click('[data-mail-edit]');
+  assert.equal(await page.js("document.querySelector('#amend-body').value"), 'Original');
+  await page.js("document.querySelector('#amend-body').value = '<img src=x>'");
+  await page.click('dialog button[type=submit]');
+  assert.deepEqual(await page.js('calls[0]'), { path:'/api/messages/17/edit', body:{ subject:'First', body:'<img src=x>' } });
+  assert.equal(await page.js("document.querySelector('.mail-body').textContent"), '<img src=x>');
+  assert(await page.js("!document.querySelector('.mail img') && document.querySelector('.mail-head').textContent.includes('social.messages.edited')"));
+  await page.click('[data-mail-retract]');
+  assert.equal(await page.js('calls.length'), 1);
+  await page.js('window.confirmed = true');
+  await page.click('[data-mail-retract]');
+  assert.equal(await page.js('calls[1].path'), '/api/messages/17/delete');
+  await page.js('window.age = 300000');
+  await page.click('[data-message]');
+  assert(await page.js("!document.querySelector('[data-mail-retract]') && !!document.querySelector('[data-mail-edit]')"));
+  await page.js("window.age = 1800000, live('message.edited')");
+  assert(await page.js("!document.querySelector('[data-mail-edit]') && !!document.querySelector('[data-delete]')"));
+  await page.js('window.age = 0');
+  assert.deepEqual(await page.js("rights({kind:'system'})"), {});
+  assert.deepEqual(await page.js("rights({fromUserId:2})"), {});
+  await page.js("live('message.retracted')");
+  assert.equal(await page.js("document.querySelector('.mail')"), null);
+});

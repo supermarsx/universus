@@ -4,7 +4,7 @@
 Lesen kannst du von Anfang an alles. Zum Schreiben brauchst du eine [bestätigte E-Mail-Adresse](account#email).
 
 ## #messages Nachrichten
-Auf der Seite [<page.messages>](/messages) schreibst du einem einzelnen Spieler. Eine Nachricht kann {message_length} Zeichen haben, und du kannst {messages_per_minute} in einer Minute senden. Löschst du eine Nachricht, ist sie für dich weg, aber nicht für den anderen Spieler.
+Auf der Seite [<page.messages>](/messages) schreibst du einem einzelnen Spieler. Eine Nachricht kann {message_length} Zeichen haben, und du kannst {messages_per_minute} in einer Minute senden. Du kannst eigene Chat- und Direktnachrichten nach dem Senden 30 Minuten lang bearbeiten und 5 Minuten lang für alle löschen. Änderungen starten die Fristen nicht neu. Für mich löschen blendet die Direktnachricht nur bei dir aus.
 
 ## #chat Chat
 Der [<page.chat>](/chat) hat mehrere Kanäle:

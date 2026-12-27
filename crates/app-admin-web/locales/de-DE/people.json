@@ -398,6 +398,7 @@
   "safety.channel.global": "Alle",
   "safety.channel.trade": "Handel",
   "safety.channel.help": "Hilfe",
+  "safety.chat.edit_history": "Bearbeitungsverlauf",
   "safety.chat.deleted": "Gelöscht",
   "safety.chat.delete": "Zeile löschen",
   "safety.chat.delete_title": "Chatzeile löschen",

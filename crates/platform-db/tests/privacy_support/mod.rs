@@ -339,6 +339,9 @@ fn value(table: &DataTable, column: &Column, number: i64, universe: i64) -> Stri
         "interval" => "INTERVAL '1 day'".to_string(),
         "uuid" => "gen_random_uuid()".to_string(),
         "inet" => "'203.0.113.77'".to_string(),
+        "jsonb" if table.name == "chat_messages" && column.name == "edit_history" => {
+            literal(&format!("[{{\"text\": \"{MARK}\"}}]"))
+        }
         "json" | "jsonb" if personal => literal(&format!("{{\"note\": \"{MARK}\"}}")),
         "json" | "jsonb" => "'{}'".to_string(),
         "bytea" => format!(

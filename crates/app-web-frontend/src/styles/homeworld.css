@@ -106,6 +106,10 @@
     radial-gradient(ellipse 29% 26% at 62% 27%, var(--impact-ash), transparent);
 }
 .scene-impact.has-smoke::after { left: 40%; width: 75%; transform: scale(.7); }
+:root[data-dome-shield] .scene-impact.has-shield span {
+  --impact-shield: color-mix(in srgb, var(--dome-shield) 19%, transparent);
+  --impact-shield-rim: color-mix(in srgb, var(--dome-shield) 57%, transparent);
+}
 .scene-impact.has-shield span {
   position: absolute; inset: -20% 5% 35%; border-radius: 55% 55% 38% 38% / 95% 95% 20% 20%;
   background: radial-gradient(ellipse 50% 95% at 50% 95%, transparent 65%, var(--impact-shield) 86%, var(--impact-shield-rim) 96%, transparent);

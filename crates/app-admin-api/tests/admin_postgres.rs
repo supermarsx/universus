@@ -2245,7 +2245,10 @@ async fn act_011_a_view_shows_the_game_and_changes_nothing() {
     let profile = format!("GET /api/users/{}/profile?intel=true", boss.id);
     let (status, headers, profile_body) = Site::request(&site.game, &profile, &token, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
+    assert!(headers["cache-control"]
+        .to_str()
+        .unwrap()
+        .contains("no-store"));
     let profile: Value = serde_json::from_slice(&profile_body).unwrap();
     assert_eq!(
         profile["data"]["spyReports"],
@@ -2686,6 +2689,27 @@ async fn mutes_and_the_chat_log_act_on_the_real_chat() {
         .unwrap();
     assert!(shown.lines.is_empty(), "{shown:?}");
     site.change(&decide, &moderator, removed()).await;
+
+    let own = site
+        .database
+        .send_chat_line(moderator.id, channel, "mod-correction", "My own line")
+        .await
+        .unwrap()
+        .line
+        .id;
+    let remove_own = format!("POST /api/admin/chat/lines/{own}/delete");
+    site.change(&remove_own, &moderator, json!({})).await;
+    assert_eq!(site.audited().await.action, "chat.delete_line");
+    let self_mute = format!("POST /api/admin/users/{}/mute", moderator.id);
+    assert_eq!(
+        site.refused(
+            &self_mute,
+            &moderator,
+            json!({"channelId":channel, "endsAtUnix":ends})
+        )
+        .await,
+        "403 own_account"
+    );
 }
 
 /// The frames of one open window: events by type, and the close code.

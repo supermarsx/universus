@@ -4,7 +4,7 @@
 Vous pouvez tout lire dès le début. Pour écrire, il vous faut une [adresse e-mail confirmée](account#email).
 
 ## #messages Les messages
-Sur la page [<page.messages>](/messages), vous écrivez à un seul joueur. Un message peut avoir {message_length} caractères, et vous pouvez en envoyer {messages_per_minute} par minute. Si vous supprimez un message, il disparaît chez vous, pas chez l’autre joueur.
+Sur la page [<page.messages>](/messages), vous écrivez à un seul joueur. Un message peut avoir {message_length} caractères, et vous pouvez en envoyer {messages_per_minute} par minute. Vous pouvez modifier vos messages de discussion et vos messages privés pendant 30 minutes et les supprimer pour tous pendant 5 minutes après l’envoi. Une modification ne relance pas ces délais. Supprimer pour moi masque uniquement le message dans votre boîte.
 
 ## #chat Le chat
 Le [<page.chat>](/chat) a plusieurs canaux :

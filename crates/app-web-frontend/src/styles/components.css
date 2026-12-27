@@ -80,73 +80,6 @@ select:disabled { cursor: not-allowed; }
   select:where(:not([multiple], [size]:not([size="1"]))) option { background: var(--raised); color: var(--text); }
   option:disabled { color: var(--muted); }
 
-  @supports (appearance: base-select) and selector(select::picker(select)) {
-    select:where(:not([multiple], [size]:not([size="1"]))),
-    select:where(:not([multiple], [size]:not([size="1"])))::picker(select) {
-      appearance: base-select;
-    }
-    select:where(:not([multiple], [size]:not([size="1"]))) {
-      align-items: center;
-      gap: var(--space-2);
-      padding-inline-end: .85rem;
-      background: var(--raised) var(--lit);
-      overflow-wrap: anywhere;
-      line-height: 1.3;
-    }
-    select:where(:not([multiple], [size]:not([size="1"]))):enabled:hover { background-color: var(--hover); }
-    select:open { border-color: var(--sun); }
-    select::picker-icon {
-      content: "";
-      flex: none;
-      width: .5rem;
-      height: .5rem;
-      border-inline-end: 2px solid currentColor;
-      border-block-end: 2px solid currentColor;
-      rotate: 45deg;
-      translate: 0 -.1rem;
-      color: var(--ice);
-    }
-    select:dir(rtl)::picker-icon { rotate: -45deg; }
-    select:disabled::picker-icon { color: var(--muted); }
-    select:open::picker-icon { scale: -1; translate: 0 .1rem; color: var(--sun); }
-    select::picker(select) {
-      inline-size: max(14rem, anchor-size(width));
-      max-inline-size: calc(100dvw - 1rem);
-      max-block-size: min(24rem, 55dvh);
-      overflow: auto;
-      overscroll-behavior: contain;
-      scrollbar-color: var(--line-strong) var(--surface);
-      padding: var(--space-1);
-      margin-block: var(--space-1);
-      border: 1px solid var(--line-strong);
-      border-radius: calc(var(--radius) + var(--space-1));
-      background: var(--surface) var(--lit);
-      box-shadow: 0 .6rem 1.6rem var(--shade);
-      color: var(--text);
-      font: inherit;
-    }
-    select:where(:not([multiple], [size]:not([size="1"]))) option {
-      min-block-size: 2.5rem;
-      padding: .5rem .75rem;
-      gap: .65rem;
-      border-radius: var(--radius);
-      background: transparent;
-      line-height: 1.35;
-      white-space: normal;
-      overflow-wrap: anywhere;
-      cursor: pointer;
-    }
-    select:where(:not([multiple], [size]:not([size="1"]))) {
-      option:checked { color: var(--sun-bright); background-color: var(--raised); font-weight: 620; box-shadow: inset .18rem 0 var(--sun); }
-      option::checkmark { color: var(--sun); }
-      option:enabled:hover { background-color: var(--hover); }
-      option:focus-visible { background-color: var(--hover); outline: 2px solid var(--ice); outline-offset: -2px; }
-      option:disabled { color: var(--muted); cursor: not-allowed; }
-      optgroup { background: var(--surface); color: var(--muted); font: inherit; }
-      optgroup option:enabled:not(:checked) { color: var(--text); }
-    }
-    :root[data-motion="full"] select::picker-icon { transition: scale .14s, translate .14s; }
-  }
 }
 /* Shared menu for engines without a styleable native picker. */
 .field-menu {
@@ -451,7 +384,7 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .error-state { flex-direction: column; gap: var(--space-2); padding-block: var(--space-5); color: var(--danger); background: linear-gradient(var(--danger-tint), transparent) var(--surface); border: 1px solid var(--line); border-block-start-color: var(--danger); border-radius: var(--radius); }
 .service-outage .icon { width: 2rem; height: 2rem; }
 .service-outage strong { font-size: 1.15rem; }
-.service-outage span { max-inline-size: 48ch; text-wrap: pretty; }
+.service-outage span { max-inline-size: 48ch; }
 .error-state span { color: var(--text); }
 .error-state button { margin-block-start: var(--space-2); }
 .loading-state { color: var(--text); }

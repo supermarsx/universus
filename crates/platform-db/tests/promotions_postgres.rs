@@ -1079,7 +1079,7 @@ async fn cosmetics_change_nothing_in_the_game() {
                     row_number() OVER (PARTITION BY kind ORDER BY code) = 1 FROM cosmetics"
         ))
         .await;
-    assert_eq!(bazaar.seen(player, player).await.len(), 6);
+    assert_eq!(bazaar.seen(player, player).await.len(), 9);
     assert_eq!(state().await, before);
     // A cosmetic has no column that could hold an effect.
     let columns: Vec<String> = bazaar
@@ -1536,6 +1536,7 @@ async fn cosmetics_from_the_old_tables_are_carried_over() {
         include_str!("../../../database/sql/steps/240_shop_prices_and_refunds.sql"),
         include_str!("../../../database/sql/steps/397_avatar_stock.sql"),
         include_str!("../../../database/sql/steps/398_matrix_shop_badges.sql"),
+        include_str!("../../../database/sql/steps/399_combat_styles.sql"),
     ] {
         bazaar.sql(sql).await;
     }

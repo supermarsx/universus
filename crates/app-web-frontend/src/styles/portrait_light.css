@@ -113,7 +113,7 @@
 )::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   --hot: color-mix(in srgb, white calc(var(--shot-power) * 100%), transparent);
-  --flare: color-mix(in srgb, var(--munition) calc(var(--shot-power) * 96%), transparent);
+  --flare: color-mix(in srgb, var(--fleet-beam, var(--munition)) calc(var(--shot-power) * 96%), transparent);
   /* The line joining opposite corners of the tracer box lies on the bore
      axis. Convert its top-left from frame coordinates to background-position,
      which is relative to the remaining space after sizing the box. */
@@ -279,7 +279,7 @@
     radial-gradient(ellipse 24% 1.6% at 10% 67.5%, white, transparent),
     radial-gradient(ellipse 17% 12% at 10% 67.5%, white 13%, var(--fx-laser-red) 36%, transparent),
     radial-gradient(ellipse 23% 10% at 10% 67.5%, transparent calc(var(--shot-reach) * 90%),
-      rgb(255 84 66 / .65) calc(var(--shot-reach) * 90% + 3%), transparent calc(var(--shot-reach) * 90% + 8%)),
+      var(--fortress-ripple, rgb(255 84 66 / .65)) calc(var(--shot-reach) * 90% + 3%), transparent calc(var(--shot-reach) * 90% + 8%)),
     linear-gradient(154.35deg, transparent 41.8%, var(--fx-laser-red) 46.5%, white 48% 49.75%,
       var(--fx-laser-red) 51.2%, transparent 55.9%);
   --effect: fortress-fire; --cycle: 9.5s; --trace-direction: normal; --phase: -2.5s;
@@ -647,11 +647,11 @@
     radial-gradient(ellipse 10% 6% at var(--light-at), var(--impact), transparent);
 }
 :root[data-motion="full"] .art[data-art="small_shield_dome"]::before {
-  --impact: var(--fx-arc-4);
+  --impact: var(--dome-shield, var(--fx-arc-4));
   animation: shield-contact 5.6s ease-out -1.1s infinite;
 }
 :root[data-motion="full"] .art[data-art="large_shield_dome"]::before {
-  --impact: var(--fx-arc-6);
+  --impact: var(--dome-shield, var(--fx-arc-6));
   animation: shield-volley 7s ease-out -2.5s infinite;
 }
 @keyframes shield-contact {
@@ -745,6 +745,71 @@
 :root[data-motion="full"] .art[data-portrait-light="night"]:where(:not([data-art="solar_plant"], [data-art="deuterium_tank"], [data-art="metal_storage"], [data-art="crystal_storage"]))::before {
   background: radial-gradient(ellipse 6% 7% at var(--light-at), rgb(235 244 255 / .32), transparent);
   animation: instrument-light var(--cycle, 6s) ease-in-out var(--phase, -1s) infinite alternate;
+}
+
+/* Equipped emitter colors. Keep white cores, animation timing, the sky,
+   running lights and engine exhaust independent from the projectile color. */
+:root[data-fleet-beam="pink"] { --fleet-beam: var(--fx-beam-pink); }
+:root[data-fleet-beam="green"] { --fleet-beam: var(--fx-beam-green); }
+:root[data-defense-beam="pink"] { --defense-beam: var(--fx-beam-pink); }
+:root[data-defense-beam="green"] { --defense-beam: var(--fx-beam-green); }
+:root[data-dome-shield="pink"] { --dome-shield: var(--fx-beam-pink); }
+:root[data-dome-shield="green"] { --dome-shield: var(--fx-beam-green); }
+:root[data-fleet-beam] .art[data-art="deathstar"] {
+  --fx-laser-red: var(--fleet-beam);
+  --fortress-ripple: color-mix(in srgb, var(--fleet-beam) 65%, transparent);
+}
+:root[data-defense-beam] .art:is([data-art="gauss_cannon"], [data-art="light_laser"], [data-art="ion_cannon"]) {
+  --lamp: var(--defense-beam);
+}
+:root[data-defense-beam] .art[data-art="heavy_laser"] { --fx-fire-3: var(--defense-beam); }
+:root[data-defense-beam] .art[data-art="plasma_turret"] { --fx-plasma-green: var(--defense-beam); }
+:root[data-defense-beam] .art[data-art="rocket_launcher"] {
+  --fx-fire-6: var(--defense-beam);
+  --fx-fire-11: color-mix(in srgb, var(--defense-beam) 80%, transparent);
+  --fx-fire-4: color-mix(in srgb, var(--defense-beam) 55%, transparent);
+}
+
+/* The beam is part of each firing exposure. Use its own saturation and
+   luminance, with the hue confined to the barrel and the path of the shot.
+   The rest frame above it still controls the entire firing sequence. */
+.art > .emission { display: none; }
+:root[data-defense-beam] .art[data-effects-ready]:has(.rest-frame) > .emission,
+:root[data-dome-shield] .art[data-effects-ready]:is([data-art="small_shield_dome"], [data-art="large_shield_dome"]) > .emission {
+  display: block; position: absolute; inset: 0; pointer-events: none;
+  background: var(--defense-beam); mix-blend-mode: hue; border-radius: inherit;
+}
+/* Feather the color into the sky along the axes of the photographed rays.
+   The first mask ends each ray just inside the corresponding muzzle. */
+.art:is([data-art="light_laser"], [data-art="heavy_laser"], [data-art="ion_cannon"], [data-art="plasma_turret"]) > .emission {
+  mask-image: linear-gradient(90deg, transparent var(--breech), black var(--bore)), var(--ray);
+  mask-composite: intersect;
+}
+.art[data-art="light_laser"] > .emission {
+  --breech: 55%; --bore: 58%;
+  --ray: linear-gradient(160deg, transparent 29%, black 33% 41%, transparent 45%);
+}
+.art[data-art="heavy_laser"] > .emission {
+  --breech: 47%; --bore: 53%;
+  --ray: linear-gradient(154deg, transparent 26%, black 33% 55%, transparent 63%);
+}
+.art[data-art="ion_cannon"] > .emission {
+  --breech: 81%; --bore: 85%;
+  --ray: linear-gradient(162deg, transparent 29%, black 34% 45%, transparent 50%);
+}
+.art[data-art="gauss_cannon"] > .emission {
+  mask-image: radial-gradient(ellipse 16% 18% at 79% 25%, black 57%, transparent);
+}
+.art[data-art="plasma_turret"] > .emission {
+  --breech: 47%; --bore: 57%;
+  --ray: linear-gradient(147deg, transparent 27%, black 32% 56%, transparent 62%);
+}
+:root[data-dome-shield] .art[data-effects-ready]:is([data-art="small_shield_dome"], [data-art="large_shield_dome"]) > .emission {
+  background: var(--dome-shield);
+  mask-image: radial-gradient(ellipse 33% 49% at 49.8% 49%, transparent 92%, black 96%, transparent);
+}
+:root[data-dome-shield] .art[data-effects-ready][data-art="large_shield_dome"] > .emission {
+  mask-image: radial-gradient(ellipse 36% 54% at 49.5% 49.5%, transparent 66%, black 74% 91%, transparent 97%);
 }
 
 /* The base image is the moment of discharge. In motion, cover it with

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = Object.assign({}, ...['gameplay', 'shell'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const texts = Object.assign({}, ...['gameplay', 'shell', 'social'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
 
 function page(files, wanted) {
   const t = (key, values = {}) => {
@@ -17,6 +17,7 @@ function page(files, wanted) {
   const known = {
     document: { addEventListener: () => {} }, window: {}, t, texts, language: 'en-US', meta: () => '',
     numeric: (value) => Number(value) || 0, escapeHtml: (value) => String(value).replaceAll('<', '&lt;'),
+    amountsText: amounts => Object.entries(amounts).map(([name, value]) => value + ' ' + name).join(', '),
     pretty: String, formatNumber: String, icon: (name) => `<i ${name}></i>`
   };
   // The real one, if its file is there.
@@ -34,6 +35,30 @@ test('a link to spy brings the usual probes, or as many as there are', () => {
   assert.deepEqual(shipsToStart('attack', { espionage_probe: 40, cruiser: 9 }), {});
 });
 
+test('galaxy spy links distinguish planet and moon and keep protected slots out', () => {
+  const { placeActions, parsePlace, shipsToStart } = page(
+    ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/gameplay/galaxy.js'],
+    'placeActions, parsePlace, shipsToStart'
+  );
+  const at = { galaxy: 3, system: 77, position: 6 };
+  const slot = { occupant: 'Rival', moon: {} };
+  const spy = (item, friendly = false) => placeActions(item, at, friendly).filter(({ path }) => path.includes('mission=espionage'));
+  const actions = spy(slot);
+  assert.deepEqual(actions.map(({ label }) => label), ['Spy', 'Spy · Moon']);
+  assert.notEqual(actions[0].symbol, actions[1].symbol);
+  for (const [i, kind] of ['planet', 'moon'].entries()) {
+    const url = new URL(actions[i].path, 'https://example.test');
+    assert.equal(url.pathname, '/fleet');
+    assert.deepEqual(parsePlace(url.searchParams.get('to')), at);
+    assert.equal(url.searchParams.get('kind'), kind);
+    assert.deepEqual(shipsToStart(url.searchParams.get('mission'), { espionage_probe: 5 }), { espionage_probe: 5 });
+  }
+  assert.equal(spy({ ...slot, moon: null }).length, 1);
+  assert.deepEqual(spy({ ...slot, isOwn: true }), []);
+  assert.deepEqual(spy({ ...slot, isVacation: true }), []);
+  assert.deepEqual(spy(slot, true), []);
+});
+
 test('the form says which ship is missing', () => {
   const { missingShips } = fleet();
   assert.equal(missingShips('espionage', {}, { cruiser: 9 }), 'This mission needs: Espionage probe. There are none here.');
@@ -42,6 +67,28 @@ test('the form says which ship is missing', () => {
   assert.equal(missingShips('espionage', { espionage_probe: 1 }, { espionage_probe: 9 }), '');
   assert.equal(missingShips('attack', {}, {}), 'Choose at least one ship.');
   assert.equal(missingShips('acs_join', { cruiser: 1 }, { cruiser: 1 }), '');
+});
+
+test('recycle links target only debris and the fleet log retains the actual haul after landing', () => {
+  const { placeActions, parsePlace, linkedMission, MISSIONS, flightResult } = page(
+    ['src/client/gameplay/shared.js', 'src/client/gameplay/fleet.js', 'src/client/gameplay/galaxy.js'],
+    'placeActions, parsePlace, linkedMission, MISSIONS, flightResult'
+  );
+  const at = { galaxy: 3, system: 77, position: 6 };
+  const links = slot => placeActions(slot, at).filter(action => action.label === 'Recycle');
+  assert.deepEqual(links({ debrisMetal: 0 }), []);
+  for (const slot of [{ debrisDeuterium: 8 }, { isOwn: true, debrisMetal: 1 }, { occupant: 'Rival', isVacation: true, debrisCrystal: 9 }]) {
+    const [action] = links(slot);
+    const query = new URL(action.path, 'https://example.test').searchParams;
+    assert.deepEqual(parsePlace(query.get('to')), at);
+    assert.equal(query.get('kind'), 'debris');
+    assert.equal(linkedMission(query.get('mission')), 'harvest');
+  }
+  assert.deepEqual(MISSIONS[linkedMission('recycle')].kinds, ['debris']);
+  const result = { mission: 'harvest', collected: { metal: 12, crystal: 0, deuterium: 4 } };
+  assert.equal(flightResult(result), 'Debris collected · 12 metal, 4 deuterium');
+  assert.equal(flightResult({ ...result, returned: true }), flightResult(result));
+  assert.equal(flightResult({ mission: 'harvest', collected: { metal: 0, crystal: 0, deuterium: 0 } }), 'Debris collected · 0');
 });
 
 test('salvagers collect alone or with recyclers and excavators stay at home', () => {

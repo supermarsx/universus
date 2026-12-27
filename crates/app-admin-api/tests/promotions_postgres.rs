@@ -321,6 +321,38 @@ async fn codes_and_sales_have_bounds() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn combat_styles_allow_price_changes_but_keep_their_own_renderer() {
+    let office = Office::open().await;
+    let boss = office.account("Boss", Some("superadmin")).await;
+    let route = "PUT /api/admin/promotions/cosmetics/fleet-pink";
+    let item = json!({"kind":"fleet_beam","style":"fleet-pink","name":"Bubblegum Barrage",
+        "rarity":"epic","price":900,"matrixLevel":4,"active":true});
+    for change in [
+        json!({"style":"defense-pink"}),
+        json!({"target":"cruiser"}),
+        json!({"stockLimit":10}),
+    ] {
+        assert_eq!(
+            office.change(route, &boss, &with(&item, change)).await.0,
+            400
+        );
+    }
+    assert_eq!(
+        office
+            .change(
+                "PUT /api/admin/promotions/cosmetics/fleet-orange",
+                &boss,
+                &item
+            )
+            .await
+            .0,
+        400
+    );
+    assert_eq!(office.change(route, &boss, &item).await.0, 200);
+    assert_eq!(office.number("SELECT COUNT(*) FROM cosmetics WHERE code='fleet-pink' AND price=900 AND matrix_level=4").await,1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cosmetics_the_matrix_and_attempts_have_bounds() {
     let office = Office::open().await;
     let boss = office.account("Boss", Some("superadmin")).await;

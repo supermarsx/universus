@@ -24,6 +24,7 @@ const GAME_ROUTE: &str = "/api/account/resources";
 
 struct Site {
     app: Router,
+    shared_staff: bool,
     db: TestDatabase,
     sql: tokio_postgres::Client,
     /// Password hashing admits few callers at once, so journeys take turns.
@@ -62,6 +63,7 @@ impl Site {
         for (name, value) in [
             ("UNIVERSUS_ENV", "test"),
             ("PUBLIC_SITE_URL", "https://play.example.test"),
+            ("ADMIN_SITE_SHARED_PORT", "false"),
             ("JWT_SECRET", "integration-only-jwt-secret"),
             ("AUTH_ALLOW_LEGACY_HS256", "true"),
         ] {
@@ -80,6 +82,7 @@ impl Site {
         );
         Self {
             app,
+            shared_staff: false,
             db,
             sql,
             _turn: turn,
@@ -156,6 +159,16 @@ impl Site {
             request = request
                 .header(platform_auth::STAFF_SITE_HEADER, "1")
                 .header("x-staff-login-binding", binding);
+        }
+        if self.shared_staff
+            && (binding.is_some()
+                || path.starts_with("/api/auth/passkeys")
+                || path == "/api/auth/step-up")
+        {
+            request = request
+                .header(platform_auth::SHARED_STAFF_HEADER, "1")
+                .header(header::HOST, "gateway.internal.test")
+                .header(header::ORIGIN, "https://wrong.example.test");
         }
         let mut request = request.body(Body::from(body.to_string())).unwrap();
         request
@@ -614,12 +627,24 @@ async fn addresses_are_verified_changed_and_restored_by_link() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn staff_link_requires_an_approved_factor_and_a_bound_admin_passkey() {
+    staff_passkey_journey(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_staff_passkeys_use_only_the_configured_public_origin() {
+    staff_passkey_journey(true).await;
+}
+
+async fn staff_passkey_journey(shared: bool) {
     use webauthn_authenticator_rs::{
         prelude::{Url, WebauthnAuthenticator},
         softpasskey::SoftPasskey,
     };
-    let site = Site::open().await;
+    let mut site = Site::open().await;
     std::env::set_var("ADMIN_SITE_URL", "http://localhost:4305");
+    // Both admin entry points remain available when the shared site is enabled.
+    std::env::set_var("ADMIN_SITE_SHARED_PORT", "true");
+    site.shared_staff = shared;
     let session = site.register("Alice").await.access();
     let email = "alice@example.test";
     let user: i32 = site
@@ -679,12 +704,22 @@ async fn staff_link_requires_an_approved_factor_and_a_bound_admin_passkey() {
     let ceremony = site.post(options, Some(&signed), json!({})).await;
     let registration = &ceremony.body["data"];
     assert_eq!(
-        registration["publicKey"]["rp"]["id"], "localhost",
+        registration["publicKey"]["rp"]["id"],
+        if shared {
+            "play.example.test"
+        } else {
+            "localhost"
+        },
         "{}",
         ceremony.body
     );
     let mut device = SoftPasskey::new(true);
-    let origin = Url::parse("http://localhost:4305").unwrap();
+    let origin = Url::parse(if shared {
+        "https://play.example.test"
+    } else {
+        "http://localhost:4305"
+    })
+    .unwrap();
     let credential = device
         .do_registration(
             origin.clone(),
@@ -694,6 +729,26 @@ async fn staff_link_requires_an_approved_factor_and_a_bound_admin_passkey() {
     let finish = site.post("/api/auth/passkeys/register/finish",Some(&signed),
         json!({"challengeId":registration["challengeId"],"name":"Admin","credential":credential})).await;
     assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    let list = "/api/auth/passkeys";
+    let keys = site.get(list, &signed).await;
+    let registered = &keys.body["data"]["keys"][0];
+    assert_eq!(registered["name"], "Admin", "{}", keys.body);
+    site.shared_staff = !shared;
+    assert_eq!(
+        site.get(list, &signed).await.body["data"]["keys"],
+        json!([])
+    );
+    assert_eq!(
+        site.post(
+            "/api/auth/passkeys/remove",
+            Some(&signed),
+            json!({"id":registered["id"]})
+        )
+        .await
+        .status,
+        StatusCode::CONFLICT
+    );
+    site.shared_staff = shared;
     assert!(site.login(email, PASSWORD, None).await.body["data"]["passkey"].is_null());
     assert_eq!(
         site.staff_login(&binding, send).await.code(),
@@ -738,6 +793,22 @@ async fn staff_link_requires_an_approved_factor_and_a_bound_admin_passkey() {
         StatusCode::UNAUTHORIZED
     );
     let step = "/api/auth/step-up";
+    let wrong = site
+        .post(step, Some(&signed), json!({"password":PASSWORD}))
+        .await;
+    let wrong_proof = sign(&wrong);
+    site.shared_staff = !shared;
+    assert_eq!(
+        site.post(
+            step,
+            Some(&signed),
+            json!({"password":PASSWORD,"code":wrong_proof})
+        )
+        .await
+        .code(),
+        "second_factor_invalid"
+    );
+    site.shared_staff = shared;
     let challenge = site
         .post(step, Some(&signed), json!({"password":PASSWORD}))
         .await;
@@ -765,6 +836,26 @@ async fn staff_link_requires_an_approved_factor_and_a_bound_admin_passkey() {
         .status,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn shared_staff_marker_requires_a_trusted_peer_and_explicit_configuration() {
+    let mut site = Site::open().await;
+    let token = site.register("Pilot").await.access();
+    site.shared_staff = true;
+    let list = "/api/auth/passkeys";
+    // A forged forwarded address does not change the actual connection peer.
+    for (enabled, peer, status) in [
+        ("false", PROXY, StatusCode::UNAUTHORIZED),
+        ("true", [198, 51, 100, 2], StatusCode::UNAUTHORIZED),
+        ("true", PROXY, StatusCode::OK),
+    ] {
+        std::env::set_var("ADMIN_SITE_SHARED_PORT", enabled);
+        let response = site
+            .send("GET", list, Some(&token), (peer, "10.9.0.2"), json!(null))
+            .await;
+        assert_eq!(response.status, status, "{}", response.body);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

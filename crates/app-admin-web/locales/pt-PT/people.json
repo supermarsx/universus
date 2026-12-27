@@ -410,6 +410,7 @@
   "safety.channel.global": "Global",
   "safety.channel.trade": "Comércio",
   "safety.channel.help": "Ajuda",
+  "safety.chat.edit_history": "Histórico de edições",
   "safety.chat.deleted": "Eliminada",
   "safety.chat.delete": "Eliminar linha",
   "safety.chat.delete_title": "Eliminar linha do chat",

@@ -13,6 +13,86 @@ use platform_db::{
 use platform_testkit::TestDatabase;
 use tokio_postgres::Client;
 
+#[tokio::test]
+async fn sender_corrections_keep_reported_versions_and_obey_blocks() {
+    let world = World::new().await;
+    let db = &world.database;
+    let anna = world.player("Anna").await;
+    let ben = world.player("Ben").await;
+    let context = world.send(anna, "Ben", "k1").await;
+    let id = world.send(anna, "Ben", "k2").await;
+    let case = db
+        .report_player_message(ben, id, ReportReason::Spam, None)
+        .await
+        .unwrap();
+    let evidence = world.open_case(case).await.unwrap().messages;
+    assert_eq!(evidence.len(), 2);
+    assert!(matches!(
+        db.edit_player_message(anna, id, "Hi", "https://example.com")
+            .await,
+        Err(MessagingError::Invalid(_))
+    ));
+    for message in [context, id] {
+        db.edit_player_message(anna, message, "Correction", "New text")
+            .await
+            .unwrap();
+    }
+    assert_eq!(world.open_case(case).await.unwrap().messages, evidence);
+    db.block_player(ben, BlockTarget::Id(anna), BlockScope::Messages, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.edit_player_message(anna, id, "Again", "New text").await,
+        Err(MessagingError::Undeliverable)
+    );
+    db.retract_player_message(anna, id).await.unwrap();
+    assert_eq!(world.open_case(case).await.unwrap().messages, evidence);
+    assert!(
+        world
+            .try_send(anna, "Ben", "k2", "text of k2")
+            .await
+            .unwrap()
+            .already_sent
+    );
+    assert_eq!(world.ids(anna, MessageBox::Outbox).await, vec![context]);
+    assert_eq!(world.ids(ben, MessageBox::Inbox).await, vec![context]);
+    for event in ["message.edited", "message.retracted"] {
+        assert_eq!(
+            world
+                .number(&format!(
+                    "SELECT count(DISTINCT user_id) FROM live_events WHERE event_type='{event}'
+            AND payload=jsonb_build_object('messageId',{id}) AND user_id IN ({anna},{ben})"
+                ))
+                .await,
+            2
+        );
+    }
+}
+
+#[tokio::test]
+async fn racing_report_and_correction_keep_one_complete_version() {
+    let world = World::new().await;
+    let db = &world.database;
+    let anna = world.player("Anna").await;
+    let ben = world.player("Ben").await;
+    let id = world.send(anna, "Ben", "k1").await;
+    let (report, edit) = tokio::join!(
+        db.report_player_message(ben, id, ReportReason::Spam, None),
+        db.edit_player_message(anna, id, "Second", "Second version")
+    );
+    edit.unwrap();
+    let case = report.unwrap();
+    let evidence = world.open_case(case).await.unwrap().messages;
+    assert_eq!(evidence.len(), 1);
+    let line = &evidence[0];
+    assert!(matches!(
+        (line.subject.as_str(), line.body.as_str()),
+        ("Subject", "text of k1") | ("Second", "Second version")
+    ));
+    db.retract_player_message(anna, id).await.unwrap();
+    assert_eq!(world.open_case(case).await.unwrap().messages, evidence);
+}
+
 struct World {
     db: TestDatabase,
     database: Database,

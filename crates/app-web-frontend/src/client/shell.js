@@ -243,6 +243,25 @@
       if (state === 'live') drawLink.told = false;
     }
 
+    // A late identity read must not undo an equip (or unequip) in the shop.
+    // Scope each slot independently so changing the fleet keeps the other two.
+    const combatSlots = new Map([
+      ['fleet_beam', ['fleetBeam', 'fleet']],
+      ['defense_beam', ['defenseBeam', 'defense']],
+      ['dome_shield', ['domeShield', 'dome']]
+    ]);
+    const changedSlots = new Set();
+    function setCombatStyle(kind, style) {
+      const slot = combatSlots.get(kind);
+      if (!slot) return;
+      changedSlots.add(kind);
+      const [attribute, prefix] = slot;
+      const root = document.documentElement.dataset;
+      if (style === prefix + '-pink') root[attribute] = 'pink';
+      else if (style === prefix + '-green') root[attribute] = 'green';
+      else delete root[attribute];
+    }
+
     let avatarRevision = 0;
     function setAvatar(code) {
       avatarRevision++;
@@ -263,6 +282,11 @@
       const revision = avatarRevision;
       captureApi('/api/users/me').then(answer => {
         if (answer.ok && answer.value?.avatar && revision === avatarRevision) setAvatar(answer.value.avatar);
+        if (answer.ok && answer.value?.combatStyles) {
+          for (const [kind, style] of Object.entries(answer.value.combatStyles)) {
+            if (!changedSlots.has(kind)) setCombatStyle(kind, style);
+          }
+        }
       });
       popover = wirePopover($('.colony-button'), (panel) => $('[aria-current="true"]', panel)?.focus());
       $('#colony-panel').addEventListener('click', (event) => {
@@ -302,6 +326,6 @@
       stock: ['energy', 'darkMatter'].includes(name) ? null : stockNow(name)
     }));
 
-    return { start, refresh, setAvatar };
+    return { start, refresh, setAvatar, setCombatStyle };
   })();
 

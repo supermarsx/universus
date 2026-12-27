@@ -1110,3 +1110,150 @@ async fn global_mentions_are_private_deduped_and_respect_blocks() {
     world.send(anna, global, "@Ben hello").await.unwrap();
     assert_eq!(count().await, 1);
 }
+
+#[tokio::test]
+async fn own_chat_edits_keep_evidence_and_cannot_repeat_mentions_or_revive_deleted_lines() {
+    let world = World::new().await;
+    let db = &world.database;
+    let anna = world.player("Anna").await;
+    let ben = world.player("Ben").await;
+    let global = world.channel(anna, ChatChannelKind::Global).await.unwrap();
+    let original = db
+        .send_chat_line(anna, global, "original", "@Ben old")
+        .await
+        .unwrap()
+        .line;
+    let id = original.id;
+    for text in [Some("forged"), None] {
+        assert_eq!(
+            db.change_own_chat_line(ben, id, text).await,
+            Err(ChatError::LineNotFound)
+        );
+    }
+    for text in ["/support [1:2:3]", "bad\nline", "https://example.test/"] {
+        assert!(matches!(
+            db.change_own_chat_line(anna, id, Some(text)).await,
+            Err(ChatError::Invalid(_))
+        ));
+    }
+    let case = db
+        .report_chat_line(ben, id, ReportReason::Insult, None)
+        .await
+        .unwrap();
+    world
+        .setting("chat.blocked_words", r#"{"en-US":["dreck"]}"#)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.change_own_chat_line(anna, id, Some("@Ben dreck")).await,
+        Err(ChatError::BlockedWord)
+    );
+    world.setting("chat.filter_action", "hide").await.unwrap();
+    let update = db
+        .change_own_chat_line(anna, id, Some("@Ben dreck"))
+        .await
+        .unwrap();
+    assert_eq!(update["text"], "@Ben *****");
+    assert_eq!(
+        db.change_own_chat_line(anna, id, Some("@Ben dreck"))
+            .await
+            .unwrap(),
+        update
+    );
+    assert!(matches!(
+        db.change_own_chat_line(anna, id, Some("another")).await,
+        Err(ChatError::RateLimited { .. })
+    ));
+    let current = db
+        .chat_history(ben, global, ChatPage::Latest, None)
+        .await
+        .unwrap()
+        .lines
+        .remove(0);
+    assert_eq!(current.sent_at, original.sent_at);
+    assert_eq!(current.edited_at.as_deref(), update["editedAt"].as_str());
+    assert_eq!(current.text, "@Ben *****");
+    assert_eq!(
+        db.list_notifications(ben, false, 50)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|n| n.type_name == "chat_mention")
+            .count(),
+        1
+    );
+    world.mute(anna, Some(global), "pause", None).await;
+    assert!(matches!(
+        db.change_own_chat_line(anna, id, Some("no")).await,
+        Err(ChatError::Muted(_))
+    ));
+    db.change_own_chat_line(anna, id, None).await.unwrap();
+    assert!(world.texts(ben, global).await.is_empty());
+    assert_eq!(
+        db.change_own_chat_line(anna, id, Some("revive")).await,
+        Err(ChatError::LineNotFound)
+    );
+    assert_eq!(
+        db.send_chat_line(anna, global, "original", "@Ben old")
+            .await,
+        Err(ChatError::LineNotFound)
+    );
+    let evidence = world
+        .client
+        .query_one(
+            "SELECT line.edit_history, report.reported_text FROM chat_messages line
+         JOIN moderation_reports report ON report.case_id=$2 WHERE line.id=$1::BIGINT",
+            &[&id, &case],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        evidence.get::<_, serde_json::Value>("edit_history")[0]["text"],
+        "@Ben old"
+    );
+    assert_eq!(evidence.get::<_, String>("reported_text"), "@Ben old");
+    assert_eq!(world.client.query_one("SELECT COUNT(*) FROM live_events WHERE event_type='chat.edited' AND NOT payload ? 'text'", &[]).await.unwrap().get::<_,i64>(0),1);
+}
+
+#[tokio::test]
+async fn alliance_edits_require_current_membership_and_reports_keep_prior_versions() {
+    let world = World::new().await;
+    let anna = world.player("Anna").await;
+    let ben = world.player("Ben").await;
+    let eve = world.player("Eve").await;
+    let channel = world.found_alliance(anna, "AAA").await;
+    world.join(anna, "Ben", ben).await;
+    let id = world.send(ben, channel, "original text").await.unwrap();
+    let db = &world.database;
+    let case = db
+        .report_chat_line(anna, id, ReportReason::Insult, None)
+        .await
+        .unwrap();
+    world
+        .setting("chat.blocked_words", r#"{"en-US":["dreck"]}"#)
+        .await
+        .unwrap();
+    world.setting("chat.filter_action", "report").await.unwrap();
+    db.change_own_chat_line(ben, id, Some("dreck"))
+        .await
+        .unwrap();
+    world
+        .client
+        .execute("DELETE FROM alliance_members WHERE user_id=$1", &[&ben])
+        .await
+        .unwrap();
+    for change in [Some("new"), None] {
+        assert_eq!(
+            db.change_own_chat_line(ben, id, change).await,
+            Err(ChatError::LineNotFound)
+        );
+    }
+    let mut client = world.db.client().await;
+    let tx = client.transaction().await.unwrap();
+    let log = open_reported_chat_line(&tx, case, eve)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(log.last().unwrap().text, "dreck");
+    assert_eq!(log.last().unwrap().edit_history[0]["text"], "original text");
+}

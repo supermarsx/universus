@@ -28,6 +28,12 @@ pub const POLICIES: &[RouteAuthorization] = &[
         ActorPolicy::Player
     ),
     rule!("GET", "/api/chat/mentions", ActorPolicy::Player),
+    rule!("POST", "/api/chat/lines/:line_id/edit", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/chat/lines/:line_id/delete",
+        ActorPolicy::Player
+    ),
     rule!("GET", "/api/chat/channels", ActorPolicy::Player),
     rule!(
         "GET",
@@ -60,6 +66,8 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/chat/channels/:channel_id/helpbot", post(helpbot::ask))
         .route("/api/chat/mentions", get(mentions_handler))
+        .route("/api/chat/lines/:line_id/edit", post(edit_handler))
+        .route("/api/chat/lines/:line_id/delete", post(delete_handler))
         .route("/api/chat/channels", get(channels_handler))
         .route("/api/chat/channels/:channel_id/lines", get(history_handler))
         .route("/api/chat/channels/:channel_id/lines", post(send_handler))
@@ -79,6 +87,8 @@ fn refuse(error: ChatError) -> Rejection {
     };
     match &error {
         ChatError::ChannelNotFound | ChatError::LineNotFound => not_found(&message),
+        ChatError::EditExpired => forbidden("chat_edit_expired", None),
+        ChatError::DeleteExpired => forbidden("chat_delete_expired", None),
         ChatError::Muted(mute) => forbidden("muted", Some(mute)),
         ChatError::AccountTooNew(_) => crate::response::refused(StatusCode::FORBIDDEN, &message),
         ChatError::EmailUnverified => forbidden("email_unverified", None),
@@ -239,6 +249,48 @@ async fn send_handler(
     Ok(success(
         json!({ "line": sent.line, "alreadySent": sent.already_sent }),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRequest {
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteRequest {}
+
+async fn edit_handler(
+    AuthUser(user): AuthUser,
+    Path(line): Path<String>,
+    Extension(database): Db,
+    payload: Body<EditRequest>,
+) -> Handled {
+    let input = body(payload)?;
+    let (user_id, database) = caller(&user, database)?;
+    let line_id = line.parse().map_err(|_| refuse(ChatError::LineNotFound))?;
+    database
+        .change_own_chat_line(user_id, line_id, Some(&input.text))
+        .await
+        .map(success)
+        .map_err(refuse)
+}
+
+async fn delete_handler(
+    AuthUser(user): AuthUser,
+    Path(line): Path<String>,
+    Extension(database): Db,
+    payload: Body<DeleteRequest>,
+) -> Handled {
+    body(payload)?;
+    let (user_id, database) = caller(&user, database)?;
+    let line_id = line.parse().map_err(|_| refuse(ChatError::LineNotFound))?;
+    database
+        .change_own_chat_line(user_id, line_id, None)
+        .await
+        .map(success)
+        .map_err(refuse)
 }
 
 async fn reactions_handler(

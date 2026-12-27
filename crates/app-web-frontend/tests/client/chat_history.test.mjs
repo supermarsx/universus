@@ -21,7 +21,7 @@ test('group only recent lines from the same author on the same day without hidin
   assert.equal(current.dataset.continued, undefined);
 });
 
-function room(request) {
+function room(request, mine = false) {
   const children = [];
   const listeners = {};
   const timers = new Map();
@@ -42,7 +42,9 @@ function room(request) {
     insertAdjacentHTML(where, html) {
       if (where === 'beforebegin') return;
       const rows = html.trim().split(' ').map(key => ({
-        isConnected: true, dataset: { line: key, author: String(Number(key) % 2) },
+        classList: { contains: cls => mine && cls === 'is-mine' },
+        controls: new Set(['[data-chat-more]', '[data-edit-line]', '[data-delete-line]', '.chat-extra']),
+        isConnected: true, dataset: { sent: start / 1000, line: key, author: String(Number(key) % 2) },
         getBoundingClientRect() {
           const top = children.indexOf(this) * 25 + (older.hidden ? 0 : 20) - scroll.scrollTop;
           return { top, bottom: top + 25 };
@@ -54,19 +56,41 @@ function room(request) {
     }
   };
   const bindings = {
-    $: selector => selector === '.chat-lines' ? list : null,
+    $: (selector, row) => selector === '.chat-lines' ? list
+      : row.controls?.has(selector) ? { remove() { row.controls.delete(selector); } } : null,
     id: String, CSS: { escape: String }, serverNow: () => now, unixOf: date => Date.parse(date) / 1000,
     api: request, captureApi: async path => ({ ok: true, value: await request(path) }),
     tellRefusal: assert.fail, document: {}, pruneChatReplies() {}, emptyState: String, t: String,
     window: { clearTimeout: key => timers.delete(key), setTimeout(cb, delay) { timers.set(cb, now + delay); return cb; } }
   };
   const create = new Function(...Object.keys(bindings), source + '\nreturn chatHistory;')(...Object.values(bindings));
-  const history = create({ root: element, log: element, channel: { id: 8 }, scroll, older, lineHtml: line => line.id + ' ', toEnd() {} });
+  const history = create({ root: element, log: element, channel: { id: 8 }, scroll, older, lineHtml: line => line.id + ' ', toEnd() {},
+    updateLine(row, change) { row.updated = change.text; }, expireTools(row) { row.closed = true; } });
   return {
     ...history, older, scroll, listeners, children, ids: () => children.map(row => Number(row.dataset.line)),
     advance(ms) { now += ms; for (const [cb, due] of [...timers]) if (due <= now) cb(); }
   };
 }
+
+test('server deadlines close own actions independently and edits never extend either window', () => {
+  const chat = room(assert.fail, true);
+  chat.edit({ lineId: 7, text: 'live', editedAt: new Date(start + 1).toISOString() });
+  chat.loaded({ lines: [{ ...line(7), text: 'old' }], hasMore: false });
+  const row = chat.children[0];
+  assert.equal(row.originalText, 'live');
+  chat.advance(5 * 60000 - 1);
+  assert(row.controls.has('[data-delete-line]'));
+  chat.advance(1);
+  assert(!row.controls.has('[data-delete-line]'));
+  assert(row.controls.has('[data-chat-more]'));
+  chat.edit({ lineId: 7, text: 'later', editedAt: new Date(start + 300001).toISOString() });
+  assert.equal(row.originalText, 'later');
+  chat.advance(25 * 60000);
+  assert.equal(row.originalText, undefined);
+  assert(row.closed);
+  assert(!row.controls.has('[data-chat-more]'));
+  assert.deepEqual(chat.ids(), [7]);
+});
 
 test('scrolling up loads one page and preserves a partially visible line even as Older disappears', async () => {
   const fetched = Promise.withResolvers();

@@ -393,6 +393,9 @@ fn universe_then(event: &LiveEvent) -> Option<(i64, i32)> {
 fn journal_frame(event: &LiveEvent, channel: &str) -> Frame {
     let payload = match &event.content {
         LiveContent::Hint(payload) => payload.clone(),
+        LiveContent::ChatLine(line) if event.event_type == "chat.edited" => serde_json::json!({
+            "channelId": line.channel_id, "lineId": line.id, "text": line.text, "editedAt": line.edited_at
+        }),
         LiveContent::ChatLine(line) => {
             serde_json::to_value(line).expect("a chat line is valid JSON")
         }

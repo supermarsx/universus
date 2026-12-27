@@ -743,8 +743,8 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .research-benefits .research-benefit.is-unlock { --badge-tone: var(--ice); }
 .research-benefits .research-benefit:is(:hover, :focus-visible, [aria-describedby]) { color: var(--badge-tone); border-color: currentColor; background: var(--tint); }
 .research-benefit .icon { width: 1rem; height: 1rem; flex: none; }
-.order-card.facility > .order-about { margin-block: .2rem .4rem; line-height: 1.55; text-wrap: pretty; }
-.thing-window > p:not(.field-hint) { line-height: 1.6; margin-block: .25rem; text-wrap: pretty; }
+.order-card.facility > .order-about { margin-block: .2rem .4rem; line-height: 1.55; }
+.thing-window > p:not(.field-hint) { line-height: 1.6; margin-block: .25rem; }
 .art [data-storage-way] { position: absolute; right: .5rem; bottom: .5rem; z-index: 4; }
 .art:has(.facility-link) [data-storage-way] { right: 3.75rem; }
 .art .facility-link { position: absolute; right: .5rem; bottom: .5rem; z-index: 3; }

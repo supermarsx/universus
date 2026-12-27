@@ -101,3 +101,62 @@ test('passkey step-up asks for options with password then submits the assertion'
   assert.deepEqual(app.requests[0].body, {password:'password'});
   assert.deepEqual(app.requests[1].body, {password:'password', code:'webauthn:{"challengeId":"id","credential":{"id":"credential"}}'});
 });
+
+const passkeySource = read('../../../app-web-frontend/src/client/auth.js');
+const sharedPasskey = passkeySource.slice(passkeySource.indexOf('  function supportsPasskeys('), passkeySource.indexOf('  // Share the submit lock'));
+function ceremony({ fail, parse, serialize } = {}) {
+  const calls = [];
+  class PublicKeyCredential {
+    static parseCreationOptionsFromJSON(value) {
+      if (parse) throw new Error('private challenge');
+      return value;
+    }
+    static parseRequestOptionsFromJSON(value) { return value; }
+    toJSON() {
+      if (serialize) throw new Error('private credential');
+      return {id:'opaque'};
+    }
+  }
+  async function handle({publicKey}) {
+    calls.push(publicKey);
+    if (fail) throw Object.assign(new Error('private browser text'), {name:fail});
+    return new PublicKeyCredential();
+  }
+  const navigator = {credentials:{create:handle,get:handle}};
+  const browser = {navigator,isSecureContext:true,PublicKeyCredential,location:{hostname:'staff.example.test'}};
+  const use = new Function('globalThis','navigator','t', sharedPasskey + '\nreturn browserPasskey;')(browser,navigator,String);
+  return {calls,use};
+}
+
+test('admin RP mismatch stops before the authenticator and the exact options survive on the correct host', async () => {
+  for (const enrol of [true,false]) {
+    const {calls,use} = ceremony();
+    const options = host => ({challengeId:'id',publicKey:enrol
+      ? {rp:{id:host},authenticatorSelection:{userVerification:'required'},extensions:{credProps:true}}
+      : {rpId:host,userVerification:'required'}});
+    await assert.rejects(use(options('other.example.test'),enrol), {message:'public.passkey.origin'});
+    assert.equal(calls.length,0);
+    const valid = options('staff.example.test');
+    assert.deepEqual(await use(valid,enrol),{challengeId:'id',credential:{id:'opaque'}});
+    assert.deepEqual(calls,[valid.publicKey]);
+  }
+});
+
+test('passkey error messages preserve browser ambiguity and never reveal provider or challenge details', async () => {
+  const options = {challengeId:'id',publicKey:{rp:{id:'staff.example.test'}}};
+  const keys = new Set(['unavailable','origin']);
+  for (const [problem, message] of [
+    [{parse:true},'options'], [{serialize:true},'failed'], [{fail:'InvalidStateError'},'duplicate'],
+    [{fail:'SecurityError'},'blocked'], [{fail:'NotSupportedError'},'device'], [{fail:'NotAllowedError'},'not_allowed'],
+    [{fail:'AbortError'},'cancelled'], [{fail:'TimeoutError'},'cancelled'], [{fail:'PrivateProvider'},'failed']
+  ]) {
+    keys.add(message);
+    const {use} = ceremony(problem);
+    await assert.rejects(use(options,true),{message:'public.passkey.' + message});
+  }
+  for (const locale of ['de-DE','en-US','es-ES','fr-FR','it-IT','pt-PT']) {
+    const texts = JSON.parse(read('../../../app-web-frontend/locales/' + locale + '/public.json'));
+    for (const key of keys) assert(texts['public.passkey.' + key], locale + ' ' + key);
+    assert.notEqual(texts['public.passkey.cancelled'],texts['public.passkey.not_allowed']);
+  }
+});

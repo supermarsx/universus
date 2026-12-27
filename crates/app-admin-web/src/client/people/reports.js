@@ -107,12 +107,18 @@
     can('user:ban') ? button('ban', t('people.ban'), { tone: 'danger' }) : ''
   ].join('');
 
-  const chatLines = (lines, tools = true) => `<ol class="talk">${lines.map((line) => `<li${line.deleted ? ' class="is-deleted"' : ''}><p class="field-hint">${player(line.authorId, line.author)} &middot; ${sent(line.sentAt)} ${line.deleted ? statusChip(t('safety.chat.deleted')) : ''}</p>${quote(line.text)}${tools && !line.deleted ? button('delete-line', t('safety.chat.delete'), { id: line.id, about: String(line.id) }) : ''}</li>`).join('')}</ol>`;
+  const chatLines = (lines, tools = true) => `<ol class="talk">${lines.map((line) => `<li${line.deleted ? ' class="is-deleted"' : ''}><p class="field-hint">${player(line.authorId, line.author)} &middot; ${sent(line.sentAt)} ${line.deleted ? statusChip(t('safety.chat.deleted')) : ''}</p>${quote(line.text)}${lineEdits(line)}${tools && !line.deleted ? button('delete-line', t('safety.chat.delete'), { id: line.id, about: String(line.id) }) : ''}</li>`).join('')}</ol>`;
   /** The chat and message parts of the API give times as text. */
   const sent = (value) => {
     const at = typeof value === 'number' ? value * 1000 : Date.parse(value);
     return Number.isFinite(at) ? time(at / 1000) : escapeHtml(value ?? '');
   };
+
+  function lineEdits(line) {
+    const history = Array.isArray(line.editHistory) ? line.editHistory : [];
+    if (!history.length) return '';
+    return `<details class="line-edits"><summary>${escapeHtml(t('safety.chat.edit_history'))} (${history.length})</summary><ol>${history.map(entry => `<li><small>${sent(entry.from)}</small>${quote(entry.text)}</li>`).join('')}</ol></details>`;
+  }
 
   async function deleteLine(id, shardId) {
     if (!await change(`/api/admin/chat/lines/${Number(id)}/delete`, { shardId, title: t('safety.chat.delete_title'), target: say('safety.chat.line', { id: String(id) }), effect: t('safety.chat.delete_effect'), confirm: t('safety.chat.delete') })) return false;
@@ -190,7 +196,7 @@
         <span>${escapeHtml(lineName(line))}</span>
         ${line.replyToId ? `<span>${say('safety.chat.reply', { id: String(line.replyToId) })}</span>` : ''}
         ${line.deleted ? statusChip(t('safety.chat.deleted'), 'warn') : ''} ${sent(line.sentAt)}</div>
-      ${quote(line.text)}
+      ${quote(line.text)}${lineEdits(line)}
       <div class="log-actions">${tool('copy', 'safety.chat.copy')}${tool('by-author', 'safety.chat.by_author')}
         ${publicRooms.includes(line.channel) ? tool('context', 'safety.chat.earlier') : ''}
         ${tools ? `<details><summary>${say('safety.chat.moderate')}<span class="sr-only"> ${escapeHtml(lineName(line))}</span></summary>

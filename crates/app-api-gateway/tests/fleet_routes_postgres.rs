@@ -229,6 +229,73 @@ async fn a_preview_refuses_what_a_launch_would_refuse() {
     assert_eq!(scene.planet(scene.sender_planet).await, (100_000, 5));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moon_spy_returns_the_same_probes_and_a_private_report_for_the_moon() {
+    let scene = Scene::create().await;
+    // Both players have zero espionage research. No random losses and only
+    // resources revealed. The parent planet has a different metal balance.
+    scene
+        .client
+        .batch_execute("UPDATE research SET espionage_technology = 0")
+        .await
+        .unwrap();
+    scene.client.execute(
+        "INSERT INTO moons (planet_id, user_id, universe_id, name, diameter, total_fields, metal)
+         SELECT id, user_id, universe_id, 'Luna', 6400, 1, 1234 FROM planets WHERE id = $1",
+        &[&scene.receiver_planet],
+    ).await.unwrap();
+    let probes = || async {
+        scene
+            .client
+            .query_one(
+                "SELECT espionage_probe::BIGINT FROM planets WHERE id = $1",
+                &[&scene.sender_planet],
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let mut order = scene.order("moon-spy", "espionage", "espionageProbe", 5);
+    order["targetKind"] = json!("moon");
+    let mut preview = order.clone();
+    preview.as_object_mut().unwrap().remove("commandId");
+    let (status, plan) = scene.post("/api/fleet/preview", &preview).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(probes().await, 50);
+    let (status, sent) = scene.post("/api/fleet/send", &order).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert_eq!(sent["data"]["fleet"]["targetKind"], "moon");
+    assert_eq!(probes().await, 45);
+    let path = format!(
+        "/api/fleet/{}",
+        sent["data"]["fleet"]["fleetId"].as_str().unwrap()
+    );
+    scene.finish_phase().await;
+    let (_, arrived) = call(&scene.app, "GET", &path, &scene.sender, None).await;
+    assert_eq!(arrived["data"]["status"], "returning");
+    let id = arrived["data"]["result"]["espionageReportId"]
+        .as_i64()
+        .unwrap();
+    let report_path = format!("/api/reports/espionage/{id}");
+    let (status, response) = call(&scene.app, "GET", &report_path, &scene.sender, None).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let report = &response["data"];
+    assert_eq!(report["target"]["kind"], "moon");
+    assert_eq!(report["resources"]["metal"], 1234);
+    assert_eq!(report["probesSent"], 5);
+    assert_eq!(
+        report["unknown"],
+        json!(["ships", "defenses", "buildings", "research"])
+    );
+    let (status, _) = call(&scene.app, "GET", &report_path, &scene.receiver, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(probes().await, 45);
+    scene.finish_phase().await;
+    let (_, landed) = call(&scene.app, "GET", &path, &scene.sender, None).await;
+    assert_eq!(landed["data"]["status"], "completed");
+    assert_eq!(probes().await, 50);
+}
+
 /// SEC-009: the sixth launch within a minute is answered with 429.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn too_many_espionage_launches_are_told_when_to_come_back() {

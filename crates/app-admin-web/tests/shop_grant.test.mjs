@@ -96,7 +96,8 @@ test('stock limits apply only to avatars, count issued copies and round trip nul
     + script.slice(script.indexOf('  const kindOptions ='), script.indexOf('  const codeVariant'));
   const items = [
     {kind:'avatar',code:'pilot',stockLimit:10,stockUsed:8,stockRemaining:2},
-    {kind:'theme',code:'spring-dark'}
+    {kind:'theme',code:'spring-dark'},
+    {kind:'fleet_beam',code:'fleet-green',style:'fleet-green',price:850}
   ];
   const texts = lang('en-US');
   const env = {
@@ -121,4 +122,15 @@ test('stock limits apply only to avatars, count issued copies and round trip nul
   assert.match(avatarStock({...items[0],stockLimit:8,stockRemaining:0}), /Sold out/);
   assert.match(avatarStock({kind:'avatar', stockLimit:null, stockUsed:0}), /Unlimited/);
   assert.equal(avatarStock(items[1]),'–');
+  const beam = target.actions.edit('fleet-green');
+  assert.equal(beam.fields.find(field => field.name === 'style').fixed, true);
+  assert.equal(beam.fields.some(field => field.name === 'target'), false);
+  const body = beam.request({style:'fleet-pink',price:650}).body;
+  assert.equal(body.kind,'fleet_beam');
+  assert.equal(body.style,'fleet-green');
+  assert.equal(body.target,null);
+  assert.equal(body.price,650);
+  for (const locale of ['en-US','de-DE','es-ES','fr-FR','it-IT','pt-PT']) {
+    for (const kind of ['fleet_beam','defense_beam','dome_shield']) assert(lang(locale)['configuration.shop.kind.' + kind], locale);
+  }
 });

@@ -79,6 +79,8 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "art/first-light.webp" => "first-light.webp",
         "art/horizon.webp" => "horizon.webp",
         "art/shop-premium.webp" => "shop-premium.webp",
+        "art/profile-flags.webp" => "profile-flags.webp",
+        "art/shop-beams.webp" => "shop-beams.webp",
         "art/shop-pins.webp" => "shop-pins.webp",
         "art/shop-legends.webp" => "shop-legends.webp",
         "art/shop-avatars.webp" => "shop-avatars.webp",
@@ -234,6 +236,7 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
     files.add("offline.js", client::OFFLINE_JS.as_bytes());
     let css = styles::style_sheet(|name| files.urls[name].clone());
     files.add("site.css", css.into_bytes());
+    files.add("picker.css", include_bytes!("styles/picker.css").as_slice());
     for (file, bytes) in objects::files() {
         let contents = PackedFile::new("webp", bytes.into());
         let developer = false;

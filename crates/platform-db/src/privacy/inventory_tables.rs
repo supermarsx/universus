@@ -448,8 +448,9 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["rule", "category", "last_error"]),
     // --- Messages, chat, notifications -------------------------------------------
     table("moderation_case_messages", "Which messages a report is about.")
+        .personal(&["evidence_subject", "evidence_content"])
         .held("SELECT accused_id FROM moderation_cases WHERE id = row_of.case_id")
-        .not_exported("Numbers of messages that are in the export themselves.")
+        .not_exported("Private moderation evidence. Exporting it would disclose another player's report.")
         .erase(&[Erase::With("messages")])
         .keep_with("moderation_cases"),
     table("messages", "Messages between players.")
@@ -464,8 +465,9 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                          ELSE to_jsonb(message) - ARRAY['recipient_deleted_at', 'is_read']
                     END - 'request_fingerprint'
              FROM messages AS message
-             WHERE message.to_user_id = $1
-                OR (message.from_user_id = $1 AND message.message_type <> 'alliance_circular')
+             WHERE (message.to_user_id = $1
+                OR (message.from_user_id = $1 AND message.message_type <> 'alliance_circular'))
+               AND message.metadata->>'retractedAt' IS NULL
              ORDER BY message.id",
         )
         // What others received stays theirs. The sender is then an emptied
@@ -497,7 +499,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("chat_messages", "Lines in the chat.")
         .people(&["user_id"])
         .staff(&["flagged_by", "pinned_by"])
-        .personal(&["message", "flag_reason"])
+        .personal(&["message", "flag_reason", "edit_history"])
         .rows("chatMessages", MINE, &[
             "request_fingerprint", "command_id", "flagged_by", "flag_reason", "pinned_by",
         ])
@@ -506,7 +508,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             Category::Chat,
             "sent_at",
             "NOT EXISTS (SELECT 1 FROM moderation_cases AS open_case
-                         WHERE open_case.subject_kind = 'chat_message'
+                         WHERE open_case.subject_kind = 'chat_line'
                            AND open_case.subject_id = row_of.id AND open_case.status = 'open')",
         )
         .codes(&["message_type", "reference_type", "reference_id", "command_id", "request_fingerprint"]),
@@ -2362,7 +2364,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("users", "The account.")
         .people(&["id", "season_owner_id"])
         .personal(&[
-            "username", "bio", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
+            "username", "bio", "profile_flag", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
             "helpbot_requests",
             "country_code", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
@@ -2370,7 +2372,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .query(
             "profile",
             "SELECT jsonb_build_object(
-                'id', id, 'universeId', universe_id, 'username', username, 'bio', bio, 'email', email,
+                'id', id, 'universeId', universe_id, 'username', username, 'bio', bio, 'profileFlag', profile_flag, 'email', email,
                 'phoneNumber', phone_number, 'language', language, 'badgeVisibility', badge_visibility, 'createdAt', created_at,
                 'lastLogin', COALESCE(last_login_at, last_login), 'lastAddress',
                 COALESCE(last_login_ip, last_ip), 'countryCode', country_code,

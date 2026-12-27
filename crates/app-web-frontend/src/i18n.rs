@@ -689,13 +689,20 @@ mod tests {
             }
         }
         // Names of keys, headers and browser functions.
-        const NAMES: [&str; 19] = [
+        const NAMES: [&str; 26] = [
             "Tab",
             "Id",
             // Outside the address of the staff site nothing tells that there is one.
             "Not found",
             "BroadcastChannel",
             "InvalidStateError",
+            "SecurityError",
+            "NotAllowedError",
+            "NotSupportedError",
+            "AbortError",
+            "TimeoutError",
+            "TypeError",
+            "EncodingError",
             "Arrow",
             "Escape",
             "Enter",

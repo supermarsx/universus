@@ -4,6 +4,28 @@
   const badgeAbout = (badge) => badge.code?.endsWith('-badge') ? cosmeticAbout(badge) : (texts[`social.badge.${badge.code}.description`] ? t(`social.badge.${badge.code}.description`) : badge.description);
   const badgeTiles = (badges) => `<ul class="badge-tiles">${badges.map((badge) => `<li>${badgePicture(badge)}<span><strong>${escapeHtml(badgeName(badge))}</strong><small>${escapeHtml(badgeAbout(badge))}</small></span></li>`).join('')}</ul>`;
 
+  // ISO codes in the order of the locally bundled flag-icons atlas.
+  const profileFlags = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+  function flagName(code) {
+    return new Intl.DisplayNames(language, { type: 'region' }).of(code);
+  }
+
+  function profileFlag(code) {
+    const index = profileFlags.indexOf(code);
+    if (index < 0) return '';
+    const name = escapeHtml(flagName(code));
+    return `<span class="profile-flag flag-col-${index % 16} flag-row-${Math.floor(index / 16)}" role="img" aria-label="${name}" title="${name}"></span>`;
+  }
+
+  function flagChooser(selected) {
+    const names = new Intl.DisplayNames(language, { type: 'region' });
+    const flags = profileFlags.map(code => [code, names.of(code)]).sort((a,b) => a[1].localeCompare(b[1], language));
+    return `<label>${escapeHtml(t('social.profile.flag'))}<select name="flag">
+      <option value="">${escapeHtml(t('social.profile.no_flag'))}</option>
+      ${flags.map(([code, name]) => `<option value="${code}"${code === selected ? ' selected' : ''}>${escapeHtml(name)} (${code})</option>`).join('')}
+    </select></label>`;
+  }
+
   function profilePicture(cosmetics) {
     const picture = cosmetics.find(item => item.kind === 'avatar');
     return picture ? `<span class="player-portrait">${shopArt(picture.code, 'cosmetic')}</span>`
@@ -57,7 +79,7 @@
       ];
       const wornLabels = cosmetics.filter(item => item.kind !== 'badge');
       root.innerHTML = `
-        <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}</h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
+        <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}<span data-profile-flag>${profileFlag(player.flag)}</span></h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
         ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio>${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
           <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div></section>` : ''}
@@ -73,10 +95,12 @@
       wireCommunityText(root);
       if (isMe) $('[data-edit-bio]', root).addEventListener('click', () => formDialog({
         title: t('social.profile.edit_bio'), submit: t('social.save'),
-        fields: communityEditor('player-bio', 'bio', t('social.profile.bio'), player.bio),
+        fields: flagChooser(player.flag) + communityEditor('player-bio', 'bio', t('social.profile.bio'), player.bio),
         opened: wireCommunityEditors,
         task: async fields => {
-          const saved = await api('/api/users/me/bio', { method: 'PUT', body: jsonBody({ bio: fields.bio.value }) });
+          const saved = await api('/api/users/me/bio', { method: 'PUT', body: jsonBody({ bio: fields.bio.value, flag: fields.flag.value }) });
+          player.flag = fields.flag.value;
+          $('[data-profile-flag]', root).innerHTML = profileFlag(player.flag);
           player.bio = saved.bio;
           const output = $('[data-bio]', root);
           output.innerHTML = player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'));

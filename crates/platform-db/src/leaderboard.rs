@@ -116,6 +116,7 @@ pub struct PlayerStanding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerProfileRow {
     pub bio: String,
+    pub profile_flag: Option<String>,
     pub id: i32,
     pub username: String,
     pub avatar: Option<String>,
@@ -133,6 +134,7 @@ pub struct PlayerProfileRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnAccountRow {
     pub badge_visibility: String,
+    pub combat_styles: serde_json::Value,
     pub id: i32,
     pub universe_id: i64,
     pub username: String,
@@ -339,7 +341,14 @@ impl Database {
         &self,
         user_id: i32,
         input: &str,
+        flag: Option<&str>,
     ) -> DbResult<Result<String, String>> {
+        const FLAGS: &str = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW";
+        if let Some(code) = flag {
+            if !code.is_empty() && !FLAGS.split_ascii_whitespace().any(|allowed| allowed == code) {
+                return Ok(Err("Invalid profile flag".into()));
+            }
+        }
         let bio = match game_messaging::check_profile_text(input, 5_000) {
             Ok(bio) => bio,
             Err(error) => return Ok(Err(error)),
@@ -347,11 +356,13 @@ impl Database {
         let client = self.pool.get().await.map_err(text)?;
         let changed = client
             .execute(
-                "UPDATE users SET bio = $2 WHERE id = $1 AND account_status = 'active'
+                "UPDATE users SET bio = $2,
+                 profile_flag = NULLIF(COALESCE($3::text, profile_flag), '')
+                 WHERE id = $1 AND account_status = 'active'
                AND NOT is_banned AND NOT privacy_erasure_pending
                AND NOT privacy_restriction_active AND privacy_erased_at IS NULL
                AND deleted_at IS NULL",
-                &[&user_id, &bio],
+                &[&user_id, &bio, &flag],
             )
             .await
             .map_err(text)?;
@@ -389,7 +400,7 @@ impl Database {
         let transaction = read_only(&mut client).await?;
         let Some(row) = transaction
             .query_opt(
-                "SELECT account.id, account.username, account.bio,
+                "SELECT account.id, account.username, account.bio, account.profile_flag,
                     (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar, account.vacation_mode,
                         alliance.id AS alliance_id, alliance.tag, alliance.name,
@@ -458,6 +469,7 @@ impl Database {
             PlayerProfileRow {
                 recent_achievements: row.get("recent"),
                 bio: row.get("bio"),
+                profile_flag: row.get("profile_flag"),
                 id: row.get("id"),
                 username: row.get("username"),
                 avatar: row.get("avatar"),
@@ -479,6 +491,9 @@ impl Database {
         let row = client
             .query_opt(
                 "SELECT account.id, account.universe_id, account.username, account.email, account.badge_visibility,
+                    COALESCE((SELECT jsonb_object_agg(kind, cosmetic_code)
+                              FROM player_cosmetics WHERE user_id = account.id AND worn
+                                AND kind IN ('fleet_beam','defense_beam','dome_shield')), '{}'::jsonb) AS combat_styles,
                     (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar,
                         COALESCE(account.dark_matter, 0)::BIGINT AS dark_matter,
@@ -491,6 +506,7 @@ impl Database {
             .map_err(text)?;
         Ok(row.map(|row| OwnAccountRow {
             badge_visibility: row.get("badge_visibility"),
+            combat_styles: row.get("combat_styles"),
             id: row.get("id"),
             universe_id: row.get("universe_id"),
             username: row.get("username"),

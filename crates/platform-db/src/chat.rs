@@ -30,6 +30,8 @@ pub enum ChatError {
     /// Unknown, or not open to this player; the caller does not learn which.
     ChannelNotFound,
     LineNotFound,
+    EditExpired,
+    DeleteExpired,
     Muted(ChatMute),
     /// The keyword filter refused the line. The word is not named.
     BlockedWord,
@@ -55,6 +57,8 @@ impl fmt::Display for ChatError {
         match self {
             Self::ChannelNotFound => formatter.write_str("Chat channel not found"),
             Self::LineNotFound => formatter.write_str("Chat line not found"),
+            Self::EditExpired => formatter.write_str("Messages can be edited for 30 minutes"),
+            Self::DeleteExpired => formatter.write_str("Messages can be deleted for 5 minutes"),
             Self::Muted(_) => formatter.write_str("You are muted in this chat"),
             Self::BlockedWord => {
                 formatter.write_str("The line contains a word that is not allowed here")
@@ -195,7 +199,8 @@ async fn line_reactions<C: GenericClient + Sync>(
 
 /// Text of a timestamp column in the form of the API.
 const SENT_AT: &str =
-    "to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sent_at";
+    "to_char(line.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sent_at,
+     to_char(line.edited_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS edited_at";
 
 // Keep mention boundaries in sync with the browser. Work only on the filtered
 // line and bound the number of distinct targets regardless of message length.
@@ -436,7 +441,7 @@ impl Database {
             .query_opt(
                 &format!(
                     "SELECT line.id, line.channel_id, line.user_id, author.username, line.message,
-                            {SENT_AT}, line.request_fingerprint, line.reply_to_id,
+                            {SENT_AT}, line.is_deleted, line.request_fingerprint, line.reply_to_id,
                             (SELECT cosmetic_code FROM player_cosmetics
                              WHERE user_id=line.user_id AND kind='avatar' AND worn) AS avatar,
                             visible_staff_badge(line.user_id) AS staff_badge
@@ -452,6 +457,9 @@ impl Database {
                 .is_none_or(|stored| stored != fingerprint)
             {
                 return Err(ChatError::IdempotencyConflict);
+            }
+            if row.get::<_, bool>("is_deleted") {
+                return Err(ChatError::LineNotFound);
             }
             return Ok(ChatSendResult {
                 line: chat_line(&row),
@@ -471,20 +479,7 @@ impl Database {
         if let Some(mute) = channel.mute {
             return Err(ChatError::Muted(mute));
         }
-        let max_chars = usize::try_from(channel.max_chars).unwrap_or_default();
-        let text = check_line(text, max_chars).map_err(ChatError::Invalid)?;
-        // A pasted alliance request must never silently become a public message.
-        if channel.kind != ChatChannelKind::Alliance
-            && text.split_whitespace().next().is_some_and(|word| {
-                ["/resources", "/support", "/reinforce", "/coords"]
-                    .iter()
-                    .any(|command| word.eq_ignore_ascii_case(command))
-            })
-        {
-            return Err(ChatError::Invalid(
-                "This command is only for alliance chat".into(),
-            ));
-        }
+        let (text, report) = filtered_chat_text(&transaction, user_id, &channel, text).await?;
         ensure_pause(
             &transaction,
             user_id,
@@ -493,13 +488,6 @@ impl Database {
         )
         .await?;
 
-        let (filter, action) = keyword_filter(&transaction, user_id).await?;
-        let blocked = filter.matches(&text);
-        let text = match action {
-            FilterAction::Refuse if blocked => return Err(ChatError::BlockedWord),
-            FilterAction::Hide if blocked => filter.hide(&text),
-            _ => text,
-        };
         // Held until the commit: times follow the order in which lines appear.
         transaction
             .execute(
@@ -539,7 +527,7 @@ impl Database {
             )
             .await?;
         let line = chat_line(&row);
-        if blocked && action == FilterAction::Report {
+        if report {
             transaction
                 .execute(
                     "INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
@@ -579,6 +567,123 @@ impl Database {
             line,
             already_sent: false,
         })
+    }
+
+    /// Edit or withdraw one's own message. Neither operation creates a new
+    /// post, changes the original timestamp, or repeats mention notifications.
+    pub async fn change_own_chat_line(
+        &self,
+        user_id: i32,
+        line_id: i64,
+        replacement: Option<&str>,
+    ) -> ChatResult<serde_json::Value> {
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        let account = tx
+            .query_opt(
+                "SELECT universe_id, email_verified FROM users
+             WHERE id=$1 AND NOT is_banned AND NOT is_bot AND account_status='active'
+               AND NOT privacy_restriction_active AND NOT privacy_erasure_pending
+               AND privacy_erased_at IS NULL AND deleted_at IS NULL FOR NO KEY UPDATE",
+                &[&user_id],
+            )
+            .await?
+            .ok_or(ChatError::Restricted)?;
+        tx.execute(
+            "SELECT 1 FROM alliance_members WHERE user_id = $1 FOR SHARE",
+            &[&user_id],
+        )
+        .await?;
+        let row = tx.query_opt(
+            "SELECT c.id, c.channel_type, c.rate_limit_seconds, c.max_message_length,
+                    line.message, to_char(line.edited_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS edited
+             FROM chat_messages line JOIN chat_channels c ON c.id=line.channel_id
+             WHERE line.id=$1::BIGINT AND line.user_id=$2 AND NOT line.is_deleted
+               AND line.message_type='text' AND chat_channel_is_open_to(c.id,$2)
+             FOR SHARE OF c FOR UPDATE OF line",
+            &[&line_id, &user_id],
+        ).await?.ok_or(ChatError::LineNotFound)?;
+        let channel_id: i32 = row.get("id");
+        let mut answer = serde_json::json!({"lineId":line_id, "channelId":channel_id});
+        if let Some(raw) = replacement {
+            if !account.get::<_, bool>("email_verified") {
+                return Err(ChatError::EmailUnverified);
+            }
+            if let Some(wait) =
+                crate::account_age::wait(&tx, user_id, crate::account_age::CHAT).await?
+            {
+                return Err(ChatError::AccountTooNew(wait));
+            }
+            let channel = channel_row(&row, &active_chat_mutes(&*tx, user_id).await?)?;
+            if let Some(mute) = channel.mute {
+                return Err(ChatError::Muted(mute));
+            }
+            if channel.kind == ChatChannelKind::Help
+                && ["@helpbot", "/helpbot"]
+                    .iter()
+                    .any(|key| raw.to_ascii_lowercase().contains(*key))
+            {
+                return Err(ChatError::Invalid("Ask HelpBot separately".into()));
+            }
+            let (text, report) = filtered_chat_text(&tx, user_id, &channel, raw).await?;
+            // Step 06 stores edited_at without a zone. Use UTC explicitly in
+            // both directions, including on shards with a non-UTC timezone.
+            let check = tx
+                .query_one(
+                    "SELECT sent_at > clock_timestamp() - INTERVAL '30 minutes' AS timely,
+                        CASE WHEN edited_at IS NOT NULL THEN
+                            seconds_left(edited_at AT TIME ZONE 'UTC', $2::INTEGER)
+                        ELSE 0 END AS wait
+                 FROM chat_messages WHERE id=$1::BIGINT",
+                    &[&line_id, &channel.seconds_between_lines.max(1)],
+                )
+                .await?;
+            if !check.get::<_, bool>("timely") {
+                return Err(ChatError::EditExpired);
+            }
+            let edited = if text == row.get::<_, &str>("message") {
+                row.get::<_, Option<String>>("edited")
+            } else {
+                let wait: i64 = check.get("wait");
+                if wait > 0 {
+                    return Err(ChatError::RateLimited {
+                        retry_after_seconds: wait,
+                    });
+                }
+                let updated = tx.query_opt(
+                    "UPDATE chat_messages SET edit_history=edit_history || jsonb_build_array(
+                         jsonb_build_object('text',message,'from',COALESCE(edited_at AT TIME ZONE 'UTC',sent_at))),
+                         is_edited=TRUE, edited_at=clock_timestamp() AT TIME ZONE 'UTC', message=$2
+                     WHERE id=$1::BIGINT AND sent_at > clock_timestamp() - INTERVAL '30 minutes'
+                     RETURNING to_char(edited_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+                    &[&line_id,&text],
+                ).await?.ok_or(ChatError::EditExpired)?;
+                if report {
+                    tx.execute(
+                        "INSERT INTO moderation_cases (universe_id,subject_kind,subject_id,accused_id)
+                         VALUES ($1,'chat_line',$2,$3)
+                         ON CONFLICT (subject_kind,subject_id) DO UPDATE
+                         SET status='open', closed_at=NULL, last_reported_at=clock_timestamp()",
+                        &[&account.get::<_,i64>("universe_id"),&line_id,&user_id],
+                    ).await?;
+                }
+                Some(updated.get::<_, String>(0))
+            };
+            answer["text"] = text.into();
+            answer["editedAt"] = edited.into();
+        } else {
+            // Withdrawal remains available while muted. Retain the text in
+            // the same soft-deleted row that a moderator can review.
+            if tx.execute(
+                "UPDATE chat_messages SET is_deleted=TRUE, deleted_at=clock_timestamp() AT TIME ZONE 'UTC'
+                 WHERE id=$1::BIGINT AND sent_at > clock_timestamp() - INTERVAL '5 minutes'",
+                &[&line_id],
+            ).await? == 0 {
+                return Err(ChatError::DeleteExpired);
+            }
+        }
+        tx.commit().await?;
+        Ok(answer)
     }
 
     /// Lines of a channel this player can use, without those of players they
@@ -747,7 +852,7 @@ impl Database {
                  JOIN chat_channels AS channel ON channel.id = line.channel_id
                  WHERE line.id = $1::BIGINT AND NOT line.is_deleted
                    AND chat_channel_is_open_to(line.channel_id, $2)
-                 FOR KEY SHARE OF line",
+                 FOR SHARE OF line",
                 &[&line_id, &reporter_id],
             )
             .await?
@@ -939,6 +1044,8 @@ pub struct ChatLogLine {
     pub author: Option<String>,
     pub text: String,
     pub sent_at: String,
+    pub edited_at: Option<String>,
+    pub edit_history: serde_json::Value,
     pub deleted: bool,
 }
 
@@ -964,7 +1071,9 @@ where
                  WHERE channel.universe_id = $1
                    AND ($2::TEXT IS NULL OR channel.channel_type = $2)
                    AND ($3::INTEGER IS NULL OR line.user_id = $3)
-                   AND ($4::TEXT IS NULL OR strpos(lower(line.message), lower($4)) > 0)
+                   AND ($4::TEXT IS NULL OR strpos(lower(line.message), lower($4)) > 0
+                        OR EXISTS (SELECT 1 FROM jsonb_array_elements(line.edit_history) previous
+                                   WHERE strpos(lower(previous->>'text'), lower($4)) > 0))
                    AND {}
                  ORDER BY line.sent_at DESC, line.id DESC LIMIT $6",
                 older_than("chat_messages", "line.", "sent_at", "$5::BIGINT"),
@@ -1087,8 +1196,38 @@ fn helpbot_contact(text: &str) -> bool {
     false
 }
 
-/// One line per player, channel and pause. The caller holds the lock on the
-/// player. Deleted lines count too, as their rows stay.
+/// Return the filtered text and whether the moderation team needs a case.
+async fn filtered_chat_text(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+    channel: &ChatChannelRow,
+    text: &str,
+) -> ChatResult<(String, bool)> {
+    let max_chars = usize::try_from(channel.max_chars).unwrap_or_default();
+    let text = check_line(text, max_chars).map_err(ChatError::Invalid)?;
+    // A pasted alliance request must never silently become a public message.
+    if channel.kind != ChatChannelKind::Alliance
+        && text.split_whitespace().next().is_some_and(|word| {
+            ["/resources", "/support", "/reinforce", "/coords"]
+                .iter()
+                .any(|command| word.eq_ignore_ascii_case(command))
+        })
+    {
+        return Err(ChatError::Invalid(
+            "This command is only for alliance chat".into(),
+        ));
+    }
+    let (filter, action) = keyword_filter(transaction, user_id).await?;
+    let blocked = filter.matches(&text);
+    let text = match action {
+        FilterAction::Refuse if blocked => return Err(ChatError::BlockedWord),
+        FilterAction::Hide if blocked => filter.hide(&text),
+        _ => text,
+    };
+    Ok((text, blocked && action == FilterAction::Report))
+}
+
+/// One line per player, channel and pause. Deleted rows still count.
 async fn ensure_pause(
     transaction: &Transaction<'_>,
     user_id: i32,
@@ -1180,6 +1319,7 @@ pub(crate) fn chat_line(row: &Row) -> ChatLine {
         avatar: row.get("avatar"),
         text: row.get("message"),
         sent_at: row.get("sent_at"),
+        edited_at: row.get("edited_at"),
         reply_to_id: row.get("reply_to_id"),
         staff_badge: row.get("staff_badge"),
         reactions: BTreeMap::new(),
@@ -1199,7 +1339,7 @@ fn chat_mute(row: &Row) -> ChatMute {
 
 fn log_columns() -> String {
     format!(
-        "line.id, line.channel_id, channel.channel_type, line.user_id, line.message, line.is_deleted, {SENT_AT},
+        "line.id, line.channel_id, channel.channel_type, line.user_id, line.message, line.is_deleted, line.edit_history, {SENT_AT},
          line.reply_to_id, CASE WHEN author.privacy_erased_at IS NULL THEN
              (SELECT cosmetic_code FROM player_cosmetics WHERE user_id = line.user_id AND kind='avatar' AND worn)
          END AS avatar,
@@ -1218,6 +1358,8 @@ fn log_line(row: &Row) -> ChatLogLine {
         author: row.get("username"),
         text: row.get("message"),
         sent_at: row.get("sent_at"),
+        edited_at: row.get("edited_at"),
+        edit_history: row.get("edit_history"),
         deleted: row.get("is_deleted"),
     }
 }

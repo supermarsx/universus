@@ -619,6 +619,21 @@ async fn save_cosmetic(work: &Work<'_>, new: &Cosmetic) -> Result<Done, StaffErr
     if old.as_ref().is_some_and(|old| old.kind != new.kind) {
         return Err(StaffError::Conflict("kind_is_fixed"));
     }
+    // Each effect has a fixed renderer. Price, level and availability remain editable.
+    if matches!(
+        new.kind.as_str(),
+        "fleet_beam" | "defense_beam" | "dome_shield"
+    ) {
+        if old.is_none() {
+            return Err(StaffError::Invalid("code"));
+        }
+        if new.style != new.code {
+            return Err(StaffError::Invalid("style"));
+        }
+        if new.target.is_some() {
+            return Err(StaffError::Invalid("target"));
+        }
+    }
     let issued = old.as_ref().map_or(0, |item| item.stock_used);
     if new.stock_limit.is_some_and(|cap| i64::from(cap) < issued) {
         return Err(StaffError::Invalid("stockLimit"));

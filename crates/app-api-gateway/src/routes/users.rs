@@ -59,6 +59,7 @@ async fn me_handler(
     );
     let identity = json!({
         "id": account.id,
+        "combatStyles": account.combat_styles,
         "username": account.username,
         "avatar": account.avatar,
         "email": email,
@@ -70,6 +71,7 @@ async fn me_handler(
         "id": account.id,
         "universeId": account.universe_id,
         "badgeVisibility": account.badge_visibility,
+        "combatStyles": account.combat_styles,
         "username": account.username,
         "avatar": account.avatar,
         "email": email,
@@ -133,6 +135,7 @@ async fn leaderboard_handler(
 #[serde(deny_unknown_fields)]
 struct BioInput {
     bio: String,
+    flag: Option<String>,
 }
 
 async fn bio_handler(
@@ -147,7 +150,10 @@ async fn bio_handler(
         Ok(found) => found,
         Err(refused) => return refused.into_response(),
     };
-    match database.update_player_bio(viewer, &input.bio).await {
+    match database
+        .update_player_bio(viewer, &input.bio, input.flag.as_deref())
+        .await
+    {
         Ok(Ok(bio)) => success(json!({ "bio": bio })),
         Ok(Err(reason)) => bad_request(&reason),
         Err(error) => unavailable("profile", &error).into_response(),
@@ -219,6 +225,9 @@ fn profile_json(profile: &PlayerProfileRow) -> Value {
         "recentAchievements":profile.recent_achievements,
         "badges": profile.badges.iter().map(badge_json).collect::<Vec<_>>(),
     });
+    if let Some(flag) = &profile.profile_flag {
+        answer["flag"] = json!(flag);
+    }
     add_standing(&mut answer, &profile.standing);
     answer
 }

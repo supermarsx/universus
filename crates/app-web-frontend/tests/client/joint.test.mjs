@@ -118,6 +118,19 @@ test('defence shortcuts target a planet or its moon and stay off vacation slots'
   assert.deepEqual(paths({ ...slot, isVacation: true }, true), []);
 });
 
+test('moon destruction has a distinct hostile fleet shortcut only on eligible moon slots', () => {
+  const { placeActions } = page({});
+  const enemy = { occupant: 'Rival', moon: {} };
+  const path = '/fleet?mission=destroy&to=3:77:7&kind=moon';
+  const actions = (slot, friendly = false) => placeActions(slot, at(7), friendly).map(action => action.path);
+  assert.ok(actions(enemy).includes(path));
+  assert.ok(actions(enemy).includes('/fleet?mission=attack&to=3:77:7&kind=moon'));
+  assert.ok(!actions(enemy, true).includes(path));
+  for (const change of [{ isOwn: true }, { isVacation: true }, { moon: null }]) {
+    assert.ok(!actions({ ...enemy, ...change }).includes(path));
+  }
+});
+
 test('depot extensions include short holds and respect the remaining seconds', () => {
   const { supplyChoices } = page({});
   const choices = (seconds) => supplyChoices({ longestExtensionSeconds: seconds, deuteriumPerHour: 31 });

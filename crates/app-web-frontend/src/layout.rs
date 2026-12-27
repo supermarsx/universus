@@ -107,6 +107,7 @@ impl Document<'_> {
   <meta name="color-scheme" content="dark">
   <meta name="api-prefix" content="/game-api">
   <meta name="icons" content="{icons}">
+  <meta name="picker-css" content="{picker}">
   <meta name="server-time" content="{now}">
   <meta name="hero-preload-limit" content="{hero_limit}">
   <title>{title} - Universus</title>
@@ -129,6 +130,7 @@ impl Document<'_> {
             favicon = url("world-0.webp"),
             font = url("archivo.woff2"),
             css = url("site.css"),
+            picker = url("picker.css"),
             script = url(self.script),
             attributes = self.attributes,
             body = self.body,
@@ -337,6 +339,10 @@ mod tests {
             script: "site.js",
         }
         .render();
+        assert!(page.contains(&format!(
+            r#"<meta name="picker-css" content="{}">"#,
+            url("picker.css")
+        )));
         let (_, told) = page.split_once(r#"name="server-time" content=""#).unwrap();
         let told: u128 = told.split('"').next().unwrap().parse().unwrap();
         assert!(now().as_millis() - told < 60_000);

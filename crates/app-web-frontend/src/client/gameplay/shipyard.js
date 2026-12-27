@@ -61,7 +61,7 @@
       for (const card of $$('[data-card]', root)) {
         const option = byKey.get(card.dataset.card);
         if (!option?.stats) continue;
-        unitDetails.set(card, { option, held: view.held });
+        unitDetails.set(card, { option, options, held: view.held });
         $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
           `<div><dt>${escapeHtml(t('gameplay.' + name))}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}</dl>`);
       }

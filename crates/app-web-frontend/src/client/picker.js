@@ -1,9 +1,26 @@
   // Keep the real form control and its value. Only replace the open menu on
   // engines where the browser cannot apply the app theme to native options.
   (() => {
-    if (CSS.supports('(appearance: base-select) and selector(select::picker(select))')) return;
     const forced = matchMedia('(forced-colors: active)');
     let dismiss;
+    // Some engines still parse unsupported selectors inside @supports.
+    // Ask about the property first, so they never need to parse ::picker.
+    const sheet = document.querySelector('meta[name="picker-css"]')?.content;
+    if (sheet && CSS.supports('appearance', 'base-select') &&
+        ['select::picker(select)', 'select::picker-icon', 'select:open', 'option::checkmark']
+          .every(selector => CSS.supports('selector(' + selector + ')'))) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = sheet;
+      link.addEventListener('error', installMenu, { once: true });
+      document.head.append(link);
+      return;
+    }
+    installMenu();
+
+    function installMenu() {
+      for (const type of ['mousedown', 'click', 'keydown']) document.addEventListener(type, handle, true);
+    }
     function open(field) {
       dismiss?.();
       const menu = document.createElement('div');
@@ -134,5 +151,4 @@
       if (field.getAttribute('aria-expanded') === 'true') dismiss?.(true);
       else open(field);
     }
-    for (const type of ['mousedown', 'click', 'keydown']) document.addEventListener(type, handle, true);
   })();

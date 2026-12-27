@@ -6,13 +6,13 @@ import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const source = path => readFileSync(new URL('../../crates/app-web-frontend/src/' + path, import.meta.url), 'utf8');
-const styles = ['base', 'components', 'shell', 'gameplay', 'page_head', 'homeworld', 'account', 'social', 'resource_pictures', 'portrait_light'];
+const styles = ['tokens', 'base', 'components', 'shell', 'gameplay', 'page_head', 'homeworld', 'account', 'social', 'resource_pictures', 'portrait_light'];
 const css = styles.map(name => source('styles/' + name + '.css')).join('\n');
 const portraits = [...new Set([...css.matchAll(/\[data-art="([a-z0-9_]+)"\]/g)].map(match => match[1]))];
 const resources = ['metal', 'crystal', 'deuterium', 'energy', 'darkMatter'];
 const weapons = ['gauss_cannon', 'light_laser', 'heavy_laser', 'ion_cannon', 'plasma_turret'];
 const effects = [
-  ...portraits.map(name => `<div class="order-card"><div class="art" data-art="${name}" data-effects-ready>${weapons.includes(name) ? '<span class="rest-frame"></span>' : ''}</div></div>`),
+  ...portraits.map(name => `<div class="order-card"><div class="art" data-art="${name}" data-effects-ready>${weapons.includes(name) || name.endsWith('_shield_dome') ? '<span class="emission"></span>' : ''}${weapons.includes(name) ? '<span class="rest-frame"></span>' : ''}</div></div>`),
   '<div class="order-card"><div class="art" data-art="solar_plant" data-portrait-light="night" data-effects-ready></div></div>',
   ...resources.map(name => `<div class="resource"><span class="i-${name} resource-picture" data-effects-ready><img alt=""></span></div>`),
   '<div class="shop-card"><div class="shop-art"></div></div>',
@@ -82,6 +82,27 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
   assert.equal(Math.max(...tracks.filter(track => track.name === 'deck-salvo').map(pulses)), 3);
   for (const track of tracks) assert.ok(pulses(track) <= 3, JSON.stringify(track));
   t.diagnostic(`${portraits.length} portraits and ${tracks.length} animation tracks exercised`);
+  // Independent equipment slots recolor the emission, not the ship or sky.
+  const beams = await page.js(`(() => {
+    const root = document.documentElement;
+    const style = (selector, pseudo) => getComputedStyle(document.querySelector(selector), pseudo);
+    const art = key => '[data-art="' + key + '"]';
+    const names = document.getAnimations().map(a => a.animationName).sort().join();
+    const before = style(art('light_laser') + ' .emission').display;
+    Object.assign(root.dataset, {fleetBeam:'pink', defenseBeam:'green', domeShield:'pink'});
+    const colors = {
+      before,
+      fleet: style(art('cruiser'), '::after').getPropertyValue('--fleet-beam'),
+      fortress: style(art('deathstar')).getPropertyValue('--fx-laser-red'),
+      defense: style(art('light_laser') + ' .emission').backgroundColor,
+      dome: style(art('large_shield_dome'), '::before').getPropertyValue('--impact'),
+      unchanged: document.getAnimations().map(a => a.animationName).sort().join() === names
+    };
+    delete root.dataset.defenseBeam;
+    return {...colors, removed: style(art('light_laser') + ' .emission').display};
+  })()`);
+  assert.deepEqual(beams, {before:'none', fleet:'#ff2799', fortress:'#ff2799',
+    defense:'rgb(34, 255, 115)', dome:'#ff2799', unchanged:true, removed:'none'});
   const still = `document.documentElement.dataset.motion === 'reduced' && document.getAnimations().length === 0`;
   await page.device({ 'prefers-reduced-motion': 'reduce' });
   assert.ok(await page.until(still, 3000), 'device preference stops active effects');

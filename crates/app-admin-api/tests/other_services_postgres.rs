@@ -90,6 +90,7 @@ async fn serve_admin_site(db: &TestDatabase, gateway: &str) -> String {
     ));
     let (listener, address) = listen();
     let site = AdminSite::new(AdminSiteConfig {
+        shared_port: false,
         site_url: SiteUrl::parse("ADMIN_SITE_URL", &format!("http://{address}")).unwrap(),
         game_url: None,
         admin_api_url: admin_api,

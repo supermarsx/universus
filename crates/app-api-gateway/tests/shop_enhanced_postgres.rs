@@ -56,6 +56,89 @@ fn find<'a>(list: &'a Value, code: &str) -> &'a Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn combat_styles_are_owned_and_equipped_independently() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let sql = db.client().await;
+    let owner = sign_in(&db, "Owner", "player").await;
+    let other = sign_in(&db, "Viewer", "player").await;
+    let wear = "my-cosmetics/wear";
+    let off = "my-cosmetics/take-off";
+    let me = "/api/users/me";
+    let catalogue = get(&app, &owner, "/api/shop-enhanced/cosmetics").await;
+    assert_eq!(get(&app, &owner, me).await["combatStyles"], json!({}));
+    let buy = json!({"commandId":"buy-fleet-pink","cosmetic":"fleet-pink","price":850});
+    assert_eq!(
+        enhanced(&app, &owner, "purchases", buy.clone()).await,
+        (409, json!("matrix_level_too_low"))
+    );
+    sql.execute(
+        "INSERT INTO matrix_progress(user_id,source,points) VALUES ($1,'earlier',250)",
+        &[&owner.id],
+    )
+    .await
+    .unwrap();
+    assert_eq!(enhanced(&app, &owner, "purchases", buy).await.0, 200);
+    sql.execute("INSERT INTO player_cosmetics(user_id,cosmetic_code,kind,source)
+                 SELECT $1,code,kind,'promotion' FROM cosmetics WHERE
+                   code IN ('fleet-green','defense-pink','defense-green','dome-pink','dome-green','neon-fleet-trail')",
+                 &[&owner.id]).await.unwrap();
+    assert_eq!(
+        enhanced(&app, &owner, wear, json!({"cosmetic":"neon-fleet-trail"}))
+            .await
+            .0,
+        200
+    );
+    for color in ["pink", "green"] {
+        let mut worn = json!({});
+        for (prefix, kind, price, level) in [
+            ("fleet", "fleet_beam", 850, 3),
+            ("defense", "defense_beam", 750, 2),
+            ("dome", "dome_shield", 1200, 4),
+        ] {
+            let code = format!("{prefix}-{color}");
+            let item = find(&catalogue, &code);
+            assert_eq!(item["kind"], kind);
+            assert_eq!(item["style"], code);
+            assert_eq!(item["target"], Value::Null);
+            assert_eq!(item["price"], price);
+            assert_eq!(item["matrixLevel"], level);
+            let body = json!({"cosmetic":code});
+            assert_eq!(enhanced(&app, &other, wear, body.clone()).await.0, 404);
+            assert_eq!(enhanced(&app, &owner, wear, body).await.0, 200);
+            worn[kind] = json!(code);
+        }
+        assert_eq!(get(&app, &owner, me).await["combatStyles"], worn);
+        assert_eq!(get(&app, &other, me).await["combatStyles"], json!({}));
+    }
+    assert_eq!(
+        enhanced(&app, &owner, off, json!({"kind":"effect"}))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        enhanced(&app, &owner, off, json!({"kind":"defense_beam"}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        get(&app, &owner, me).await["combatStyles"],
+        json!({"fleet_beam":"fleet-green","dome_shield":"dome-green"})
+    );
+    for kind in ["fleet_beam", "dome_shield"] {
+        assert_eq!(
+            enhanced(&app, &owner, off, json!({"kind":kind})).await.0,
+            200
+        );
+    }
+    assert_eq!(get(&app, &owner, me).await["combatStyles"], json!({}));
+    let owned = get(&app, &owner, "/api/shop-enhanced/my-cosmetics").await;
+    assert_eq!(find(&owned, "neon-fleet-trail")["worn"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn limited_avatars_show_the_last_copy_and_refuse_the_next_purchase() {
     let db = TestDatabase::create().await;
     let app = router(&db);

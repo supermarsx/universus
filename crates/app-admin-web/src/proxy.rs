@@ -101,6 +101,13 @@ pub(crate) async fn forward(
     let method = reqwest::Method::from_bytes(visit.method.as_str().as_bytes())
         .expect("one of the methods above");
     let mut upstream = site.client.request(method, url).timeout(TIMEOUT);
+    // Chosen by the server that accepted the request. Do not copy any
+    // browser-supplied mode, host or origin into a WebAuthn ceremony.
+    if site.config.shared_port
+        && (matches!(path, LOGIN | "/api/auth/step-up") || path.starts_with("/api/auth/passkeys"))
+    {
+        upstream = upstream.header(platform_auth::SHARED_STAFF_HEADER, "1");
+    }
     // The device names itself in the list of sessions.
     for name in [ACCEPT, CONTENT_TYPE, USER_AGENT] {
         if let Some(value) = visit.headers.get(&name) {

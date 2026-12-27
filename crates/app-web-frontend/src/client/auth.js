@@ -372,17 +372,44 @@
   }
 
   async function browserPasskey(options, enrol = false) {
+    if (!supportsPasskeys(enrol)) throw new Error(t('public.passkey.device'));
+    if (!options?.challengeId || !options?.publicKey) throw new Error(t('public.passkey.options'));
     const { challengeId, publicKey } = options;
+    // Both gateways pin the RP to the exact configured site's hostname.
+    // Never rewrite the server's RP ID to make an alternate host work.
+    const rp = enrol ? publicKey.rp?.id : publicKey.rpId;
+    if (rp && rp !== globalThis.location?.hostname) throw new Error(t('public.passkey.origin'));
+    let parsed;
+    const key = globalThis.PublicKeyCredential;
     try {
-      const key = globalThis.PublicKeyCredential;
-      const credential = enrol
-        ? await navigator.credentials.create({ publicKey: key.parseCreationOptionsFromJSON(publicKey) })
-        : await navigator.credentials.get({ publicKey: key.parseRequestOptionsFromJSON(publicKey) });
-      return { challengeId, credential: credential.toJSON() };
+      parsed = enrol ? key.parseCreationOptionsFromJSON(publicKey) : key.parseRequestOptionsFromJSON(publicKey);
+    } catch { throw new Error(t('public.passkey.options')); }
+
+    let credential;
+    try {
+      credential = enrol
+        ? await navigator.credentials.create({ publicKey: parsed })
+        : await navigator.credentials.get({ publicKey: parsed });
     } catch (error) {
-      if (error.name === 'InvalidStateError') throw new Error(t('public.passkey.duplicate'));
-      throw new Error(t('public.passkey.cancelled'));
+      // Only map known exception names. The browser's message can include
+      // account or device details, and NotAllowedError has several causes.
+      switch (error?.name) {
+        case 'InvalidStateError':
+          if (enrol) throw new Error(t('public.passkey.duplicate'));
+          break;
+        case 'SecurityError': throw new Error(t('public.passkey.blocked'));
+        case 'NotAllowedError': throw new Error(t('public.passkey.not_allowed'));
+        case 'NotSupportedError': throw new Error(t('public.passkey.device'));
+        case 'AbortError':
+        case 'TimeoutError': throw new Error(t('public.passkey.cancelled'));
+        case 'TypeError':
+        case 'EncodingError': throw new Error(t('public.passkey.options'));
+      }
+      throw new Error(t('public.passkey.failed'));
     }
+    if (!credential) throw new Error(t('public.passkey.not_allowed'));
+    try { return { challengeId, credential: credential.toJSON() }; }
+    catch { throw new Error(t('public.passkey.failed')); }
   }
 
   // Share the submit lock with the code button. A user can still switch to

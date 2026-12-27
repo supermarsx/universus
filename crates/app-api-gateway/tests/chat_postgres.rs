@@ -374,3 +374,70 @@ async fn replies_and_reactions_are_scoped_and_live_without_quoting_text_or_expos
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn chat_edits_and_deletes_use_the_original_send_time() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let anna = verified(&db, "Anna").await;
+    let ben = verified(&db, "Ben").await;
+    let channels = ok(&app, "GET", "/api/chat/channels", &anna, None).await;
+    let path = format!("/api/chat/channels/{}/lines", channels[0]["id"]);
+    let sent = ok(&app, "POST", &path, &anna, line("key", "original")).await;
+    let id = sent["line"]["id"].as_i64().unwrap();
+    let edit = format!("/api/chat/lines/{id}/edit");
+    let delete = format!("/api/chat/lines/{id}/delete");
+    let body = || Some(json!({"text":"edited"}));
+    assert_eq!(
+        call(&app, "POST", &edit, &ben, body()).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&app, "POST", &delete, &ben, Some(json!({}))).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &edit,
+            &anna,
+            Some(json!({"text":"edited","sentAt":0}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let sql = db.client().await;
+    sql.execute(
+        "UPDATE chat_messages SET sent_at=now()-INTERVAL '6 minutes' WHERE id=$1::BIGINT",
+        &[&id],
+    )
+    .await
+    .unwrap();
+    let answer = ok(&app, "POST", &edit, &anna, body()).await;
+    assert_eq!(answer["lineId"], id);
+    assert_eq!(answer["text"], "edited");
+    assert!(answer["editedAt"].as_str().unwrap().ends_with('Z'));
+    let history = ok(&app, "GET", &path, &ben, None).await;
+    assert_eq!(history["lines"][0]["editedAt"], answer["editedAt"]);
+    assert!(history["lines"][0].get("editHistory").is_none());
+    let (status, error) = call(&app, "POST", &delete, &anna, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(error["code"], "chat_delete_expired");
+    sql.execute(
+        "UPDATE chat_messages SET sent_at=now()-INTERVAL '31 minutes' WHERE id=$1::BIGINT",
+        &[&id],
+    )
+    .await
+    .unwrap();
+    let (status, error) = call(&app, "POST", &edit, &anna, body()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(error["code"], "chat_edit_expired");
+    let fresh = ok(&app, "POST", &path, &ben, line("key2", "withdraw")).await;
+    let delete = format!("/api/chat/lines/{}/delete", fresh["line"]["id"]);
+    let removed = ok(&app, "POST", &delete, &ben, Some(json!({}))).await;
+    assert_eq!(removed["lineId"], fresh["line"]["id"]);
+    let history = ok(&app, "GET", &path, &anna, None).await;
+    assert_eq!(history["lines"].as_array().unwrap().len(), 1);
+}

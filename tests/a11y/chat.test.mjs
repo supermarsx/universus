@@ -141,7 +141,7 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
     const escapeHtml = s => String(s).replaceAll('<', '&lt;'), icon = n => '<i class="icon" data-symbol="' + n + '"></i>', tipText = () => '';
     const playerName = n => '<bdi>' + escapeHtml(n) + '</bdi>', named = t, id = String, shortOf = () => '12:00', numeric = Number;
-    const formatNumber = String, query = () => new URLSearchParams(), serverNow = Date.now, unixOf = Number;
+    const formatNumber = String, query = () => new URLSearchParams(), serverNow = Date.now, unixOf = value => Number(value) || Date.parse(value) / 1000;
     const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, refuse = () => {}, feedback = () => {};
     const floatingChat = { ready() {}, follows: () => true }, wireTabs = (tabs, fn) => tabs.onclick = e => fn(e.target);
     const orderKeys = () => ({sign: a => a, done() {}}), realtime = { on: f => { window.pushLine = f; return () => {}; } };
@@ -168,6 +168,10 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     document.documentElement.lang = 'en-US';
     window.sent = [];
     const send = async (path, body) => {
+      if (path.endsWith('/edit') || path.endsWith('/delete')) {
+        window.lastChange = {path,body};
+        return {channelId:1,lineId:9,...body,editedAt:new Date().toISOString()};
+      }
       sent.push({path,body});
       if (path.endsWith('/helpbot')) return window.botAnswer;
       if (path.endsWith('reactions')) return {lineId:8,reactions:{clap:1},myReactions:['clap']};
@@ -179,7 +183,11 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     const planetChoice = () => '<select name="from"><option value="11">Orion</option></select>';
     const galaxyLink = at => '<a href="/galaxy?at='+at.galaxy+':'+at.system+':'+at.position+'">'+place()+'</a>';
     const amountOf = ({resource,amount}) => amount + ' ' + resource;
-    const formDialog = ({task,fields,opened}) => {
+    const formDialog = ({task,fields,opened,danger}) => {
+      if (fields.includes('edit-line') || danger) {
+        window.lastField = fields;
+        return task({message:{value:window.newText}}).catch(error => window.changeError = error.message);
+      }
       if (fields.includes('trade-link')) return task({token:{value:'[universe:3]'}});
       if (!fields.includes('aid-type')) return task({subject:{value:'About chat'},body:{value:'Private answer'}});
       const box = document.createElement('dialog');
@@ -318,7 +326,30 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   assert.match(await page.js('document.querySelector("[data-quote]").textContent'), /Mira/);
   assert(await portraitVisible('.chat-line.is-mine'));
   assert(await actionsFit());
+  assert.equal(await page.js('document.querySelectorAll("[data-edit-line]").length'), 1);
+  const ownMenu = () => hit('.is-mine [data-chat-more]');
+  await page.js('window.newText = "@helpbot private question"');
+  await ownMenu();
+  await hit('[data-edit-line]');
+  assert.match(await page.js('window.changeError'), /HelpBot is unavailable/);
+  assert.equal(await page.js('!!window.lastChange'), false);
+  await page.js('window.newText = "Updated <img>"');
+  await ownMenu();
+  await hit('[data-edit-line]');
+  assert.match(await page.js('window.lastField'), /Public answer/);
+  assert.deepEqual(await page.js('window.lastChange'), {path:'/api/chat/lines/9/edit',body:{text:'Updated <img>'}});
+  assert.equal(await page.js('document.querySelector(".is-mine [data-chat-body]").textContent'), 'Updated <img>');
+  assert.equal(await page.js('document.querySelectorAll(".is-mine [data-chat-body] img").length'), 0);
+  assert.equal(await page.js('document.querySelectorAll(".is-mine [data-edited]").length'), 1);
+  await page.js('(() => { for (const [text,delta] of [["New quote",2],["Stale",1]]) pushLine({data:{eventType:"chat.edited",payload:{channelId:1,lineId:8,text,editedAt:new Date(Date.now()+delta*1000).toISOString()}}}) })()');
+  assert.match(await page.js('document.querySelector("[data-quote]").textContent'), /New quote/);
+  assert.equal(await page.js('document.querySelectorAll("[data-line] [data-edited]").length'), 2);
   await page.js('pushLine({data:{eventType:"chat.deleted",payload:{channelId:1,lineId:8}}})');
+  assert.doesNotMatch(await page.js('document.querySelector(".chat-log").textContent'), /New quote/);
+  await ownMenu();
+  await hit('[data-delete-line]');
+  assert.deepEqual(await page.js('window.lastChange'), {path:'/api/chat/lines/9/delete',body:{}});
+  assert.equal(await page.js('document.querySelectorAll(".is-mine").length'), 0);
   assert.doesNotMatch(await page.js('document.querySelector(".chat-log").textContent'), /Scout/);
   await hit('[data-channel="2"]');
   await hit('[data-trade="crystal"]');

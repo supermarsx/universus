@@ -8,6 +8,8 @@
 
 use std::fmt;
 
+mod edits;
+
 use game_messaging::{
     check_body, check_command_id, check_optional_note, check_subject, MessageKind, ReportReason,
     REPORT_CONTEXT_MESSAGES, REPORT_NOTE_MAX_CHARS,
@@ -186,6 +188,7 @@ pub struct MessageRow {
     /// Always `false` in the outbox: senders are not told what was read.
     pub unread: bool,
     pub sent_at: String,
+    pub edited_at: Option<String>,
     pub alliance_tag: Option<String>,
     pub report: Option<MessageReportRef>,
 }
@@ -193,6 +196,7 @@ pub struct MessageRow {
 const MESSAGE_COLUMNS: &str = "message.id, message.message_type, message.subject,
     to_char(message.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sent_at,
     message.metadata ->> 'allianceTag' AS alliance_tag,
+    message.metadata ->> 'editedAt' AS edited_at,
     message.to_user_id = $1 AND NOT message.is_read AS unread,
     message.to_user_id <> $1 AS sent_by_reader,
     other.id AS other_id,
@@ -304,30 +308,7 @@ impl Database {
                 "You cannot write to yourself".to_string(),
             ));
         }
-        if player_has_blocked(&*transaction, sender_id, recipient_id, BlockArea::Messages).await? {
-            return Err(MessagingError::BlockedByYou);
-        }
-        // Use the ordinary delivery refusal so a stranger cannot probe another
-        // player's inbox settings. Only player mail passes through this path.
-        let allowed: bool = transaction
-            .query_one(
-                "SELECT CASE COALESCE((SELECT dm_privacy FROM theme_preferences WHERE user_id = $1), 'everyone')
-                    WHEN 'everyone' THEN TRUE
-                    WHEN 'alliance' THEN EXISTS (
-                        SELECT 1 FROM alliance_members a JOIN alliance_members b USING (alliance_id)
-                        WHERE a.user_id = $1 AND b.user_id = $2
-                    )
-                    ELSE FALSE END",
-                &[&recipient_id, &sender_id],
-            )
-            .await?
-            .get(0);
-        if !allowed
-            || player_has_blocked(&*transaction, recipient_id, sender_id, BlockArea::Messages)
-                .await?
-        {
-            return Err(MessagingError::Undeliverable);
-        }
+        ensure_delivery(&transaction, sender_id, recipient_id).await?;
         let row = transaction
             .query_one(
                 "INSERT INTO messages
@@ -554,7 +535,7 @@ impl Database {
                              THEN (metadata ->> 'circularId')::BIGINT END AS circular_id
                  FROM messages
                  WHERE id = $1 AND to_user_id = $2 AND recipient_deleted_at IS NULL
-                 FOR KEY SHARE",
+                 FOR SHARE",
                 &[&message_id, &reporter_id],
             )
             .await?
@@ -601,11 +582,13 @@ impl Database {
                      JOIN messages AS reported ON reported.id = $2
                      WHERE (earlier.sent_at, earlier.id) < (reported.sent_at, reported.id)
                        AND earlier.message_type = 'player_message'
+                       AND earlier.metadata->>'retractedAt' IS NULL
                        AND ((earlier.from_user_id = $3 AND earlier.to_user_id = $4)
                          OR (earlier.from_user_id = $4 AND earlier.to_user_id = $3))
                        AND NOT EXISTS (SELECT 1 FROM moderation_case_messages
                                        WHERE case_id = $1 AND is_context)
                      ORDER BY earlier.sent_at DESC, earlier.id DESC LIMIT $5
+                     FOR SHARE OF earlier
                      ON CONFLICT DO NOTHING",
                     &[
                         &case_id,
@@ -873,8 +856,9 @@ pub async fn open_reported_message(
     // Each reporter of a circular adds their own copy of it; one is enough to read.
     let messages = transaction
         .query(
-            "SELECT message.id, item.is_context, message.from_user_id, message.subject,
-                    message.content, sender.username,
+            "SELECT message.id, item.is_context, message.from_user_id,
+                    COALESCE(item.evidence_subject,message.subject) AS subject,
+                    COALESCE(item.evidence_content,message.content) AS content, sender.username,
                     to_char(message.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
                         AS sent_at
              FROM moderation_case_messages AS item
@@ -910,6 +894,37 @@ pub async fn open_reported_message(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+async fn ensure_delivery(
+    transaction: &Transaction<'_>,
+    sender_id: i32,
+    recipient_id: i32,
+) -> MessagingResult<()> {
+    if player_has_blocked(transaction, sender_id, recipient_id, BlockArea::Messages).await? {
+        return Err(MessagingError::BlockedByYou);
+    }
+    // Use the ordinary delivery refusal so a stranger cannot probe another
+    // player's inbox settings. Only player mail passes through this path.
+    let allowed: bool = transaction
+            .query_one(
+                "SELECT CASE COALESCE((SELECT dm_privacy FROM theme_preferences WHERE user_id = $1), 'everyone')
+                    WHEN 'everyone' THEN TRUE
+                    WHEN 'alliance' THEN EXISTS (
+                        SELECT 1 FROM alliance_members a JOIN alliance_members b USING (alliance_id)
+                        WHERE a.user_id = $1 AND b.user_id = $2
+                    )
+                    ELSE FALSE END",
+                &[&recipient_id, &sender_id],
+            )
+            .await?
+            .get(0);
+    if !allowed
+        || player_has_blocked(transaction, recipient_id, sender_id, BlockArea::Messages).await?
+    {
+        return Err(MessagingError::Undeliverable);
+    }
+    Ok(())
+}
 
 /// Locks the acting account and returns its universe. Not `FOR UPDATE`: others may
 /// be writing to this player at the same moment.
@@ -1008,6 +1023,7 @@ fn message_row(row: &Row) -> MessagingResult<MessageRow> {
         body: None,
         unread: row.get("unread"),
         sent_at: row.get("sent_at"),
+        edited_at: row.get("edited_at"),
         alliance_tag: row.get("alliance_tag"),
         report: row
             .get::<_, Option<i32>>("report_id")

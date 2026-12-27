@@ -13,12 +13,21 @@
     return t(`social.messages.report_${message.report.kind}`, { place: place(message.report) });
   }
 
+  const editedNote = message => message.editedAt ? ` · ${escapeHtml(t('social.messages.edited'))}` : '';
+
+  function messageDeadlines(item) {
+    if (item.kind !== 'player' || !item.toUserId || item.fromUserId || item.toDeleted) return {};
+    const age = serverNow() - unixOf(item.sentAt) * 1000;
+    if (!Number.isFinite(age)) return {};
+    return { edit: 30 * 60000 - Math.max(0, age), retract: 5 * 60000 - Math.max(0, age) };
+  }
+
   function messageRow(message, box) {
     const other = box === 'outbox' ? message.to : message.from;
     const gone = box === 'outbox' ? message.toDeleted : message.fromDeleted;
     const who = gone ? escapeHtml(t('social.deleted_player')) : other ? playerName(other) : escapeHtml(t('social.messages.from_game'));
     const text = box === 'outbox' ? t('social.messages.to') : gone || other ? t('social.messages.from') : '';
-    return `<li><button type="button" class="report-row message-line${message.unread ? ' is-unread' : ''}" data-message="${escapeHtml(message.id)}"><span class="order-icon">${icon(MESSAGE_ICONS[message.kind] || 'messages')}</span><span class="report-text"><strong dir="auto">${escapeHtml(messageSubject(message))}</strong><small>${text ? `${escapeHtml(text)} ` : ''}${who}${message.unread ? ` · <span class="unread-word">${escapeHtml(t('social.messages.unread'))}</span>` : ''}</small></span><small>${escapeHtml(shortOf(message.sentAt))}</small></button></li>`;
+    return `<li><button type="button" class="report-row message-line${message.unread ? ' is-unread' : ''}" data-message="${escapeHtml(message.id)}"><span class="order-icon">${icon(MESSAGE_ICONS[message.kind] || 'messages')}</span><span class="report-text"><strong dir="auto">${escapeHtml(messageSubject(message))}</strong><small>${text ? `${escapeHtml(text)} ` : ''}${who}${message.unread ? ` · <span class="unread-word">${escapeHtml(t('social.messages.unread'))}</span>` : ''}</small></span><small>${escapeHtml(shortOf(message.sentAt))}${editedNote(message)}</small></button></li>`;
   }
 
   async function messagePrivacy(panel) {
@@ -63,6 +72,12 @@
     const list = $('#message-list', root);
     const detail = $('#message-detail', root);
     let newest = 0;
+    let listVersion = 0;
+    let detailVersion = 0;
+    const expiry = [];
+    function clearExpiry() {
+      while (expiry.length) clearTimeout(expiry.pop());
+    }
 
     const listAddress = (before = '') => `/api/messages?box=${state.box}${state.kind ? `&kind=${state.kind}` : ''}&limit=${MESSAGE_PAGE}${before ? `&before=${id(before)}` : ''}`;
     const wireRows = () => $$('[data-message]:not([data-wired])', list).forEach((button) => {
@@ -81,13 +96,14 @@
     }
 
     async function draw() {
+      const version = ++listVersion;
       const { box, kind } = state;
       loading(list, t('gameplay.loading'));
       $('.mail-tools [data-read-all]', root).hidden = box === 'outbox';
       drawCounts();
       try {
         const messages = await api(listAddress());
-        if (box !== state.box || kind !== state.kind) return;
+        if (version !== listVersion || box !== state.box || kind !== state.kind) return;
         newest = numeric(messages[0]?.id);
         list.innerHTML = messages.length ? `<ul class="report-list">${messages.map((message) => messageRow(message, box)).join('')}</ul>${olderButton(messages, MESSAGE_PAGE)}` : emptyState(t(box === 'outbox' ? 'social.messages.outbox_empty' : 'social.messages.inbox_empty'));
         wireRows();
@@ -95,29 +111,31 @@
         markOpen();
         finish(list);
       } catch (error) {
-        if (box === state.box && kind === state.kind) failure(list, error, draw);
+        if (version === listVersion && box === state.box && kind === state.kind) failure(list, error, draw);
       }
     }
     const markOpen = () => $$('[data-message]', list).forEach((row) => row.toggleAttribute('aria-current', row.dataset.message === detail.dataset.open));
 
-    async function open(message) {
+    async function open(message, quiet = false) {
+      const version = ++detailVersion;
       detail.dataset.open = message;
       markOpen();
-      loading(detail, t('gameplay.loading'));
+      if (!quiet) loading(detail, t('gameplay.loading'));
       try {
         const item = await api(`/api/messages/${id(message)}`);
-        if (detail.dataset.open !== message) return;
+        if (version !== detailVersion || detail.dataset.open !== message) return;
         showMessage(item);
         finish(detail);
+        if (quiet) return;
         detail.focus({ preventScroll: true });
         if (window.matchMedia('(max-width: 60rem)').matches) detail.scrollIntoView();
         const row = $$('[data-message]', list).find((button) => button.dataset.message === message);
         row?.classList.remove('is-unread');
-        $('.unread-word', row)?.parentElement.lastChild.remove();
+        if (row) $('.unread-word', row)?.remove();
         drawCounts();
         shell.refresh();
       } catch (error) {
-        if (detail.dataset.open === message) failure(detail, error, () => open(message));
+        if (version === detailVersion && detail.dataset.open === message) failure(detail, error, () => open(message));
       }
     }
 
@@ -125,14 +143,43 @@
       const isMine = Boolean(item.toUserId || item.to) && !item.fromUserId;
       const other = isMine ? { player: item.toUserId, name: item.toDeleted ? '' : item.to } : { player: item.fromUserId, name: item.fromDeleted ? '' : item.from };
       const isPlayer = item.kind === 'player' || Boolean(other.player);
+      clearExpiry();
+      const limits = messageDeadlines(item);
       const actions = [
+        limits.edit > 0 ? `<button type="button" class="secondary" data-mail-edit>${escapeHtml(t('social.messages.edit'))}</button>` : '',
+        limits.retract > 0 ? `<button type="button" class="secondary" data-mail-retract>${escapeHtml(t('social.messages.retract'))}</button>` : '',
         !isMine && other.player && other.name && item.kind === 'player' ? `<button type="button" data-answer>${escapeHtml(t('social.messages.answer'))}</button>` : '',
         `<button type="button" class="secondary" data-delete>${escapeHtml(t('social.messages.delete'))}</button>`,
         !isMine && isPlayer ? `<button type="button" class="secondary" data-report>${escapeHtml(t('social.report.open'))}</button>` : '',
         !isMine && other.player && other.name ? `<button type="button" class="secondary" data-block>${escapeHtml(t('social.block.open'))}</button>` : ''
       ].join('');
       const report = item.report && REPORT_PAGES[item.report.kind];
-      detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}</p><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}<div class="button-row">${actions}</div></article>`;
+      detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}${editedNote(item)}</p><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}<div class="button-row">${actions}</div></article>`;
+      for (const [action, ms] of Object.entries(limits)) {
+        const button = $(`[data-mail-${action}]`, detail);
+        if (button) expiry.push(setTimeout(() => button.remove(), ms));
+      }
+      const message = String(item.id);
+      $('[data-mail-edit]', detail)?.addEventListener('click', () => formDialog({
+        title: t('social.messages.edit'), text: t('social.messages.edit_window'), submit: t('social.block.confirm'),
+        fields: fieldHtml({ fieldId: 'amend-subject', name: 'subject', label: t('social.messages.subject'), value: item.subject, max: 100 })
+          + fieldHtml({ fieldId: 'amend-body', name: 'body', label: t('social.messages.text'), kind: 'textarea', value: item.body, rows: 8, max: 5000 }),
+        task: async fields => {
+          if (!(messageDeadlines(item).edit > 0)) throw new Error(t('social.error.message_edit_expired'));
+          await send(`/api/messages/${id(message)}/edit`, { subject: fields.subject.value.trim(), body: fields.body.value.trim() });
+          if (detail.dataset.open === message) open(message, true);
+          draw();
+          return t('social.saved');
+        }
+      }));
+      wireDeeds(detail, '[data-mail-retract]', async () => {
+        if (!await confirmAction({ title: t('social.messages.retract'), text: t('social.messages.retract_hint'),
+          confirm: t('social.messages.retract'), danger: true })) return '';
+        if (!(messageDeadlines(item).retract > 0)) throw new Error(t('social.error.message_delete_expired'));
+        await send(`/api/messages/${id(message)}/delete`, {});
+        if (detail.dataset.open === message) closeDetail();
+        return t('social.messages.deleted');
+      }, draw);
       $('[data-answer]', detail)?.addEventListener('click', () => write(other.name, /^re:/i.test(item.subject) ? item.subject : t('social.messages.re', { subject: item.subject }).slice(0, 100)));
       $('[data-report]', detail)?.addEventListener('click', () => openReport({ title: t('social.report.message_title'), address: `/api/messages/${id(item.id)}/report` }));
       $('[data-block]', detail)?.addEventListener('click', () => openBlock(other.name, () => { drawBlocks(); draw(); }, other.player));
@@ -140,12 +187,13 @@
         const sure = await confirmAction({ title: t('social.messages.delete_title'), text: t('social.messages.delete_text'), confirm: t('social.messages.delete'), danger: true });
         if (!sure) return '';
         await api(`/api/messages/${id(item.id)}`, { method: 'DELETE' });
-        closeDetail();
+        if (detail.dataset.open === message) closeDetail();
         return t('social.messages.deleted');
       }, draw);
     }
 
     function closeDetail() {
+      clearExpiry();
       delete detail.dataset.open;
       delete detail.dataset.loaded;
       detail.innerHTML = emptyState(t('social.messages.none_open'));
@@ -153,6 +201,7 @@
 
     /** The text stays in the form until the server has the message. */
     function write(to = '', subject = '') {
+      clearExpiry();
       delete detail.dataset.open;
       markOpen();
       detail.setAttribute('aria-busy', 'false');
@@ -213,7 +262,13 @@
       shell.refresh();
       return t('social.messages.all_read');
     }, draw);
-    follow(root, ['message'], draw);
+    follow(root, ['message'], (payload, type) => {
+      if (detail.dataset.open && detail.dataset.open === String(payload?.messageId)) {
+        if (type === 'message.retracted') closeDetail();
+        if (type === 'message.edited') open(detail.dataset.open, true);
+      }
+      draw();
+    });
     if (chosen === 'blocked') drawBlocks();
     await draw();
     root.setAttribute('aria-busy', 'false');

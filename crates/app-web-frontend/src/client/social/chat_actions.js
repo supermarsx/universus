@@ -21,6 +21,54 @@
     return `<span class="chat-role role-${badge}">${escapeHtml(badge === 'admin' ? t('social.chat.admin') : t('social.chat.moderator'))}</span>`;
   }
 
+  function chatBody(line, me, channel) {
+    if (channel.kind === 'trade') return chatTradeText(line, me.username);
+    if (channel.kind === 'alliance') return allianceChatText(line.text, me.username);
+    if (channel.kind === 'global') return globalChatText(line.text, me.username);
+    return chatText(line.text, me.username);
+  }
+
+  const chatEditMarker = () => `<span data-edited> · ${escapeHtml(t('social.chat.edited'))}</span>`;
+
+  function updateChatBody(row, change, me, channel) {
+    $('[data-chat-body]', row).innerHTML = chatBody(change, me, channel);
+    const stamp = $('.chat-meta small', row);
+    stamp.classList.add('chat-dated');
+    if (!$('[data-edited]', stamp)) stamp.insertAdjacentHTML('beforeend', chatEditMarker());
+  }
+
+  function manageChatLine(row, channel, deleting, reader, actions) {
+    if (!row?.classList.contains('is-mine') || row.originalText == null) return;
+    const key = Number(row.dataset.line);
+    const deadline = Number(row.dataset.sent) * 1000 + (deleting ? CHAT_DELETE_WINDOW : CHAT_EDIT_WINDOW);
+    const version = row.editedAt;
+    const title = deleting ? t('social.chat.delete') : t('social.chat.edit');
+    formDialog({
+      title, danger: deleting, submit: deleting ? title : t('social.chat.save'),
+      text: deleting ? t('social.chat.delete_confirm') : t('social.chat.edit_hint'),
+      fields: deleting ? `<p class="chat-quote" dir="auto">${escapeHtml(row.originalText)}</p>`
+        : fieldHtml({ fieldId: 'edit-line', name: 'message', label: t('social.messages.text'), value: row.originalText,
+          max: numeric(channel.maxLength) || 500, more: 'autocomplete="off"' }),
+      opened: form => form.elements.message?.focus(),
+      task: async fields => {
+        if (serverNow() >= deadline) throw new Error(deleting ? t('social.error.chat_delete_expired') : t('social.error.chat_edit_expired'));
+        if (!row.isConnected || version !== row.editedAt) throw new Error(t('social.chat.changed'));
+        if (deleting) {
+          await send(`/api/chat/lines/${id(key)}/delete`, {});
+          reader.remove(key);
+          actions.reset(key);
+          return;
+        }
+        const text = fields.message.value.trim();
+        if (!text) throw new Error(t('social.chat.your_line'));
+        if (text === row.originalText) return;
+        if (helpBotQuestion(text) !== null) throw new Error(t('social.chat.bot_disabled'));
+        if (allianceCommand(text) && channel.kind !== 'alliance') throw new Error(t('social.chat.alliance_only'));
+        reader.edit(await send(`/api/chat/lines/${id(key)}/edit`, { text }));
+      }
+    });
+  }
+
   function chatLine(line, me, channel) {
     const mine = String(line.authorId) === String(me.id);
     const global = channel.kind === 'global';
@@ -31,14 +79,19 @@
       global ? tool('data-reaction-picker aria-expanded="false"', t('social.chat.react'), 'react') : ''
     ];
     let more = '';
-    if (!mine && line.author && line.authorId) {
+    const age = serverNow() - unixOf(line.sentAt) * 1000;
+    const canEdit = mine && !channel.mute && age < CHAT_EDIT_WINDOW;
+    const canDelete = mine && age < CHAT_DELETE_WINDOW;
+    if (canEdit || canDelete || (!mine && line.author && line.authorId)) {
       const label = t('social.manage.actions') + ' · ' + name;
-      tools.push(tool('data-chat-private', t('social.chat.private', { name }), 'messages'),
+      if (!mine) tools.push(tool('data-chat-private', t('social.chat.private', { name }), 'messages'),
         tool(`data-report-line="${escapeHtml(line.id)}"`, t('social.chat.report_line', { name }), 'flag'));
       tools.push(`<button type="button" class="tool" data-chat-more aria-expanded="false" aria-label="${escapeHtml(label)}"${tipText(label)}><span aria-hidden="true">•••</span></button>`);
       const action = (attr, title, symbol, text) => `<button type="button" class="secondary compact-button" ${attr} aria-label="${escapeHtml(title)}">${icon(symbol)}${escapeHtml(t(text))}</button>`;
       more = `<div class="chat-extra" popover="manual" hidden>
-        ${action(`data-block-author="${escapeHtml(name)}"`, t('social.block.title', { name }), 'block', 'social.block.open')}
+        ${canEdit ? action('data-edit-line', t('social.chat.edit'), 'manage', 'social.chat.edit') : ''}
+        ${canDelete ? action('data-delete-line', t('social.chat.delete'), 'close', 'social.chat.delete') : ''}
+        ${mine ? '' : action(`data-block-author="${escapeHtml(name)}"`, t('social.block.title', { name }), 'block', 'social.block.open')}
       </div>`;
     }
     const quote = line.replyToId ? `<button type="button" class="chat-quote" dir="auto" data-quote="${numeric(line.replyToId)}" disabled>${escapeHtml(t('social.chat.earlier'))}</button>` : '';
@@ -51,9 +104,9 @@
     const stamp = today ? chatClock.format(date) : shortOf(line.sentAt);
     return `<li class="chat-line${mine ? ' is-mine' : ''}" tabindex="-1" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}" data-handle="${escapeHtml(name)}" data-role="${role}" data-avatar="${escapeHtml(line.avatar || '')}" data-sent="${sent}" data-day="${date.toDateString()}"${quote ? ' data-has-reply' : ''}>
       <span class="chat-initial" aria-hidden="true">${portrait}</span>
-      <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${role ? escapeHtml(role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator')) : ''}</span><small${today ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time></small></div>
+      <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${role ? escapeHtml(role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator')) : ''}</span><small${today && !line.editedAt ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time>${line.editedAt ? chatEditMarker() : ''}</small></div>
       <span class="line-tools">${tools.join('')}</span>${more}
-      ${quote}<p dir="auto" data-chat-body>${channel.kind === 'trade' ? chatTradeText(line, me.username) : channel.kind === 'alliance' ? allianceChatText(line.text, me.username) : global ? globalChatText(line.text, me.username) : chatText(line.text, me.username)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;
+      ${quote}<p dir="auto" data-chat-body>${chatBody(line, me, channel)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;
   }
 
   function chatSnippet(row) {
@@ -263,7 +316,7 @@
       } catch (error) { tellRefusal(error, 'chat'); }
       finally { writes.delete(row); }
     });
-    return { reset, refresh, target: () => replying, stop() {
+    return { reset, refresh, expire(row) { if (expanded === row) closeTools(); }, target: () => replying, stop() {
       for (const timer of pending.values()) clearTimeout(timer);
       pending.clear();
       closeTools();

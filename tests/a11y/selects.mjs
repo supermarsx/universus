@@ -6,6 +6,9 @@ import { browser, sleep } from '../admin-configuration/driver.mjs';
 
 const css = (file) => readFileSync(new URL('../../crates/' + file, import.meta.url), 'utf8');
 const shared = ['tokens', 'base', 'shell', 'components'].map((name) => css('app-web-frontend/src/styles/' + name + '.css')).join('\n');
+const picker = css('app-web-frontend/src/client/picker.js');
+const native = css('app-web-frontend/src/styles/picker.css');
+assert.doesNotMatch(shared, /::picker|::checkmark|appearance:\s*base-select|text-wrap:\s*pretty/);
 const chrome = await browser();
 try {
   const page = await chrome.tab();
@@ -17,7 +20,7 @@ try {
     const site = admin ? 'admin' : 'player';
     await page.size(admin ? 720 : 320, 560);
     const html = `<!doctype html><html data-motion="still" dir="${admin ? 'rtl' : 'ltr'}">
-      <meta charset="utf-8"><style>${shared}${admin ? css('app-admin-web/src/styles/admin.css') : ''}</style>
+      <meta charset="utf-8"><meta name="picker-css" content="data:text/css;base64,${Buffer.from(native).toString('base64')}"><style>${shared}${admin ? css('app-admin-web/src/styles/admin.css') : ''}</style>
       <body class="${site}"><main style="width:min(90%,24rem);margin:2rem auto">
         <label for="choice">Destination</label>
         <select id="choice" name="destination">
@@ -30,6 +33,8 @@ try {
       </main></body></html>`;
     const { frameTree } = await page.cdp('Page.getFrameTree');
     await page.cdp('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
+    await page.js(`(() => { ${picker} })()`);
+    assert.ok(await page.until("document.querySelector('link[rel=stylesheet]')?.sheet != null", 2000), 'supported engine loads its picker sheet');
     assert.ok(await page.tabTo('#choice'));
     const field = "document.querySelector('#choice')";
     const isOpen = field + ".matches(':open')";
@@ -58,8 +63,12 @@ try {
     assert.equal(await page.js(`getComputedStyle(${field}).appearance`), 'auto');
     await page.cdp('Emulation.setEmulatedMedia', { features: [] });
     // Exercise the non-base-select path with a dynamically mounted field.
-    const fallback = css('app-web-frontend/src/client/picker.js');
-    await page.js(`((CSS) => { ${fallback} })({supports: () => false})`);
+    await page.js("document.querySelector('link[rel=stylesheet]').remove()");
+    await page.js(`((CSS) => { ${picker} })({supports: property => {
+      if (property !== 'appearance') throw Error('unsupported selector was parsed');
+      return false;
+    }})`);
+    assert.equal(await page.js("document.querySelector('link[rel=stylesheet]') === null"), true, 'fallback never loads unsupported CSS');
     await page.js(`(() => {
       const dialog = document.createElement('dialog');
       dialog.innerHTML = '<form><select name="mode" aria-label="Mode"><option>One</option><option disabled>Two</option><optgroup label="Group"><option>Three</option><option>Four</option></optgroup></select></form>';

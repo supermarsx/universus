@@ -366,6 +366,7 @@
   "safety.channel.global": "Tutti",
   "safety.channel.trade": "Commercio",
   "safety.channel.help": "Aiuto",
+  "safety.chat.edit_history": "Cronologia modifiche",
   "safety.chat.deleted": "Eliminata",
   "safety.chat.delete": "Elimina riga",
   "safety.chat.delete_title": "Elimina riga di chat",

@@ -629,6 +629,7 @@ async fn recyclers_collect_without_escort_holds_and_never_more_than_there_is() {
         ))
         .await
         .unwrap();
+    let initial = world.holdings(&world.attacker).await;
     let mut fleets = Vec::new();
     for number in 0..4 {
         fleets.push(
@@ -650,6 +651,9 @@ async fn recyclers_collect_without_escort_holds_and_never_more_than_there_is() {
     let mut loads = Vec::new();
     for id in &fleets {
         let fleet = world.fleet(id).await;
+        assert_eq!(fleet.status, "returning");
+        assert_eq!(fleet.result["collected"]["metal"], fleet.cargo_metal);
+        assert_eq!(fleet.result["collected"]["crystal"], fleet.cargo_crystal);
         loads.push(fleet.cargo_metal + fleet.cargo_crystal);
     }
     loads.sort_unstable();
@@ -662,6 +666,21 @@ async fn recyclers_collect_without_escort_holds_and_never_more_than_there_is() {
     );
     let told = events(&world, &world.attacker).await;
     assert_eq!(told.iter().filter(|it| *it == "harvest_empty").count(), 1);
+
+    world.make_due().await;
+    assert_eq!(world.tick().await.returns, 4);
+    assert_eq!(world.tick().await.returns, 0);
+    for id in &fleets {
+        let fleet = world.fleet(id).await;
+        assert_eq!(fleet.status, "completed");
+        assert_eq!(fleet.result["returned"], true);
+        assert!(fleet.result["collected"].is_object());
+        assert_eq!((fleet.cargo_metal, fleet.cargo_crystal), (0, 0));
+    }
+    let home = world.holdings(&world.attacker).await;
+    assert_eq!(home.metal, initial.metal + 30_000);
+    assert_eq!(home.crystal, initial.crystal + 20_000);
+    assert_eq!(home.ships, initial.ships);
 }
 
 const ALL_ONE: [(&str, &str); 4] = [

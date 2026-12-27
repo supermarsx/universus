@@ -35,6 +35,16 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("DELETE", "/api/messages/:message_id", ActorPolicy::Player),
     rule!(
         "POST",
+        "/api/messages/:message_id/edit",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/messages/:message_id/delete",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
         "/api/messages/:message_id/report",
         ActorPolicy::Player
     ),
@@ -49,6 +59,11 @@ pub fn router() -> Router {
         .route("/api/messages/read", post(mark_read_handler))
         .route("/api/messages/:message_id", get(open_message_handler))
         .route("/api/messages/:message_id", delete(delete_message_handler))
+        .route("/api/messages/:message_id/edit", post(edit_message_handler))
+        .route(
+            "/api/messages/:message_id/delete",
+            post(retract_message_handler),
+        )
         .route(
             "/api/messages/:message_id/report",
             post(report_message_handler),
@@ -82,6 +97,16 @@ pub(super) fn refuse(error: MessagingError) -> Rejection {
     match error {
         MessagingError::NotFound(_) | MessagingError::Undeliverable => not_found(&message),
         MessagingError::Invalid(_) => bad_request(&message),
+        MessagingError::Conflict("message_edit_expired") => crate::auth_guard::refusal(
+            StatusCode::CONFLICT,
+            "message_edit_expired",
+            "The 30-minute editing window has ended",
+        ),
+        MessagingError::Conflict("message_delete_expired") => crate::auth_guard::refusal(
+            StatusCode::CONFLICT,
+            "message_delete_expired",
+            "The 5-minute deletion window has ended",
+        ),
         MessagingError::BlockedByYou
         | MessagingError::Conflict(_)
         | MessagingError::IdempotencyConflict => conflict(&message),
@@ -290,6 +315,49 @@ async fn delete_message_handler(
     Ok(success(json!({ "deleted": true })))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditMessage {
+    subject: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetractMessage {}
+
+async fn edit_message_handler(
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    Extension(database): Db,
+    payload: Body<EditMessage>,
+) -> Handled {
+    let input = body(payload)?;
+    let (sender, database) = caller(&user, database)?;
+    let id = message_id(&id)?;
+    let edited = database
+        .edit_player_message(sender, id, &input.subject, &input.body)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({"messageId":id,"editedAt":edited})))
+}
+
+async fn retract_message_handler(
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    Extension(database): Db,
+    payload: Body<RetractMessage>,
+) -> Handled {
+    body(payload)?;
+    let (sender, database) = caller(&user, database)?;
+    let id = message_id(&id)?;
+    database
+        .retract_player_message(sender, id)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({"messageId":id,"retracted":true})))
+}
+
 async fn report_message_handler(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
@@ -352,6 +420,9 @@ fn message_payload(message: &MessageRow) -> Value {
         "sentAt": message.sent_at
     });
     let party = if message.sent_by_reader { "to" } else { "from" };
+    if let Some(edited_at) = &message.edited_at {
+        payload["editedAt"] = json!(edited_at);
+    }
     payload[party] = json!(name);
     payload[format!("{party}UserId")] = json!(message.other.as_ref().map(|other| other.user_id));
     payload[format!("{party}Deleted")] = json!(message

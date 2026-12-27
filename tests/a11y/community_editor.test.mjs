@@ -66,8 +66,11 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.equal(await page.js('area.checkValidity() && document.querySelector("[data-community-output]").hidden'), true);
   await page.js('change(area.value + "x"), document.querySelector("dialog form").requestSubmit()');
   assert.deepEqual(await page.js('orders'), []);
+  assert.equal(await page.js('document.querySelector("select[name=flag]").value'), '');
+  await page.js('document.querySelector("select[name=flag]").value = "PT"');
   await page.js(`change(${JSON.stringify(expected)}), document.querySelector('dialog form').requestSubmit()`);
-  assert.deepEqual(await page.js('orders'), [{path:'/api/users/me/bio',method:'PUT',body:JSON.stringify({bio:expected})}]);
+  assert.deepEqual(await page.js('orders'), [{path:'/api/users/me/bio',method:'PUT',body:JSON.stringify({bio:expected,flag:'PT'})}]);
+  assert.equal(await page.js('document.querySelector(".profile-flag").getAttribute("aria-label")'), 'Portugal');
   assert.equal(await page.js('document.querySelector("[data-bio] a").textContent'), '@Mira');
   assert.equal(await page.js('document.querySelectorAll(".profile-intel").length'), 0);
   await page.js('window.search = "id=8", load()');

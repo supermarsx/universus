@@ -31,6 +31,7 @@ fn document(visit: &Visit, title: &str, meta: &str, attributes: &str, body: &str
   <meta name="referrer" content="no-referrer">
   <meta name="api-prefix" content="{base}">
   <meta name="icons" content="{base}/assets/icons.svg">
+  <meta name="picker-css" content="{base}/assets/picker.css">
   <meta name="server-time" content="{now}">
   {meta}
   <title>{title} - {site}</title>

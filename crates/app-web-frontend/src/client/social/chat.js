@@ -305,7 +305,8 @@
       const channel = current;
       reader?.stop();
       loadedChannel = undefined;
-      const session = reader = chatHistory({ root, log, scroll, older, channel, lineHtml, toEnd });
+      const session = reader = chatHistory({ root, log, scroll, older, channel, lineHtml, toEnd,
+        updateLine: (row, change) => updateChatBody(row, change, me, channel), expireTools: actions.expire });
       log.setAttribute('aria-live', 'off');
       loading(log, t('gameplay.loading'));
       drawForm();
@@ -344,6 +345,8 @@
       draw();
     });
     log.addEventListener('click', (event) => {
+      const own = event.target.closest('[data-edit-line], [data-delete-line]');
+      if (own) return manageChatLine(own.closest('[data-line]'), current, own.hasAttribute('data-delete-line'), reader, actions);
       const button = event.target.closest('[data-report-line], [data-block-author]');
       if (!button) return;
       if (button.dataset.reportLine) return openReport({ title: t('social.report.line_title'), address: `/api/chat/lines/${id(button.dataset.reportLine)}/report` });
@@ -416,7 +419,10 @@
         if (isHere) add([payload]);
         paintUnread();
         if (isHere) markRead();
+      } else if (type === 'chat.edited' && isHere) {
+        reader?.edit(payload);
       } else if (type === 'chat.deleted') {
+        actions.reset(Number(payload.lineId));
         reader?.remove(payload.lineId);
         chatUnread.remove(payload.lineId);
         paintUnread();

@@ -22,7 +22,7 @@
 | Recycle | Debris field | Recyclers and Reapers collect battle debris. |
 | Colonize | Free position | A colony ship founds a new colony at a free position. |
 | Expedition | Deep space | Explores deep space behind the last planet. It may find something, nothing, or trouble. |
-| Destroy moon | Moon | Deathstars try to break a moon apart. They can be lost doing it. |
+| Destroy moon | Moon | After winning the battle, surviving Deathstars attempt to destroy the moon. If the moon survives, each Deathstar risks destruction. |
 | Defend ally | Planet, Moon | Ships stay at the place of an ally and help to defend it. Then they come back. |
 
 Joint attacks begin with an ordinary attack. See [Fighting together](joint-attacks.md).

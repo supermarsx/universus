@@ -395,6 +395,9 @@
   // --- Shop: items, cosmetics, codes, sales, Matrix --------------------------------
 
   const COSMETIC_KINDS = ['ship_skin', 'building_skin', 'theme', 'decoration', 'badge', 'avatar'];
+  // Each light effect is an existing, named art asset. Price, level, rarity
+  // and availability can be edited. Its fixed style cannot be reassigned.
+  const LIGHT_EFFECTS = new Set(['fleet_beam', 'defense_beam', 'dome_shield']);
   const RARITIES = ['common', 'rare', 'epic', 'legendary'];
   const readPromotions = () => staffApi('/api/admin/promotions');
 
@@ -477,8 +480,11 @@
         { name: 'name', label: t('configuration.name'), max: 80 },
         { name: 'description', label: t('configuration.description'), type: 'area', max: 300, optional: true },
         { name: 'rarity', label: t('configuration.shop.rarity'), type: 'choice', options: RARITIES.map((rarity) => [rarity, t(`configuration.shop.rarity.${rarity}`)]) },
-        { name: 'style', label: t('configuration.shop.style'), max: 60, hint: t('configuration.shop.style_hint') },
-        { name: 'target', label: t('configuration.shop.target'), max: 40, optional: true, hint: t('configuration.shop.target_hint') },
+        { name: 'style', label: t('configuration.shop.style'), max: 60, fixed: LIGHT_EFFECTS.has(item?.kind),
+          hint: t(LIGHT_EFFECTS.has(item?.kind) ? 'configuration.shop.fixed_effect' : 'configuration.shop.style_hint') },
+        ...(LIGHT_EFFECTS.has(item?.kind) ? [] : [
+          { name: 'target', label: t('configuration.shop.target'), max: 40, optional: true, hint: t('configuration.shop.target_hint') }
+        ]),
         { name: 'price', label: t('configuration.shop.price_dm'), type: 'whole', min: 1, max: 1000000, optional: true, none: t('configuration.payments.not_sold') },
         { name: 'matrixLevel', label: t('configuration.shop.matrix_level'), type: 'whole', min: 1, max: 10, optional: true },
         ...(isNew || item.kind === 'avatar' ? [{
@@ -497,7 +503,8 @@
           const cosmetic = cosmetics.find((one) => one.code === code);
           return changeSomething({
             title: `${t('configuration.change')}: ${cosmetic.name}`, seen, command: true, reload, fields: fields(false, cosmetic), values: pick(cosmetic),
-            request: (values) => save(code)({ kind: cosmetic.kind, ...values }),
+            request: (values) => save(code)({ kind: cosmetic.kind, ...values,
+              ...(LIGHT_EFFECTS.has(cosmetic.kind) ? { style: cosmetic.code, target: null } : {}) }),
             current: async () => pick((await readPromotions()).cosmetics.find((one) => one.code === code))
           });
         }

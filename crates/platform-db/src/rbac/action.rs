@@ -923,6 +923,15 @@ impl<'a> StaffAction<'a> {
             return Ok(());
         };
         if player_id == user_id {
+            // Removing a line is content moderation. Keep the author on the
+            // audit target and all permission, scope and reason checks intact.
+            if self.spec.name == "chat.delete_line"
+                && self.spec.target.kind == "chat_line"
+                && self.spec.permission == Permission::ContentModerate
+                && !self.spec.target.gets_something
+            {
+                return Ok(());
+            }
             return Err(StaffError::OwnAccount);
         }
         if self.spec.target.gets_something && self.shares_household(user_id, player_id).await? {

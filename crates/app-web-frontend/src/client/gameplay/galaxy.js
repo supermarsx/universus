@@ -56,7 +56,11 @@
       if (slot.isOwn) actions.push(fly('transport', 'planet'), fly('deploy', 'planet'));
       else if (!slot.isVacation && !canDefend) {
         actions.push(fly('espionage', 'planet'), fly('attack', 'planet'), fly('transport', 'planet'), { symbol: 'missiles', label: t('gameplay.galaxy.missiles'), path: `/missiles?to=${to}` });
-        if (slot.moon) actions.push({ ...fly('attack', 'moon'), label: t('gameplay.galaxy.attack_moon'), symbol: 'moons' });
+        if (slot.moon) actions.push(
+          { ...fly('espionage', 'moon'), label: `${missionName('espionage')} · ${placeKind('moon')}`, symbol: 'u-espionage_probe' },
+          { ...fly('attack', 'moon'), label: t('gameplay.galaxy.attack_moon'), symbol: 'moons' },
+          fly('destroy', 'moon')
+        );
       }
       if (canDefend && !slot.isVacation) {
         if (!slot.isOwn) actions.push(fly('transport', 'planet'));

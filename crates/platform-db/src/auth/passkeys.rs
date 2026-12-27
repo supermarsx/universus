@@ -155,14 +155,14 @@ impl Database {
     }
 
     pub async fn remove_passkey(&self, account_id: &str, id: &str) -> Result<bool, Error> {
-        self.remove_site_passkey(account_id, id, false).await
+        self.remove_site_passkey(account_id, id, None).await
     }
 
     pub async fn remove_site_passkey(
         &self,
         account_id: &str,
         id: &str,
-        staff: bool,
+        staff_origin: Option<&str>,
     ) -> Result<bool, Error> {
         let user = parse_account_id(account_id)?;
         if !valid_id(id, 2048) {
@@ -176,8 +176,9 @@ impl Database {
         let deleted = tx
             .execute(
                 "DELETE FROM auth_passkeys WHERE user_id = $1 AND credential_id = $2
-                 AND (credential ? 'staffPasskey') = $3",
-                &[&user, &id, &staff],
+                 AND (credential ? 'staffPasskey') = ($3::text IS NOT NULL)
+                 AND ($3::text IS NULL OR credential->>'origin'=$3)",
+                &[&user, &id, &staff_origin],
             )
             .await
             .map_err(database_error)?;
