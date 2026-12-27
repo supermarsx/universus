@@ -8,9 +8,15 @@ Mine metal, crystal and deuterium. Raise buildings, research technologies, send 
 
 You play in a browser and install nothing. Whoever runs the game hosts it on their own server, with Docker Compose.
 
-[Try it](#try-it-on-your-machine) · [Run it on a server](#run-it-on-a-server) · [How it is built](#how-it-is-built) · [Change it](#change-it) · [All documents](docs/README.md)
+[Private servers](#private-servers) · [Try it](#try-it-on-your-machine) · [Run it on a server](#run-it-on-a-server) · [How it is built](#how-it-is-built) · [Change it](#change-it) · [All documents](docs/README.md)
 
 <!-- SCREENSHOTS: three or four from the final version go here: overview with the home world, galaxy map, battle report, admin site. Each with an alternative text. -->
+
+## Private servers
+
+No servers are listed. Operators can request a listing for a server they own.
+
+See the [server directory](docs/private-servers.md) for rule details, verification dates and how to list a server.
 
 ## What players do
 
