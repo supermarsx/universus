@@ -1,5 +1,64 @@
   // --- Settings: who the player is, language, household ---------------------
 
+  // Keep the native field for submission and forced-colour mode.
+  function accountPicker(select) {
+    if (!select?.options || window.matchMedia('(forced-colors: active)').matches) return;
+    const label = select.labels?.[0];
+    const title = label?.textContent || select.getAttribute('aria-label');
+    select.insertAdjacentHTML('afterend', `<div class="account-picker">
+      <button type="button" class="secondary" aria-expanded="false" id="${select.id}-trigger" aria-controls="${select.id}-choices"></button>
+      <div id="${select.id}-choices" role="group" aria-label="${escapeHtml(title)}" hidden></div></div>`);
+    const host = select.nextElementSibling;
+    const [toggle, choices] = host.children;
+    if (label) label.htmlFor = toggle.id;
+    if (select.hasAttribute('aria-describedby')) toggle.setAttribute('aria-describedby', select.getAttribute('aria-describedby'));
+    select.hidden = true;
+    const close = () => { choices.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
+    const paint = () => {
+      const current = select.selectedOptions[0]?.textContent || '';
+      toggle.setAttribute('aria-label', title + ' · ' + current);
+      toggle.innerHTML = escapeHtml(current) + icon('chevron');
+      for (const button of choices.children) button.setAttribute('aria-pressed', String(button.value === select.value));
+    };
+    for (const option of select.options) {
+      if (option.disabled) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = option.textContent;
+      button.value = option.value;
+      button.lang = option.lang || document.documentElement.lang;
+      button.addEventListener('click', () => {
+        if (select.disabled) return;
+        select.value = option.value;
+        paint();
+        close();
+        toggle.focus();
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      choices.append(button);
+    }
+    toggle.addEventListener('click', () => {
+      if (!choices.hidden) return close();
+      if (select.disabled) return;
+      choices.hidden = false;
+      toggle.setAttribute('aria-expanded', 'true');
+      (choices.querySelector('[aria-pressed="true"]') || choices.firstElementChild)?.focus();
+    });
+    host.addEventListener('focusout', event => { if (!host.contains(event.relatedTarget)) close(); });
+    host.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { close(); toggle.focus(); event.preventDefault(); }
+      if (!choices.hidden && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+        event.preventDefault();
+        const index = [...choices.children].indexOf(event.target);
+        const count = choices.children.length;
+        choices.children[{ Home: 0, End: count - 1, ArrowDown: (index+1)%count, ArrowUp: (index+count-1)%count }[event.key]].focus();
+      }
+    });
+    paint();
+    return paint;
+  }
+
   async function loadAccountAvatars(panel) {
     const result = await captureApi('/api/shop-enhanced/my-cosmetics', { fresh: true });
     if (!panel.isConnected) return;
@@ -27,7 +86,7 @@
     const text = (key, values) => escapeHtml(t(key, values));
     const row = (label, value, link = '') => `<div><dt>${escapeHtml(label)}</dt><dd><span dir="auto">${escapeHtml(value)}</span> ${link}</dd></div>`;
     // The menu of languages is on every page.
-    const languages = $$('.languages button[name="lang"]').map((button) => ({ tag: button.value, name: button.textContent.trim() }));
+    const languages = $$('.languages button[name="lang"]').map((button) => ({ tag: button.value, name: button.firstChild.textContent.trim() + ' · ' + button.value }));
     root.innerHTML = `<div class="columns"><section class="panel"><h2>${text('account.profile.title')}</h2><dl class="detail-list">
         ${row(t('public.field.username'), profile.username, `<a href="/account/privacy#correct">${text('account.profile.correct')}</a>`)}
         ${row(t('public.field.email'), profile.email, `<a href="/account/email">${text('account.change')}</a>`)}
@@ -43,6 +102,7 @@
         <form method="post" class="stacked-form narrow-form" data-household novalidate>${accountField({ id: 'household-name', label: t('account.household.name'), hint: t('account.household.hint'), attributes: 'type="text" name="name" required maxlength="32" autocomplete="off" spellcheck="false"' })}<button type="submit" class="secondary">${text('account.household.add')}</button>${FORM_FEEDBACK}</form></section>`;
     finish(root);
     loadAccountAvatars($('[data-account-avatars]', root));
+    accountPicker($('#language', root));
     onSubmit($('[data-language]', root), t('public.reset.progress'), async (form) => {
       const chosen = form.elements.language.value;
       await api('/api/account/language', { method: 'PUT', body: jsonBody({ language: chosen }) });
@@ -102,7 +162,9 @@
         <fieldset aria-describedby="preset-hint">
           <legend>${text('account.notify.preset.title')}</legend>
           <p id="preset-hint" class="field-hint">${text('account.notify.preset.hint')}</p>
-          ${notificationPresets.map((key) => `<label class="switch-row"><input type="radio" name="notice-preset" value="${key}"><span>${escapeHtml(presetLabel(key))}</span></label>`).join('')}
+          <select id="notice-preset" aria-label="${text('account.notify.preset.title')}" aria-describedby="preset-hint">
+            ${[...notificationPresets, 'custom'].map(key => `<option value="${key}"${key === 'custom' ? ' disabled' : ''}>${escapeHtml(presetLabel(key))}</option>`).join('')}
+          </select>
         </fieldset>
         <p role="status" data-current-preset></p>
         <div class="button-row"><button type="button" class="primary" data-apply-preset disabled>${text('account.notify.preset.apply')}</button></div>
@@ -117,18 +179,20 @@
     })}</section>`).join('')}`;
     $$('table', root).forEach((table) => table.classList.add('channel-table'));
     finish(root);
-    const choices = $$('input[name="notice-preset"]', root);
+    const picker = $('#notice-preset', root);
     const apply = $('[data-apply-preset]', root);
     let active;
-    const selected = () => choices.find((choice) => choice.checked)?.value;
+    const selected = () => picker.value;
     const refresh = () => {
       active = currentNotificationPreset(types);
       $('[data-current-preset]', root).textContent = `${t('account.notify.preset.current')}: ${presetLabel(active)}`;
-      for (const choice of choices) choice.checked = choice.value === active;
+      picker.value = active;
+      picker.paintChoice?.();
       apply.disabled = true;
     };
     refresh();
-    choices.forEach((choice) => choice.addEventListener('change', () => { apply.disabled = selected() === active; }));
+    picker.addEventListener('change', () => { apply.disabled = selected() === active; });
+    picker.paintChoice = accountPicker(picker);
     // Serialize bulk and individual edits. Keep the existing controls and focus.
     const save = async (type, change) => {
       const controls = $$('input, select', root).filter((control) => !control.disabled);

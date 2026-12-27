@@ -16,7 +16,7 @@ function make(files, wanted, helpers) {
 
 test('notification presets preserve external delivery and priority, and reflect overrides', async () => {
   const button = (value) => ({ value, addEventListener(event, handler) { this[event] = handler; } });
-  const choices = ['default', 'standard', 'essentials', 'balanced', 'everything', 'quiet'].map(button);
+  const picker = button('default');
   const apply = button();
   const status = {};
   const rows = ['under_attack', 'research_complete', 'staff_action', 'security_notice'].map((type, i) => ({
@@ -26,8 +26,8 @@ test('notification presets preserve external delivery and priority, and reflect 
   const requests = [];
   let failed = true;
   const { currentNotificationPreset, loadChannels } = make(['profile'], 'currentNotificationPreset, loadChannels', {
-    $: (s) => s === '[data-apply-preset]' ? apply : status,
-    $$: (s) => s.includes('notice-preset') || s === 'input, select' ? choices : [],
+    $: (s) => s === '#notice-preset' ? picker : s === '[data-apply-preset]' ? apply : status,
+    $$: (s) => s === 'input, select' ? [picker] : [],
     pretty: String, dataTable: () => '', finish() {}, loading() {}, notify() {}, withButtonLock: (_, fn) => fn(),
     api: async (url, opts) => {
       if (!opts) return rows;
@@ -37,10 +37,9 @@ test('notification presets preserve external delivery and priority, and reflect 
     }
   });
   await loadChannels({});
-  assert.equal(choices[0].checked, true);
-  choices[0].checked = false;
-  choices[5].checked = true;
-  choices[5].change();
+  assert.equal(picker.value, 'default');
+  picker.value = 'quiet';
+  picker.change();
   assert.equal(requests.length, 0);
   await apply.click();
   assert.equal(apply.disabled, false);

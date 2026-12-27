@@ -230,3 +230,12 @@ legend h2 { color: var(--text); }
   }
   :is(#language, [data-choice], [data-priority]) option:enabled:hover { background-color: var(--hover); color: var(--text); }
 }
+
+.account-picker { position: relative; margin-block: .4rem; max-width: 32rem; }
+.account-picker button { width: 100%; justify-content: space-between; text-align: start; white-space: normal; }
+.account-picker > button .icon { transform: rotate(90deg); }
+.account-picker > button[aria-expanded=true] .icon { transform: rotate(-90deg); }
+.account-picker > div { position: absolute; inset-inline: 0; z-index: 5; padding: .3rem; max-height: min(45dvh, 18rem); overflow: auto; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 .65rem 2rem var(--shade); }
+.account-picker > div button { background: transparent; border-color: transparent; }
+.account-picker > div button:is(:hover, :focus-visible, [aria-pressed=true]) { color: var(--sun-bright); background: var(--hover); border-color: var(--line-strong); }
+select:disabled + .account-picker { opacity: .6; pointer-events: none; }

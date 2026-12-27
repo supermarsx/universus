@@ -61,7 +61,7 @@
     const items = Object.entries(RESOURCE_LABELS).filter(([name]) => numeric(cost[name]) > 0).map(([name, label]) => {
       const missing = stock ? numeric(cost[name]) - numeric(stock[name]) : 0;
       const note = missing > 0 ? `<span class="sr-only">${escapeHtml(t('shell.cost.missing', { amount: Math.ceil(missing) }))}</span>` : '';
-      return `<li class="resource-${name}${missing > 0 ? ' is-short' : ''}">${icon(name)}<span class="sr-only">${escapeHtml(label())}</span>${formatNumber(cost[name])}${missing > 0 ? icon('warning') : ''}${note}</li>`;
+      return `<li class="resource-${name}${missing > 0 ? ' is-short' : ''}"${missing > 0 ? ' tabindex="0"' + tipText(label() + ' · ' + t('shell.cost.missing', { amount: Math.ceil(missing) })) : ''}>${icon(name)}<span class="sr-only">${escapeHtml(label())}</span>${formatNumber(cost[name])}${missing > 0 ? icon('warning') : ''}${note}</li>`;
     });
     return `<ul class="cost">${items.join('')}${more}</ul>`;
   }
