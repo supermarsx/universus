@@ -39,6 +39,51 @@
     finish(target);
   }
 
+  async function loadPasskeys(target) {
+    loading(target, t('security.factor.loading'));
+    let info;
+    try { info = await staffApi('/api/auth/passkeys'); }
+    catch (error) { return failure(target, error, () => loadPasskeys(target)); }
+    const label = (key, values) => escapeHtml(t(key, values));
+    const list = info.keys.map(({ name }, index) => `<li><bdi>${escapeHtml(name)}</bdi>
+      <button type="button" class="secondary compact-button" data-remove-key="${index}" aria-label="${label('account.passkey.remove_named', { name })}">${label('account.passkey.remove')}</button></li>`).join('');
+    target.innerHTML = (list ? `<ul class="plain-list">${list}</ul>` : '') +
+      (!info.available || !supportsPasskeys(true) ? `<p>${label('account.passkey.unsupported')}</p>`
+       : info.keys.length >= 10 ? `<p>${label('account.passkey.limit')}</p>`
+       : `<form class="stacked-form" method="post" novalidate>
+            <div class="field"><label for="key-name">${label('account.passkey.name')}</label>
+              <input id="key-name" name="keyName" required maxlength="64" autocomplete="off" aria-describedby="key-name-error">
+              <p class="field-error" id="key-name-error" hidden></p></div>
+            <button type="submit">${label('account.passkey.add')}</button>
+            <p class="form-feedback" role="status"></p></form>`);
+    finish(target);
+    const form = $('form', target);
+    form?.addEventListener('submit', event => {
+      event.preventDefault();
+      const input = form.elements.keyName;
+      input.value = input.value.trim();
+      if (!validateForm(form)) return;
+      const name = input.value;
+      submitForm(form, t('admin.checking'), async () => {
+        const options = await staffApi('/api/auth/passkeys/register/options', { method: 'POST', body: jsonBody({}) });
+        if (!form.isConnected) return;
+        const proof = await browserPasskey(options, true);
+        if (!form.isConnected) return;
+        await staffApi('/api/auth/passkeys/register/finish', { method: 'POST', body: jsonBody({ ...proof, name }) });
+        if (target.isConnected) await loadPasskeys(target);
+      });
+    });
+    $$('[data-remove-key]', target).forEach(button => button.addEventListener('click', () => withButtonLock(button, async () => {
+      const { id, name } = info.keys[button.dataset.removeKey];
+      if (!await confirmAction({ title: t('account.passkey.remove_named', { name }),
+        text: t('account.passkey.remove_text'), confirm: t('account.passkey.remove'), danger: true }) || !button.isConnected) return;
+      try {
+        await staffApi('/api/auth/passkeys/remove', { method: 'POST', body: jsonBody({ id }) });
+        if (target.isConnected) await loadPasskeys(target);
+      } catch (error) { notify({ tone: 'danger', text: error.message }); }
+    })));
+  }
+
   async function loadFactor(target) {
     loading(target, t('security.factor.loading'));
     let factor;
@@ -126,7 +171,7 @@
   }
 
   registerView('security', async (root) => {
-    const loads = [loadSessions($('[data-sessions]', root)), loadFactor($('[data-factor]', root))];
+    const loads = [loadSessions($('[data-sessions]', root)), loadFactor($('[data-factor]', root)), loadPasskeys($('[data-passkeys]', root))];
     if (can('security:manage')) {
       $('[data-manage]', root).hidden = false;
       loads.push(loadLimits($('[data-limits]', root)));

@@ -181,8 +181,9 @@ impl Database {
                          WHERE event_id = $1 AND user_id = $2 AND consumed_at IS NULL
                            AND revoked_at IS NULL
                            AND (purpose <> 'email_login' OR EXISTS (
-                               SELECT FROM users u WHERE u.id = $2 AND u.email_login_enabled
-                                  AND u.email = target_email AND email_login_allowed(u.id)))
+                               SELECT FROM users u WHERE u.id = $2 AND u.email = target_email
+                                  AND CASE WHEN staff_binding IS NOT NULL THEN staff_email_login_allowed(u.id)
+                                           ELSE u.email_login_enabled AND email_login_allowed(u.id) END))
                            AND expires_at > now() + ($3::BIGINT * interval '1 second')",
                         &[&event_id, &job.user_id, &LINK_MARGIN_SECONDS],
                     )

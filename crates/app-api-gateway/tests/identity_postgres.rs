@@ -110,8 +110,39 @@ impl Site {
         method: &str,
         path: &str,
         token: Option<&str>,
+        from: ([u8; 4], &str),
+        body: Value,
+    ) -> ((StatusCode, HeaderMap), Value) {
+        self.send_bound(method, path, token, from, body, None).await
+    }
+
+    async fn staff_login(&self, binding: &str, body: Value) -> Answer {
+        let ((status, headers), body) = platform_testkit::solving_challenges(body, |body| {
+            self.send_bound(
+                "POST",
+                "/api/auth/login",
+                None,
+                (PROXY, "198.51.100.1"),
+                body,
+                Some(binding),
+            )
+        })
+        .await;
+        Answer {
+            status,
+            headers,
+            body,
+        }
+    }
+
+    async fn send_bound(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
         (peer, forwarded): ([u8; 4], &str),
         body: Value,
+        binding: Option<&str>,
     ) -> ((StatusCode, HeaderMap), Value) {
         let mut request = Request::builder()
             .method(method)
@@ -120,6 +151,11 @@ impl Site {
             .header("x-forwarded-for", forwarded);
         if let Some(token) = token {
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some(binding) = binding {
+            request = request
+                .header(platform_auth::STAFF_SITE_HEADER, "1")
+                .header("x-staff-login-binding", binding);
         }
         let mut request = request.body(Body::from(body.to_string())).unwrap();
         request
@@ -574,6 +610,161 @@ async fn addresses_are_verified_changed_and_restored_by_link() {
     assert_eq!(link("undo", undo).await.code(), "link_invalid");
     assert!(!site.is_live(&changed).await);
     assert_eq!(login("alice@example.test").await.status, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_link_requires_an_approved_factor_and_a_bound_admin_passkey() {
+    use webauthn_authenticator_rs::{
+        prelude::{Url, WebauthnAuthenticator},
+        softpasskey::SoftPasskey,
+    };
+    let site = Site::open().await;
+    std::env::set_var("ADMIN_SITE_URL", "http://localhost:4305");
+    let session = site.register("Alice").await.access();
+    let email = "alice@example.test";
+    let user: i32 = site
+        .sql
+        .query_one("SELECT id FROM users WHERE email=$1", &[&email])
+        .await
+        .unwrap()
+        .get(0);
+    platform_testkit::verify_address(&site.sql, user).await;
+    let start = site
+        .post(
+            "/api/auth/second-factor/enrolment",
+            Some(&session),
+            json!({"password":PASSWORD}),
+        )
+        .await;
+    let secret = start.body["data"]["secret"].as_str().unwrap();
+    let confirm = site
+        .post(
+            "/api/auth/second-factor/confirmation",
+            Some(&session),
+            json!({"code":totp(secret,0)}),
+        )
+        .await;
+    let codes = &confirm.body["data"]["recoveryCodes"];
+    site.db.grant_staff_role(user, "superadmin").await;
+    let binding = platform_auth::generate_secure_id();
+    let other = platform_auth::generate_secure_id();
+    let send = json!({"email":email,"password":"","staffLink":"send"});
+    assert_eq!(
+        site.staff_login(&binding, send.clone()).await.code(),
+        "email_login_sent"
+    );
+    assert_eq!(
+        site.count("SELECT COUNT(*) FROM auth_action_tokens WHERE staff_binding IS NOT NULL")
+            .await,
+        0
+    );
+    let signed = site
+        .staff_login(
+            &binding,
+            json!({"email":email,"password":PASSWORD,"code":codes[0]}),
+        )
+        .await
+        .access();
+    let options = "/api/auth/passkeys/register/options";
+    assert!(!site
+        .post(options, Some(&signed), json!({}))
+        .await
+        .status
+        .is_success());
+    site.sql.batch_execute(
+        "INSERT INTO staff_factor_approvals(user_id, factor_confirmed_at)
+         SELECT user_id,confirmed_at FROM auth_second_factors;
+         INSERT INTO staff_sessions(session_id,user_id) SELECT session_id,user_id FROM auth_sessions WHERE staff_site;"
+    ).await.unwrap();
+    let ceremony = site.post(options, Some(&signed), json!({})).await;
+    let registration = &ceremony.body["data"];
+    assert_eq!(
+        registration["publicKey"]["rp"]["id"], "localhost",
+        "{}",
+        ceremony.body
+    );
+    let mut device = SoftPasskey::new(true);
+    let origin = Url::parse("http://localhost:4305").unwrap();
+    let credential = device
+        .do_registration(
+            origin.clone(),
+            serde_json::from_value(registration.clone()).unwrap(),
+        )
+        .unwrap();
+    let finish = site.post("/api/auth/passkeys/register/finish",Some(&signed),
+        json!({"challengeId":registration["challengeId"],"name":"Admin","credential":credential})).await;
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    assert!(site.login(email, PASSWORD, None).await.body["data"]["passkey"].is_null());
+    assert_eq!(
+        site.staff_login(&binding, send).await.code(),
+        "email_login_sent"
+    );
+    let link = site.mailed_token("email_login").await;
+    let mut request = json!({"email":email,"password":"","staffLink":link});
+    assert_eq!(
+        site.staff_login(&other, request.clone()).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let challenge = site.staff_login(&binding, request.clone()).await;
+    assert_eq!(
+        challenge.code(),
+        "second_factor_required",
+        "{}",
+        challenge.body
+    );
+    let mut sign = |challenge: &Answer| {
+        let options = &challenge.body["data"]["passkey"];
+        let assertion = device
+            .do_authentication(
+                origin.clone(),
+                serde_json::from_value(options.clone()).unwrap(),
+            )
+            .unwrap();
+        format!(
+            "webauthn:{}",
+            json!({"challengeId":options["challengeId"],"credential":assertion})
+        )
+    };
+    request["code"] = codes[1].clone();
+    assert_eq!(
+        site.staff_login(&binding, request.clone()).await.code(),
+        "second_factor_invalid"
+    );
+    request["code"] = json!(sign(&challenge));
+    let success = site.staff_login(&binding, request.clone()).await;
+    assert_eq!(success.status, StatusCode::OK, "{}", success.body);
+    assert_eq!(
+        site.staff_login(&binding, request).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let step = "/api/auth/step-up";
+    let challenge = site
+        .post(step, Some(&signed), json!({"password":PASSWORD}))
+        .await;
+    let response = json!({"password":PASSWORD,"code":sign(&challenge)});
+    assert_eq!(
+        site.post(step, Some(&success.access()), response.clone())
+            .await
+            .code(),
+        "second_factor_invalid"
+    );
+    assert_eq!(
+        site.post(step, Some(&signed), response).await.code(),
+        "second_factor_invalid"
+    );
+    let fresh = site
+        .post(step, Some(&signed), json!({"password":PASSWORD}))
+        .await;
+    assert_eq!(
+        site.post(
+            step,
+            Some(&signed),
+            json!({"password":PASSWORD,"code":sign(&fresh)})
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

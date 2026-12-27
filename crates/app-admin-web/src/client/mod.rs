@@ -28,6 +28,7 @@ pub(crate) fn script() -> String {
         include_str!("../../../app-web-frontend/src/client/social/badge_art.js"),
         include_str!("../../../app-web-frontend/src/client/language_menu.js"),
         challenge_solver(),
+        passkey_helpers(),
         include_str!("session.js"),
         include_str!("steps.js"),
         "  function registerStaffViews(page) {\n",
@@ -44,6 +45,13 @@ pub(crate) fn script() -> String {
         include_str!("start.js"),
     ]
     .concat()
+}
+
+// Use exactly the player site's browser WebAuthn conversion and feature checks.
+fn passkey_helpers() -> &'static str {
+    let start = AUTH.find("  function supportsPasskeys(").unwrap();
+    let end = AUTH.find("  // Share the submit lock").unwrap();
+    &AUTH[start..end]
 }
 
 /// The part of `auth.js` that solves the challenge the API asks for after

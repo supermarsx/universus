@@ -66,21 +66,42 @@ impl Database {
         seed: &ActionTokenSeed,
         key: &CommunicationEvidenceKey,
     ) -> DbResult<bool> {
+        self.issue_login_link(account_id, seed, key, None).await
+    }
+
+    pub async fn issue_staff_login_link(
+        &self,
+        account_id: &str,
+        seed: &ActionTokenSeed,
+        key: &CommunicationEvidenceKey,
+        binding: &[u8],
+    ) -> DbResult<bool> {
+        self.issue_login_link(account_id, seed, key, Some(binding))
+            .await
+    }
+
+    async fn issue_login_link(
+        &self,
+        account_id: &str,
+        seed: &ActionTokenSeed,
+        key: &CommunicationEvidenceKey,
+        binding: Option<&[u8]>,
+    ) -> DbResult<bool> {
         let user = user_id(account_id)?;
         let mut client = self.pool.get().await.map_err(db_error)?;
         let tx = client.transaction().await.map_err(db_error)?;
         let Some(account) = tx.query_opt(
-            "SELECT universe_id, email FROM users WHERE id = $1 AND email_login_enabled FOR UPDATE",
-            &[&user],
+            "SELECT universe_id, email FROM users WHERE id = $1 AND (email_login_enabled OR $2) FOR UPDATE",
+            &[&user, &binding.is_some()],
         ).await.map_err(db_error)? else { return Ok(false); };
         // A fresh snapshot after taking the lock sees any racing issuance.
         let ready: bool = tx
             .query_one(
-                "SELECT email_login_allowed($1) AND NOT EXISTS (
+                "SELECT (CASE WHEN $2 THEN staff_email_login_allowed($1) ELSE email_login_allowed($1) END) AND NOT EXISTS (
                  SELECT FROM auth_action_tokens WHERE user_id = $1 AND purpose = 'email_login'
                    AND created_at > now() - interval '60 seconds'
              )",
-                &[&user],
+                &[&user, &binding.is_some()],
             )
             .await
             .map_err(db_error)?
@@ -99,6 +120,14 @@ impl Database {
         )
         .await
         .map_err(|e| format!("{e:?}"))?;
+        if let Some(binding) = binding {
+            if tx.execute(
+                "UPDATE auth_action_tokens SET staff_binding=$2 WHERE event_id=$1 AND purpose='email_login'",
+                &[&seed.event_id, &binding],
+            ).await.map_err(db_error)? != 1 {
+                return Ok(false);
+            }
+        }
         tx.commit().await.map_err(db_error)?;
         Ok(true)
     }
@@ -109,13 +138,39 @@ impl Database {
         proof: &str,
         key: &ActionTokenKey,
     ) -> DbResult<bool> {
+        self.verify_login_link(account_id, proof, key, None, true)
+            .await
+    }
+
+    /// The preflight can only request a WebAuthn challenge. A successful
+    /// second factor must be followed by atomic consumption before login.
+    pub async fn verify_staff_login_link(
+        &self,
+        account_id: &str,
+        proof: &str,
+        key: &ActionTokenKey,
+        binding: &[u8],
+        consume: bool,
+    ) -> DbResult<bool> {
+        self.verify_login_link(account_id, proof, key, Some(binding), consume)
+            .await
+    }
+
+    async fn verify_login_link(
+        &self,
+        account_id: &str,
+        proof: &str,
+        key: &ActionTokenKey,
+        binding: Option<&[u8]>,
+        consume: bool,
+    ) -> DbResult<bool> {
         let user = user_id(account_id)?;
         let mut client = self.pool.get().await.map_err(db_error)?;
         let tx = client.transaction().await.map_err(db_error)?;
         let Some(account) = tx
             .query_opt(
-                "SELECT email FROM users WHERE id = $1 AND email_login_enabled FOR UPDATE",
-                &[&user],
+                "SELECT email FROM users WHERE id = $1 AND (email_login_enabled OR $2) FOR UPDATE",
+                &[&user, &binding.is_some()],
             )
             .await
             .map_err(db_error)?
@@ -126,10 +181,13 @@ impl Database {
             .query_opt(
                 "SELECT event_id, token_digest FROM auth_action_tokens
              WHERE user_id = $1 AND purpose = 'email_login' AND target_email = $2
-               AND email_login_allowed($1) AND consumed_at IS NULL AND revoked_at IS NULL
+               AND staff_binding IS NOT DISTINCT FROM $3::BYTEA
+               AND CASE WHEN staff_binding IS NOT NULL THEN staff_email_login_allowed($1)
+                        ELSE email_login_allowed($1) END
+               AND consumed_at IS NULL AND revoked_at IS NULL
                AND expires_at > clock_timestamp() AND login_failures < 5
              FOR UPDATE",
-                &[&user, &account.get::<_, &str>(0)],
+                &[&user, &account.get::<_, &str>(0), &binding],
             )
             .await
             .map_err(db_error)?
@@ -146,6 +204,9 @@ impl Database {
             _ => 0u8.into(),
         };
         let success = bool::from(matches);
+        if success && !consume {
+            return Ok(true);
+        }
         let changed = tx
             .execute(
                 "UPDATE auth_action_tokens SET

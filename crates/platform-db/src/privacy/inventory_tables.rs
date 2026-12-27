@@ -25,8 +25,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["session_id", "family_id", "revoke_reason"]),
     table("auth_action_tokens", "Single-use links for password login, confirming an address or a new password.")
         .people(&["user_id"])
-        .personal(&["target_email", "token_digest"])
-        .rows("confirmationLinks", MINE, &["token_digest", "event_id"])
+        .personal(&["target_email", "token_digest", "staff_binding"])
+        .rows("confirmationLinks", MINE, &["token_digest", "event_id", "staff_binding"])
         .erase(&[Erase::Delete(MINE)])
         .months(Category::Security, "expires_at")
         .codes(&["event_id", "purpose"]),

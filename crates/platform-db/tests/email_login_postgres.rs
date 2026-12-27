@@ -28,6 +28,81 @@ async fn setup() -> (TestDatabase, i32, ActionTokenKey, CommunicationEvidenceKey
 }
 
 #[tokio::test]
+async fn staff_link_is_private_single_use_and_bound_to_browser_and_approval() {
+    let (db, user, key, evidence) = setup().await;
+    let api = db.database();
+    let who = user.to_string();
+    let client = db.client().await;
+    platform_testkit::verify_address(&client, user).await;
+    db.grant_staff_role(user, "superadmin").await;
+    let seed = key.generate("email_login");
+    let browser = [16; 32];
+    assert!(!api
+        .issue_staff_login_link(&who, &seed, &evidence, &browser)
+        .await
+        .unwrap());
+    client.batch_execute(&format!(
+        "INSERT INTO auth_second_factors(user_id,secret_key_id,secret_nonce,secret_ciphertext,confirmed_at)
+         VALUES ({user},'test',decode(repeat('00',12),'hex'),decode(repeat('00',36),'hex'),now());
+         INSERT INTO staff_factor_approvals(user_id, factor_confirmed_at)
+         SELECT user_id,confirmed_at FROM auth_second_factors WHERE user_id = {user};"
+    )).await.unwrap();
+    assert!(!api.email_login_enabled(&who).await.unwrap());
+    assert!(api
+        .issue_staff_login_link(&who, &seed, &evidence, &browser)
+        .await
+        .unwrap());
+    assert!(!api
+        .issue_staff_login_link(&who, &key.generate("email_login"), &evidence, &browser)
+        .await
+        .unwrap());
+    let actor = CommunicationActor::authenticated_service(
+        "service:email-test",
+        1,
+        [COMMUNICATION_SCOPE_DISPATCH],
+    )
+    .unwrap();
+    let jobs = api
+        .claim_communications(
+            1,
+            CommunicationChannel::Email,
+            "email-test",
+            2,
+            60,
+            &actor,
+            &evidence,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        api.prepare_delivery(&jobs[0], &actor, &evidence)
+            .await
+            .unwrap(),
+        DeliveryDecision::Send(_)
+    ));
+    let link = key.token("email_login", &seed.event_id);
+    let code = email_login_code(&key, &seed.event_id);
+    assert!(!api.consume_email_login(&who, &link, &key).await.unwrap());
+    assert!(!api
+        .verify_staff_login_link(&who, &link, &key, &[37; 32], true)
+        .await
+        .unwrap());
+    assert!(api
+        .verify_staff_login_link(&who, &link, &key, &browser, false)
+        .await
+        .unwrap());
+    let (a, b) = tokio::join!(
+        api.verify_staff_login_link(&who, &link, &key, &browser, true),
+        api.verify_staff_login_link(&who, &code, &key, &browser, true)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    assert!(!api
+        .verify_staff_login_link(&who, &link, &key, &browser, false)
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
 async fn code_and_link_share_one_consumption_lease_and_no_outbox_secret() {
     let (db, user, key, evidence) = setup().await;
     let api = db.database();

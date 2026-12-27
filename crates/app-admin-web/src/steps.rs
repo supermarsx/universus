@@ -8,10 +8,17 @@ pub(crate) const SIGN_IN: &str = r#"<form class="auth-form" method="post" data-s
     <p class="lead">{{admin.sign_in.text}}</p>
     <div class="field"><label for="email">{{admin.field.email}}</label><input id="email" name="email" type="email" autocomplete="username" required aria-describedby="email-error"><p class="field-error" id="email-error" hidden></p></div>
     <div class="field"><label for="password">{{admin.field.password}}</label><input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="password-error"><p class="field-error" id="password-error" hidden></p></div>
+    <button type="button" class="secondary wide" data-mail-send>{{public.login.mail_send}}</button>
+  </div>
+  <div data-step="mail" hidden>
+    <p class="lead">{{public.login.mail_sent}}</p>
+    <div class="field"><label for="mailCode">{{public.login.mail_code}}</label><input id="mailCode" name="mailCode" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required disabled aria-describedby="mailCode-hint mailCode-error"><p class="field-hint" id="mailCode-hint">{{admin.sign_in.mail_hint}}</p><p class="field-error" id="mailCode-error" hidden></p></div>
   </div>
   <div data-step="code" hidden>
     <div class="field"><label for="code">{{admin.field.code}}</label><input id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required disabled aria-describedby="code-hint code-error"><p class="field-hint" id="code-hint">{{admin.field.code_hint}}</p><p class="field-error" id="code-error" hidden></p></div>
+    <button type="button" class="secondary wide" data-passkey hidden>{{public.passkey.use}}</button>
   </div>
+  <button type="button" class="secondary wide" data-start-over hidden>{{public.login.back}}</button>
   <button type="submit" class="wide" disabled data-held>{{admin.sign_in.submit}}</button>
   <p class="form-feedback" role="status"></p>
 </form>"#;
@@ -53,6 +60,7 @@ pub(crate) const LOCKED_TEXT: &str = r#"<p class="lead">{{admin.locked.text}}</p
 pub(crate) const CONFIRM: &str = r#"<form class="auth-form" method="post" data-step-form="confirm" novalidate>
   <div class="field"><label for="password">{{admin.field.password}}</label><input id="password" name="password" type="password" autocomplete="current-password" required aria-describedby="password-error"><p class="field-error" id="password-error" hidden></p></div>
   <div class="field"><label for="code">{{admin.field.code}}</label><input id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="code-hint code-error"><p class="field-hint" id="code-hint">{{admin.field.code_hint}}</p><p class="field-error" id="code-error" hidden></p></div>
+  <button type="button" class="secondary wide" data-passkey hidden>{{public.passkey.use}}</button>
   <button type="submit" class="wide" disabled data-held>{{admin.confirm.submit}}</button>
   <p class="form-feedback" role="status"></p>
 </form>"#;

@@ -155,6 +155,15 @@ impl Database {
     }
 
     pub async fn remove_passkey(&self, account_id: &str, id: &str) -> Result<bool, Error> {
+        self.remove_site_passkey(account_id, id, false).await
+    }
+
+    pub async fn remove_site_passkey(
+        &self,
+        account_id: &str,
+        id: &str,
+        staff: bool,
+    ) -> Result<bool, Error> {
         let user = parse_account_id(account_id)?;
         if !valid_id(id, 2048) {
             return Err(Error::InvalidInput);
@@ -166,8 +175,9 @@ impl Database {
         }
         let deleted = tx
             .execute(
-                "DELETE FROM auth_passkeys WHERE user_id = $1 AND credential_id = $2",
-                &[&user, &id],
+                "DELETE FROM auth_passkeys WHERE user_id = $1 AND credential_id = $2
+                 AND (credential ? 'staffPasskey') = $3",
+                &[&user, &id, &staff],
             )
             .await
             .map_err(database_error)?;
@@ -182,6 +192,27 @@ impl Database {
         }
         tx.commit().await.map_err(database_error)?;
         Ok(deleted == 1)
+    }
+
+    /// Registration and removal require an activated staff session. A pending
+    /// staff login is insufficient, even with its own recent TOTP proof.
+    pub async fn staff_passkey_management(
+        &self,
+        account_id: &str,
+        sid: &str,
+    ) -> Result<bool, Error> {
+        let user = parse_account_id(account_id)?;
+        let row = self.auth_client().await?.query_one(
+            "SELECT EXISTS (SELECT FROM staff_sessions s
+                JOIN auth_second_factors f ON f.user_id = s.user_id
+                JOIN staff_factor_approvals a ON a.user_id = s.user_id AND a.factor_confirmed_at = f.confirmed_at
+                JOIN auth_sessions live ON live.session_id = s.session_id AND live.staff_site
+                WHERE s.user_id = $1 AND s.session_id = $2 AND staff_session_is_open(s.session_id)
+                  AND EXISTS (SELECT FROM staff_role_grants g WHERE g.user_id = s.user_id
+                              AND (g.expires_at IS NULL OR g.expires_at > now())))",
+            &[&user, &sid],
+        ).await.map_err(database_error)?;
+        Ok(row.get(0))
     }
 
     pub async fn save_passkey_challenge(

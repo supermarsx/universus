@@ -256,20 +256,16 @@
         <form class="stacked-form" method="post" novalidate>
           <div class="field"><label for="step-up-password">${escapeHtml(t('admin.field.password'))}</label><input id="step-up-password" name="password" type="password" autocomplete="current-password" required aria-describedby="step-up-password-error"><p class="field-error" id="step-up-password-error" hidden></p></div>
           <div class="field"><label for="step-up-code">${escapeHtml(t('admin.field.code'))}</label><input id="step-up-code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required aria-describedby="step-up-code-hint step-up-code-error"><p class="field-hint" id="step-up-code-hint">${escapeHtml(t('admin.field.code_hint'))}</p><p class="field-error" id="step-up-code-error" hidden></p></div>
+          <button type="button" class="secondary" data-passkey hidden>${escapeHtml(t('public.passkey.use'))}</button>
           <p class="form-feedback" role="status"></p>
           <div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit">${escapeHtml(t('admin.step_up.submit'))}</button></div>
         </form>`;
       document.body.append(dialog);
       let confirmed = false;
       const form = $('form', dialog);
-      form.addEventListener('submit', (event) => {
-        event.preventDefault();
-        if (!validateForm(form)) return;
-        submitForm(form, t('admin.checking'), async () => {
-          await confirmIdentity(form);
-          confirmed = true;
-          dialog.close();
-        });
+      wireProof(form, () => {
+        confirmed = true;
+        dialog.close();
       });
       dialog.addEventListener('close', () => { dialog.remove(); resolve(confirmed); }, { once: true });
       openDialog(dialog);
@@ -277,10 +273,44 @@
     });
   }
 
-  /** Sends password and code, and shows a wrong one at its field. */
-  async function confirmIdentity(form) {
+  // The dialog and the full-page unlock use the same password-bound proof.
+  // An email link is only for initial sign-in.
+  function wireProof(form, done) {
+    const { password } = form.elements;
+    const passkey = $('[data-passkey]', form);
+    passkey.hidden = !supportsPasskeys();
+    function check(usePasskey) {
+      if (usePasskey) {
+        const problem = fieldProblem(password);
+        fieldError(password, problem);
+        if (problem) return password.focus();
+      } else if (!validateForm(form)) return;
+      submitForm(form, t('admin.checking'), async () => {
+        await confirmIdentity(form, usePasskey);
+        if (form.isConnected) await done();
+      });
+    }
+    passkey.addEventListener('click', () => check(true));
+    form.addEventListener('submit', event => { event.preventDefault(); check(false); });
+  }
+
+  async function confirmIdentity(form, usePasskey) {
     const { password, code } = form.elements;
-    try { await api('/api/auth/step-up', { method: 'POST', body: jsonBody({ password: password.value, code: typedCode(code.value) }) }); }
+    const secret = password.value;
+    const post = proof => api('/api/auth/step-up', { method: 'POST', body: jsonBody({ password: secret, code: proof }) });
+    try {
+      if (!usePasskey) return await post(typedCode(code.value));
+      let challenge;
+      try { await post(); }
+      catch (error) {
+        if (error.code !== 'second_factor_required') throw error;
+        challenge = error.answer?.data?.passkey;
+      }
+      if (!challenge?.challengeId || !challenge.publicKey) throw new Error(t('public.passkey.rejected'));
+      const proof = await browserPasskey(challenge);
+      if (!form.isConnected || password.value !== secret) throw new Error(t('admin.step_up.cancelled'));
+      await post('webauthn:' + jsonBody(proof));
+    }
     catch (error) {
       const field = { password_incorrect: password, second_factor_invalid: code, second_factor_required: code }[error.code];
       if (field) {

@@ -27,6 +27,7 @@ const SHARD_HEADER: &str = "x-universus-shard";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const LOGIN: &str = "/api/auth/login";
 const LOGOUT: &str = "/api/auth/logout";
+const LOGIN_COOKIE: &str = "universus_staff_challenge";
 
 /// What the admin site needs of the account functions. The rest belongs to the
 /// player site: changing a password, for example, starts a player session.
@@ -34,6 +35,10 @@ const ACCOUNT_ROUTES: &[(Method, &str)] = &[
     (Method::POST, LOGIN),
     (Method::POST, LOGOUT),
     (Method::POST, "/api/auth/step-up"),
+    (Method::GET, "/api/auth/passkeys"),
+    (Method::POST, "/api/auth/passkeys/register/options"),
+    (Method::POST, "/api/auth/passkeys/register/finish"),
+    (Method::POST, "/api/auth/passkeys/remove"),
     (Method::GET, "/api/auth/sessions"),
     (Method::GET, "/api/auth/second-factor"),
     (Method::POST, "/api/auth/second-factor/enrolment"),
@@ -113,8 +118,28 @@ pub(crate) async fn forward(
     if let Some(address) = &visit.client_address {
         upstream = upstream.header(FORWARDED_FOR_HEADER, address);
     }
+    // Bind pre-session challenges to this browser. Never forward a browser's
+    // choice of upstream header or expose the binding to page scripts.
+    let mut challenge = None;
     if path == LOGIN {
-        upstream = upstream.header(STAFF_SITE_HEADER, "1");
+        let binding = visit
+            .headers
+            .get_all(axum::http::header::COOKIE)
+            .iter()
+            .filter_map(|line| line.to_str().ok())
+            .find_map(|line| platform_auth::cookie_value(line, LOGIN_COOKIE))
+            .filter(|value| {
+                value.len() == 43
+                    && value
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(platform_auth::generate_secure_id);
+        upstream = upstream
+            .header(STAFF_SITE_HEADER, "1")
+            .header("x-staff-login-binding", &binding);
+        challenge = Some(binding);
     } else if let Some(session) = session {
         upstream = upstream.bearer_auth(session);
     }
@@ -168,6 +193,18 @@ pub(crate) async fn forward(
             response.headers_mut().insert(name, value);
         }
     }
+    if let Some(binding) = challenge.filter(|_| status == StatusCode::FORBIDDEN) {
+        let secure = if https { "; Secure" } else { "" };
+        let mut value = HeaderValue::from_str(&format!(
+            "{LOGIN_COOKIE}={binding}; Path={}; HttpOnly; SameSite=Strict; Max-Age=600{secure}",
+            visit.base
+        ))
+        .ok();
+        if let Some(cookie) = &mut value {
+            cookie.set_sensitive(true);
+        }
+        set_cookie(&mut response, value);
+    }
     if path == LOGIN && status.is_success() {
         let issued = headers
             .get(ACCESS_TOKEN_HEADER)
@@ -179,6 +216,15 @@ pub(crate) async fn forward(
             return refused(StatusCode::BAD_GATEWAY, "gateway_unavailable");
         }
         set_cookie(&mut response, issued);
+        let secure = if https { "; Secure" } else { "" };
+        set_cookie(
+            &mut response,
+            HeaderValue::from_str(&format!(
+                "{LOGIN_COOKIE}=; Path={}; HttpOnly; SameSite=Strict; Max-Age=0{secure}",
+                visit.base
+            ))
+            .ok(),
+        );
     }
     if path == LOGOUT {
         set_cookie(&mut response, expired_cookie(&visit.base, https));
@@ -243,6 +289,10 @@ mod tests {
     fn account_functions_of_the_player_site_are_closed() {
         for (method, path) in [
             (Method::POST, "/api/auth/login"),
+            (Method::GET, "/api/auth/passkeys"),
+            (Method::POST, "/api/auth/passkeys/register/options"),
+            (Method::POST, "/api/auth/passkeys/register/finish"),
+            (Method::POST, "/api/auth/passkeys/remove"),
             (Method::DELETE, "/api/auth/sessions/abc"),
             (Method::GET, "/api/admin/dashboard"),
             (Method::GET, "/api/config/parameters"),
@@ -251,6 +301,8 @@ mod tests {
         }
         for (method, path) in [
             (Method::GET, "/api/auth/login"),
+            (Method::GET, "/api/auth/passkeys/register/options"),
+            (Method::POST, "/api/auth/passkeys"),
             (Method::POST, "/api/auth/register"),
             (Method::POST, "/api/auth/refresh"),
             (Method::POST, "/api/auth/password/change"),

@@ -7,6 +7,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use platform_auth::{LiveSession, ACCESS_TOKEN_HEADER, REFRESH_TOKEN_HEADER, STAFF_SITE_HEADER};
 use platform_db::{
     normalize_account_email, password_is_usable, AccountCreateInput, AccountRow, AuthActionPurpose,
@@ -50,6 +51,8 @@ pub(super) const CONFIRMATION_LIMIT: AuthRegistrationThrottlePolicy =
 struct LoginRequest {
     email: String,
     password: String,
+    #[serde(default, rename = "staffLink")]
+    staff_link: Option<String>,
     /// One-time or recovery code, for accounts with a second factor.
     #[serde(default)]
     code: Option<String>,
@@ -399,7 +402,13 @@ async fn login_handler(
         Err(_) => return bad_request("Invalid login payload"),
     };
     let email = normalize_account_email(&input.email);
-    if !valid_email(&email) || input.password.is_empty() || input.password.len() > 1024 {
+    let staff = headers.contains_key(STAFF_SITE_HEADER);
+    let link = input.staff_link.as_deref();
+    if !valid_email(&email)
+        || input.password.len() > 1024
+        || input.password.is_empty() != link.is_some()
+        || link.is_some_and(|proof| !staff || proof.is_empty() || proof.len() > 43)
+    {
         return bad_request("A valid email and password are required");
     }
     let device_label = match normalize_device_label(input.device_label) {
@@ -414,6 +423,22 @@ async fn login_handler(
         }
     };
     let account_digest = security.digest_account(&email);
+    let binding = staff.then(|| {
+        headers
+            .get("x-staff-login-binding")
+            .and_then(|v| v.to_str().ok())
+            .filter(|value| {
+                value.len() == 43
+                    && value
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            })
+            .map(|value| security.digest_account_id(&format!("staff-login:{value}")))
+            .unwrap_or_default()
+    });
+    if link.is_some() && !binding.as_ref().is_some_and(|v| !v.is_empty()) {
+        return unauthorized(INVALID_CREDENTIALS);
+    }
     let client = client_block(connect_info.as_ref());
     let ip_digest = security.digest_ip(client.as_deref());
     let user_agent_digest = security.digest_user_agent(
@@ -495,7 +520,25 @@ async fn login_handler(
             Err(KdfError::Saturated) => return kdf_busy(),
             Err(KdfError::Failed) => return internal_error("Unable to verify account credentials"),
         };
-    let Some(account) = account.filter(|_| password_matches) else {
+    let authenticated = if let Some(proof) = link {
+        match staff_link_first_factor(
+            &on_shard,
+            &security,
+            &email,
+            client.as_deref(),
+            account.as_ref(),
+            proof,
+            binding.as_deref().unwrap_or_default(),
+        )
+        .await
+        {
+            Ok(valid) => valid,
+            Err(error) => return error.into_response(),
+        }
+    } else {
+        password_matches
+    };
+    let Some(account) = account.filter(|_| authenticated) else {
         // A failure that cannot be counted must not become a free guess.
         return match accounts
             .record_auth_login_failure(
@@ -509,15 +552,40 @@ async fn login_handler(
             Err(error) => session_repository_error(error),
         };
     };
-    let second_factor = match password_login_factor(
-        &on_shard,
-        &security,
-        &account,
-        input.code.as_deref(),
-        headers.contains_key(STAFF_SITE_HEADER),
-    )
-    .await
-    {
+    let audience = binding.as_ref().map(|bytes| {
+        if bytes.is_empty() {
+            return String::new();
+        }
+        format!(
+            "{}:{}",
+            if link.is_some() { "link" } else { "password" },
+            URL_SAFE_NO_PAD.encode(bytes)
+        )
+    });
+    let factor = if let Some(proof) = link {
+        complete_staff_link(
+            &on_shard,
+            &security,
+            &account.id,
+            input.code.as_deref(),
+            proof,
+            binding.as_deref().unwrap_or_default(),
+            audience.as_deref(),
+        )
+        .await
+    } else if staff {
+        confirm_bound_factor(
+            &on_shard,
+            &security,
+            &account.id,
+            input.code.as_deref(),
+            audience.as_deref(),
+        )
+        .await
+    } else {
+        password_login_factor(&on_shard, &security, &account, input.code.as_deref()).await
+    };
+    let second_factor = match factor {
         Ok(used) => used,
         Err(rejection) => return rejection.into_response(),
     };
@@ -535,7 +603,7 @@ async fn login_handler(
 
     // Rehash legacy credentials only after all required factors have passed.
     // Reuse the bounded worker pool and retry on the next login if it is busy.
-    if platform_auth::needs_password_pepper(&account.password_hash) {
+    if link.is_none() && platform_auth::needs_password_pepper(&account.password_hash) {
         if let Ok(db) = on_shard.durable() {
             if let Ok(hash) =
                 hash_password_off_thread(Asker::account(&account.id), input.password).await
@@ -877,6 +945,7 @@ async fn session_handler(
 async fn step_up_handler(
     Extension(accounts): Extension<AccountRepository>,
     AuthenticatedClaims(claims): AuthenticatedClaims,
+    session: Option<Extension<LiveSession>>,
     payload: Result<Json<StepUpRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(input)) = payload else {
@@ -890,8 +959,18 @@ async fn step_up_handler(
             .as_deref()
             .ok_or_else(|| unauthorized("Unauthorized"))?;
         confirm_password(&accounts, &security, &claims.sub, &input.password).await?;
-        let second_factor =
-            confirm_second_factor(&accounts, &security, &claims.sub, input.code.as_deref()).await?;
+        let binding = session
+            .as_deref()
+            .filter(|s| s.staff_site)
+            .map(|_| format!("step:{session_id}"));
+        let second_factor = confirm_bound_factor(
+            &accounts,
+            &security,
+            &claims.sub,
+            input.code.as_deref(),
+            binding.as_deref(),
+        )
+        .await?;
         let renewed = database
             .renew_auth_session_proof(&claims.sub, session_id, second_factor)
             .await
@@ -1010,14 +1089,97 @@ pub(super) async fn confirm_password(
     Ok(account)
 }
 
-// Email is restricted to opted-in player password login. It cannot issue
-// strong proof for a purchase, staff sign-in or a subsequent step-up.
+// Staff links replace a password only at login. Unknown, unapproved and
+// throttled destinations receive the same acknowledgement as eligible ones.
+async fn staff_link_first_factor(
+    accounts: &AccountRepository,
+    security: &SessionSecurityConfig,
+    email: &str,
+    ip: Option<&str>,
+    account: Option<&AccountRow>,
+    proof: &str,
+    binding: &[u8],
+) -> Result<bool, Rejection> {
+    let db = accounts.durable().map_err(session_repository_error)?;
+    let keys = identity_keys()?;
+    let failure = |cause| session_repository_error(platform_db::AuthSessionError::Database(cause));
+    if proof == "send" {
+        for (scope, value) in [
+            (
+                AuthAttemptScope::RecoveryAccount,
+                format!("staff-email:{email}"),
+            ),
+            (
+                AuthAttemptScope::RecoveryIp,
+                format!("staff-address:{}", ip.unwrap_or_default()),
+            ),
+        ] {
+            admit(
+                accounts,
+                scope,
+                &security.digest_account_id(&value),
+                CONFIRMATION_LIMIT,
+            )
+            .await?;
+        }
+        if let Some(account) = account {
+            let seed = keys
+                .action_tokens
+                .generate(AuthActionPurpose::EmailLogin.as_str());
+            db.issue_staff_login_link(&account.id, &seed, &keys.evidence, binding)
+                .await
+                .map_err(failure)?;
+        }
+        return Err(refusal(
+            StatusCode::FORBIDDEN,
+            "email_login_sent",
+            "Check your email to finish signing in.",
+        )
+        .into());
+    }
+    let Some(account) = account else {
+        return Ok(false);
+    };
+    Ok(db
+        .verify_staff_login_link(&account.id, proof, &keys.action_tokens, binding, false)
+        .await
+        .map_err(failure)?)
+}
+
+async fn complete_staff_link(
+    accounts: &AccountRepository,
+    security: &SessionSecurityConfig,
+    owner: &str,
+    code: Option<&str>,
+    proof: &str,
+    binding: &[u8],
+    audience: Option<&str>,
+) -> Result<bool, Rejection> {
+    let code = code.map(str::trim).filter(|v| !v.is_empty());
+    // A recovery code cannot be combined with a passwordless link.
+    if code.is_some_and(|v| {
+        !v.starts_with("webauthn:") && !(v.len() == 6 && v.bytes().all(|c| c.is_ascii_digit()))
+    }) || !confirm_bound_factor(accounts, security, owner, code, audience).await?
+    {
+        return Err(invalid_code().into());
+    }
+    let db = accounts.durable().map_err(session_repository_error)?;
+    if !db
+        .verify_staff_login_link(owner, proof, &identity_keys()?.action_tokens, binding, true)
+        .await
+        .map_err(|cause| session_repository_error(platform_db::AuthSessionError::Database(cause)))?
+    {
+        return Err(invalid_code().into());
+    }
+    Ok(true)
+}
+
+// Player email as a second factor never confers strong proof.
 async fn password_login_factor(
     accounts: &AccountRepository,
     security: &SessionSecurityConfig,
     account: &AccountRow,
     input: Option<&str>,
-    staff: bool,
 ) -> Result<bool, Rejection> {
     let owner = &account.id;
     if !accounts.is_durable() {
@@ -1039,15 +1201,14 @@ async fn password_login_factor(
         .await
         .map_err(session_repository_error)?
         .enrolled;
-    let eligible = !staff
-        && !account.is_banned
+    let eligible = !account.is_banned
         && account.role == "player"
         && db.email_login_allowed(owner).await.map_err(|cause| {
             session_repository_error(platform_db::AuthSessionError::Database(cause))
         })?;
     if code.is_empty() && eligible {
         return Err(
-            super::passkeys::second_factor_required(db, owner, true, app)
+            super::passkeys::second_factor_required(db, owner, true, app, None)
                 .await
                 .into(),
         );
@@ -1110,6 +1271,16 @@ pub(super) async fn confirm_second_factor(
     account_id: &str,
     code: Option<&str>,
 ) -> Result<bool, Rejection> {
+    confirm_bound_factor(accounts, security, account_id, code, None).await
+}
+
+async fn confirm_bound_factor(
+    accounts: &AccountRepository,
+    security: &SessionSecurityConfig,
+    account_id: &str,
+    code: Option<&str>,
+    binding: Option<&str>,
+) -> Result<bool, Rejection> {
     // The in-memory repository of development has no second factors.
     if !accounts.is_durable() {
         return Ok(false);
@@ -1123,11 +1294,11 @@ pub(super) async fn confirm_second_factor(
         return Ok(false);
     }
     let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
-        return Err(
-            super::passkeys::second_factor_required(database, account_id, false, true)
-                .await
-                .into(),
-        );
+        return Err(super::passkeys::second_factor_required(
+            database, account_id, false, true, binding,
+        )
+        .await
+        .into());
     };
     let keys = identity_keys()?;
     let digest = security.digest_account_id(account_id);
@@ -1139,7 +1310,7 @@ pub(super) async fn confirm_second_factor(
     )
     .await?;
     if let Some(assertion) = code.strip_prefix("webauthn:") {
-        super::passkeys::verify(database, account_id, assertion).await?;
+        super::passkeys::verify(database, account_id, assertion, binding).await?;
         clear_attempts(accounts, AuthAttemptScope::SecondFactor, &digest).await?;
         return Ok(true);
     }

@@ -56,12 +56,28 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
-fn relying_party() -> Option<Webauthn> {
+fn origin(staff: bool) -> Option<String> {
+    if !staff {
+        return platform_auth::public_site_url().ok();
+    }
+    let url = std::env::var("ADMIN_SITE_URL").ok()?;
+    if url.trim().is_empty() {
+        return None;
+    }
+    // Same origin policy as admin-web: plain HTTP only on loopback.
+    platform_auth::parse_public_site_url(&url, true).ok()
+}
+
+fn relying_party(staff: bool) -> Option<Webauthn> {
     // No origin, domain or port from request headers.
-    let origin = Url::parse(&platform_auth::public_site_url().ok()?).ok()?;
+    let origin = Url::parse(&origin(staff)?).ok()?;
     WebauthnBuilder::new(origin.domain()?, &origin)
         .ok()?
-        .rp_name("Universus")
+        .rp_name(if staff {
+            "Universus Admin"
+        } else {
+            "Universus"
+        })
         .allow_subdomains(false)
         .allow_any_port(false)
         .build()
@@ -72,45 +88,84 @@ fn unavailable() -> Rejection {
     service_unavailable("Passkeys are unavailable").into()
 }
 
-fn management<'a>(session: Option<&LiveSession>, claims: &'a Claims) -> Result<&'a str, Rejection> {
+async fn management<'a>(
+    db: &Database,
+    session: Option<&LiveSession>,
+    claims: &'a Claims,
+) -> Result<(&'a str, bool), Rejection> {
     require_recent_proof(session)?;
     if !session.is_some_and(|s| s.second_factor_enrolled && s.second_factor_verified) {
         return Err(conflict("There is no second factor").into());
     }
-    claims
+    let sid = claims
         .sid
         .as_deref()
-        .ok_or_else(|| unauthorized("Unauthorized").into())
+        .ok_or_else(|| unauthorized("Unauthorized"))?;
+    let staff = session.is_some_and(|s| s.staff_site);
+    if staff
+        && !db
+            .staff_passkey_management(&claims.sub, sid)
+            .await
+            .map_err(session_repository_error)?
+    {
+        return Err(unauthorized("Unauthorized").into());
+    }
+    Ok((sid, staff))
 }
 
 async fn list(
     Extension(accounts): Extension<AccountRepository>,
     AuthenticatedClaims(claims): AuthenticatedClaims,
+    session: Option<Extension<LiveSession>>,
 ) -> Result<Response, Rejection> {
     if !accounts.is_durable() {
         return Ok(success(json!({"available": false, "keys": []})));
     }
-    let rows = accounts
-        .durable()
-        .map_err(session_repository_error)?
+    let db = accounts.durable().map_err(session_repository_error)?;
+    let staff = session.as_deref().is_some_and(|s| s.staff_site);
+    if staff {
+        management(db, session.as_deref(), &claims).await?;
+    }
+    let rows = db
         .passkeys(&claims.sub)
         .await
         .map_err(session_repository_error)?;
     let keys: Vec<_> = rows
         .into_iter()
+        .filter(|row| row.credential.get("staffPasskey").is_some() == staff)
         .map(|row| json!({"id": row.id,"name": row.name}))
         .collect();
     Ok(success(
-        json!({"available": relying_party().is_some(), "keys": keys}),
+        json!({"available": relying_party(staff).is_some(), "keys": keys}),
     ))
 }
 
-async fn keys(db: &Database, owner: &str) -> Result<Vec<Passkey>, Rejection> {
+fn stored_key(key: &Passkey, staff: bool) -> Value {
+    if staff {
+        json!({"staffPasskey": key, "origin": origin(true)})
+    } else {
+        json!(key)
+    }
+}
+
+async fn keys(db: &Database, owner: &str, staff: bool) -> Result<Vec<Passkey>, Rejection> {
+    let site = origin(staff).ok_or_else(unavailable)?;
     db.passkeys(owner)
         .await
         .map_err(session_repository_error)?
         .into_iter()
-        .map(|row| serde_json::from_value(row.credential).map_err(|_| unavailable()))
+        .filter_map(|mut row| {
+            if staff {
+                (row.credential["origin"].as_str() == Some(site.as_str()))
+                    .then(|| row.credential["staffPasskey"].take())
+            } else {
+                row.credential
+                    .get("staffPasskey")
+                    .is_none()
+                    .then_some(row.credential)
+            }
+        })
+        .map(|key| serde_json::from_value(key).map_err(|_| unavailable()))
         .collect()
 }
 
@@ -120,17 +175,20 @@ async fn options(
     session: Option<Extension<LiveSession>>,
     Json(_): Json<serde_json::Map<String, Value>>,
 ) -> Result<Response, Rejection> {
-    let sid = management(session.as_deref(), &claims)?;
     let db = accounts.durable().map_err(session_repository_error)?;
-    let rp = relying_party().ok_or_else(unavailable)?;
-    let existing = keys(db, &claims.sub).await?;
+    let (sid, staff) = management(db, session.as_deref(), &claims).await?;
+    let rp = relying_party(staff).ok_or_else(unavailable)?;
+    let existing = keys(db, &claims.sub, staff).await?;
     if existing.len() >= 10 {
         return Err(conflict("Passkey limit reached").into());
     }
     let excluded = existing.iter().map(|key| key.cred_id().clone()).collect();
-    // Stable opaque handle across registrations, separated by universe.
-    let handle = session_security()?
-        .digest_account_id(&format!("passkey:{:?}:{}", claims.universe_id, claims.sub));
+    // Keep distinct handles when both sites share a domain on different ports.
+    let audience = if staff { "staff-passkey" } else { "passkey" };
+    let handle = session_security()?.digest_account_id(&format!(
+        "{audience}:{:?}:{}",
+        claims.universe_id, claims.sub
+    ));
     let user = Uuid::from_slice(&handle[..16]).map_err(|_| unavailable())?;
     let (options, state) = rp
         .start_passkey_registration(user, &claims.username, &claims.username, Some(excluded))
@@ -167,9 +225,9 @@ async fn register(
     session: Option<Extension<LiveSession>>,
     Json(input): Json<Registration>,
 ) -> Result<Response, Rejection> {
-    let sid = management(session.as_deref(), &claims)?;
     let db = accounts.durable().map_err(session_repository_error)?;
-    let rp = relying_party().ok_or_else(unavailable)?;
+    let (sid, staff) = management(db, session.as_deref(), &claims).await?;
+    let rp = relying_party(staff).ok_or_else(unavailable)?;
     let name = input.name.trim();
     if !(1..=64).contains(&name.chars().count()) || name.chars().any(char::is_control) {
         return Err(bad_request("Invalid passkey name").into());
@@ -190,7 +248,13 @@ async fn register(
         .map_err(|_| invalid_code())?;
     let id = URL_SAFE_NO_PAD.encode(key.cred_id());
     if !db
-        .save_passkey(&claims.sub, &id, name, &json!(key), &enrollment_id)
+        .save_passkey(
+            &claims.sub,
+            &id,
+            name,
+            &stored_key(&key, staff),
+            &enrollment_id,
+        )
         .await
         .map_err(session_repository_error)?
     {
@@ -210,11 +274,10 @@ async fn remove(
     session: Option<Extension<LiveSession>>,
     Json(input): Json<Removal>,
 ) -> Result<Response, Rejection> {
-    management(session.as_deref(), &claims)?;
-    if !accounts
-        .durable()
-        .map_err(session_repository_error)?
-        .remove_passkey(&claims.sub, &input.id)
+    let db = accounts.durable().map_err(session_repository_error)?;
+    let (_, staff) = management(db, session.as_deref(), &claims).await?;
+    if !db
+        .remove_site_passkey(&claims.sub, &input.id, staff)
         .await
         .map_err(session_repository_error)?
     {
@@ -223,9 +286,12 @@ async fn remove(
     Ok(success(json!({})))
 }
 
-async fn begin_login(db: &Database, owner: &str) -> Option<Value> {
-    let rp = relying_party()?;
-    let existing = keys(db, owner).await.ok()?;
+async fn begin_login(db: &Database, owner: &str, binding: Option<&str>) -> Option<Value> {
+    if binding == Some("") {
+        return None;
+    }
+    let rp = relying_party(binding.is_some())?;
+    let existing = keys(db, owner, binding.is_some()).await.ok()?;
     if existing.is_empty() {
         return None;
     }
@@ -233,7 +299,7 @@ async fn begin_login(db: &Database, owner: &str) -> Option<Value> {
     let id = platform_auth::generate_secure_id();
     // Snapshot the keys for a compare-and-swap on completion. A concurrent
     // change or removal must invalidate the outstanding assertion.
-    let stored = json!({"state":state, "keys":existing});
+    let stored = json!({"state":state, "keys":existing, "binding":binding});
     db.save_passkey_challenge(owner, &id, "login", &stored)
         .await
         .ok()?
@@ -245,10 +311,11 @@ pub(super) async fn second_factor_required(
     owner: &str,
     email: bool,
     app: bool,
+    binding: Option<&str>,
 ) -> Response {
     let code = "second_factor_required";
     let message = "Enter the code from your authenticator app or a recovery code.";
-    let options = begin_login(db, owner).await;
+    let options = begin_login(db, owner, binding).await;
     if options.is_none() && !email {
         return refusal(StatusCode::FORBIDDEN, code, message);
     }
@@ -270,7 +337,12 @@ struct Assertion {
     credential: Value,
 }
 
-pub(super) async fn verify(db: &Database, owner: &str, assertion: &str) -> Result<(), Rejection> {
+pub(super) async fn verify(
+    db: &Database,
+    owner: &str,
+    assertion: &str,
+    binding: Option<&str>,
+) -> Result<(), Rejection> {
     if assertion.len() > 32 * 1024 {
         return Err(invalid_code().into());
     }
@@ -280,7 +352,11 @@ pub(super) async fn verify(db: &Database, owner: &str, assertion: &str) -> Resul
         .await
         .map_err(session_repository_error)?
         .ok_or_else(invalid_code)?;
-    let rp = relying_party().ok_or_else(unavailable)?;
+    if binding == Some("") || challenge["binding"].as_str() != binding {
+        return Err(invalid_code().into());
+    }
+    let staff = binding.is_some();
+    let rp = relying_party(staff).ok_or_else(unavailable)?;
     let state = serde_json::from_value(challenge["state"].take()).map_err(|_| unavailable())?;
     let credential: PublicKeyCredential =
         serde_json::from_value(input.credential).map_err(|_| invalid_code())?;
@@ -297,10 +373,10 @@ pub(super) async fn verify(db: &Database, owner: &str, assertion: &str) -> Resul
         .find(|k| k.cred_id() == result.cred_id())
         .ok_or_else(invalid_code)?;
     let id = URL_SAFE_NO_PAD.encode(key.cred_id());
-    let previous = json!(key);
+    let previous = stored_key(&key, staff);
     key.update_credential(&result).ok_or_else(invalid_code)?;
     if !db
-        .update_passkey(owner, &id, &previous, &json!(key))
+        .update_passkey(owner, &id, &previous, &stored_key(&key, staff))
         .await
         .map_err(session_repository_error)?
     {
