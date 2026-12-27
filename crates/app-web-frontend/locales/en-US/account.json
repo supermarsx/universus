@@ -217,6 +217,7 @@
   "account.notify.type.verification_reminder": "Reminder to confirm your address",
   "account.notify.type.universe_merged": "A merge of universes",
   "account.notify.type.staff_action": "The staff did something with your account",
+  "account.notify.type.chat_mention": "Global chat mentions",
   "account.notify.type.private_message": "Messages from players",
   "account.notify.type.purchase_receipt": "Receipts",
   "account.notify.type.purchase_notice": "Changes to a purchase",

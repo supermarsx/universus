@@ -7,6 +7,20 @@ const escapeHtml = text => String(text).replaceAll('&', '&amp;').replaceAll('<',
 const { chatText, mentionToken, chatAuthor } = new Function('escapeHtml', 'playerName', 't',
   source + '\nreturn { chatText, mentionToken, chatAuthor };')(escapeHtml, escapeHtml, String);
 
+test('global mention notices are localized and link to chat without revealing the sender', () => {
+  const script = readFileSync(new URL('../../src/client/social/notifications.js', import.meta.url), 'utf8');
+  for (const locale of ['en-US','de-DE','es-ES','pt-PT','it-IT','fr-FR']) {
+    const texts = JSON.parse(readFileSync(new URL('../../locales/' + locale + '/social.json', import.meta.url)));
+    const notice = { type: 'chat_mention', metadata: { event: 'chat_mention', fromUserId: 31, channelId: 3, lineId: 41 } };
+    const fns = new Function('texts', 't', 'TRADE_GOODS', 'listFormat', script + '\nreturn { noticeText, noticeTitle, noticeAddress, noticeSymbol };')(texts, key => texts[key], [], { format: String });
+    assert.equal(fns.noticeAddress(notice), '/chat');
+    assert.equal(fns.noticeSymbol(notice.type), 'chat');
+    assert.ok(fns.noticeTitle(notice));
+    assert.ok(fns.noticeText(notice));
+    assert.doesNotMatch(fns.noticeText(notice), /31|41|undefined/);
+  }
+});
+
 test('chat marks complete handles, preserves punctuation and escapes every other fragment', () => {
   const html = chatText('(@Alice-2), @bOb_2 <script> me@example.com @ab @@Bob @' + 'a'.repeat(33), 'Bob_2');
   assert.equal(html.match(/data-mention=/g).length, 2);

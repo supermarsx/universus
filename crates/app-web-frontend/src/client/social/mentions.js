@@ -25,6 +25,19 @@
     return { start: caret - found[0].length, end: caret + tail.length, prefix: found[1].toLowerCase() };
   }
 
+  function mentionIdentity(person, expanded = false) {
+    const { name, avatar, badges = [], allianceTag, rank } = person;
+    const picture = avatar ? shopArt(avatar, 'cosmetic') : escapeHtml(name.slice(0, 1).toUpperCase());
+    const facts = [allianceTag ? '[' + allianceTag + ']' : '', rank ? t('social.rank.position') + ' ' + formatNumber(rank) : ''];
+    const medals = (badges || []).slice(0, expanded ? 6 : 3).map(badge => {
+      const label = badgeName(badge);
+      return `<span class="mention-medal">${badgePicture(badge)}<span class="sr-only">${escapeHtml(label)}</span></span>`;
+    }).join('');
+    return `<span class="mention-identity"><span class="mention-avatar" aria-hidden="true">${picture}</span>
+      <span class="mention-name"><strong><bdi>@${escapeHtml(name)}</bdi></strong><span>${escapeHtml(facts.filter(Boolean).join(' · '))}</span></span>
+      ${medals ? `<span class="mention-medals">${medals}</span>` : ''}</span>`;
+  }
+
   function wireChatMentions(log, input, me) {
     const form = input.form;
     const room = form.closest('.chat-room');
@@ -39,24 +52,48 @@
     let people = new Map();
     let matches = [];
     let selected = -1;
+    let generation = 0, searchTimer;
 
     function clear() {
+      generation++;
+      clearTimeout(searchTimer);
       menu.hidden = true;
       input.setAttribute('aria-expanded', 'false');
       input.removeAttribute('aria-activedescendant');
       selected = -1;
     }
 
-    function suggest() {
+    function suggest(event) {
       clear();
       const token = mentionToken(input.value, input.selectionStart);
-      if (!token || input.selectionStart !== input.selectionEnd) return;
-      matches = [...people.values()].filter(person => person.id !== String(me.id)
-        && person.name.toLowerCase().startsWith(token.prefix)).slice(0, 5);
-      if (!matches.length) return;
-      menu.innerHTML = matches.map(({ name }, index) => `<li id="chat-option-${index}" data-option="${index}" role="option" aria-selected="false">@${escapeHtml(name)}</li>`).join('');
-      input.setAttribute('aria-expanded', 'true');
-      menu.hidden = false;
+      if (event?.isComposing || !token || input.selectionStart !== input.selectionEnd || input.disabled) return;
+      const recent = [...people.values()].filter(person => person.id !== String(me.id)
+        && person.name.toLowerCase().startsWith(token.prefix));
+      const showMatches = list => {
+        matches = list.slice(0, 5);
+        if (!matches.length) return;
+        menu.innerHTML = matches.map((person, index) => `<li id="chat-option-${index}" data-option="${index}" role="option" aria-selected="false">${mentionIdentity(person)}</li>`).join('');
+        input.setAttribute('aria-expanded', 'true');
+        menu.hidden = false;
+      };
+      showMatches(recent);
+      if (token.prefix.length < 2) return;
+      const turn = generation;
+      searchTimer = setTimeout(async () => {
+        if (turn !== generation || !input.isConnected || input !== document.activeElement) return;
+        const result = await captureApi('/api/chat/mentions?prefix=' + encodeURIComponent(token.prefix));
+        // A delayed answer must never replace a keyboard selection or reopen
+        // a dismissed list. Only send the handle prefix, never the draft.
+        if (turn !== generation || selected >= 0 || !result.ok || !input.isConnected ||
+            input !== document.activeElement || mentionToken(input.value, input.selectionStart)?.prefix !== token.prefix) return;
+        const unique = new Map();
+        for (const player of result.value) {
+          if (String(player.id) === String(me.id) || !/^[a-z0-9_-]{3,32}$/i.test(player.username)) continue;
+          unique.set(String(player.id), { ...player, name: player.username });
+        }
+        for (const person of recent) if (!unique.has(person.id)) unique.set(person.id, person);
+        showMatches([...unique.values()]);
+      }, 180);
     }
 
     function insert(name) {
@@ -78,7 +115,8 @@
     input.addEventListener('blur', clear);
     form.addEventListener('submit', clear);
     input.addEventListener('keydown', event => {
-      if (menu.hidden || event.isComposing) return;
+      if (event.isComposing) return;
+      if (menu.hidden) { if (event.key === 'Escape') clear(); return; }
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return clear();
       if (!['ArrowUp', 'ArrowDown', 'Escape', 'Enter'].includes(event.key)) return;
       if (event.key === 'Enter' && selected < 0) return;
@@ -123,7 +161,7 @@
       const name = $('bdi', target)?.textContent || target.textContent.slice(1);
       target.setAttribute('aria-expanded', 'true');
       const canMention = !input.disabled && who !== String(me.id) && /^[a-z0-9_-]{3,32}$/i.test(name);
-      card.innerHTML = `<div><strong><bdi>${escapeHtml(name)}</bdi></strong><button type="button" class="tool" data-dismiss-card aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
+      card.innerHTML = `<div><span data-chat-identity>${mentionIdentity({ name })}</span><button type="button" class="tool" data-dismiss-card aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
         <small role="status">${escapeHtml(t('gameplay.loading'))}</small>
         <div><a href="/players?id=${id(who)}">${escapeHtml(t('page.players'))}</a>
         ${who !== String(me.id) ? `<button type="button" class="tool" data-private-player aria-label="${escapeHtml(t('social.chat.private', { name }))}"${tipText(t('social.chat.private', { name }))}>${icon('messages')}</button>` : ''}
@@ -140,10 +178,16 @@
       captureApi('/api/users/' + id(who) + '/profile').then(answer => {
         if (!status.isConnected) return;
         const player = answer.value;
-        status.textContent = answer.ok ? [player.alliance?.tag ? '[' + player.alliance.tag + ']' : '',
-          player.ranks?.total ? t('social.rank.position') + ' ' + formatNumber(player.ranks.total) : '',
-          t('social.points') + ' ' + formatNumber(player.scores?.total),
-          player.onVacation ? t('social.on_vacation') : ''].filter(Boolean).join(' · ') : answer.error;
+        if (!answer.ok) { status.textContent = answer.error; return; }
+        $('[data-chat-identity]', card).innerHTML = mentionIdentity({
+          name: player.username || name, allianceTag: player.alliance?.tag, rank: player.ranks?.total,
+          avatar: player.avatar, badges: player.badges
+        }, true);
+        status.textContent = [
+          player.scores?.total != null ? t('social.points') + ' ' + formatNumber(player.scores.total) : '',
+          player.onVacation ? t('social.on_vacation') : ''
+        ].filter(Boolean).join(' · ');
+        card.style.top = Math.max(0, Math.min(card.offsetTop, room.clientHeight - card.offsetHeight - 4)) + 'px';
       });
     }
     const trigger = '[data-chat-player]';
@@ -213,6 +257,6 @@
           for (const attr of ['data-chat-player', 'tabindex', 'role', 'aria-controls', 'aria-expanded']) span.removeAttribute(attr);
         }
       }
-      if (!menu.hidden) suggest();
+      if (!menu.hidden && selected < 0) suggest();
     }).observe(log, { childList: true, subtree: true });
   }

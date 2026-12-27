@@ -218,6 +218,7 @@
   "account.notify.type.verification_reminder": "Promemoria per confermare il tuo indirizzo",
   "account.notify.type.universe_merged": "Una fusione di universi",
   "account.notify.type.staff_action": "Lo staff è intervenuto sul tuo account",
+  "account.notify.type.chat_mention": "Menzioni nella chat globale",
   "account.notify.type.private_message": "Messaggi di altri giocatori",
   "account.notify.type.purchase_receipt": "Ricevute",
   "account.notify.type.purchase_notice": "Modifiche a un acquisto",

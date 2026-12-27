@@ -61,7 +61,7 @@
       fleet_arrived: '/fleet', fleet_returned: '/fleet', under_attack: '/overview', combat_report: '/reports', espionage_report: '/reports?tab=spy', espionage_detected: '/galaxy',
       building_complete: '/buildings', research_complete: '/research', shipyard_complete: '/shipyard', order_failed: '/overview',
       alliance_invite: '/alliance', alliance_message: '/messages?kind=alliance', alliance_application: '/alliance', alliance_membership: '/alliance', alliance_diplomacy: '/alliance/diplomacy',
-      trade_offer: '/marketplace?tab=mine', trade_complete: '/marketplace?tab=mine', achievement_unlocked: '/achievements', private_message: '/messages',
+      trade_offer: '/marketplace?tab=mine', trade_complete: '/marketplace?tab=mine', achievement_unlocked: '/achievements', private_message: '/messages', chat_mention: '/chat',
       purchase_receipt: '/shop?tab=history', purchase_notice: '/shop?tab=history', security_notice: '/account/security', privacy_notice: '/account/privacy', joint_attack_invitation: '/fleet'
     }[type] || '';
   }
@@ -141,7 +141,7 @@
 
   const NOTICE_SYMBOLS = {
     fleet_arrived: 'fleet', fleet_returned: 'm-return', under_attack: 'warning', combat_report: 'm-attack', espionage_report: 'm-espionage', espionage_detected: 'm-espionage',
-    building_complete: 'buildings', research_complete: 'research', shipyard_complete: 'shipyard', order_failed: 'error', achievement_unlocked: 'trophy', private_message: 'messages',
+    building_complete: 'buildings', research_complete: 'research', shipyard_complete: 'shipyard', order_failed: 'error', achievement_unlocked: 'trophy', private_message: 'messages', chat_mention: 'chat',
     trade_offer: 'market', trade_complete: 'market', purchase_receipt: 'shop', purchase_notice: 'shop', security_notice: 'lock', privacy_notice: 'privacy', joint_attack_invitation: 'm-attack'
   };
   const noticeSymbol = (type) => NOTICE_SYMBOLS[type] || (type.startsWith('alliance') ? 'alliance' : 'info');

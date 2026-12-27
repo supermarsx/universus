@@ -88,7 +88,18 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     const one = { id: 8, author: 'Mira', authorId: 7, text: '<img> Scout', staffBadge: 'moderator', sentAt: Date.now()/1000 };
     const channels = [{id:1,kind:'global'}, {id:2,kind:'trade'}, {id:3,kind:'alliance'}];
     const api = async path => path.endsWith('channels') ? channels : path.endsWith('/me') ? {id: 42, username:'Joe'} : { lines:path.includes('/channels/2/') ? [one, {...one,id:11,text:'A'.repeat(650)}, {...one,id:12,replyToId:8,text:'test'}, {...one,id:13,staffBadge:'admin',author:'A'.repeat(32), text:'test'}] : [one], hasMore:false };
-    const captureApi = async () => ({ok:true,value:channels.slice()}), withButtonLock = (_, f) => f(), openReport = data => window.report = data.address;
+    const shopArt = () => '<i class="shop-art"></i>', badgeName = badge => badge.name, badgePicture = () => '<i class="goal-picture"></i>';
+    const custom = { avatar:'solar-avatar', badges:[{name:'Admiral'}],rank:16,allianceTag:'A<bc>' };
+    window.searched = [];
+    const captureApi = async path => {
+      if (path.includes('/mentions?')) {
+        searched.push(path);
+        if (path.endsWith('jo')) return new Promise(resolve => window.slow = () => resolve({ok:true,value:[{id:11,username:'Johan'}]}));
+        return {ok:true,value:[{...custom,id:12,username:'Cori'},{id:42,username:'Joe'}]};
+      }
+      if (path.endsWith('/profile')) return {ok:true,value:{...custom,username:'Mira',ranks:{total:16},scores:{total:123}}};
+      return {ok:true,value:channels.slice()};
+    }, withButtonLock = (_, f) => f(), openReport = data => window.report = data.address;
     window.kick = () => { channels.splice(2, 1); return loadChat($('#root')); };
     window.sent = [];
     const send = async (path, body) => {
@@ -129,6 +140,24 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   await hit('[data-reaction-picker]');
   await hit('[data-react="clap"]');
   assert.equal(await page.js(`document.querySelector('[data-react="clap"]').getAttribute('aria-pressed')`), 'true');
+  await hit('[data-chat-player="7"]');
+  assert(await page.until('!!document.querySelector(".chat-card .mention-medal")'));
+  assert.match(await page.js('document.querySelector(".chat-card").textContent'), /16.*Admiral/s);
+  await page.key('Escape');
+  await page.js(`window.draft = value => { const input = document.querySelector('#chat-text'); input.focus(); input.value = value; input.dispatchEvent(new Event('input')); }`);
+  await page.js('draft("private words @jo")');
+  assert(await page.until('window.slow !== undefined'));
+  await page.js('draft("private words @co")');
+  assert(await page.until('!!document.querySelector(".chat-suggestions .shop-art")'));
+  await page.js('slow()');
+  assert.deepEqual(await page.js('searched'), ['/api/chat/mentions?prefix=jo','/api/chat/mentions?prefix=co']);
+  assert.equal(await page.js('document.querySelectorAll(".chat-suggestions li").length'), 1);
+  assert.match(await page.js('document.querySelector(".chat-suggestions").textContent'), /@Cori.*16.*Admiral/s);
+  await page.key('ArrowDown');
+  await page.key('Enter');
+  assert.equal(await page.js('document.querySelector("#chat-text").value'), 'private words @Cori ');
+  assert.equal(await page.js('sent.length'), 1);
+  await page.js('draft("")');
   await page.click('[data-chat-more]');
   assert.equal(await page.js('document.activeElement.hasAttribute("data-block-author")'), true);
   await page.key('Escape');
