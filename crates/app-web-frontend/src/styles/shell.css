@@ -421,7 +421,7 @@ body { padding-block-end: var(--notice-room, 0px); }
   --art-height: clamp(36rem, 54vw, 72rem);
   --art-place: 44%;
   background:
-    linear-gradient(90deg, #020611e6, #0206119c min(29rem, 43%), transparent 68%) 0 0 / 100% var(--art-height) no-repeat,
+    linear-gradient(90deg, var(--intro-shade), var(--intro-fade) min(29rem, 43%), transparent 68%) 0 0 / 100% var(--art-height) no-repeat,
     linear-gradient(var(--shade), transparent) 0 0 / 100% 7rem no-repeat,
     linear-gradient(transparent 55%, var(--void) 99%) 0 0 / 100% calc(var(--art-height) + 1px) no-repeat,
     var(--art) var(--art-place) 0 / max(100%, var(--art-height) * 2) auto no-repeat,
@@ -462,7 +462,7 @@ body { padding-block-end: var(--notice-room, 0px); }
 .landing-hero .button { min-width: 8rem; min-height: 3rem; }
 .landing-hero h1 { letter-spacing: -.035em; }
 .landing-features li { min-width: 0; }
-.auth-page .public-page:has(#login-form) { border-radius: 1.1rem; border-color: var(--line-strong); box-shadow: 0 1.5rem 5rem #0007; }
+.auth-page .public-page:has(#login-form) { border-radius: 1.1rem; border-color: var(--line-strong); box-shadow: 0 1.5rem 5rem var(--login-shadow); }
 #login-form .wide { min-height: 3rem; }
 #login-form input { min-height: 2.85rem; }
 #login-terms { line-height: 1.55; }

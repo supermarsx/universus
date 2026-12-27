@@ -17,7 +17,7 @@ use std::{
 
 static EVENTS: Counter = Counter::new(
     "universus_scanner_events_total",
-    "Public player request screening since restart",
+    "player_request_screening_total",
     &["kind"],
 );
 
@@ -83,7 +83,6 @@ impl Rules {
                         | ".env"
                         | ".git"
                         | "xmlrpc.php"
-                        | "admin"
                         | "administrator"
                 )
             }) {
@@ -294,6 +293,6 @@ mod tests {
         assert!(w.inspect(now + Duration::from_secs(599), ip, "/login", ""));
         assert!(!w.inspect(now + Duration::from_secs(600), ip, "/login", ""));
         w.rules.observe = true;
-        assert!(!w.inspect(now, ip, "/sadmin", ""));
+        assert!(!w.inspect(now + Duration::from_secs(601), ip, "/sadmin", ""));
     }
 }

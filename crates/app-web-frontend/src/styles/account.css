@@ -62,9 +62,9 @@ form.panel > *:not(button), .panel > form:not(.stacked-form) > :is(.field, .fiel
 .css-guide dd { margin: .25rem 0 0; }
 .css-guide code { overflow-wrap: anywhere; }
 .css-guide pre { padding: .8rem; max-width: 100%; max-height: 17rem; overflow: auto; background: var(--deck); }
-.guide-sample { padding: 1rem; background: #112439; color: #e4f2ff; border: 1px solid #416782; border-radius: 12px; }
-.guide-sample h3 { color: #83ebd9; font-weight: 700; }
-.guide-sample span { display: block; margin-block-start: .45rem; color: #ffcd8b; font-family: ui-monospace, monospace; }
+.guide-sample { padding: 1rem; background: var(--sample-panel); color: var(--sample-text); border: 1px solid var(--sample-border); border-radius: 12px; }
+.guide-sample h3 { color: var(--sample-heading); font-weight: 700; }
+.guide-sample span { display: block; margin-block-start: .45rem; color: var(--sample-label); font-family: ui-monospace, monospace; }
 .guide-actions button { max-width: 100%; white-space: normal; }
 .code-field { font-family: ui-monospace, monospace; font-size: var(--text-s); resize: vertical; }
 
