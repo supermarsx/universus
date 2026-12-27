@@ -211,10 +211,28 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   assert.equal(await page.js('document.querySelector("#chat-text").value'), 'private words @Cori ');
   assert.equal(await page.js('sent.length'), 1);
   await page.js('draft("")');
+  const lineGeometry = () => page.js(`(() => {
+    const row = document.querySelector('.chat-line');
+    const scroll = row.closest('.chat-scroll');
+    return [row.offsetHeight, row.getBoundingClientRect().top, scroll.scrollHeight, scroll.scrollTop];
+  })()`);
+  const beforeMenu = await lineGeometry();
   await page.click('[data-chat-more]');
   assert.equal(await page.js('document.activeElement.hasAttribute("data-block-author")'), true);
+  assert.deepEqual(await lineGeometry(), beforeMenu);
+  assert(await page.js(`(() => {
+    const panel = document.querySelector('.chat-extra:popover-open');
+    const box = panel.getBoundingClientRect();
+    const trigger = document.querySelector('[data-chat-more]').getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+      (box.top >= trigger.bottom || box.bottom <= trigger.top) && panel.scrollWidth <= panel.clientWidth;
+  })()`));
   await page.key('Escape');
   assert.equal(await page.js('document.activeElement.hasAttribute("data-chat-more") && document.querySelector(".chat-extra").hidden'), true);
+  assert.deepEqual(await lineGeometry(), beforeMenu);
+  await page.click('[data-chat-more]');
+  await page.click('#chat-text');
+  assert(await page.js('document.querySelector(".chat-extra").hidden && document.querySelector("[data-chat-more]").getAttribute("aria-expanded") === "false"'));
   assert.equal(await page.js('document.querySelectorAll(".line-tools :is([data-chat-private],[data-report-line])").length'), 2);
   await page.click('[data-report-line]');
   assert.equal(await page.js('window.report'), '/api/chat/lines/8/report');

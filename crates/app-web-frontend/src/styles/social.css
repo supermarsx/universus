@@ -191,8 +191,13 @@
 .line-tools .tool:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--sun-bright); background: var(--glow); }
 .line-tools .icon { width: 1rem; height: 1rem; }
 .line-tools [data-chat-more] { font-size: .75rem; }
-.chat-extra:not([hidden]) { display: flex; justify-content: flex-end; gap: .3rem; flex-wrap: wrap; padding-block: .35rem; }
-.chat-extra button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.chat-extra {
+  position: fixed; inset: auto; margin: 0; z-index: 5; padding: .25rem;
+  width: max-content; max-width: min(16rem, 100vw - 1rem); max-height: calc(100dvh - 1rem);
+  overflow: auto; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); box-shadow: 0 .4rem 1rem var(--shade);
+}
+.chat-extra button { width: 100%; min-height: 2.25rem; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; }
 .chat-extra .icon { width: 1rem; height: 1rem; }
 .chat-line[data-continued] { padding-block: .08rem; }
 .chat-line[data-continued] :is(.chat-initial, .chat-identity), .chat-line:not([data-continued]) .continued-author { display: none; }

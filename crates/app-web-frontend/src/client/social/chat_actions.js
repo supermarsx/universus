@@ -37,7 +37,7 @@
         tool(`data-report-line="${escapeHtml(line.id)}"`, t('social.chat.report_line', { name }), 'flag'));
       tools.push(`<button type="button" class="tool" data-chat-more aria-expanded="false" aria-label="${escapeHtml(label)}"${tipText(label)}><span aria-hidden="true">•••</span></button>`);
       const action = (attr, title, symbol, text) => `<button type="button" class="secondary compact-button" ${attr} aria-label="${escapeHtml(title)}">${icon(symbol)}${escapeHtml(t(text))}</button>`;
-      more = `<div class="chat-extra" hidden>
+      more = `<div class="chat-extra" popover="manual" hidden>
         ${action(`data-block-author="${escapeHtml(name)}"`, t('social.block.title', { name }), 'block', 'social.block.open')}
       </div>`;
     }
@@ -110,15 +110,43 @@
     const jump = row => { row?.focus({ preventScroll: true }); row?.scrollIntoView({ block: 'nearest' }); };
     label.addEventListener('click', () => jump(find(replying)));
 
-    let expanded;
+    let expanded, dismissTools;
     function closeTools(focus = false) {
       if (!expanded) return;
       const row = expanded;
       expanded = null;
+      dismissTools.abort();
       const toggle = $('[data-chat-more]', row);
       toggle.setAttribute('aria-expanded', 'false');
-      $('.chat-extra', row).hidden = true;
+      const panel = $('.chat-extra', row);
+      if (panel.isConnected) panel.hidePopover?.();
+      panel.hidden = true;
       if (focus) toggle.focus({ preventScroll: true });
+    }
+    function openTools(row, toggle) {
+      expanded = row;
+      toggle.setAttribute('aria-expanded', 'true');
+      const panel = $('.chat-extra', row);
+      panel.hidden = false;
+      // The top layer keeps the last line's actions clear of the scroll clip.
+      panel.showPopover?.();
+      const anchor = toggle.getBoundingClientRect();
+      const { width, height } = panel.getBoundingClientRect();
+      const gap = 6;
+      const below = anchor.bottom + gap;
+      const top = below + height + gap <= innerHeight ? below : anchor.top - height - gap;
+      panel.style.top = Math.max(gap, top) + 'px';
+      panel.style.left = Math.max(gap, Math.min(anchor.right - width, innerWidth - width - gap)) + 'px';
+      $('button', panel).focus({ preventScroll: true });
+      dismissTools = new AbortController();
+      const options = { capture: true, signal: dismissTools.signal };
+      document.addEventListener('pointerdown', event => {
+        if (!panel.contains(event.target) && !toggle.contains(event.target)) closeTools();
+      }, options);
+      document.addEventListener('scroll', event => {
+        if (event.target.contains(toggle)) closeTools();
+      }, options);
+      window.addEventListener('resize', () => closeTools(), options);
     }
     let menu;
     function closePicker() {
@@ -174,14 +202,7 @@
       const picker = button.hasAttribute('data-reaction-picker');
       const fromMenu = menu?.contains(button);
       closePicker();
-      if (showTools) {
-        expanded = row;
-        button.setAttribute('aria-expanded', 'true');
-        const panel = $('.chat-extra', row);
-        panel.hidden = false;
-        $('button', panel).focus();
-        return;
-      }
+      if (showTools) return openTools(row, button);
       if (button.hasAttribute('data-quote')) return jump(find(button.dataset.quote));
       if (button.hasAttribute('data-chat-private')) return privateChatMessage(row.dataset.handle, row.dataset.author, row);
       if (button.hasAttribute('data-chat-reply')) {
