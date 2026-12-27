@@ -56,8 +56,75 @@ async fn shipped_defaults_match_the_rules_crates_and_the_specification() {
     assert!(settings.fleet.noob_protection_enabled);
     assert_eq!(settings.fleet.noob_protection_points, 5_000);
     assert_eq!(settings.fleet.noob_protection_multiplier_milli, 5_000);
-    assert_eq!(settings.economy.max_units_per_order, 100_000);
+    assert_eq!(settings.economy.max_units_per_order, 10_000_000);
     assert_eq!(settings.economy.max_waiting_unit_orders, 10);
+}
+
+#[tokio::test]
+async fn shipyard_limit_upgrade_preserves_custom_values_and_scoped_overrides() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let actor = admin(&database).await;
+    let key = "ships.max_units_per_order";
+    client.batch_execute(
+        "UPDATE config_parameters SET default_value='100000', current_value='900000', max_value=1000000
+         WHERE parameter_key='ships.max_units_per_order';
+         UPDATE universes SET game_settings = game_settings || jsonb_build_object('ships.max_units_per_order', '100000')
+         WHERE id=1;"
+    ).await.unwrap();
+    client
+        .batch_execute(include_str!(
+            "../../../database/sql/steps/390_shipyard_order_limit.sql"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .balance_settings()
+            .await
+            .unwrap()
+            .economy
+            .max_units_per_order,
+        900_000
+    );
+    database
+        .set_setting(key, "100000000", actor, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .balance_settings()
+            .await
+            .unwrap()
+            .economy
+            .max_units_per_order,
+        100_000_000
+    );
+    for bad in ["0", "1.5", "100000001"] {
+        assert!(matches!(
+            database.set_setting(key, bad, actor, None).await,
+            Err(SettingChangeError::Invalid(_))
+        ));
+    }
+    database.reset_setting(key, actor, None).await.unwrap();
+    assert_eq!(
+        database
+            .balance_settings()
+            .await
+            .unwrap()
+            .economy
+            .max_units_per_order,
+        10_000_000
+    );
+    let scoped = database
+        .universe_settings(1)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.key == key)
+        .unwrap();
+    assert_eq!(scoped.value.as_deref(), Some("100000"));
 }
 
 /// "Use Default" must work for every setting, so every default must be valid.

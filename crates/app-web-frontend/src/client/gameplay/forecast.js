@@ -364,12 +364,7 @@
     const form = $('.unit-form', line.closest('.order-card'));
     const button = form && $('[data-most]', form);
     const why = most ? '' : blocked || t('tooltips.unit_short');
-    if (!button || (button.dataset.most === String(most) && (!why || button.dataset.tip === why))) return;
-    button.dataset.most = most;
-    button.textContent = t('gameplay.most', { amount: formatCompact(most) });
-    button.setAttribute('aria-label', t('gameplay.most_named', { name: unitName(form.dataset.unit), amount: most }));
-    refuse(button, why);
-    if (most && formatCompact(most) !== formatNumber(most)) button.dataset.tip = formatNumber(most);
+    if (button) showUnitMax(button, unitName(form.dataset.unit), most, why);
   }
 
   /** One storage of a colony, live. */

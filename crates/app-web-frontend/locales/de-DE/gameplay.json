@@ -83,6 +83,7 @@
   "gameplay.cancelled_refund": "Auftrag abgebrochen. Zurückerhalten: {amounts}.",
   "gameplay.cancelled_free": "Auftrag abgebrochen. Es war noch nichts bezahlt.",
   "gameplay.amount_named": "Anzahl: {name}",
+  "gameplay.remove_units": "{name} um {amount} reduzieren",
   "gameplay.add_units": "{name}: Menge um {amount} erhöhen",
   "gameplay.most": "Max. {amount}",
   "gameplay.most_named": "Das Meiste eintragen, das du bezahlen kannst: {amount} {name}",

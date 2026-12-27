@@ -96,3 +96,25 @@ test('missile slots restrict orders even when all resources are present', () => 
   assert.equal(Number(most.dataset.most), 1);
   assert.equal(tick(limits, '1'), true);
 });
+
+test('quantity steps scale across millions and reverse at every boundary', () => {
+  const src = read('src/client/gameplay/shared.js');
+  const step = new Function(src.slice(src.indexOf('  function unitStep('), src.indexOf('  function unitQuantityButtons')) + 'return unitStepTarget;')();
+  const max = 100000000;
+  const path = [0];
+  while (path.at(-1) < max) {
+    const next = step(path.at(-1), 1, max);
+    assert.ok(next > path.at(-1) && path.length < 120);
+    assert.equal(step(next, -1, max), path.at(-1));
+    path.push(next);
+  }
+  assert.deepEqual(path.slice(0, 25), [0,1,2,3,4,5,10,15,20,25,50,75,100,150,200,250,300,400,500,600,700,800,900,1000,1250]);
+  assert.equal(step(1000000,1,max),1250000);
+  assert.equal(step(2500000,1,max),3000000);
+  assert.equal(step(5000000,1,max),6000000);
+  assert.equal(step(999999,1,max),1000000);
+  assert.equal(step(300,1,321),321);
+  assert.equal(step(321,-1,321),300);
+  assert.equal(step(0,-1,max),0);
+  assert.equal(step(max,1,max),max);
+});

@@ -155,7 +155,7 @@ pub const FACTS: &[Fact] = &[
     setting(
         "units_per_order",
         Number,
-        100_000.0,
+        10_000_000.0,
         "ships.max_units_per_order",
     ),
     setting(

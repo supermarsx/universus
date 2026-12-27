@@ -753,7 +753,7 @@ async fn defences_are_ordered_and_cancelled_through_the_routes() {
         body["error"],
         "Insufficient resources or available energy. Missing: 1000 metal"
     );
-    let (status, _) = order("rocketLauncher", 100_001).await;
+    let (status, _) = order("rocketLauncher", 10_000_001).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = order("rocketLauncher", 2).await;
     assert_eq!(status, StatusCode::OK);

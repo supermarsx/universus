@@ -84,6 +84,7 @@
   "gameplay.cancelled_refund": "Ordre annulé. Vous avez récupéré {amounts}.",
   "gameplay.cancelled_free": "Ordre annulé. Rien n’avait été payé.",
   "gameplay.amount_named": "Quantité\u00a0: {name}",
+  "gameplay.remove_units": "Réduire la quantité de {name} de {amount}",
   "gameplay.add_units": "{name} : augmenter la quantité de {amount}",
   "gameplay.most": "Max. {amount}",
   "gameplay.most_named": "Saisir le maximum que vous pouvez payer\u00a0: {amount} {name}",

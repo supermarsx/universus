@@ -298,7 +298,7 @@ test('unit quantity buttons preview without submitting, respect limits and use l
     const t = (key, vars = {}) => texts[key].replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
     const escapeHtml = String, numeric = Number, language = 'en-US', signedOutHandlers = new Set();
     const formatNumber = String, formatCompact = String, art = { html: () => '<span class="art"></span>' };
-    const icon = String, thingLink = String, costList = cost => '<ul class="cost"><li>'+cost.metal+'</li></ul>', formatDuration = String;
+    const icon = name => ['minus','plus','quantity-max'].includes(name) ? '<svg class="icon"><use href="#'+name+'"/></svg>' : name, thingLink = String, costList = cost => '<ul class="cost"><li>'+cost.metal+'</li></ul>', formatDuration = String;
     const $ = (s, root = document) => root.querySelector(s), $$ = (s, root = document) => [...root.querySelectorAll(s)];
     const resourceName = String;
     const feedback = (form, text) => $('.form-feedback', form).textContent = text;
@@ -309,27 +309,42 @@ test('unit quantity buttons preview without submitting, respect limits and use l
     ${shared}
     const orderTip = () => ({title:'Cost'});
     const options = [{ shipType:'smallCargo', metal: 20, buildTimeSeconds: 30, maxPerOrder: 111 }, { shipType:'rocketLauncher', metal: 10, buildTimeSeconds: 45, maxPerPlanet: 1 }];
-    document.body.innerHTML = '<ul class="order-grid">' + options.map(option => unitCard(option, {metal: 100}, 0)).join('') + '</ul>';
+    document.body.innerHTML = '<div hidden>' + ${JSON.stringify(read('static/icons.svg'))} + '</div><ul class="order-grid">' + options.map(option => unitCard(option, {metal: 100}, 0)).join('') + '</ul>';
     document.addEventListener('submit', event => { event.preventDefault(); window.sent++; }, true);
     wireUnitForms(document, options, () => {}, () => {});
   })()`);
   const result = await page.js(`(() => {
     const form = document.querySelector('.unit-form'), input = form.querySelector('input');
-    const [one, ten, hundred, max] = form.querySelectorAll('.unit-steps button');
-    one.click(); ten.click(); hundred.click(); ten.click();
-    const values = [input.value, one.getAttribute('aria-disabled')];
+    const [minus, plus, max] = form.querySelectorAll('.unit-steps button');
+    const delta = button => (button === minus ? '−' : '+') + button.dataset.tip.match(/[0-9]+/)[0];
+    const values = [minus.disabled, delta(plus)];
+    for (let n=0;n<5;n++) plus.click();
+    values.push(input.value,delta(minus),delta(plus));
+    plus.click(); plus.click(); plus.click(); plus.click();
+    values.push(input.value,delta(minus),delta(plus));
+    plus.click(); plus.click(); plus.click();
+    values.push(input.value,delta(plus));
+    plus.click(); plus.click();
+    values.push(input.value,plus.getAttribute('aria-disabled'));
+    minus.click();
+    values.push(input.value);
     max.dataset.most = '8'; max.click();
-    values.push(input.value, one.hasAttribute('aria-disabled'));
-    input.value = '10'; input.dispatchEvent(new Event('input')); one.click();
-    const defence = document.querySelectorAll('.unit-form')[1];
-    defence.querySelector('[data-add-units="10"]').click();
-    return [...values, input.value, defence.querySelector('input').value, window.previews, window.sent];
+    values.push(input.value, delta(minus), delta(plus));
+    input.value = '11'; input.dispatchEvent(new Event('input'));
+    return [...values,window.sent];
   })()`);
-  assert.deepEqual(result, ['111', 'true', '8', false, '11', '', 6, 0]);
+  assert.deepEqual(result, [true,'+1','5','−1','+5','25','−5','+25','100','+11','111','true','100','8','−3','+2',0]);
   assert.deepEqual(await page.js(`[...document.querySelectorAll('.unit-totals > *')].map(e=>e.textContent.trim())`),
     ['Total cost','220','Total duration','clock330']);
-  await page.js("document.querySelectorAll('.unit-form')[1].querySelector('[data-add-units]').click()");
+  await page.js("document.querySelectorAll('.unit-form')[1].querySelector('[data-unit-step=\"1\"]').click()");
   assert.equal(await page.js("document.querySelectorAll('.unit-totals .order-time')[1].textContent"), 'clock45');
+  assert.deepEqual(await page.js(`(() => {
+    const form=document.querySelectorAll('.unit-form')[1];
+    const [minus,plus]=form.querySelectorAll('[data-unit-step]');
+    const blocked=plus.getAttribute('aria-disabled');
+    minus.click();
+    return [blocked, form.querySelector('input').value, minus.disabled, form.querySelector('[data-unit-total]').hidden];
+  })()`), ['true','',true,true]);
   assert.ok(await page.js(`(() => {
     const input=document.querySelector('.unit-form input');
     input.value='';input.dispatchEvent(new Event('input'));
@@ -337,6 +352,11 @@ test('unit quantity buttons preview without submitting, respect limits and use l
   })()`));
   for (const width of [320, 390, 768, 1024]) {
     await page.size(width, 740, width < 500);
+    assert.ok(await page.js(`[...document.querySelectorAll('.unit-steps')].every(group => {
+      const rects = [...group.children].map(node=>node.getBoundingClientRect());
+      return group.querySelectorAll('button .icon').length === 3 && group.children[1].tagName === 'INPUT' &&
+        rects.every((r,i) => r.height === rects[0].height && (!i || Math.abs(rects[i-1].right-r.left) < 1));
+    })`));
     assert.ok(await page.js(`[...document.querySelectorAll('.unit-steps button')].every(button => button.scrollWidth <= button.clientWidth + 1 && button.getBoundingClientRect().right <= innerWidth)`));
   }
   assert.deepEqual(page.errors, []);
@@ -374,9 +394,9 @@ test('bulk rows reserve shared stock, block overspending and preserve priority',
   })()`);
   const result = await page.js(`(() => {
     const [a,b] = document.querySelectorAll('tbody tr'), submit = document.querySelector('button[type=submit]');
-    a.querySelector('[data-add-units="1"]').click();
+    a.querySelector('[data-unit-step="1"]').click();
     const max = b.querySelector('[data-most]').dataset.most;
-    b.querySelector('[data-add-units="10"]').click();
+    for (let i=0;i<6;i++) b.querySelector('[data-unit-step="1"]').click();
     const blocked = submit.disabled;
     b.querySelector('[data-most]').click();
     b.querySelector('[data-first]').click();

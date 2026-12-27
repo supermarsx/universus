@@ -229,29 +229,76 @@
     return Math.max(0, Math.min(units.max, ...paid));
   }
 
-  // The steps let a player price a future order up to the physical limit.
-  // Max is the affordable amount right now, updated by the live stock forecast.
-  function unitQuantityButtons(name, most, units) {
-    const why = most >= 1 ? '' : refusal(unitBlock(units, 1) || t('tooltips.unit_short'));
-    const short = formatCompact(most);
-    const steps = [1, 10, 100].map(amount =>
-      `<button type="button" class="secondary compact-button" data-add-units="${amount}" aria-label="${escapeHtml(t('gameplay.add_units', { name, amount }))}"${refusal(unitBlock(units, amount))}>+${amount}</button>`
-    ).join('');
-    return `<div class="unit-steps" role="group" aria-label="${escapeHtml(t('gameplay.amount_named', { name }))}">${steps}<button type="button" class="secondary compact-button" data-most="${most}"${why || (short === formatNumber(most) ? '' : tipText(formatNumber(most)))} aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}">${escapeHtml(t('gameplay.most', { amount: short }))}</button></div>`;
+  // At a boundary, subtract using the preceding range and add using the
+  // next one. Typed counts and odd order limits stop at the nearest step.
+  function unitStep(count, direction) {
+    const n = Math.max(0, direction < 0 ? count - 1 : count);
+    if (n < 5) return 1;
+    if (n < 25) return 5;
+    if (n < 100) return 25;
+    if (n < 300) return 50;
+    if (n < 1000) return 100;
+    const scale = 10 ** Math.floor(Math.log10(n));
+    return n < 2.5 * scale ? scale / 4 : n < 5 * scale ? scale / 2 : scale;
+  }
+
+  function unitStepTarget(count, direction, max) {
+    const step = unitStep(count, direction);
+    const target = direction < 0 ? (Math.ceil(count / step) - 1) * step : (Math.floor(count / step) + 1) * step;
+    return Math.max(0, Math.min(target, max));
+  }
+
+  // Steps price a future order. Max is the affordable amount right now.
+  function unitQuantityButtons(name, most, units, field = '') {
+    const label = escapeHtml(t('gameplay.amount_named', { name }));
+    const why = most ? '' : unitBlock(units, 1) || t('tooltips.unit_short');
+    const down = t('gameplay.remove_units', { name, amount: 1 });
+    const up = t('gameplay.add_units', { name, amount: 1 });
+    return `<div class="unit-steps" role="group" data-unit-name="${escapeHtml(name)}" aria-label="${label}">
+      <button type="button" class="secondary compact-button" data-unit-step="-1" aria-label="${escapeHtml(down)}" disabled>${icon('minus')}</button>
+      <input ${field ? `id="${field}" name="quantity" required` : units.reason || !units.max ? 'disabled' : ''} type="number" min="${field ? 1 : 0}" max="${units.max}" inputmode="numeric" placeholder="0" step="1" aria-label="${label}">
+      <button type="button" class="secondary compact-button" data-unit-step="1" aria-label="${escapeHtml(up)}"${refusal(unitBlock(units, 1)) || tipText(up)}>${icon('plus')}</button>
+      <button type="button" class="secondary compact-button" data-most="${most}" aria-label="${escapeHtml(t('gameplay.most_named', { name, amount: most }))}"${refusal(why) || tipText(t('gameplay.most', { amount: most }))}>${icon('quantity-max')}</button>
+    </div>`;
+  }
+
+  function showUnitMax(button, name, most, reason) {
+    if (button.dataset.most === String(most) && (!reason || button.dataset.tip === reason)) return;
+    button.dataset.most = most;
+    button.setAttribute('aria-label', t('gameplay.most_named', { name, amount: most }));
+    refuse(button, reason);
+    if (!reason) button.dataset.tip = t('gameplay.most', { amount: most });
   }
 
   function wireUnitQuantity(container, input, units) {
-    const steps = $$('[data-add-units]', container);
+    const steps = $$('[data-unit-step]', container);
+    const name = $('.unit-steps', container).dataset.unitName;
     const quantity = () => Number.isSafeInteger(input.valueAsNumber) && input.valueAsNumber > 0 ? input.valueAsNumber : 0;
-    const update = () => steps.forEach(button => refuse(button, unitBlock(units, quantity() + Number(button.dataset.addUnits))));
+    const update = () => {
+      const count = quantity();
+      for (const button of steps) {
+        const direction = Number(button.dataset.unitStep);
+        const down = direction < 0;
+        button.disabled = down && !count;
+        const target = unitStepTarget(count, direction, units.max);
+        const amount = Math.abs(target - count) || unitStep(count, direction);
+        const label = t(down ? 'gameplay.remove_units' : 'gameplay.add_units', { name, amount });
+        button.setAttribute('aria-label', label);
+        const reason = down ? units.reason : unitBlock(units, count + amount);
+        refuse(button, reason);
+        if (!reason) button.dataset.tip = label;
+      }
+    };
     input.addEventListener('input', update);
     update();
     for (const button of [...steps, $('[data-most]', container)]) {
       button.addEventListener('click', () => {
         if (button.getAttribute('aria-disabled') === 'true') return;
-        const amount = button.dataset.addUnits ? quantity() + Number(button.dataset.addUnits) : Number(button.dataset.most);
-        if (unitBlock(units, amount)) return;
-        input.value = String(amount);
+        const direction = Number(button.dataset.unitStep);
+        const amount = direction ? unitStepTarget(quantity(), direction, units.max) : Number(button.dataset.most);
+        if (amount === 0 && direction < 0) input.focus({ preventScroll: true });
+        else if (unitBlock(units, amount)) return;
+        input.value = amount ? String(amount) : '';
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
     }
@@ -275,7 +322,7 @@
       symbol: `u-${key}`, title: name, about: aboutUnit(key), key,
       badge: ownedChip(held),
       cost: { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium }, stock, units, seconds: option.buildTimeSeconds,
-      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate><label class="sr-only" for="${field}">${escapeHtml(t('gameplay.amount_named', { name }))}</label><input id="${field}" name="quantity" type="number" inputmode="numeric" min="1" step="1" required max="${units.max}" placeholder="0">${unitQuantityButtons(name, most, units)}<div data-unit-total role="status" aria-atomic="true" hidden></div><button type="submit"${refusal(unitBlock(units, 0) || t('gameplay.whole_number'))} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
+      action: `<form method="post" class="unit-form" data-unit="${escapeHtml(option.shipType)}" novalidate>${unitQuantityButtons(name, most, units, field)}<div data-unit-total role="status" aria-atomic="true" hidden></div><button type="submit"${refusal(unitBlock(units, 0) || t('gameplay.whole_number'))} aria-label="${escapeHtml(t('gameplay.order_named', { name }))}">${escapeHtml(t('gameplay.order'))}</button><p class="form-feedback" role="status"></p></form>`
     });
   }
 

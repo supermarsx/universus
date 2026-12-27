@@ -1569,6 +1569,50 @@ async fn units_arrive_one_by_one_and_a_cancel_refunds_the_rest() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shipyard_limit_large_orders_quote_debit_and_deliver_without_truncation() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Industrial").await;
+    let amount = 100_000_000_i64;
+    client
+        .execute(
+            "UPDATE planets SET metal=$2, shipyard=15, nanite_factory=12 WHERE id=$1",
+            &[&player.planet_id, &(amount * 2_000 + 5_000)],
+        )
+        .await
+        .unwrap();
+    let context = || async {
+        database
+            .gameplay_order_context(&player.user, &player.planet)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let unit = Unit::RocketLauncher;
+    let quote = |state: &platform_db::GameplayOrderContext, count| {
+        platform_db::quotes::unit_quote(&player.user, state, unit, count)
+    };
+    let default = context().await;
+    assert!(quote(&default, 10_000_000).is_ok());
+    assert!(quote(&default, 10_000_001).is_err());
+    set_setting(&client, "ships.max_units_per_order", "100000000").await;
+    let maximum = context().await;
+    assert!(quote(&maximum, amount + 1).is_err());
+    let input = quote(&maximum, amount).unwrap();
+    assert_eq!(input.metal_cost, 200_000_000_000);
+    assert_eq!(input.duration_seconds, amount);
+    database.gameplay_enqueue_ships(&input).await.unwrap();
+    assert_eq!(player.planet(&database).await.metal, 5000);
+    pass_time(&client, "shipyard_queue", amount as f64 + 1.0).await;
+    database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!(
+        player.planet(&database).await.defences["rocket_launcher"],
+        amount
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn waiting_orders_are_limited_and_follow_without_a_gap() {
     let db = TestDatabase::create().await;
     let client = db.client().await;
@@ -1625,7 +1669,7 @@ async fn waiting_orders_are_limited_and_follow_without_a_gap() {
     ));
     assert!(matches!(
         player
-            .order(&database, Unit::RocketLauncher, 100_001, 100)
+            .order(&database, Unit::RocketLauncher, 10_000_001, 1)
             .await,
         Err(GameplayWriteError::Invalid(_))
     ));

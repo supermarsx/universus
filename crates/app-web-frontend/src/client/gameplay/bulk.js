@@ -26,8 +26,7 @@
       return `<tr data-bulk-key="${escapeHtml(key)}">
         <th scope="row">${icon('u-' + key)} ${escapeHtml(name)}<small>${escapeHtml(t('gameplay.overview.stationed'))} · ${formatNumber(have)}</small>
         <button type="button" class="link-button" data-first aria-label="${escapeHtml(t('social.bulk.first') + ' · ' + name)}">${escapeHtml(t('social.bulk.first'))}</button></th>
-        <td><input type="number" min="0" max="${units.max}" inputmode="numeric" placeholder="0" step="1" aria-label="${escapeHtml(t('gameplay.amount_named', { name }))}"${units.reason || !units.max ? ' disabled' : ''}>
-        ${unitQuantityButtons(name, 0, units)}</td>
+        <td>${unitQuantityButtons(name, 0, units)}</td>
         <td data-line></td></tr>`;
     }).join('');
     return `<form class="panel bulk-form" method="post" novalidate>
@@ -67,13 +66,7 @@
         const count = Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0;
         const remaining = Object.fromEntries(STOCKS.map(key => [key, present[key] - plan.total[key] + count * numeric(option[key])]));
         const most = mostUnits(option, remaining, units);
-        const max = $('[data-most]', row);
-        if (max.dataset.most !== String(most)) {
-          max.dataset.most = most;
-          max.textContent = t('gameplay.most', { amount: formatCompact(most) });
-          max.setAttribute('aria-label', t('gameplay.most_named', { name: unitName(option.shipType), amount: most }));
-          refuse(max, most ? '' : units.reason || t('tooltips.unit_short'));
-        }
+        showUnitMax($('[data-most]', row), unitName(option.shipType), most, most ? '' : units.reason || t('tooltips.unit_short'));
         const why = quantity === 0 ? units.reason : unitBlock(units, quantity);
         input.setAttribute('aria-invalid', String(Boolean(why && !input.disabled)));
         const cost = Object.fromEntries(STOCKS.map(key => [key, numeric(option[key]) * (count || 1)]));

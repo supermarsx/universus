@@ -50,7 +50,7 @@ Ships are built on the page Shipyard. You order a number, pay for all of them at
 | Pathfinder | 8,000 | 13,000 | 4,000 | Shipyard 6, Impulse drive 5, Astrophysics 3 |
 | Crawler | 3,500 | 1,500 | 800 | Shipyard 4, Energy technology 4, Laser technology 3 |
 
-One order can hold up to 100,000\* units, and up to 10\* orders can wait at one place.
+One order can hold up to 10,000,000\* units, and up to 10\* orders can wait at one place.
 
 ## How strong they are
 
