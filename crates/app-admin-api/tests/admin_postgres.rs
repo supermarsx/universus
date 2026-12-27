@@ -3068,6 +3068,53 @@ async fn staff_chat_keeps_channels_and_content_inside_their_universe() {
             .await,
         0
     );
+    let change = |id: i64, revision: i32, archived: bool| json!({"universeId":2,"edit":{"id":id,"name":"Dispatch","revision":revision,"archived":archived}});
+    assert_eq!(
+        site.call(create, &scoped, Some(change(id, 1, true)))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        site.call(create, &boss, Some(change(200, 1, true))).await.0,
+        404
+    );
+    assert_eq!(
+        site.call(create, &boss, Some(change(101, 1, true))).await.0,
+        404
+    );
+    let archived = site.change(create, &boss, change(id, 1, true)).await;
+    assert_eq!(archived["channel"]["revision"], 2);
+    assert_eq!(archived["channel"]["name"], "Dispatch");
+    assert_eq!(
+        site.change(create, &boss, change(id, 1, true)).await,
+        archived
+    );
+    assert_eq!(
+        site.call(create, &boss, Some(change(id, 1, false))).await.0,
+        409
+    );
+    assert_eq!(
+        site.call(
+            &post,
+            &boss,
+            Some(json!({"commandId":"message-002","text":"late"}))
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(
+        site.read(&format!("{channels}/{id}/lines"), &boss).await["lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        site.change(create, &boss, change(id, 2, false)).await["channel"]["archived"],
+        false
+    );
     let rooms = site.read(channels, &scoped).await;
     assert_eq!(rooms["channels"].as_array().unwrap().len(), 1);
     assert_eq!(rooms["scopes"][0]["canCreate"], false);

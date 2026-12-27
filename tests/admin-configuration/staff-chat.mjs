@@ -36,8 +36,13 @@ try {
       const body = JSON.parse(options.body || '{}');
       if (options.method === 'POST') sent.push({ universeId, path, body });
       if (path === '/api/admin/chat/channels') {
-        if (!body.name) return { channels, scopes };
-        const channel = { id: 2, name: body.name, universeId, universeName: 'U' + universeId };
+        if (body.edit) {
+          const room = channels.find(row => row.universeId === universeId && row.id === body.edit.id);
+          Object.assign(room, body.edit, { revision: room.revision + 1 });
+          return { channel: room };
+        }
+        if (!body.name) return { channels: structuredClone(channels), scopes };
+        const channel = { id: 2, revision: 1, name: body.name, universeId, universeName: 'U' + universeId };
         channels.push(channel);
         messages[universeId + '/2'] = [];
         return { channel };
@@ -70,10 +75,26 @@ try {
   assert(await tab.until(input + '.value === "draft"'));
   await tab.click('summary');
   assert.equal(await tab.js('document.querySelector("details select").options.length'), 1);
+  assert.equal(await tab.js('document.querySelector("[data-manage]").hidden'), true);
   await tab.set('details input', 'New channel');
   await tab.click('details button');
   assert(await tab.until('document.querySelector("h2").textContent.includes("New channel")'));
   assert(await tab.js('sent[1].universeId === 2 && sent[1].body.universeId === 2'));
+  await tab.set('.staff-compose textarea', 'still a draft');
+  await tab.click('[data-manage] summary');
+  assert(await tab.until('document.querySelector("[data-manage] input").value === "New channel"'));
+  await tab.set('[data-manage] input', 'Dispatch');
+  await tab.set('[data-manage] select', 'archived');
+  await tab.click('[data-manage] button');
+  assert(await tab.until('document.querySelector("h2").textContent.includes("Dispatch")'));
+  assert.equal(await tab.js(input + '.disabled'), true);
+  await tab.click('[data-manage] summary');
+  assert(await tab.until('document.querySelector("[data-manage] select").value === "archived"'));
+  await tab.set('[data-manage] select', 'open');
+  await tab.click('[data-manage] button');
+  assert(await tab.until('!' + input + '.disabled'));
+  assert.equal(await tab.js(input + '.value'), 'still a draft');
+  assert.equal(await tab.js('sent[3].body.edit.revision'), 2);
   assert(await tab.js('document.documentElement.scrollWidth <= innerWidth'));
   assert.deepEqual(tab.errors, []);
   console.log('Staff chat channel isolation, live drafts, escaping, sending, creation and phone width passed');

@@ -4,7 +4,7 @@
     const label = key => escapeHtml(t(key));
     const keyOf = channel => `${channel.universeId}/${channel.id}`;
     const headers = universeId => ({ 'X-Universus-Universe': String(universeId) });
-    const nameOf = channel => channel.isGeneral ? t('admin.chat.general') : channel.name;
+    const nameOf = channel => channel.isGeneral ? t('admin.chat.general') : channel.name + (channel.archived ? ' · ' + t('admin.chat.archived') : '');
     const drafts = new Map();
     const commands = new Map();
     let channels = [];
@@ -15,6 +15,8 @@
     let busy = false;
     let pending = false;
     let sending = false;
+    let manageable = new Set();
+    let editing;
     loading(root, t('admin.chat.loading'));
     let initial;
     try { initial = await staffApi('/api/admin/chat/channels'); } catch (error) { return failure(root, error); }
@@ -32,6 +34,18 @@
         </form></details>
       <p class="callout" data-missing hidden>${label('admin.chat.missing')}</p>
       <h2 dir="auto"></h2>
+      <details data-manage hidden><summary>${label('admin.chat.manage')}</summary>
+        <form class="staff-chat-bar" method="post">
+          <label>${label('admin.chat.name')}<input name="rename" maxlength="48" autocomplete="off" required></label>
+          <label>${label('admin.chat.state')}<select name="state">
+            <option value="open">${label('admin.chat.open')}</option>
+            <option value="archived">${label('admin.chat.archived')}</option>
+          </select></label>
+          <button type="submit">${label('admin.chat.save')}</button>
+        </form>
+        <p class="field-hint">${label('admin.chat.archive_hint')}</p>
+      </details>
+      <p class="callout" data-readonly hidden>${label('shell.error.staff_chat_archived')}</p>
       <div class="staff-log" role="log" aria-live="polite" aria-relevant="additions" tabindex="0" aria-label="${label('admin.chat.title')}"></div>
       <button type="button" class="secondary compact-button" data-jump hidden>${label('admin.chat.jump')}</button>
       <p role="status" class="form-feedback" data-state></p>
@@ -42,6 +56,8 @@
       <p class="field-hint">${label('admin.chat.hint')}</p></div>`;
     const picker = $('[data-channel]', root);
     const create = $('details form', root);
+    const manager = $('[data-manage]', root);
+    const editor = $('form', manager);
     const scope = create.elements.universe;
     const compose = $('.staff-compose', root);
     const message = compose.elements.message;
@@ -57,13 +73,17 @@
     const clear = () => { status.classList.remove('is-error'); status.textContent = ''; };
     const enable = () => {
       picker.disabled = sending || !channels.length;
-      message.disabled = sending || !current;
+      message.disabled = sending || !current || Boolean(current.archived);
+      $('[data-readonly]', root).hidden = !current?.archived;
+      manager.hidden = !current || current.isGeneral || !manageable.has(current.universeId);
+      for (const field of editor.elements) field.disabled = sending || manager.hidden;
       $('button', compose).disabled = message.disabled || !message.value.trim();
       $('button', create).disabled = sending;
       create.elements.channel.disabled = sending;
       scope.disabled = sending;
     };
     function choose(channel) {
+      manager.open = false;
       if (current) drafts.set(keyOf(current), message.value);
       current = channel;
       picker.value = current ? keyOf(current) : '';
@@ -80,6 +100,7 @@
       channels = rows;
       const title = row => `${row.name} (#${row.id})`;
       const allowed = scopes.filter(item => item.canCreate);
+      manageable = new Set(allowed.map(item => item.id));
       const option = (id, name) => `<option value="${escapeHtml(id)}" dir="auto">${escapeHtml(name)}</option>`;
       const options = scopes.map(item => `<optgroup label="${escapeHtml(title(item))}">${channels
         .filter(row => row.universeId === item.id)
@@ -93,7 +114,13 @@
       const next = channels.find(row => keyOf(row) === selected);
       // A missing shard must never redirect a draft to a different universe.
       if (!current || !next || keyOf(current) !== selected) choose(next || (!selected ? channels[0] : null));
-      else picker.value = selected;
+      else {
+        picker.value = selected;
+        if (current.revision !== next.revision) {
+          current = next;
+          $('h2', root).textContent = current.universeName + ' · #' + nameOf(current);
+        }
+      }
       enable();
     }
     function append(lines, own) {
@@ -137,7 +164,7 @@
     }
 
     async function write(form, target, value) {
-      if (sending || !value) return;
+      if (sending || !value || target?.archived) return;
       sending = true;
       enable();
       clear();
@@ -193,6 +220,28 @@
     create.addEventListener('submit', event => {
       event.preventDefault();
       if (scope.value) write(create, null, create.elements.channel.value.trim());
+    });
+    $('summary', manager).addEventListener('click', () => {
+      if (manager.open || manager.hidden || !current) return;
+      editing = { ...current };
+      editor.elements.rename.value = editing.name;
+      editor.elements.state.value = editing.archived ? 'archived' : 'open';
+    });
+    editor.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (sending || manager.hidden || !manager.open || !editing || keyOf(editing) !== keyOf(current)) return;
+      const { universeId, id, revision } = editing;
+      const edit = { id, revision, name: editor.elements.rename.value.trim(), archived: editor.elements.state.value === 'archived' };
+      sending = true;
+      enable();
+      try {
+        await staffApi('/api/admin/chat/channels', { method: 'POST', headers: headers(universeId), body: jsonBody({ universeId, edit }) });
+        manager.open = false;
+        clear();
+        await read({ refresh: true });
+        $('summary', manager).focus();
+      } catch (error) { failed(error); }
+      finally { sending = false; enable(); }
     });
     list(initial);
     page.refreshChat = () => read({ refresh: true });

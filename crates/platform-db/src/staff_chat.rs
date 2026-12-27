@@ -71,11 +71,14 @@ impl Database {
             channels.push(room(id * 100, "General", name));
         }
         for r in db.query(
-            "SELECT c.id,c.name,u.name FROM staff_chat_channels c JOIN universes u ON u.id=c.scope_id
+            "SELECT c.id,c.name,u.name,c.archived,c.revision FROM staff_chat_channels c JOIN universes u ON u.id=c.scope_id
             WHERE scope_id=ANY($1) AND u.merged_into IS NULL ORDER BY c.id",
             &[&allowed],
         ).await? {
-            channels.push(room(r.get(0),r.get(1),r.get(2)));
+            let mut channel = room(r.get(0),r.get(1),r.get(2));
+            channel["archived"]=json!(r.get::<_,bool>(3));
+            channel["revision"]=json!(r.get::<_,i32>(4));
+            channels.push(channel);
         }
         Ok(json!({"channels":channels,"scopes":scopes}))
     }
@@ -143,6 +146,83 @@ impl Database {
         action.set_target_id(id);
         action.finish(None, Some(json!({"channelId":id}))).await?;
         Ok(json!({"channel":room(id,name, &universe)}))
+    }
+
+    /// Room zero is synthetic. A change targets an existing custom room and
+    /// its exact revision, under the same lock as creation and posting.
+    pub async fn edit_staff_channel(
+        &self,
+        actor: &StaffActor,
+        scope: i64,
+        id: i64,
+        revision: i32,
+        name: &str,
+        archived: bool,
+    ) -> Result<Value, StaffError> {
+        if actor.is_mcp() || actor.user_id().is_none() {
+            return Err(StaffError::PermissionDenied);
+        }
+        if scope <= 0 || id / 100 != scope || id % 100 == 0 {
+            return Err(StaffError::NotFound);
+        }
+        let name = name.trim();
+        if !(1..=48).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+            return Err(StaffError::Invalid("staff_chat_name"));
+        }
+        let mut client = self.pool.get().await?;
+        let action = StaffAction::begin(
+            &mut client,
+            actor,
+            StaffActionSpec {
+                name: "staff.chat.edit",
+                permission: Permission::AdminManage,
+                destructive: false,
+                reason: None,
+                target: StaffTarget::in_universe(scope, "staff_chat_channel", id, None),
+            },
+        )
+        .await?;
+        if !action.also_holds(Permission::StaffChat).await? {
+            return Err(StaffError::PermissionDenied);
+        }
+        let universe = lock_scope(&action, scope).await?;
+        let tx = action.transaction();
+        let row = tx
+            .query_opt(
+                "SELECT name,archived,revision FROM staff_chat_channels
+            WHERE scope_id=$1 AND id=$2 FOR UPDATE",
+                &[&scope, &id],
+            )
+            .await?
+            .ok_or(StaffError::NotFound)?;
+        let old_name: &str = row.get(0);
+        let old_archived: bool = row.get(1);
+        let version: i32 = row.get(2);
+        let mut channel = room(id, name, &universe);
+        channel["archived"] = json!(archived);
+        channel["revision"] = json!(version);
+        if name == old_name && archived == old_archived {
+            return Ok(json!({"channel":channel}));
+        }
+        if version != revision {
+            return Err(StaffError::Conflict("staff_chat_changed"));
+        }
+        if name.eq_ignore_ascii_case("General") || tx.query_opt(
+            "SELECT 1 FROM staff_chat_channels WHERE scope_id=$1 AND id<>$2 AND lower(name)=lower($3)",&[&scope,&id,&name]
+        ).await?.is_some(){return Err(StaffError::Conflict("staff_chat_name_taken"));}
+        tx.execute(
+            "UPDATE staff_chat_channels SET name=$2,archived=$3,revision=revision+1 WHERE id=$1",
+            &[&id, &name, &archived],
+        )
+        .await?;
+        channel["revision"] = json!(version + 1);
+        action
+            .finish(
+                Some(json!({"name":old_name,"archived":old_archived})),
+                Some(json!({"name":name,"archived":archived})),
+            )
+            .await?;
+        Ok(json!({"channel":channel}))
     }
 
     pub async fn staff_lines(
@@ -219,9 +299,16 @@ impl Database {
         lock_scope(&action, scope).await?;
         let tx = action.transaction();
         if channel % 100 != 0 {
-            tx.query_opt("SELECT 1 FROM staff_chat_channels WHERE id=$1", &[&channel])
+            let room = tx
+                .query_opt(
+                    "SELECT archived FROM staff_chat_channels WHERE id=$1",
+                    &[&channel],
+                )
                 .await?
                 .ok_or(StaffError::NotFound)?;
+            if room.get::<_, bool>(0) {
+                return Err(StaffError::Conflict("staff_chat_archived"));
+            }
         }
         if let Some(r) = tx.query_opt(
             "SELECT l.*,u.username,floor(extract(epoch FROM l.sent_at))::BIGINT AS sent FROM staff_chat_lines l

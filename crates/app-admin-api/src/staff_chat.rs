@@ -50,21 +50,46 @@ async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>)
 #[serde(rename_all = "camelCase")]
 struct NewChannel {
     universe_id: i64,
-    name: String,
+    name: Option<String>,
+    edit: Option<Edit>,
     #[serde(default)]
     command_id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    id: i64,
+    name: String,
+    archived: bool,
+    revision: i32,
 }
 async fn create(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Json(body): Json<NewChannel>,
 ) -> Response {
-    answer(
-        state
-            .database
-            .create_staff_channel(&staff.actor, body.universe_id, &body.name, &body.command_id)
-            .await,
-    )
+    match (body.name, body.edit) {
+        (Some(name), None) => answer(
+            state
+                .database
+                .create_staff_channel(&staff.actor, body.universe_id, &name, &body.command_id)
+                .await,
+        ),
+        (None, Some(edit)) => answer(
+            state
+                .database
+                .edit_staff_channel(
+                    &staff.actor,
+                    body.universe_id,
+                    edit.id,
+                    edit.revision,
+                    &edit.name,
+                    edit.archived,
+                )
+                .await,
+        ),
+        _ => staff_error(StaffError::Invalid("staff_chat_name")),
+    }
 }
 
 #[derive(Deserialize, Default)]
