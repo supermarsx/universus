@@ -321,7 +321,28 @@
 .shop-avatars.shop-y1 { --shop-y: 33.49835%; }
 .shop-avatars.shop-y2 { --shop-y: 66.50165%; }
 .shop-avatars.shop-y3 { --shop-y: 99.50495%; }
+.shop-legends {
+  /* Sample the central 97% of each tile, including on fractional pixels. */
+  background-image: var(--shop-legends); background-size: 412.371134% 412.371134%;
+  --shop-x: .49505%; --shop-y: .49505%; --glint: var(--ice);
+}
+.shop-legends.shop-x1 { --shop-x: 33.49835%; }
+.shop-legends.shop-x2 { --shop-x: 66.50165%; }
+.shop-legends.shop-x3 { --shop-x: 99.50495%; }
+.shop-legends.shop-y1 { --shop-y: 33.49835%; }
+.shop-legends.shop-y2 { --shop-y: 66.50165%; }
+.shop-legends.shop-y3 { --shop-y: 99.50495%; }
 .player-portrait > .shop-art { width: 100%; }
+button[aria-controls="account-menu"] > .shop-art { width: 2rem; border-radius: 50%; }
+.rank-player, .account-portrait { display: inline-flex; gap: .55rem; min-width: 0; align-items: center; overflow-wrap: anywhere; }
+.rank-player > .shop-art { width: 2.15rem; }
+.account-portrait { display: flex; flex-wrap: wrap; margin-block-start: var(--space-3); }
+.account-portrait > :is(.shop-art, .icon) { width: 4.5rem; height: 4.5rem; }
+.account-portrait .button-row { margin-inline-start: auto; }
+[data-account-avatars] .picture-choices { grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
+.matrix-sort { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block: .75rem; }
+.matrix-sort select { width: auto; max-width: 100%; }
+.matrix-sort .status-chip { margin-inline-start: auto; }
 .picture-choices {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
   gap: var(--space-3); margin-block-start: var(--space-3);
