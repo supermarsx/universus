@@ -2,12 +2,26 @@
 
 For the staff of a game. How to make the first administrator and find the address of the site is in [Installing](server-admin/install.md#first-administrator). Moderators find their daily work in the [moderator guide](moderator-guide/README.md).
 
+## Player-site scanner protection
+
+Open **Security / scanner protection** in server settings. Review the counts for path probes, scanner user agents, requests without browser identity, temporary blocks and denials. Counts start again whenever the player web process starts. They count requests and blocks, so a single visitor can account for several events.
+
+Start with **Monitor only** when adding a comma-separated list of scanner identifiers. Use specific names of 5–64 characters. A matching browser string alone cannot establish that a player is automating gameplay. Check normal signups, mobile browsers and your monitoring service before enforcing a new rule.
+
+When enforcement is active, matching requests receive a 404. By default three matches from the same public address in 90 seconds trigger a ten-minute block. If the web process sees only a private proxy address, matching requests are still rejected but that address is never quarantined. Review the trusted proxy settings if repeated matches never produce a block. Changing scanner rules clears temporary blocks when the web process picks up the new settings, normally within 30 seconds.
+
+## Rewards and seasonal dates
+
+In **Gameplay**, choose the daily check-in amount and the extra season bonus. Players claim on **Achievements** once per UTC date. Set extra dates as a comma-separated list such as `2027-01-01,2027-02-14`. A date inside a season earns the bonus once. Check universe overrides before changing the server default.
+
+Gift code validity applies to newly issued and replacement codes. The default is 30 days. Changing it leaves outstanding codes alone. If a code expires, the buyer can issue a replacement for the same unclaimed order. A successful claim closes that order.
+
 ## Signing in
 
 You sign in with the account you play with. The site also asks for the code of your authenticator app. Someone who may manage staff approves your second factor once, or gives you a code from the server.
 
 - The session ends after 15 minutes without use, and after 8 hours in any case.
-- Dangerous changes ask for a fresh code. That is meant so, not a fault.
+- For 30 minutes after verification you can reopen Admin in the same session. Activity does not extend this window. Locking ends reuse. Sensitive changes still check for fresh verification.
 - Do not pass on the address of the site, and do not bookmark it on shared machines. If somebody may know it, replace it on the page "Security".
 - Everything you do is in the audit log under your name, and so is opening personal data. Write reasons that a stranger can understand; the player may get to read some of them.
 - You cannot act on your own player account, nor on staff of your rank or above.
@@ -117,6 +131,8 @@ Switching demolition off blocks new orders immediately. If it is still off when 
 **Require two-factor authentication for purchases.** In global game settings, open Economy and enable "Require two-factor authentication (2FA) for purchases" (`auth.require_2fa_for_purchases`). It is off by default. Changing it also requires permission to manage security. Players must have verified their current second factor in the session they use to start or resume checkout, spend Dark Matter, send or accept gifts, activate premium effects or equip paid cosmetics. The rule applies even with a full discount. Players can still browse, decline gifts, remove cosmetics and check or cancel orders. Existing effects continue and payments already made still settle.
 
 **Check a paid gift.** Open the order under Payments. The buyer paid for the pack. For a direct gift, the recipient gets the Dark Matter when the payment settles. A code gift shows zero credited until another player redeems it. The details then show the recipient, redemption time and current credit. Staff with permission to read players can see names alongside account numbers.
+
+**Set the redemption deadline.** Edit “Gift code validity (days)” in global or universe gameplay settings. New codes last 30 days by default, configurable from 1 to 3,650 days. Each replacement uses the current setting. Changing it leaves earlier deadlines intact, including older codes issued without a deadline. An expired code cannot be redeemed, but the buyer can replace it.
 
 Only the buyer can generate a replacement code for a fully paid, unclaimed pack. Generating one invalidates the previous code. Staff cannot read codes or redirect gifts. Never ask a player to send a code in a ticket.
 
