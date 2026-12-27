@@ -78,6 +78,7 @@ pub struct PlayerLook {
     /// A missing choice follows the relevant global default.
     pub floating_chat: Option<bool>,
     pub chat_position: Option<String>,
+    pub chat_dock: Option<[i16; 2]>,
     pub chat_unread: Option<bool>,
     pub chat_auto_scroll: Option<bool>,
     pub dm_privacy: String,
@@ -104,6 +105,7 @@ pub struct OwnedTheme {
 /// `None` leaves a value as it is.
 #[derive(Debug, Clone, Default)]
 pub struct LookChange {
+    pub chat_dock: Option<[i16; 2]>,
     pub theme: Option<String>,
     pub theme_mode: Option<String>,
     /// Any value answers the question of [`PlayerLook::motion_asked`] as well.
@@ -138,6 +140,7 @@ fn read(row: Option<Row>) -> PlayerLook {
             backdrop: BACKDROPS[0].to_string(),
             floating_chat: None,
             chat_position: None,
+            chat_dock: None,
             chat_unread: None,
             chat_auto_scroll: None,
             dm_privacy: "everyone".into(),
@@ -187,6 +190,10 @@ fn read(row: Option<Row>) -> PlayerLook {
         backdrop: row.get("backdrop"),
         floating_chat: row.get("floating_chat"),
         chat_position: row.get("chat_position"),
+        chat_dock: row
+            .get::<_, Option<i16>>("chat_dock_x")
+            .zip(row.get("chat_dock_y"))
+            .map(|(x, y)| [x, y]),
         chat_unread: row.get("chat_unread"),
         chat_auto_scroll: row.get("chat_auto_scroll"),
         dm_privacy: row.get("dm_privacy"),
@@ -249,7 +256,7 @@ impl Database {
                         COALESCE(look.high_contrast, FALSE) AS high_contrast,
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
-                        look.floating_chat, look.chat_position, look.chat_unread, look.chat_auto_scroll,
+                        look.floating_chat, look.chat_position, look.chat_dock_x, look.chat_dock_y, look.chat_unread, look.chat_auto_scroll,
                         COALESCE(look.dm_privacy, 'everyone') AS dm_privacy,
                         COALESCE(look.show_staff_badge, FALSE) AS show_staff_badge,
                         eligible_staff_badge(users.id) AS eligible_badge,
@@ -319,6 +326,12 @@ impl Database {
         user_id: i32,
         change: &LookChange,
     ) -> Result<PlayerLook, PremiumShopError> {
+        if let Some(point) = change.chat_dock {
+            if change.chat_position.is_some() || point.iter().any(|axis| !(0..=1000).contains(axis))
+            {
+                return Err(PremiumShopError::Invalid("look"));
+            }
+        }
         for (chosen, known) in [
             (&change.theme_mode, THEME_MODES.as_slice()),
             (&change.page_header, PAGE_HEADERS.as_slice()),
@@ -390,7 +403,7 @@ impl Database {
                 "INSERT INTO theme_preferences
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
-                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice)
+                     queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
@@ -399,7 +412,7 @@ impl Database {
                          CASE WHEN NOT $13::BOOLEAN THEN $12::BOOLEAN END,
                          COALESCE($14::TEXT, 'everyone'), COALESCE($15::BOOLEAN, FALSE),
                          CASE WHEN NOT $17::BOOLEAN THEN $16::BOOLEAN END, $18::TEXT,
-                         $17 OR COALESCE($19::BOOLEAN, TRUE))
+                         $17 OR COALESCE($19::BOOLEAN, TRUE), $20::SMALLINT, $21::SMALLINT)
                  ON CONFLICT (user_id) DO UPDATE SET
                     theme_key = COALESCE($2::TEXT, theme_preferences.theme_key),
                     theme_mode = COALESCE($18, theme_preferences.theme_mode),
@@ -412,6 +425,8 @@ impl Database {
                     backdrop = COALESCE($6::TEXT, theme_preferences.backdrop),
                     floating_chat = COALESCE($7::BOOLEAN, theme_preferences.floating_chat),
                     chat_position = COALESCE($8::TEXT, theme_preferences.chat_position),
+                    chat_dock_x = CASE WHEN $8 IS NULL THEN COALESCE($20,theme_preferences.chat_dock_x) END,
+                    chat_dock_y = CASE WHEN $8 IS NULL THEN COALESCE($21,theme_preferences.chat_dock_y) END,
                     chat_unread = COALESCE($9::BOOLEAN, theme_preferences.chat_unread),
                     chat_auto_scroll = COALESCE($10::BOOLEAN, theme_preferences.chat_auto_scroll),
                     dm_privacy = COALESCE($14, theme_preferences.dm_privacy),
@@ -441,6 +456,8 @@ impl Database {
                     &change.reset_dismissed_notices,
                     &change.theme_mode,
                     &change.show_silo_notice,
+                    &change.chat_dock.map(|p|p[0]),
+                    &change.chat_dock.map(|p|p[1]),
                 ],
             )
             .await?;

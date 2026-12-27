@@ -225,6 +225,21 @@ async fn floating_chat_inherits_until_each_player_chooses_and_survives_the_maste
     assert_eq!(status, 200);
     assert_eq!(chosen["themeKey"], "polar");
     assert_eq!(chosen["chatUnread"], false);
+    let (status, dock) = put(&app, &player, CHOICE, json!({"chatDock":[501,0]})).await;
+    assert_eq!(status, 200);
+    assert_eq!(dock["chatDock"], json!([501, 0]));
+    assert_eq!(
+        get(&app, &player, CURRENT).await["chatDock"],
+        json!([501, 0])
+    );
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"chatDock":[-1,1001]}))
+            .await
+            .0,
+        400
+    );
+    let (_, reset) = put(&app, &player, CHOICE, json!({"chatPosition":"right"})).await;
+    assert!(reset["chatDock"].is_null());
     assert_eq!(
         put(&app, &player, CHOICE, json!({"chatAllowed":true}))
             .await
@@ -360,7 +375,7 @@ async fn a_theme_is_free_or_owned() {
         look,
         json!({"style": "ember", "themeMode": "dark", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
-               "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatUnread":true,
+               "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatUnread":true,
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true})
     );

@@ -158,6 +158,7 @@ async fn current_theme_handler(
         "backdrop": look.backdrop,
         "chatAllowed": chat.allowed,
         "floatingChat": chat.enabled,
+        "chatDock": look.chat_dock,
         "chatPosition": chat.position,
         "chatUnread": chat.unread,
         "queueForecasts": look.queue_forecasts,
@@ -189,6 +190,7 @@ async fn preferences(
     }));
     Ok(success(json!({
         "themeKey": look.theme,
+        "chatDock": look.chat_dock,
         "themeMode": look.theme_mode,
         "motion": look.motion,
         "motionAsked": look.motion_asked,
@@ -239,6 +241,7 @@ struct UpdateThemePreferencesRequest {
     backdrop: Option<String>,
     floating_chat: Option<bool>,
     chat_position: Option<String>,
+    chat_dock: Option<[i16; 2]>,
     chat_unread: Option<bool>,
     chat_auto_scroll: Option<bool>,
     dm_privacy: Option<String>,
@@ -277,6 +280,7 @@ async fn update_preferences_handler(
                 backdrop: input.backdrop,
                 floating_chat: input.floating_chat,
                 chat_position: input.chat_position,
+                chat_dock: input.chat_dock,
                 chat_unread: input.chat_unread,
                 chat_auto_scroll: input.chat_auto_scroll,
                 dm_privacy: input.dm_privacy,
