@@ -1,4 +1,8 @@
 {
+  "commerce.shop_notice": "Mostrar as regras da loja do universo",
+  "commerce.examples.officer": "Exemplo sem outros bónus",
+  "commerce.once": "Fechar desta vez",
+  "commerce.always": "Não voltar a mostrar",
   "commerce.cosmetic.blackhole_avatar.name": "Horizonte de eventos",
   "commerce.cosmetic.blackhole_avatar.about": "Usa «Horizonte de eventos» no teu perfil público. Podes mudar a imagem sem a perder.",
   "commerce.cosmetic.fighter_avatar.name": "Intercetor",

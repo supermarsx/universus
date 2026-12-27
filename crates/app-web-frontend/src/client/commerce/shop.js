@@ -16,8 +16,8 @@
     try {
       // Never kept, so always a wait: only their own tabs wait for them.
       const payments = Promise.all([captureApi('/api/payments/offer'), captureApi('/api/payments/orders')]);
-      const [shop, gifts, ledger, home, me] = await Promise.all([
-        api('/api/shop'), api('/api/shop/gifts'), api('/api/shop/dark-matter'), chosenPlanet(root), api('/api/users/me')
+      const [shop, gifts, ledger, home, me, preferences] = await Promise.all([
+        api('/api/shop'), api('/api/shop/gifts'), api('/api/shop/dark-matter'), chosenPlanet(root), api('/api/users/me'), captureApi('/api/themes/current')
       ]);
       const later = (name) => `<div id="${name}" aria-busy="true"><p class="idle">${escapeHtml(t('gameplay.loading'))}</p></div>`;
       const waiting = gifts.filter((gift) => !gift.isOwn && gift.state === 'sent');
@@ -27,13 +27,19 @@
       const context = { shop, home, me, reload, keys: root._shopKeys ||= orderKeys() };
       root.innerHTML = `${purchaseNotice(shop)}<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(shop.balance)}</p></div>${shop.effects.length ? `<ul class="effect-list" aria-label="${escapeHtml(t('commerce.active'))}">${shop.effects.map((effect) => `<li>${shopArt(effect.item)}<span><strong>${escapeHtml(premiumName({ code: effect.item }))}</strong> ${unixOf(effect.startsAt) * 1000 > serverNow() ? `<small>${escapeHtml(t('commerce.starts'))} ${escapeHtml(shortOf(effect.startsAt))}</small>` : countdown(unixOf(effect.endsAt))}</span></li>`).join('')}</ul>` : `<p class="idle">${escapeHtml(t('commerce.none_active'))}</p>`}</section>
         ${tabStrip(t('page.shop'), tabs, chosen)}
-        ${tabPanel('items', chosen, itemGroups(shop))}
+        ${tabPanel('items', chosen, itemGroups(shop, home.planet, !root.dataset.shopDismissed && preferences.value?.showShopNotice !== false, !meta('staff-view')))}
         ${tabPanel('buy', chosen, later('pack-offer'))}
         ${tabPanel('gifts', chosen, giftCodePanel() + giftList(gifts))}
         ${tabPanel('history', chosen, `<section class="panel">${panelHead(t('commerce.orders'))}${later('order-list')}</section><section class="panel">${panelHead(t('commerce.ledger'))}${ledger.length ? `<ul class="plain-list" id="ledger">${ledger.map(ledgerRow).join('')}</ul>${olderButton(ledger, LEDGER_PAGE)}` : emptyState(t('commerce.ledger_empty'))}</section>`)}`;
       if (shop.needsTwoFactor) {
         $$('[data-item], [data-answer="accept"], [data-redeem-pack]', root).forEach(button => { button.disabled = true; });
       }
+      const note = $('[data-shop-policy]', root);
+      if (note) wireDismissibleNotice(note, 'showShopNotice', () => {
+        root.dataset.shopDismissed = 'yes';
+        note.remove();
+        return $('[role="tab"][aria-selected="true"]', root);
+      });
       keepTab(root);
       $('[data-redeem-pack]', root).addEventListener('click', () => redeemPack(reload));
       $$('[data-item]', root).forEach((button) => button.addEventListener('click', () => openPurchase(shop.items.find((item) => item.code === button.dataset.item), context)));
@@ -52,7 +58,7 @@
       if (shop.needsTwoFactor) $$('[data-pack]', packs).forEach(button => { button.disabled = true; });
       list.innerHTML = orders.ok ? orderTable(orders.value) : `<p class="plan-hint is-error">${escapeHtml(orders.error)}</p>`;
       [packs, list].forEach((part) => part.setAttribute('aria-busy', 'false'));
-      $$('[data-pack]', packs).forEach((button) => button.addEventListener('click', () => openCheckout(offer.value, offer.value.packs.find((pack) => pack.code === button.dataset.pack))));
+      $$('[data-pack]', packs).forEach((button) => button.addEventListener('click', () => openCheckout(offer.value, offer.value.packs.find((pack) => pack.code === button.dataset.pack), button.hasAttribute('data-gift-pack'))));
     } catch (error) { failure(root, error, reload); }
   }
 
@@ -65,9 +71,20 @@
 
   // Match GameplayOrderContext::building_seconds/research_seconds and
   // whole_seconds. A working speed bonus is not a percentage off the clock.
-  function premiumExamples(item) {
-    if (item.category === 'resource_pack') return '';
+  function premiumExamples(item, planet) {
     const effects = item.effects || {};
+    const pack = item.category === 'resource_pack';
+    if (pack && !planet) return '';
+    const samples = pack ? ['metal','crystal','deuterium'].map(key => [key, numeric(planet[key])])
+      : [['building_queue', 3], ['fleet_slots', 5], ['ship_losses', 100], ['energy', 1000], ['defence', 1000]];
+    const comparisons = samples.filter(([key]) => numeric(effects[key]) > 0).map(([key, base]) => {
+      const amount = numeric(effects[key]);
+      const added = pack || ['building_queue','fleet_slots'].includes(key) ? amount : Math.round(base * amount / 100) * (key === 'ship_losses' ? -1 : 1);
+      const label = pack ? effectName(key) : t(`commerce.effect_line.${key}`, { amount, count: amount });
+      return `<tr><th scope="row">${escapeHtml(label)}</th><td>${formatNumber(base)}</td><td>${formatNumber(base + added)}</td></tr>`;
+    });
+    if (comparisons.length) return `<table class="premium-examples"><caption>${escapeHtml(pack ? planet.name : t('commerce.examples.officer'))}</caption>
+      <thead><tr><th scope="col">${escapeHtml(t('commerce.examples.resource'))}</th><th scope="col">${escapeHtml(t('commerce.examples.base'))}</th><th scope="col">${escapeHtml(t('commerce.examples.boosted'))}</th></tr></thead><tbody>${comparisons.join('')}</tbody></table>`;
     const speed = numeric(effects.building_time || effects.research_time);
     const duration = (seconds) => [[3600, 'shell.unit.hour'], [60, 'shell.unit.minute'], [1, 'shell.unit.second']]
       .map(([unit, key]) => Math.floor(seconds / unit) % 60 ? t(key, { n: Math.floor(seconds / unit) % 60 }) : '')
@@ -96,7 +113,7 @@
       <tbody>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</tbody></table>`;
   }
 
-  function itemCard(item, shop) {
+  function itemCard(item, shop, planet) {
     const next = shop.resourcePacks.find((pack) => pack.item === item.code)?.availableAt;
     const isWaiting = isMoment(next) && unixOf(next) * 1000 > serverNow();
     const symbol = ITEM_SYMBOLS[item.group] || { booster: 'energy', officer: 'account', resource_pack: 'metal' }[item.category] || 'shop';
@@ -104,7 +121,7 @@
     const duration = item.durationHours ? item.durationHours % 24 ? t('commerce.lasts_hours', { count: numeric(item.durationHours) }) : t('commerce.lasts_days', { count: item.durationHours / 24 }) : t('commerce.once_a_day');
     const about = named(`commerce.product.${isPack ? 'resource_pack' : item.group}`, item.description || '');
     const active = shop.effects?.some((effect) => effect.item === item.code && unixOf(effect.startsAt) * 1000 <= serverNow() && unixOf(effect.endsAt) * 1000 > serverNow());
-    const benefits = isPack ? costList(item.effects) : `<div class="effects premium-benefits">
+    const benefits = isPack ? costList(item.effects) + premiumExamples(item, planet) : `<div class="effects premium-benefits">
       <ul>${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>
       ${premiumExamples(item)}</div>`;
     return orderCard({
@@ -114,13 +131,15 @@
       action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? refusal(t('tooltips.shop_wait', { time: shortMoment(unixOf(next)) })) : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`
     });
   }
-  function itemGroups(shop) {
+  function itemGroups(shop, planet, visible = true, writable = true) {
     const policy = `commerce.boosts.${shop.paidBoosts}`;
-    const note = texts[policy] ? `<p class="panel callout">${escapeHtml(t(policy))}</p>` : '';
+    const note = visible && texts[policy] ? `<aside class="forecast-notice" data-shop-policy role="note">${icon('info')}<p>${escapeHtml(t(policy))}</p>
+      <div><button type="button" class="secondary compact-button" data-dismiss="once">${escapeHtml(t('commerce.once'))}</button>
+      ${writable ? `<button type="button" class="link-button" data-dismiss="always">${escapeHtml(t('commerce.always'))}</button>` : ''}</div></aside>` : '';
     if (shop.paidBoosts === 'none') return note + `<p><a class="button secondary" href="/matrix-shop">${escapeHtml(t('page.matrix-shop'))}</a></p>`;
     const groups = [...new Set(shop.items.map((item) => item.category))];
     if (!groups.length) return note + `<section class="panel">${emptyState(t('commerce.no_items'))}</section>`;
-    return note + groups.map((group) => `<section class="order-section"><h2>${escapeHtml(named(`commerce.category.${group}`, group))}</h2><ul class="order-grid">${shop.items.filter((item) => item.category === group).map((item) => itemCard(item, shop)).join('')}</ul></section>`).join('');
+    return note + groups.map((group) => `<section class="order-section"><h2>${escapeHtml(named(`commerce.category.${group}`, group))}</h2><ul class="order-grid">${shop.items.filter((item) => item.category === group).map((item) => itemCard(item, shop, planet)).join('')}</ul></section>`).join('');
   }
 
   /** For whom, at which price, with which code. Nothing is spent before the button. */
@@ -133,8 +152,12 @@
       fields: `<div class="shop-preview">${shopArt(item.code, item.category)}<div>${isPack ? costList(item.effects) : `<ul class="effects">${effectLines(item.effects).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`}</div></div><dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd>${darkMatter(shop.balance)}</dd></div></dl>
         ${isPack ? choiceHtml({ fieldId: 'pack-to', name: 'planet', label: t('commerce.purchase.colony'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })
           : fieldHtml({ fieldId: 'gift-to', name: 'giftTo', label: t('commerce.gift.to'), required: false, max: 50, hint: t('commerce.gift.hint'), more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}
+        ${isPack ? `<div data-pack-result>${premiumExamples(item, home.planet)}</div>` : ''}
         <div class="rename-form">${fieldHtml({ fieldId: 'item-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
       opened: (form) => {
+        if (isPack) form.elements.planet.addEventListener('change', () => {
+          $('[data-pack-result]', form).innerHTML = premiumExamples(item, home.planets.find(p => String(p.id) === form.elements.planet.value));
+        });
         $('[data-try]', form).addEventListener('click', (event) => withButtonLock(event.currentTarget, async () => {
           const code = form.elements.code.value.trim();
           feedback(form, '');

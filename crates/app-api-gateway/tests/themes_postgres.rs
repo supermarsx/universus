@@ -92,10 +92,11 @@ async fn dismissing_and_restoring_notices_only_changes_that_players_hidden_hints
         true
     );
     let (status, chosen) = put(
-        &app, &player, CHOICE, json!({"showSiloNotice":false, "showForecastNotice":false, "queueForecasts":false,
+        &app, &player, CHOICE, json!({"showSiloNotice":false, "showShopNotice":false, "showForecastNotice":false, "queueForecasts":false,
           "compareForecasts":false, "motion":"reduced", "dmPrivacy":"nobody", "chatAutoScroll":false}),
     ).await;
     assert_eq!(status, 200);
+    assert_eq!(chosen["showShopNotice"], false);
     assert_eq!(chosen["showSiloNotice"], false);
     assert_eq!(get(&app, &other, CURRENT).await["showSiloNotice"], true);
     assert_eq!(chosen["showForecastNotice"], false);
@@ -106,6 +107,7 @@ async fn dismissing_and_restoring_notices_only_changes_that_players_hidden_hints
     );
     let (status, reset) = put(&app, &player, CHOICE, json!({"resetDismissedNotices":true})).await;
     assert_eq!(status, 200);
+    assert_eq!(reset["showShopNotice"], true);
     assert_eq!(reset["showSiloNotice"], true);
     assert_eq!(reset["showForecastNotice"], true);
     assert_eq!(reset["queueForecasts"], false);
@@ -376,7 +378,7 @@ async fn a_theme_is_free_or_owned() {
         json!({"style": "ember", "themeMode": "dark", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
                "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatUnread":true,
-               "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,
+               "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,"showShopNotice":true,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true})
     );
     // UIX-027: "as my device" is an answer, too, and nobody asks again.

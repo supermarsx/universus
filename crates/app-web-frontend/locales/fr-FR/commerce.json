@@ -1,4 +1,8 @@
 {
+  "commerce.shop_notice": "Afficher les règles de la boutique de cet univers",
+  "commerce.examples.officer": "Exemple sans autre bonus",
+  "commerce.once": "Fermer cette fois",
+  "commerce.always": "Ne plus afficher",
   "commerce.cosmetic.blackhole_avatar.name": "Horizon des événements",
   "commerce.cosmetic.blackhole_avatar.about": "Affiche « Horizon des événements » sur ton profil public. Tu peux changer de portrait sans le perdre.",
   "commerce.cosmetic.fighter_avatar.name": "Intercepteur",

@@ -1,4 +1,8 @@
 {
+  "commerce.shop_notice": "Show the universe shop rules",
+  "commerce.examples.officer": "Example without other bonuses",
+  "commerce.once": "Dismiss once",
+  "commerce.always": "Don’t show again",
   "commerce.cosmetic.blackhole_avatar.name": "Event Horizon",
   "commerce.cosmetic.blackhole_avatar.about": "Wear Event Horizon as your public portrait. You can change it at any time without losing it.",
   "commerce.cosmetic.fighter_avatar.name": "Interceptor",

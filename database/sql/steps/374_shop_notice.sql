@@ -1,0 +1,1 @@
+ALTER TABLE theme_preferences ADD COLUMN IF NOT EXISTS show_shop_notice BOOLEAN NOT NULL DEFAULT TRUE;

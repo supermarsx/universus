@@ -320,7 +320,10 @@ test('shop examples use server speed factors, ceiling, and hourly production wit
     assert.ok(production.includes(`<td>${value}</td><td>+${gain}</td>`));
   }
   assert.equal(premiumExamples({ category: 'resource_pack', effects: { metal: 2000 } }), '');
-  assert.equal(time({ building_queue: 2 }), '');
+  assert.match(time({ building_queue: 2 }), /<td>3<\/td><td>5<\/td>/);
+  assert.match(time({ fleet_slots: 2, ship_losses: 5 }), /<td>100<\/td><td>95<\/td>/);
+  assert.match(time({ energy: 10 }), /<td>1000<\/td><td>1100<\/td>/);
+  assert.match(premiumExamples({ category: 'resource_pack', effects: { metal: 2000 } }, { name:'Home',metal: 111 }), /<td>111<\/td><td>2111<\/td>/);
   assert.match(itemGroups({ paidBoosts: 'none', items: [] }), /cosmetic purchases only/);
 });
 

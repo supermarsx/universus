@@ -163,6 +163,7 @@ async fn current_theme_handler(
         "chatUnread": chat.unread,
         "queueForecasts": look.queue_forecasts,
         "compareForecasts": look.compare_forecasts,
+        "showShopNotice": look.show_shop_notice,
         "showSiloNotice": look.show_silo_notice,
         "showForecastNotice": look.show_forecast_notice,
         "chatAutoScroll": chat.auto_scroll,
@@ -205,6 +206,7 @@ async fn preferences(
         "chatUnread": chat.unread,
         "queueForecasts": look.queue_forecasts,
         "compareForecasts": look.compare_forecasts,
+        "showShopNotice": look.show_shop_notice,
         "showSiloNotice": look.show_silo_notice,
         "showForecastNotice": look.show_forecast_notice,
         "chatAutoScroll": chat.auto_scroll,
@@ -250,6 +252,7 @@ struct UpdateThemePreferencesRequest {
     compare_forecasts: Option<bool>,
     #[serde(default)]
     reset_building_forecasts: bool,
+    show_shop_notice: Option<bool>,
     show_silo_notice: Option<bool>,
     show_forecast_notice: Option<bool>,
     #[serde(default)]
@@ -288,6 +291,7 @@ async fn update_preferences_handler(
                 queue_forecasts: input.queue_forecasts,
                 compare_forecasts: input.compare_forecasts,
                 reset_building_forecasts: input.reset_building_forecasts,
+                show_shop_notice: input.show_shop_notice,
                 show_silo_notice: input.show_silo_notice,
                 show_forecast_notice: input.show_forecast_notice,
                 reset_dismissed_notices: input.reset_dismissed_notices,

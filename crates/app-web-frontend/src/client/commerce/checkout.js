@@ -11,7 +11,7 @@
     return `<section class="order-section"><h2>${escapeHtml(t('commerce.tab.buy'))}</h2>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}<p>${escapeHtml(t('commerce.buy.about'))}${offer.supportsGifts ? ' ' + escapeHtml(t('commerce.pack_gift.options')) : ''}</p><ul class="order-grid">${offer.packs.map((pack) => orderCard({
       symbol: 'darkMatter', portrait: shopArt(pack.code, 'pack'), title: darkMatterText(pack.darkMatter), about: t('commerce.buy.once'), key: pack.code,
       body: `<ul class="money-list">${pack.prices.map(price).join('')}</ul>`,
-      action: `<button type="button" data-pack="${escapeHtml(pack.code)}" aria-label="${escapeHtml(t('commerce.buy.choose_named', { name: darkMatterText(pack.darkMatter) }))}">${escapeHtml(t('commerce.buy.choose'))}</button>`
+      action: `${offer.supportsGifts ? `<button type="button" class="secondary" data-gift-pack data-pack="${escapeHtml(pack.code)}">${icon('gift')}${escapeHtml(t('commerce.pack_gift.send'))}</button>` : ''}<button type="button" data-pack="${escapeHtml(pack.code)}" aria-label="${escapeHtml(t('commerce.buy.choose_named', { name: darkMatterText(pack.darkMatter) }))}">${escapeHtml(t('commerce.buy.choose'))}</button>`
     })).join('')}</ul></section>`;
   }
 
@@ -29,7 +29,7 @@
    * Everything a buyer must know before being sent to the payment page: what,
    * how much, from whom, and under which terms. Nothing is ticked beforehand.
    */
-  function openCheckout(offer, pack) {
+  function openCheckout(offer, pack, gift = false) {
     const keys = orderKeys();
     const manyCurrencies = pack.prices.length > 1;
     let found = null; // A code that was tried: { code, prices }.
@@ -39,7 +39,7 @@
       title: t('commerce.checkout.title'), submit: t('commerce.checkout.pay_plain'),
       fields: `<div data-test-mark>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}</div>
         <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(pack.code, 'pack'), darkMatterNamed(pack.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.total'))}</dt><dd data-total aria-live="polite">${manyCurrencies ? escapeHtml(t('commerce.checkout.choose_currency')) : escapeHtml(money(pack.prices[0]))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.seller'))}</dt><dd>${seller.length ? seller.map((line) => `<span dir="auto">${escapeHtml(line)}</span>`).join('') : escapeHtml(t('commerce.checkout.no_seller'))}</dd></div></dl><p class="field-hint">${escapeHtml(t('commerce.checkout.tax'))}</p>
-        ${offer.supportsGifts ? `${choiceHtml({ fieldId: 'buy-delivery', name: 'delivery', label: t('commerce.pack_gift.delivery'), value: 'self', options: [['self', t('commerce.pack_gift.self')], ['player', t('commerce.pack_gift.player')], ['code', t('commerce.pack_gift.code')]] })}
+        ${offer.supportsGifts ? `${choiceHtml({ fieldId: 'buy-delivery', name: 'delivery', label: t('commerce.pack_gift.delivery'), value: gift ? 'player' : 'self', options: [['self', t('commerce.pack_gift.self')], ['player', t('commerce.pack_gift.player')], ['code', t('commerce.pack_gift.code')]] })}
         <div data-recipient hidden>${fieldHtml({ fieldId: 'buy-recipient', name: 'recipient', label: t('commerce.pack_gift.recipient'), max: 50, hint: t('commerce.pack_gift.player_warning'), more: 'disabled autocomplete="off" autocapitalize="off" spellcheck="false"' })}</div>
         <p data-code-note class="callout" hidden>${escapeHtml(t('commerce.pack_gift.code_warning'))}</p>` : ''}
         ${manyCurrencies ? choiceHtml({ fieldId: 'buy-currency', name: 'currency', label: t('commerce.checkout.currency'), empty: t('social.choose'), options: pack.prices.map((price) => [price.currency, `${price.currency} – ${money(price)}`]) }) : `<input type="hidden" name="currency" value="${escapeHtml(pack.prices[0].currency)}">`}

@@ -1,4 +1,8 @@
 {
+  "commerce.shop_notice": "Shopregeln des Universums anzeigen",
+  "commerce.examples.officer": "Beispiel ohne weitere Boni",
+  "commerce.once": "Einmal ausblenden",
+  "commerce.always": "Nicht mehr anzeigen",
   "commerce.cosmetic.blackhole_avatar.name": "Ereignishorizont",
   "commerce.cosmetic.blackhole_avatar.about": "Dein öffentliches Profilbild „Ereignishorizont“ bleibt auch nach dem Wechsel in deiner Sammlung.",
   "commerce.cosmetic.fighter_avatar.name": "Abfangjäger",

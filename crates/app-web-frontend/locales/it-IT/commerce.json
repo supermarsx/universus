@@ -1,4 +1,8 @@
 {
+  "commerce.shop_notice": "Mostra le regole del negozio di questo universo",
+  "commerce.examples.officer": "Esempio senza altri bonus",
+  "commerce.once": "Chiudi per ora",
+  "commerce.always": "Non mostrare più",
   "commerce.cosmetic.blackhole_avatar.name": "Orizzonte degli eventi",
   "commerce.cosmetic.blackhole_avatar.about": "Mostra «Orizzonte degli eventi» sul tuo profilo pubblico. Puoi cambiare ritratto senza perderlo.",
   "commerce.cosmetic.fighter_avatar.name": "Intercettore",
