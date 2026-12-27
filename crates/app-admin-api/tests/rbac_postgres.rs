@@ -1174,8 +1174,21 @@ async fn adm_008_and_009_sessions_end_and_destructive_actions_need_a_recent_proo
     );
     assert_eq!(
         site.answer("POST /api/admin/session", &owner, None).await,
-        "403 step_up_required",
-        "an old proof does not reopen it"
+        "200 ok",
+        "a proof within thirty minutes reopens only the admin site"
+    );
+    assert_eq!(site.grant(&owner, 1, "mod").await, "403 step_up_required");
+    let another = site.sign_in(owner.id).await;
+    site.db.open_staff_session(&another.session).await;
+    age("UPDATE auth_sessions SET second_factor_at = now() - interval '1801 seconds' WHERE session_id = $1").await;
+    assert_eq!(
+        site.answer("POST /api/admin/session", &owner, None).await,
+        "403 step_up_required"
+    );
+    age("UPDATE auth_sessions SET second_factor_at = now(), authenticated_at = now() - interval '1801 seconds' WHERE session_id = $1").await;
+    assert_eq!(
+        site.answer("POST /api/admin/session", &owner, None).await,
+        "403 step_up_required"
     );
     site.db.open_staff_session(&owner.session).await;
     age("UPDATE staff_sessions SET opened_at = now() - interval '8 hours' WHERE session_id = $1")
@@ -1228,6 +1241,11 @@ async fn adm_008_and_009_sessions_end_and_destructive_actions_need_a_recent_proo
     assert_eq!(
         site.answer(read, &owner, None).await,
         "403 admin_session_required"
+    );
+    assert_eq!(
+        site.answer("POST /api/admin/session", &owner, None).await,
+        "403 step_up_required",
+        "an explicit lock invalidates proof reuse"
     );
 }
 

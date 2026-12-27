@@ -47,6 +47,8 @@ pub struct StaffAccess {
     pub session: StaffSessionState,
     /// Both the password and the second factor were given recently enough.
     pub recently_proved: bool,
+    // Opening the admin site never substitutes for a sensitive action proof.
+    pub may_open: bool,
     pub address_allowed: bool,
     /// Only of an open session, so not for a staff token.
     pub times: Option<StaffSessionTimes>,
@@ -172,6 +174,11 @@ impl Database {
                             AND session.authenticated_at IS NOT NULL
                             AND session.second_factor_at IS NOT NULL,
                             FALSE) AS proved,
+                        COALESCE(session.authenticated_at >= now() - interval '30 minutes'
+                             AND session.second_factor_at >= now() - interval '30 minutes'
+                             AND LEAST(session.authenticated_at, session.second_factor_at)
+                                 > COALESCE(session.staff_locked_at, '-infinity'), FALSE)
+                             AS may_open,
                         settings.idle_minutes * 60::BIGINT AS idle_seconds,
                         EXTRACT(EPOCH FROM LEAST(
                             staff.opened_at + make_interval(mins => settings.absolute_minutes),
@@ -230,6 +237,7 @@ impl Database {
                 (true, true) => StaffSessionState::Open,
             },
             recently_proved: row.get("proved"),
+            may_open: row.get("may_open"),
             address_allowed: row.get("address_allowed"),
             times: open.then(|| StaffSessionTimes {
                 idle_seconds: row.get("idle_seconds"),
@@ -261,6 +269,7 @@ impl Database {
             factor: StaffFactor::Verified,
             session: StaffSessionState::Open,
             recently_proved: false,
+            may_open: false,
             address_allowed: token.address_allowed,
             times: None,
         }))
@@ -321,6 +330,7 @@ impl Database {
             factor: StaffFactor::Verified,
             session: StaffSessionState::Open,
             recently_proved: false,
+            may_open: false,
             address_allowed: true,
             times: None,
         }))
@@ -335,11 +345,24 @@ impl Database {
             .await?
             .filter(StaffAccess::is_staff)
             .ok_or(StaffError::PermissionDenied)?;
-        if access.factor != StaffFactor::Verified || !access.recently_proved {
+        if access.factor != StaffFactor::Verified || !access.may_open {
             return Err(StaffError::StepUpRequired);
         }
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
+        // Serialize opening with an explicit lock and check the same session's
+        // proof under that lock. Reopening does not advance either timestamp.
+        let allowed = transaction.query_opt(
+            "SELECT 1 FROM auth_sessions
+             WHERE session_id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()
+               AND authenticated_at >= now() - interval '30 minutes'
+               AND second_factor_at >= now() - interval '30 minutes'
+               AND LEAST(authenticated_at, second_factor_at) > COALESCE(staff_locked_at, '-infinity')
+             FOR UPDATE", &[&actor.session_id(), &access.user_id]
+        ).await?;
+        if allowed.is_none() {
+            return Err(StaffError::StepUpRequired);
+        }
         transaction
             .execute(
                 "INSERT INTO staff_sessions (session_id, user_id) VALUES ($1, $2)
@@ -365,6 +388,7 @@ impl Database {
         };
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
+        transaction.execute("UPDATE auth_sessions SET staff_locked_at = clock_timestamp() WHERE session_id = $1 AND user_id = $2", &[&session_id, &user_id]).await?;
         let closed = transaction
             .execute(
                 "DELETE FROM staff_sessions WHERE session_id = $1 AND user_id = $2",

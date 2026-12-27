@@ -3152,3 +3152,78 @@ async fn staff_chat_keeps_channels_and_content_inside_their_universe() {
         409
     );
 }
+
+#[tokio::test]
+async fn superadmin_verifies_only_the_reviewed_address_with_a_fresh_proof_and_reason() {
+    let mut site = Site::open().await;
+    let key = platform_db::CommunicationEvidenceKey::new(vec![7; 32]).unwrap();
+    site.admin = app_admin_api::build_router(
+        AppState::new(site.database.clone()).with_evidence_key(Some(key)),
+    );
+    let owner = site.staff("Owner", "superadmin").await;
+    let helper = site.staff("Helper", "super_game_master").await;
+    let pilot = site.player("Pilot").await;
+    site.run(&format!(
+        "UPDATE users SET email_verified=FALSE WHERE id={}",
+        pilot.id
+    ))
+    .await;
+    let path = format!("/api/admin/users/{}", pilot.id);
+    let route = format!("POST {path}/verify-email");
+    assert_eq!(site.read(&path, &owner).await["canVerifyEmail"], true);
+    let attempt = command(
+        json!({"expectedEmail":"pilot@example.test","reason":"Confirmed via support case 55"}),
+    );
+    assert_eq!(
+        site.refused(&route, &helper, attempt.clone()).await,
+        "403 permission_denied"
+    );
+    assert_eq!(
+        site.refused(
+            &route,
+            &owner,
+            json!({"expectedEmail":"other@example.test"})
+        )
+        .await,
+        "409 changed_meanwhile"
+    );
+    assert_eq!(
+        site.refused(
+            &route,
+            &owner,
+            json!({"expectedEmail":"pilot@example.test","reason":"  "})
+        )
+        .await,
+        "400 reason_required"
+    );
+    site.sql.execute("UPDATE auth_sessions SET authenticated_at=now()-INTERVAL '6 minutes' WHERE session_id=$1", &[&owner.session]).await.unwrap();
+    assert_eq!(
+        site.refused(&route, &owner, attempt.clone()).await,
+        "403 step_up_required"
+    );
+    site.sql
+        .execute(
+            "UPDATE auth_sessions SET authenticated_at=now() WHERE session_id=$1",
+            &[&owner.session],
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            site.change(&route, &owner, attempt.clone()).await["emailVerified"],
+            true
+        );
+    }
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "player.email_verified");
+    assert_eq!(
+        audit.reason.as_deref(),
+        Some("Confirmed via support case 55")
+    );
+    assert_eq!(audit.before, json!({"emailVerified":false}));
+    assert_eq!(audit.after, json!({"emailVerified":true}));
+    assert_eq!(site.number("SELECT COUNT(*) FROM communication_verified_contacts WHERE verification_method='admin_override' AND version=1").await,1);
+    let result = site.read(&path, &owner).await;
+    assert_eq!(result["personal"]["emailVerified"], true);
+    assert_eq!(result["canVerifyEmail"], false);
+}

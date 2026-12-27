@@ -52,7 +52,7 @@
   function personalOf(row) {
     if (!row.personal) return `<p>${say('people.personal.hidden')}</p>`;
     const { email, lastLoginAtUnix, sessions } = row.personal;
-    return `<p class="field-hint">${say('people.personal.recorded')}</p>${facts([[t('people.email'), `<span dir="ltr">${escapeHtml(email)}</span>`], [t('people.last_login'), time(lastLoginAtUnix)]])}${dataTable({
+    return `<p class="field-hint">${say('people.personal.recorded')}</p>${facts([[t('people.email'), `<span dir="ltr">${escapeHtml(email)}</span> · ${say(row.personal.emailVerified ? 'people.verify_email.done' : 'people.verify_email.pending')}`], [t('people.last_login'), time(lastLoginAtUnix)]])}${dataTable({
       caption: t('people.sessions'),
       rows: sessions,
       empty: t('people.sessions.none'),
@@ -227,6 +227,7 @@
       const own = row.id === ownId;
       const tools = own ? '' : [
         row.canViewGame ? button('view', t('people.view')) : '',
+        row.canVerifyEmail && row.personal?.email ? button('verify-email', t('people.verify_email'), { tone: 'danger' }) : '',
         can('user:warn') ? button('warn', t('people.warn')) : '',
         can('user:mute') ? button('mute', t('people.mute')) : '',
         can('payments:refund') ? button('dark-matter', t('people.dark_matter')) : '',
@@ -273,6 +274,13 @@
       };
       wireActions(root, {
         view: () => viewGame(row),
+        'verify-email': async () => after(await change(`/api/admin/users/${row.id}/verify-email`, {
+          title: t('people.verify_email'),
+          target: `${player(row.id, row.username)} · <bdi>${escapeHtml(row.personal.email)}</bdi>`,
+          effect: t('people.verify_email.effect'),
+          confirm: t('people.verify_email'),
+          body: () => ({ expectedEmail: row.personal.email })
+        }), t('people.verify_email.done')),
         warn: async () => after(await warnPlayer(row), t('people.warn.done')),
         mute: async () => after(await mutePlayer(row), t('people.mute.done')),
         unmute: async (pressed) => after(await change(`/api/admin/users/${row.id}/unmute`, { title: t('people.unmute.title'), target: player(row.id, row.username), confirm: t('people.unmute'), tone: '', body: () => pressed.dataset.id ? { channelId: Number(pressed.dataset.id) } : {} }), t('people.unmute.done')),

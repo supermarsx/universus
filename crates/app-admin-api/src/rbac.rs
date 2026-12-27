@@ -89,7 +89,11 @@ struct GrantBody {
 }
 
 async fn list_permissions() -> Response {
-    let names: Vec<_> = Permission::ALL.iter().map(|known| known.as_str()).collect();
+    let names: Vec<_> = Permission::ALL
+        .iter()
+        .filter(|known| **known != Permission::UserVerifyEmail)
+        .map(|known| known.as_str())
+        .collect();
     ok(json!({ "permissions": names }))
 }
 

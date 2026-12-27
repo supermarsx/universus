@@ -26,6 +26,7 @@ const NEVER_BY_TOKEN: &[Permission] = &[
     Permission::PaymentsPrices,
     Permission::PaymentsRefund,
     Permission::UserImpersonate,
+    Permission::UserVerifyEmail,
     Permission::McpApprove,
 ];
 
@@ -864,6 +865,11 @@ impl<'a> StaffAction<'a> {
                 return Err(StaffError::StepUpRequired);
             }
             self.check_rank(user_id).await?;
+        }
+        if self.spec.permission == Permission::UserVerifyEmail
+            && (self.actor.session_id().is_none() || !self.roles.iter().any(|r| r == "superadmin"))
+        {
+            return Err(StaffError::PermissionDenied);
         }
         match &self.spec.reason {
             None if self.spec.destructive => Err(StaffError::Invalid("reason_required")),

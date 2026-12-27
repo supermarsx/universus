@@ -175,8 +175,22 @@
     focusFirst(form.elements.password);
   }
 
+  function wireResume(form) {
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      submitForm(form, t('admin.checking'), async () => {
+        try { await openAdminSession(); }
+        catch (error) {
+          if (error.code !== 'step_up_required') throw error;
+        }
+        // If the proof expired while this page was open, show the full prompt.
+        window.location.reload();
+      });
+    });
+  }
+
   function wireSteps() {
-    const wiring = { 'sign-in': wireSignIn, enrol: wireEnrolment, approve: wireApproval, confirm: wireConfirmation };
+    const wiring = { 'sign-in': wireSignIn, enrol: wireEnrolment, approve: wireApproval, confirm: wireConfirmation, resume: wireResume };
     const forms = $$('[data-step-form]');
     // The form for the key has no entry: the one before it wires both.
     forms.forEach((form) => wiring[form.dataset.stepForm]?.(form));

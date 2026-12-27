@@ -29,6 +29,7 @@ permissions! {
     UserRead => "user:read",
     UserPersonal => "user:personal",
     UserWrite => "user:write",
+    UserVerifyEmail => "user:verify_email",
     UserBan => "user:ban",
     UserTag => "user:tag",
     UserMute => "user:mute",

@@ -132,7 +132,8 @@ impl StaffChange {
             | Self::CreateUniverse { .. }
             | Self::ChangeUniverse { .. }
             | Self::EndMaintenance { .. } => Worth::Everybody,
-            Self::Ban { .. }
+            Self::VerifyEmail { .. }
+            | Self::Ban { .. }
             | Self::Unban { .. }
             | Self::Warn { .. }
             | Self::Mute { .. }

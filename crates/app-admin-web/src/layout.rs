@@ -100,6 +100,7 @@ pub(crate) fn outside(visit: &Visit, visitor: Visitor) -> Response {
                 Step::EnrolSecondFactor => ("admin.enrol.title", "", steps::ENROL),
                 Step::ApproveSecondFactor => ("admin.approve.title", "", steps::APPROVE),
                 Step::Confirm => ("admin.confirm.title", steps::CONFIRM_TEXT, steps::CONFIRM),
+                Step::Resume => ("admin.confirm.title", "", steps::RESUME),
                 Step::Locked => ("admin.locked.title", steps::LOCKED_TEXT, steps::CONFIRM),
             };
             let body = [

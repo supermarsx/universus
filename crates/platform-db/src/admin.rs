@@ -100,6 +100,10 @@ impl CaseDecision {
 /// here, because a repeated request is recognized by its content.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StaffChange {
+    VerifyEmail {
+        user_id: i32,
+        address: EmailConfirmation,
+    },
     /// Replaces a ban in force. `None` is for good.
     Ban {
         user_id: i32,
@@ -343,6 +347,7 @@ impl StaffChange {
     /// Name in the audit log.
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::VerifyEmail { .. } => "player.email_verified",
             Self::Ban { .. } => "player.ban",
             Self::Unban { .. } => "player.unban",
             Self::Warn { .. } => "player.warn",
@@ -428,6 +433,7 @@ impl StaffChange {
             | Self::SetBuilding { .. }
             | Self::RefundOrder { .. } => Permission::GameResources,
             Self::AdjustDarkMatter { .. } => Permission::PaymentsRefund,
+            Self::VerifyEmail { .. } => Permission::UserVerifyEmail,
             Self::MovePlanet { .. } => Permission::UserWrite,
             Self::RecallFleet { .. } | Self::RetryFleet { .. } | Self::SendFleetHome { .. } => {
                 Permission::FleetManage
@@ -485,6 +491,7 @@ impl StaffChange {
             | Self::AdjustUnits { .. }
             | Self::SetBuilding { .. }
             | Self::AdjustDarkMatter { .. }
+            | Self::VerifyEmail { .. }
             | Self::MovePlanet { .. }
             | Self::SendFleetHome { .. }
             | Self::RefundOrder { .. }
@@ -531,7 +538,8 @@ impl StaffChange {
             ))
         };
         match self {
-            Self::Ban { user_id, .. }
+            Self::VerifyEmail { user_id, .. }
+            | Self::Ban { user_id, .. }
             | Self::Unban { user_id }
             | Self::Warn { user_id, .. }
             | Self::Mute { user_id, .. }
@@ -751,6 +759,7 @@ impl StaffChange {
                 ends_at_unix,
                 case_id,
             } => bans::ban(work, *user_id, *ends_at_unix, *case_id).await,
+            Self::VerifyEmail { user_id, address } => address.apply(work, *user_id).await,
             Self::Unban { user_id } => bans::unban(work, *user_id).await,
             Self::Warn { user_id, case_id } => cases::warn(work, *user_id, *case_id).await,
             Self::Mute {

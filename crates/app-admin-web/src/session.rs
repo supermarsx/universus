@@ -32,6 +32,7 @@ pub(crate) enum Step {
     Confirm,
     /// The same after the time of the admin session ran out.
     Locked,
+    Resume,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +105,8 @@ struct Answer {
 #[serde(rename_all = "camelCase")]
 struct State {
     next_step: Option<String>,
+    #[serde(default)]
+    may_resume: bool,
     roles: Vec<String>,
     permissions: Vec<String>,
     /// Missing until the session is open.
@@ -172,6 +175,9 @@ fn read(status: u16, answer: Answer, username: String) -> Visitor {
         }
         Some("second_factor_enrolment_required") => Step::EnrolSecondFactor,
         Some("activation_code_required") => Step::ApproveSecondFactor,
+        Some("admin_session_expired" | "admin_session_required") if state.may_resume => {
+            Step::Resume
+        }
         Some("admin_session_expired") => Step::Locked,
         // Also for a step that this version does not know: it opens nothing.
         Some(_) => Step::Confirm,

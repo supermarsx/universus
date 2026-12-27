@@ -57,4 +57,9 @@ pub(crate) const CONFIRM: &str = r#"<form class="auth-form" method="post" data-s
   <p class="form-feedback" role="status"></p>
 </form>"#;
 
+pub(crate) const RESUME: &str = r#"<form class="auth-form" method="post" data-step-form="resume">
+  <button type="submit" class="wide" disabled data-held>{{admin.confirm.submit}}</button>
+  <p class="form-feedback" role="status"></p>
+</form>"#;
+
 pub(crate) const UNAVAILABLE: &str = r#"<p>{{admin.unavailable.text}}</p><div class="dialog-actions"><button type="button" data-reload>{{shell.view.retry}}</button></div>"#;

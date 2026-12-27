@@ -601,11 +601,9 @@ async fn check_role(
         return Err(StaffError::Invalid("role_description"));
     }
     // This also refuses `*`, which belongs to superadmin alone.
-    if input
-        .permissions
-        .iter()
-        .any(|name| Permission::parse(name).is_none())
-    {
+    if input.permissions.iter().any(|name| {
+        Permission::parse(name).is_none() || name == Permission::UserVerifyEmail.as_str()
+    }) {
         return Err(StaffError::Invalid("unknown_permission"));
     }
     require_covered(transaction, actor, &input.permissions, None, None).await

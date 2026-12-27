@@ -259,7 +259,7 @@ impl Database {
         }
         let account = transaction
             .query_one(
-                "SELECT COALESCE(dark_matter, 0) AS dark_matter, email,
+                "SELECT COALESCE(dark_matter, 0) AS dark_matter, email, COALESCE(email_verified,FALSE) AS email_verified, is_bot,
                         EXTRACT(EPOCH FROM last_login)::BIGINT AS last_login,
                         (SELECT COUNT(*) FROM fleets
                          WHERE user_id = $1
@@ -296,6 +296,8 @@ impl Database {
                 .await?;
             Some(json!({
                 "email": account.get::<_, String>("email"),
+                "emailVerified": account.get::<_, bool>("email_verified"),
+                "isBot": account.get::<_, bool>("is_bot"),
                 "lastLoginAtUnix": account.get::<_, Option<i64>>("last_login"),
                 "sessions": sessions
                     .iter()
@@ -350,5 +352,65 @@ impl Database {
             personal,
             ledger,
         })
+    }
+}
+
+/// Bind the confirmation to exactly the address inspected by the operator.
+/// No cleartext address or secret is included in command fingerprints.
+#[derive(Clone, Debug)]
+pub struct EmailConfirmation {
+    expected: [u8; 32],
+    key: crate::CommunicationEvidenceKey,
+}
+
+impl PartialEq for EmailConfirmation {
+    fn eq(&self, other: &Self) -> bool {
+        self.expected == other.expected
+    }
+}
+
+impl EmailConfirmation {
+    pub fn new(email: &str, key: &crate::CommunicationEvidenceKey) -> Self {
+        Self {
+            expected: key.evidence_hmac("admin.verify_email", email),
+            key: key.clone(),
+        }
+    }
+
+    pub(super) async fn apply(
+        &self,
+        work: &super::Work<'_>,
+        user_id: i32,
+    ) -> Result<super::Done, StaffError> {
+        let row = work.transaction.query_opt(
+            "SELECT universe_id, email::TEXT, COALESCE(email_verified,FALSE) AS verified
+             FROM users WHERE id = $1 AND NOT is_bot AND deleted_at IS NULL
+               AND account_status IS DISTINCT FROM 'deleted' AND privacy_erased_at IS NULL
+               AND NOT privacy_erasure_pending AND NOT privacy_restriction_active AND btrim(email) <> ''
+             FOR UPDATE", &[&user_id]
+        ).await?.ok_or(StaffError::NotFound)?;
+        let email: String = row.get("email");
+        if row.get::<_, bool>("verified")
+            || self.key.evidence_hmac("admin.verify_email", &email) != self.expected
+        {
+            return Err(StaffError::Conflict("changed_meanwhile"));
+        }
+        crate::auth::mark_address_verified(
+            work.transaction,
+            row.get("universe_id"),
+            user_id,
+            &email,
+            &self.key,
+            "admin_override",
+        )
+        .await
+        .map_err(|error| match error {
+            crate::AuthSessionError::Database(cause) => StaffError::Database(cause),
+            _ => StaffError::Invalid("input"),
+        })?;
+        Ok(super::Done::new(
+            json!({"emailVerified":false}),
+            json!({"emailVerified":true}),
+        ))
     }
 }

@@ -408,6 +408,7 @@ async fn session_state(Extension(staff): Extension<Staff>) -> Response {
         "open": open,
         "nextStep": next_step,
         "stepUpNeeded": !staff.access.recently_proved,
+        "mayResume": !open && staff.access.factor == StaffFactor::Verified && staff.access.may_open,
         "roles": if open { staff.access.roles.clone() } else { Vec::new() },
         "permissions": if open { staff.access.permission_names() } else { Vec::new() },
         "idleSeconds": staff.access.times.map(|times| times.idle_seconds),
