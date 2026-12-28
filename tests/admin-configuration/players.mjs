@@ -1,5 +1,6 @@
 // Chrome fixture for the actual search, table, selection and confirmation code.
 // No admin service, accounts or real moderation commands.
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { browser } from './driver.mjs';
@@ -8,9 +9,8 @@ const read = file => readFileSync(new URL('../../crates/app-admin-web/' + file, 
 const common = read('src/client/people/common.js');
 const playerDetail = read('src/client/people/player.js');
 const components = read('../app-web-frontend/src/client/components.js');
-const css = ['tokens', 'base', 'components'].map(file => read('../app-web-frontend/src/styles/' + file + '.css'))
-  .concat(read('src/styles/admin.css'), read('src/styles/players.css')).join('\n')
-  .replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
+const css = withFonts(['tokens', 'base', 'components'].map(file => read('../app-web-frontend/src/styles/' + file + '.css'))
+  .concat(read('src/styles/admin.css'), read('src/styles/players.css')).join('\n'));
 const chrome = await browser();
 try {
   const tab = await chrome.tab();
@@ -33,6 +33,7 @@ try {
     const shardOf=({shardId})=>({shardId});
     window.calls=[];
     const staffApi=async(path,o)=>{
+      if(path==='/api/admin/places') return {universes:[{id:1,name:'First',shardId:'north'},{id:2,name:'Second',shardId:'south'}]};
       if(!o.body){
         window.last=path;
         if(!window.large) return rows;

@@ -1,6 +1,17 @@
 /* Command follows Sanzo Wada combination 309. The other base palettes and
    their light variants are in look.rs. Text and controls share the contrast
    tests with the purchased themes. */
+/* Inter Latin variable, @fontsource-variable/inter 6.0.1, SIL OFL 1.1.
+   Keep the interface font local. Archivo retains the width axis needed
+   for compact navigation and resource readouts. */
+@font-face {
+  font-family: Inter;
+  src: url(static:inter.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  size-adjust: 97%;
+}
+
 @font-face {
   font-family: Archivo;
   src: url(static:archivo.woff2) format("woff2");
@@ -105,10 +116,13 @@
   --gap: 1rem;
   --pad: clamp(.875rem, 1.6vw, 1.25rem);
   --radius: 3px;
-  --wide: 118%;
+  --wide: 104%;
   --narrow: 88%;
 
-  font-family: Archivo, "Segoe UI", system-ui, sans-serif;
+  --font-ui: Inter, Archivo, "Segoe UI", system-ui, sans-serif;
+  --font-display: Archivo, Inter, "Segoe UI", system-ui, sans-serif;
+
+  font-family: var(--font-ui);
   font-size: 100%;
 }
 

@@ -1,5 +1,6 @@
 // Run directly with Node and Chrome. No server, credentials or real messages.
 // Exercise the actual view with same-numbered channels on two different shards.
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { browser } from './driver.mjs';
@@ -9,9 +10,8 @@ const chrome = await browser();
 try {
   const tab = await chrome.tab();
   await tab.size(360, 800, true);
-  const css = ['tokens', 'base', 'components'].map(file => read('../app-web-frontend/src/styles/' + file + '.css'))
-    .concat(read('src/styles/staff_chat.css')).join('\n')
-    .replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
+  const css = withFonts(['tokens', 'base', 'components'].map(file => read('../app-web-frontend/src/styles/' + file + '.css'))
+    .concat(read('src/styles/staff_chat.css')).join('\n'));
   const setup = `(async () => {
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     document.body.innerHTML = '<div id="view"></div>';

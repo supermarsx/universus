@@ -1,11 +1,11 @@
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens', 'base', 'components', 'shell', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n')
-  .replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
+const css = withFonts(['tokens', 'base', 'components', 'shell', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n'));
 const scripts = ['mentions', 'chat_actions', 'chat_history', 'chat_trade', 'chat']
   .map(name => read('src/client/social/' + name + '.js').split('  // One shell per document.')[0]).join('\n');
 const words = Object.assign({}, ...['social', 'gameplay', 'shell', 'commerce'].map(area => JSON.parse(read('locales/en-US/' + area + '.json'))));

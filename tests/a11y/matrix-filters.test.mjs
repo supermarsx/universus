@@ -1,12 +1,12 @@
+import { withFonts } from '../browser-fonts.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = path => readFileSync(new URL('../../crates/app-web-frontend/' + path, import.meta.url));
-const css = ['tokens', 'base', 'components', 'gameplay', 'social']
-  .map(name => read('src/styles/' + name + '.css')).join('\n')
-  .replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + read('static/fonts/archivo.woff2').toString('base64'));
+const css = withFonts(['tokens', 'base', 'components', 'gameplay', 'social']
+  .map(name => read('src/styles/' + name + '.css')).join('\n'));
 const matrix = read('src/client/commerce/matrix-shop.js').toString();
 const translations = Object.fromEntries(['en-US','de-DE','es-ES','fr-FR','it-IT','pt-PT']
   .map(name => [name, JSON.parse(read('locales/' + name + '/commerce.json'))]));

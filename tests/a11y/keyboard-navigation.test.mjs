@@ -1,11 +1,11 @@
+import { withFonts } from '../browser-fonts.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens','base','components','shell','account'].map(sheet => read('src/styles/' + sheet + '.css')).join('\n')
-  .replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
+const css = withFonts(['tokens','base','components','shell','account'].map(sheet => read('src/styles/' + sheet + '.css')).join('\n'));
 const defaults = { overview:'o', buildings:'b', research:'r', shipyard:'s', fleet:'f', galaxy:'g', messages:'m', alliance:'a', chat:'c', leaderboard:'l',
   defences:'d', missiles:'i', moons:'u', reports:'p', simulator:'t', notifications:'n', marketplace:'k', achievements:'h', players:'y', shop:'w', 'matrix-shop':'x', vacation:'v' };
 

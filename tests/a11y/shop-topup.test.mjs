@@ -1,10 +1,11 @@
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens', 'base', 'components', 'gameplay', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n');
+const css = withFonts(['tokens', 'base', 'components', 'gameplay', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n'));
 const scripts = ['social/shared','commerce/shared','commerce/shop','commerce/checkout','commerce/matrix-shop'].map(file => read('src/client/' + file + '.js')).join('\n');
 const words = JSON.parse(read('locales/en-US/commerce.json'));
 
@@ -99,10 +100,9 @@ test('planet estimates update cards and open details together and fit a phone', 
   const page = await b.tab();
   await page.size(320, 740);
   const gameplay = read('src/client/gameplay/shared.js');
-  const styles = css.replaceAll('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
   const catalog = Object.assign({}, words, JSON.parse(read('locales/en-US/gameplay.json')));
   await page.js(`(async () => {
-    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(styles)};
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const language = "en-US", texts = ${JSON.stringify(catalog)}, t = key => texts[key] || key;
     const $$ = (s, root=document) => [...root.querySelectorAll(s)], numeric = Number;
     const formatNumber = n => n.toLocaleString('en-US'), escapeHtml = String, formatDuration = String;

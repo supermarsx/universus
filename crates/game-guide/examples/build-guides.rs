@@ -327,6 +327,8 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
         ("archivo.woff2", "fonts/archivo.woff2"),
         // The licence asks to come along with the font.
         ("archivo-license.txt", "fonts/OFL.txt"),
+        ("inter.woff2", "fonts/inter.woff2"),
+        ("inter-license.txt", "fonts/inter-OFL.txt"),
         ("horizon.webp", "art/horizon.webp"),
         ("horizon-small.webp", "art/horizon-small.webp"),
         ("world-0.webp", "art/world-0.webp"),

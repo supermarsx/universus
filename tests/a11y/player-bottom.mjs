@@ -1,12 +1,12 @@
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { browser, sleep } from '../admin-configuration/driver.mjs';
 
 // Standalone Chrome check with the real clock, footer template and styles.
 const source = path => readFileSync(new URL('../../crates/app-web-frontend/' + path, import.meta.url));
-const css = ['tokens', 'base', 'shell', 'components', 'tooltip', 'homeworld']
-  .map(name => source('src/styles/' + name + '.css')).join('\n')
-  .replace('static:archivo.woff2', 'data:font/woff2;base64,' + source('static/fonts/archivo.woff2').toString('base64'));
+const css = withFonts(['tokens', 'base', 'shell', 'components', 'tooltip', 'homeworld']
+  .map(name => source('src/styles/' + name + '.css')).join('\n'));
 const clock = source('src/client/components.js').toString().match(/function startServerClock[\s\S]*?\n  \}/)[0];
 const labels = Object.assign({}, ...['shell', 'public', 'help'].map(section =>
   JSON.parse(source(`locales/es-ES/${section}.json`).toString())));

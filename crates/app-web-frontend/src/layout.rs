@@ -128,7 +128,7 @@ impl Document<'_> {
             hero_limit = *HERO_PRELOAD_LIMIT,
             title = escape(self.title),
             favicon = url("world-0.webp"),
-            font = url("archivo.woff2"),
+            font = url("inter.woff2"),
             css = url("site.css"),
             picker = url("picker.css"),
             script = url(self.script),

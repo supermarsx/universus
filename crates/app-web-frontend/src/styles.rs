@@ -29,7 +29,13 @@ const PARTS: [&str; 19] = [
 /// The complete style sheet. `url(static:name)` becomes the address of an
 /// embedded file.
 pub(crate) fn style_sheet(address: impl Fn(&str) -> String) -> String {
-    let css = [PARTS.concat(), crate::look::swatches()].concat();
+    let licenses = concat!(
+        "/*! ",
+        include_str!("../static/fonts/OFL.txt"),
+        include_str!("../static/fonts/inter-OFL.txt"),
+        " */"
+    );
+    let css = [licenses, &PARTS.concat(), &crate::look::swatches()].concat();
     let mut pieces = css.split("static:");
     let mut result = pieces.next().unwrap_or_default().to_string();
     for piece in pieces {
@@ -60,6 +66,8 @@ mod tests {
     fn addresses_are_filled_in() {
         let css = style_sheet(|name| format!("/x/{name}"));
         assert!(css.contains("url(/x/archivo.woff2)"));
+        assert!(css.contains("url(/x/inter.woff2)"));
+        assert!(css.contains("The Inter Project Authors"));
         assert!(css.contains("url(/x/button-grain.webp)"));
         assert!(!css.contains("static:"));
         assert!(!css.contains("icons-core-") && !css.contains("icons-things-"));

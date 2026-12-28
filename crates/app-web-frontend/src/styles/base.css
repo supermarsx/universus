@@ -12,18 +12,36 @@ body {
   background: var(--void);
   color: var(--text);
   font-size: var(--text-m);
+  font-weight: 420;
+  font-kerning: normal;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   overflow-wrap: break-word;
 }
 
-h1, h2, h3 { font-stretch: var(--wide); font-weight: 620; line-height: 1.2; text-wrap: balance; }
-h1 { font-size: var(--text-xl); font-weight: 560; }
+/* The width axis keeps large balances, narrow navigation and translated
+   labels legible without shrinking the type on phones. */
+:where(.brand, .resource, .resource-store, .number, .session-clock, .site-footer,
+       .arrival strong, .big-number, .intro-rates dd) { font-family: var(--font-display); }
+@media (max-width: 78rem) {
+  :where(.rail, .tab-bar, .public-header, .mission-choice, .ship-tile label,
+         .galaxy-controls .field label, .admin table.stack thead) { font-family: var(--font-display); }
+}
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  font-stretch: var(--wide);
+  font-weight: 650;
+  letter-spacing: -.012em;
+  line-height: 1.22;
+  text-wrap: balance;
+}
+h1 { font-size: var(--text-xl); font-weight: 660; letter-spacing: -.024em; }
 h2 { font-size: var(--text-l); }
-h3 { font-size: var(--text-m); }
+h3 { font-size: var(--text-m); font-stretch: normal; letter-spacing: -.005em; }
 strong { font-weight: 640; }
 p { max-width: 70ch; }
-small { font-size: var(--text-s); font-weight: 420; color: var(--muted); }
+small { font-size: var(--text-s); font-weight: 440; color: var(--muted); }
 ul, ol { padding: 0; list-style: none; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 1.25rem 0; }
 code { font-size: .9em; background: var(--raised); padding: .1em .35em; border-radius: var(--radius); }

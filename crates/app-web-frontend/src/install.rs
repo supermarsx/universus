@@ -86,6 +86,7 @@ fn worker_script() -> String {
         "offline.js",
         "icons.svg",
         "archivo.woff2",
+        "inter.woff2",
         "world-0.webp",
     ]
     .map(url);

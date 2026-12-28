@@ -7,6 +7,10 @@ pub(crate) const BACKGROUND: &str = "#0b0e1c";
 /// `url(static:name)` names a file beside the style sheet.
 pub(crate) fn style_sheet() -> String {
     [
+        "/*! ",
+        include_str!("../../app-web-frontend/static/fonts/OFL.txt"),
+        include_str!("../../app-web-frontend/static/fonts/inter-OFL.txt"),
+        " */",
         include_str!("../../app-web-frontend/src/styles/tokens.css"),
         include_str!("../../app-web-frontend/src/styles/base.css"),
         include_str!("../../app-web-frontend/src/styles/shell.css"),
