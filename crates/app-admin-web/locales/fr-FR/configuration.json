@@ -598,7 +598,7 @@
   "configuration.bots.allow_recycle": "Recycler les débris",
   "configuration.bots.allow_trade": "Échanger au marché",
   "configuration.bots.allow_daily": "Récupérer la récompense quotidienne",
-  "configuration.bots.allow_badges": "Obtenir et afficher les badges gagnés",
+  "configuration.bots.allow_badges": "Obtenir des succès, recevoir les récompenses et afficher les badges",
   "configuration.bots.allow_avatar": "Utiliser un avatar que le bot possède déjà",
   "configuration.bots.allow_shop": "Acheter des officiers et des bonus",
   "configuration.bots.allow_alliance_create": "Fonder et gérer une alliance",

@@ -5,7 +5,6 @@ use serde_json::json;
 
 #[derive(Debug)]
 enum Action {
-    Claim(i32),
     Display(Vec<i32>),
     Equip(String),
 }
@@ -21,12 +20,6 @@ pub(crate) struct Choice {
 impl Choice {
     pub(crate) fn plan(&self) -> BotPlan {
         let (kind, key, mut action, why) = match &self.action {
-            Action::Claim(id) => (
-                "badge_claim",
-                format!("badge_claim:{id}"),
-                json!({"badgeId":id}),
-                "Collect a public badge earned through play",
-            ),
             Action::Display(ids) => (
                 "badge_display",
                 "badge_display".to_string(),
@@ -57,7 +50,6 @@ impl Choice {
             return Err("Profile order no longer available".into());
         }
         match &self.action {
-            Action::Claim(_) => Ok(()),
             Action::Display(ids) => match database.show_badges(self.user, ids).await? {
                 BadgeChoice::Saved => Ok(()),
                 _ => Err("Badge selection no longer available".into()),
@@ -84,9 +76,6 @@ pub(crate) async fn plan(database: &Database, turn: &BotTurn) -> Result<Option<C
         })
     };
     if turn.capabilities.badges {
-        if let Some(id) = database.next_bot_badge(turn).await? {
-            return Ok(choose(Action::Claim(id)));
-        }
         let mut earned = database.badges_of(Some(user)).await?;
         earned.retain(|b| b.public && b.earned_at_unix.is_some());
         earned.sort_by_key(|b| std::cmp::Reverse((b.earned_at_unix, b.id)));
@@ -149,7 +138,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn earned_badges_without_rewards_or_unplanned_claims() {
+    async fn earned_badges_follow_the_normal_reward_and_display_rules() {
         let yard = Yard::create().await;
         let user = yard.bots(1, None, 6).await[0];
         yard.run(&format!(
@@ -161,7 +150,14 @@ mod tests {
         turn(&yard, None).await;
         yard.run("UPDATE bots SET capabilities=jsonb_build_object('badges',true)")
             .await;
-        turn(&yard, Some("badge_claim")).await;
+        assert_eq!(
+            yard.database
+                .process_past_achievements()
+                .await
+                .unwrap()
+                .unlocked,
+            1
+        );
         yard.database.process_achievements().await.unwrap();
         turn(&yard, Some("badge_display")).await;
         turn(&yard, None).await;
@@ -177,9 +173,9 @@ mod tests {
                 "SELECT count(*) FROM user_achievements WHERE user_id={user}"
             ))
             .await,
-            0
+            1
         );
-        assert_eq!(yard.number(&format!("SELECT count(*) FROM dark_matter_ledger WHERE user_id={user} AND kind='achievement'")).await,0);
+        assert_eq!(yard.number(&format!("SELECT count(*) FROM dark_matter_ledger WHERE user_id={user} AND kind='achievement'")).await,1);
     }
 
     #[tokio::test]

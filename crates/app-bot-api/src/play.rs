@@ -125,7 +125,7 @@ async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, Strin
         database.remove_bot_step(turn).await?;
         return Ok(Outcome::Rested);
     }
-    if turn.is_asleep() {
+    if turn.is_asleep() && !turn.alert {
         return Ok(Outcome::Rested);
     }
     let Some(mut view) = look(database, turn).await? else {
@@ -134,12 +134,17 @@ async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, Strin
     // Never let an optional errand preempt an incoming-attack response.
     // Spread the checks across accounts, while keeping one order per turn.
     let slot = (turn.turn + i64::from(turn.user_id)).rem_euclid(6);
-    if !view
-        .world
-        .planets
-        .iter()
-        .any(|planet| planet.attack_in.is_some())
-    {
+    let threatened = turn.capabilities.defend
+        && view
+            .world
+            .planets
+            .iter()
+            .any(|planet| planet.attack_in.is_some());
+    if turn.alert && !threatened {
+        // Recalled or resolved while claiming. No bonus turn for errands.
+        return Ok(Outcome::Rested);
+    }
+    if !threatened {
         if slot == 0 && (turn.capabilities.alliance_create || turn.capabilities.alliance_join) {
             if let Some(choice) = crate::society::consider(database, turn).await? {
                 return errand(database, turn, choice.plan(), choice.act(database, turn)).await;
@@ -184,6 +189,23 @@ async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, Strin
         }
     }
     let decision = choose(database, turn, &mut view.world).await?;
+    if turn.alert {
+        // Early wake-ups authorize only defence at a threatened planet.
+        let source = match &decision.action {
+            Action::Launch { planet_id, .. } if decision.why == "saves_from_attack" => *planet_id,
+            Action::Produce { planet_id, .. } if decision.why == "defends" => *planet_id,
+            Action::Build { planet_id, .. } | Action::Research { planet_id, .. } => *planet_id,
+            _ => return Ok(Outcome::Rested),
+        };
+        if !view
+            .world
+            .planets
+            .iter()
+            .any(|p| p.id == source && p.attack_in.is_some())
+        {
+            return Ok(Outcome::Rested);
+        }
+    }
     if decision.action == Action::Rest {
         return Ok(Outcome::Rested);
     }
@@ -251,9 +273,9 @@ pub async fn choose(
     world: &mut World,
 ) -> Result<Decision, String> {
     for _ in 0..FLIGHTS_TRIED {
-        let decision =
+        let mut decision =
             decide_with_capabilities(world, &turn.profile, turn.turn, &turn.capabilities);
-        let Some(input) = flight(turn, &decision.action) else {
+        let Some(mut input) = flight(turn, &decision.action) else {
             return Ok(decision);
         };
         let (mission, expected) = match &decision.action {
@@ -262,8 +284,45 @@ pub async fn choose(
             } => (*mission, *expected),
             _ => ("", 0),
         };
+        let saving = decision.why == "saves_from_attack";
+        if saving {
+            // Quote the empty hold first. The exact free space includes
+            // this universe's cargo multiplier, drive and holding fuel.
+            input.cargo_metal = 0;
+            input.cargo_crystal = 0;
+            input.cargo_deuterium = 0;
+        }
         match database.preview_fleet(input).await.map_err(Failure::from) {
             Ok(flight) => {
+                if saving {
+                    let Action::Launch {
+                        planet_id, cargo, ..
+                    } = &mut decision.action
+                    else {
+                        unreachable!()
+                    };
+                    let home = world
+                        .planets
+                        .iter()
+                        .find(|p| p.id == *planet_id)
+                        .ok_or("missing evacuation source")?;
+                    let eta = home.attack_in.ok_or("missing incoming flight")?;
+                    if flight
+                        .returns_at_unix
+                        .is_some_and(|at| at <= flight.now_unix + eta + 15)
+                    {
+                        world.avoid.insert(decision.action.key());
+                        continue;
+                    }
+                    let mut space = flight.free_cargo;
+                    let mut stock = home.stock;
+                    stock[2] = stock[2].saturating_sub(flight.fuel_required);
+                    for i in [2, 1, 0] {
+                        cargo[i] = stock[i].min(space).max(0);
+                        space -= cargo[i];
+                    }
+                    return Ok(decision);
+                }
                 let fuel: Amounts = [0, 0, flight.fuel_required];
                 if expected == 0 || worth(&fuel) * 2 <= expected {
                     return Ok(decision);

@@ -29,6 +29,23 @@ use crate::{
     ModifierScope, NotificationInput,
 };
 
+// Computer players may earn ordinary gameplay milestones. An explicit list
+// keeps seasons, competitions, purchases and new categories out by default.
+// The same test applies to fresh events and to progress accumulated earlier.
+const BOT_MILESTONE: &str = "entry.stat IN (
+    'fleets_sent','colonies_founded','moons_gained','expeditions_completed',
+    'long_expeditions','espionage_successes','metal_produced','crystal_produced',
+    'deuterium_produced','highest_building_level','highest_research_level',
+    'units_built','trades_completed','battles_won','defences_won',
+    'alliances_joined','alliance_wars_won')
+    AND NOT EXISTS (SELECT 1 FROM badges WHERE id=entry.badge_id AND matrix_shop_badge(code))";
+
+// A bot that earned anything under the opt-in rule keeps it even after a
+// pause or opt-out. Recheck under lock before reversing any legacy awards.
+const LEGACY_BOT: &str = "users.is_bot AND users.privacy_erased_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM bots WHERE user_id = users.id AND capabilities @> jsonb_build_object('badges',true))
+    AND NOT EXISTS (SELECT 1 FROM user_achievements WHERE user_id = users.id AND granted_by = 'bot_events')";
+
 /// Players per look for work, and how long one run looks for more.
 const PLAYERS_AT_ONCE: i64 = 200;
 const RUN_TIME: Duration = Duration::from_secs(10);
@@ -329,34 +346,32 @@ impl Database {
     /// switched on (ACH-014). Looks at all statistics, so it runs less often.
     pub async fn process_past_achievements(&self) -> DbResult<AchievementRun> {
         self.process_players(
-            "SELECT DISTINCT done.user_id
+            &format!("SELECT DISTINCT done.user_id
              FROM achievements AS entry
              JOIN player_statistics AS done
                  ON done.stat = entry.stat AND done.value >= entry.threshold
-             JOIN users ON users.id = done.user_id AND NOT users.is_bot
+             JOIN users ON users.id = done.user_id
+                 AND (NOT users.is_bot OR (NOT COALESCE(users.is_locked,false)
+                     AND bot_society_enabled(users.id,'badges') AND {BOT_MILESTONE}))
              WHERE entry.is_active AND done.user_id <> ALL ($1) AND NOT EXISTS (
                  SELECT 1 FROM user_achievements AS mine
                  WHERE mine.user_id = done.user_id AND mine.achievement_id = entry.id
                    AND mine.unlocked_at IS NOT NULL)
-             ORDER BY done.user_id LIMIT $2",
+             ORDER BY done.user_id LIMIT $2"),
         )
         .await
     }
 
-    /// Bots earned like people before BOT-011. Whatever one still has goes back,
-    /// also if a service of the old version hands it out during an upgrade.
+    /// Reconcile awards left by versions before BOT-011 only.
     async fn take_back_from_bots(&self) -> DbResult<()> {
         let mut client = self.pool.get().await.map_err(text)?;
         let bots = client
             .query(
-                "SELECT id FROM users
-                 WHERE is_bot AND privacy_erased_at IS NULL AND (
+                &format!("SELECT id FROM users WHERE {LEGACY_BOT} AND (
                      EXISTS (SELECT 1 FROM user_achievements WHERE user_id = users.id)
-                     OR (EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id)
-                         AND NOT EXISTS (SELECT 1 FROM bots WHERE user_id = users.id
-                                         AND capabilities->>'badges' = 'true'))
+                     OR EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id)
                      OR EXISTS (SELECT 1 FROM user_rewards WHERE user_id = users.id))
-                 ORDER BY id LIMIT $1",
+                 ORDER BY id LIMIT $1"),
                 &[&PLAYERS_AT_ONCE],
             )
             .await
@@ -478,9 +493,8 @@ async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbRe
     let transaction = client.transaction().await.map_err(text)?;
     let Some(account) = transaction
         .query_opt(
-            "SELECT universe_id, EXISTS (SELECT 1 FROM bots WHERE user_id = users.id
-                         AND capabilities->>'badges' = 'true') AS keep_badges
-             FROM users WHERE id = $1 AND is_bot FOR NO KEY UPDATE SKIP LOCKED",
+            &format!("SELECT universe_id FROM users WHERE id=$1 AND {LEGACY_BOT}
+                      FOR NO KEY UPDATE OF users SKIP LOCKED"),
             &[&user_id],
         )
         .await
@@ -490,10 +504,6 @@ async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbRe
         return Ok(());
     };
     for table in ["user_achievements", "user_badges", "user_rewards"] {
-        // Opted-in bots earn only the badge, never points, boosts or money.
-        if table == "user_badges" && account.get::<_, bool>("keep_badges") {
-            continue;
-        }
         transaction
             .execute(
                 &format!("DELETE FROM {table} WHERE user_id = $1"),
@@ -538,13 +548,14 @@ async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbRe
     transaction.commit().await.map_err(text)
 }
 
-/// The new events of one player. Returns how many achievements they earned. A bot
-/// earns none (BOT-011); its statistics go on.
+/// A player's new events. Ineligible bots still accumulate statistics.
 async fn process_player(client: &mut deadpool_postgres::Client, user_id: i32) -> DbResult<u64> {
     let transaction = client.transaction().await.map_err(text)?;
     let account = transaction
         .query_opt(
-            "SELECT universe_id, is_bot, privacy_erased_at IS NOT NULL AS erased
+            "SELECT universe_id, is_bot, privacy_erased_at IS NOT NULL AS erased,
+                    (NOT is_bot OR (NOT COALESCE(is_locked,false)
+                       AND bot_society_enabled(id,'badges'))) AS may_earn
              FROM users WHERE id = $1 FOR NO KEY UPDATE SKIP LOCKED",
             &[&user_id],
         )
@@ -608,27 +619,27 @@ async fn process_player(client: &mut deadpool_postgres::Client, user_id: i32) ->
         )
         .await
         .map_err(text)?;
-    if account.get("is_bot") {
+    if !account.get::<_, bool>("may_earn") {
         transaction.commit().await.map_err(text)?;
         return Ok(0);
     }
     let mut earned = transaction
         .query(
-            "INSERT INTO user_achievements
+            &format!("INSERT INTO user_achievements
                  (user_id, achievement_id, progress, points, granted_by, unlocked_at)
              SELECT $1, entry.id, entry.threshold,
                     achievement_points_for(entry.points, (SELECT achievement_points_multiplier($1))),
-                    'events', now()
+                    CASE WHEN $2 THEN 'bot_events' ELSE 'events' END, now()
              FROM achievements AS entry
              JOIN player_statistics AS done
                  ON done.user_id = $1 AND done.stat = entry.stat AND done.value >= entry.threshold
-             WHERE entry.is_active
+             WHERE entry.is_active AND (NOT $2 OR ({BOT_MILESTONE}))
              ON CONFLICT (user_id, achievement_id) DO UPDATE
                  SET progress = EXCLUDED.progress, points = EXCLUDED.points,
                      granted_by = EXCLUDED.granted_by, unlocked_at = EXCLUDED.unlocked_at
                  WHERE user_achievements.unlocked_at IS NULL
-             RETURNING achievement_id",
-            &[&user_id],
+             RETURNING achievement_id"),
+            &[&user_id, &account.get::<_, bool>("is_bot")],
         )
         .await
         .map_err(text)?

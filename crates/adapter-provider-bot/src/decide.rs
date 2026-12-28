@@ -271,67 +271,130 @@ impl Mind<'_> {
 
     // --- Under attack -----------------------------------------------------
 
-    /// Ships and goods leave a planet that is about to be attacked, if there
-    /// is another one. Without one, `develop` spends what would be looted.
+    /// Respond only to the destination and ETA shown in the incoming list.
+    /// No knowledge of the attacker's strength, technology or cargo is needed.
     fn save_from_attack(&self) -> Option<Decision> {
-        if !self.caps.defend || self.world.free_fleet_slots < 1 {
+        if !self.caps.defend {
             return None;
         }
-        let refuge = |from: &Planet| {
-            self.world
-                .planets
-                .iter()
-                .filter(|planet| {
-                    planet.id != from.id
-                        && planet.attack_in.is_none()
-                        && !self
-                            .world
-                            .avoid
-                            .contains(&launch_key("deploy", planet.place))
-                })
-                .min_by_key(|planet| (distance_key(from.place, planet.place), planet.id))
-        };
-        self.world
+        let mut threats: Vec<_> = self
+            .world
             .planets
             .iter()
-            .filter(|planet| planet.attack_in.is_some())
-            .filter_map(|planet| {
-                let refuge = refuge(planet)?;
-                let ships = mobile(&planet.units);
-                if ships.is_empty() {
-                    return None;
-                }
-                let mut room = capacity(&ships) - fuel_reserve(&ships);
-                // The dearest goods first; some deuterium is needed to fly.
-                let mut cargo = [0; 3];
-                for kind in [2, 1, 0] {
-                    let free = match kind {
-                        2 => planet.stock[2] - fuel_reserve(&ships),
-                        _ => planet.stock[kind],
-                    };
-                    cargo[kind] = free.min(room).max(0);
-                    room -= cargo[kind];
-                }
-                let action = Action::Launch {
-                    planet_id: planet.id,
-                    mission: "deploy",
-                    target_kind: "planet",
-                    target: refuge.place,
-                    ships,
-                    cargo,
-                    hold_seconds: 0,
-                    expected: 0,
-                };
-                self.allowed(&action).then(|| {
-                    (
-                        planet.attack_in,
-                        planet.id,
-                        because("saves_from_attack", action),
-                    )
+            .enumerate()
+            .filter_map(|(index, planet)| Some((planet.attack_in?, index, planet)))
+            .collect();
+        threats.sort_by_key(|(eta, _, planet)| (*eta, planet.id));
+        for (eta, index, planet) in threats {
+            if let Some(action) = self.evacuate(planet, eta) {
+                return Some(because("saves_from_attack", action));
+            }
+            // If flight is impossible, spend exposed resources here, even
+            // when a safer colony has the better long-term investment.
+            let mut wishes = Vec::new();
+            self.wishes_for(planet, index == 0, &mut wishes);
+            let best = wishes
+                .into_iter()
+                .filter(|wish| {
+                    self.allowed(&wish.action)
+                        && affordable(&planet.stock, &wish.cost)
+                        && wish.energy <= planet.energy.max(0)
+                        && match wish.action {
+                            Action::Produce { unit, .. } => {
+                                unit.class() == UnitClass::Defence
+                                    && !planet.producing.contains_key(&unit)
+                            }
+                            Action::Build { .. } | Action::Research { .. } => true,
+                            _ => false,
+                        }
                 })
+                .max_by_key(|wish| (wish.why == "defends", worth(&wish.cost)));
+            if let Some(wish) = best {
+                return Some(because(wish.why, wish.action));
+            }
+        }
+        None
+    }
+
+    fn evacuate(&self, planet: &Planet, eta: i64) -> Option<Action> {
+        if self.world.free_fleet_slots < 1 || planet.stock[2] <= 0 {
+            return None;
+        }
+        let ships = mobile(&planet.units);
+        if ships.is_empty() {
+            return None;
+        }
+        let available = |mission, place| {
+            !self.world.avoid.contains(&launch_key(mission, place))
+                && !self.is_flying(mission, place)
+        };
+        let refuge = self
+            .world
+            .planets
+            .iter()
+            .filter(|other| {
+                other.id != planet.id
+                    && other.attack_in.is_none()
+                    && available("deploy", other.place)
             })
-            .min_by_key(|(arrival, id, _)| (*arrival, *id))
-            .map(|(_, _, decision)| decision)
+            .min_by_key(|other| (distance_key(planet.place, other.place), other.id));
+        // A single planet has no deployment route. Prefer a real salvage
+        // trip over expedition risk. The launch preview checks the return
+        // against impact and retries another route if it would be too early.
+        let salvage = || {
+            if !self.caps.recycle
+                || !(ships.contains_key(&Unit::Recycler) || ships.contains_key(&Unit::Salvager))
+            {
+                return None;
+            }
+            self.world
+                .debris
+                .iter()
+                .filter(|(at, amount)| *amount > 0 && available("harvest", *at))
+                .min_by_key(|(at, _)| (distance_key(planet.place, *at), *at))
+                .map(|(at, _)| *at)
+        };
+        let (mission, target_kind, target, hold_seconds) = if let Some(other) = refuge {
+            ("deploy", "planet", other.place, 0)
+        } else if let Some(at) = salvage() {
+            ("harvest", "debris", at, 0)
+        } else {
+            let at = Place {
+                position: self.world.expedition_position,
+                ..planet.place
+            };
+            if !self.caps.expedition
+                || self.world.free_expedition_slots < 1
+                || self.world.expedition_hold_seconds <= eta
+                || !available("expedition", at)
+            {
+                return None;
+            }
+            (
+                "expedition",
+                "expedition_slot",
+                at,
+                self.world.expedition_hold_seconds,
+            )
+        };
+        let reserve = fuel_reserve(&ships);
+        let mut room = capacity(&ships) - reserve;
+        let mut cargo = [0; 3];
+        for kind in [2, 1, 0] {
+            let free = planet.stock[kind] - if kind == 2 { reserve } else { 0 };
+            cargo[kind] = free.min(room).max(0);
+            room -= cargo[kind];
+        }
+        Some(Action::Launch {
+            planet_id: planet.id,
+            mission,
+            target_kind,
+            target,
+            ships,
+            cargo,
+            hold_seconds,
+            expected: 0,
+        })
     }
 
     // --- Economy ----------------------------------------------------------
@@ -787,14 +850,18 @@ impl Mind<'_> {
             }
             // The dearest type of which several can be paid; one in three
             // orders is for something cheaper, which makes a mixed force.
+            let minimum = if threatened && class == UnitClass::Defence {
+                1
+            } else {
+                3
+            };
             let mut types = of_class()
                 .filter(|unit| {
                     planet.shipyard.iter().any(|offer| {
                         offer.item == *unit
-                            && amounts(&offer.cost)
-                                .iter()
-                                .zip(planet.stock)
-                                .all(|(price, stock)| price * 3 <= (stock as f64 * share) as i64)
+                            && amounts(&offer.cost).iter().zip(planet.stock).all(
+                                |(price, stock)| price * minimum <= (stock as f64 * share) as i64,
+                            )
                     }) && unit
                         .spec()
                         .max_per_location

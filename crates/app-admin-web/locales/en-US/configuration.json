@@ -589,7 +589,7 @@
   "configuration.bots.allow_recycle": "Collect debris",
   "configuration.bots.allow_trade": "Trade on the market",
   "configuration.bots.allow_daily": "Claim the daily reward",
-  "configuration.bots.allow_badges": "Claim and display earned badges",
+  "configuration.bots.allow_badges": "Earn achievements, claim rewards and display badges",
   "configuration.bots.allow_avatar": "Equip an avatar the bot owns",
   "configuration.bots.allow_shop": "Buy officers and boosters",
   "configuration.bots.allow_alliance_create": "Found and manage an alliance",

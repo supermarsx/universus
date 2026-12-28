@@ -598,7 +598,7 @@
   "configuration.bots.allow_recycle": "Recoger escombros",
   "configuration.bots.allow_trade": "Comerciar en el mercado",
   "configuration.bots.allow_daily": "Recoger la recompensa diaria",
-  "configuration.bots.allow_badges": "Reclamar y mostrar insignias obtenidas",
+  "configuration.bots.allow_badges": "Conseguir logros, recibir recompensas y mostrar insignias",
   "configuration.bots.allow_avatar": "Usar un avatar que ya tenga el bot",
   "configuration.bots.allow_shop": "Comprar oficiales y potenciadores",
   "configuration.bots.allow_alliance_create": "Fundar y gestionar una alianza",

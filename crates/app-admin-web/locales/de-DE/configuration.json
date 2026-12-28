@@ -589,7 +589,7 @@
   "configuration.bots.allow_recycle": "Trümmer sammeln",
   "configuration.bots.allow_trade": "Auf dem Markt handeln",
   "configuration.bots.allow_daily": "Tägliche Belohnung abholen",
-  "configuration.bots.allow_badges": "Verdiente Abzeichen abholen und anzeigen",
+  "configuration.bots.allow_badges": "Erfolge erzielen, Belohnungen erhalten und Abzeichen anzeigen",
   "configuration.bots.allow_avatar": "Einen eigenen Avatar auswählen",
   "configuration.bots.allow_shop": "Offiziere und Booster kaufen",
   "configuration.bots.allow_alliance_create": "Allianz gründen und verwalten",

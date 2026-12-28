@@ -1,4 +1,4 @@
-//! Computer players earn no achievements, badges or rewards (BOT-011).
+//! Bots earn ordinary achievement rewards only with explicit permission.
 
 mod bot_support;
 
@@ -162,4 +162,72 @@ async fn an_upgrade_takes_back_what_bots_have() {
         ),
         kept
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn achievement_rewards_require_active_opt_in_and_survive_pause_and_reenable() {
+    let yard = Yard::create().await;
+    let bot = yard.bots(1, None, 5).await[0];
+    let db = &yard.database;
+    let before = dark_matter(&yard, bot).await;
+    yard.run("UPDATE bots SET capabilities=jsonb_build_object('badges',true);
+              UPDATE universes SET bots_paused=true WHERE id=1;
+              UPDATE achievements SET is_active=code IN ('first_fleet','season_podium','career_scholar_2','scholar')").await;
+    deeds(&yard, bot).await;
+    assert_eq!(db.process_achievements().await.unwrap().failed, 0);
+    assert_eq!(db.process_past_achievements().await.unwrap().unlocked, 0);
+    assert_eq!(earned(&yard, bot).await, [0; 4]);
+    yard.run("UPDATE universes SET bots_paused=false WHERE id=1")
+        .await;
+    let (a, b) = tokio::join!(
+        db.process_past_achievements(),
+        db.process_past_achievements()
+    );
+    assert_eq!(a.unwrap().failed + b.unwrap().failed, 0);
+    assert_eq!(earned(&yard, bot).await, [3, 2, 3, 1]);
+    let paid = dark_matter(&yard, bot).await;
+    assert_eq!(paid - before, 800);
+    let id = yard
+        .number("SELECT id::BIGINT FROM achievements WHERE code='season_podium'")
+        .await as i32;
+    assert_eq!(db.grant_achievement(bot, id, "staff").await, Ok(None));
+    assert_eq!(
+        yard.number_of(format!(
+            "SELECT COUNT(*) FROM user_achievements WHERE user_id={bot}
+              AND achievement_id={id}"
+        ))
+        .await,
+        0
+    );
+    for enabled in [false, true] {
+        yard.run(&format!(
+            "UPDATE bots SET capabilities=jsonb_build_object('badges',{enabled})"
+        ))
+        .await;
+        assert_eq!(db.process_achievements().await.unwrap().failed, 0);
+        assert_eq!(db.process_past_achievements().await.unwrap().unlocked, 0);
+        assert_eq!(earned(&yard, bot).await, [3, 2, 3, 1]);
+        assert_eq!(dark_matter(&yard, bot).await, paid);
+    }
+    assert_eq!(
+        yard.number_of(format!(
+            "SELECT COUNT(*) FROM dark_matter_ledger WHERE user_id={bot}
+                       AND kind='achievement_taken_back'"
+        ))
+        .await,
+        0
+    );
+    // A new event uses the very same award path. Existing awards remain
+    // untouched when it crosses a new threshold.
+    yard.run(&format!(
+        "UPDATE achievements SET is_active=true WHERE code='foundations';
+         INSERT INTO player_events (user_id,stat,source,amount)
+         VALUES ({bot},'highest_building_level','fresh',5)"
+    ))
+    .await;
+    assert_eq!(db.process_achievements().await.unwrap().unlocked, 1);
+    assert_eq!(dark_matter(&yard, bot).await, paid + 100);
+    assert_eq!(db.process_achievements().await.unwrap().unlocked, 0);
+    assert_eq!(dark_matter(&yard, bot).await, paid + 100);
+    assert!(ledger_is_right(&yard).await);
 }

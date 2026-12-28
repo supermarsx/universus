@@ -361,7 +361,38 @@ async fn bots_play_sensibly_in_trouble() {
     let left = yard
         .number("SELECT EXTRACT(EPOCH FROM arrives_at - now())::BIGINT FROM fleets")
         .await;
+    // A real incoming warning can interrupt sleep. It must not grant an
+    // instant reaction, bypass the defence switch or reschedule other work.
+    yard.run(
+        "UPDATE bots SET next_turn_at = now() + interval '12 hours',
+        active_from_hour = (extract(hour FROM now() AT TIME ZONE 'UTC')::int + 6) % 24,
+        active_hours = 1",
+    )
+    .await;
+    assert_eq!(yard.database.due_bots().await.unwrap(), 0);
     yard.pass(left - 400).await;
+    yard.run("UPDATE bots SET next_turn_at = now() + interval '12 hours'")
+        .await;
+    yard.run(r#"UPDATE bots SET capabilities = '{"defend":false}'"#)
+        .await;
+    assert_eq!(yard.database.due_bots().await.unwrap(), 0);
+    yard.run("UPDATE bots SET capabilities = '{}'").await;
+    assert_eq!(yard.database.due_bots().await.unwrap(), 1);
+    let alert = play(&yard.database).await;
+    assert_eq!((alert.processed, alert.acted), (1, 1));
+    assert!(kinds(&yard, attacked).await.contains("saves_from_attack"));
+    assert_eq!(yard.number(&format!(
+        "SELECT COUNT(*) FROM fleets escape JOIN fleets hostile ON hostile.target_owner_id=escape.user_id
+         WHERE escape.user_id={attacked} AND escape.mission_type='expedition'
+           AND escape.returns_at>hostile.arrives_at AND escape.cargo_deuterium>0"
+    )).await, 1);
+    assert!(yard.database.claim_bot_turn().await.unwrap().is_none());
+    assert_eq!(
+        yard.number("SELECT COUNT(*) FROM bots WHERE next_turn_at > now() + interval '11 hours'")
+            .await,
+        5
+    );
+    yard.run("UPDATE bots SET active_hours = 24").await;
     yard.run(&format!(
         "UPDATE planets SET metal = 0, crystal = 0, deuterium = 0, metal_mine = 0,
                 crystal_mine = 0, deuterium_synthesizer = 0,

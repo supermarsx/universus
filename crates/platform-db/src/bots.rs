@@ -190,6 +190,8 @@ pub struct BotTurn {
     pub turn: i64,
     /// On its way out: it only cleans up.
     pub removing: bool,
+    /// An incoming flight has been visible for long enough to react.
+    pub alert: bool,
     second_of_day: i64,
 }
 
@@ -229,12 +231,14 @@ impl BotTurn {
                  SET turns = $2, last_turn_at = now(),
                      failures = CASE WHEN $4::TEXT IS NULL THEN 0 ELSE failures + 1 END,
                      last_error = LEFT($4, 500),
-                     next_turn_at = clock_timestamp() + INTERVAL '1 second' * CASE
+                     next_turn_at = CASE WHEN $5 AND next_turn_at > now() AND $4::TEXT IS NULL
+                         THEN next_turn_at
+                         ELSE clock_timestamp() + INTERVAL '1 second' * CASE
                          WHEN $4::TEXT IS NULL THEN $3::BIGINT
                          ELSE GREATEST($3, LEAST(60 * (1::BIGINT << LEAST(failures, 6)), 3600))
-                     END
+                     END END
                  WHERE user_id = $1",
-                &[&self.user_id, &self.turn, &pause, &fault],
+                &[&self.user_id, &self.turn, &pause, &fault, &self.alert],
             )
             .await
             .map_err(text)?;
@@ -273,6 +277,34 @@ const MAY_PLAY: &str = "EXISTS (
       AND NOT universe.bots_paused AND universe.state = 'online'
       AND (universe.launch_at IS NULL OR universe.launch_at <= statement_timestamp())";
 
+// Only public warnings at a bot's own planet, never probes, attacks
+// on a moon or the attacker's strength. Vary response latency by fleet and
+// account (35..109 seconds). A completed wake consumes the whole wave.
+// Checking the recorded plan also covers a worker lost before finish().
+const INCOMING: &str = "
+    LEFT JOIN (
+        SELECT b.user_id, min(f.arrives_at) AS impact
+          FROM fleets f
+          JOIN bots b ON b.user_id = f.target_owner_id
+          JOIN planets p ON p.id = f.target_planet_id AND p.user_id = b.user_id
+                        AND p.universe_id = f.universe_id
+         CROSS JOIN LATERAL (
+             SELECT f.departed_at + (35 + abs(hashint4(f.id # b.user_id)::bigint) % 75)
+                      * interval '1 second' AS ready_at
+         ) reaction
+         WHERE b.state='active' AND b.failures=0
+           AND COALESCE(b.capabilities->'defend','true'::jsonb)='true'::jsonb
+           AND f.status='outbound' AND f.target_kind='planet'
+           AND f.mission_type IN ('attack','acs_attack','acs_join')
+           AND f.arrives_at > now() AND b.user_id <> f.user_id
+           AND reaction.ready_at <= now()
+           AND (b.last_turn_at IS NULL OR b.last_turn_at < reaction.ready_at)
+           AND b.user_id IN (SELECT hostile_fleet_watchers(f.id))
+           AND NOT EXISTS (SELECT 1 FROM bot_turns t WHERE t.user_id=b.user_id
+                           AND t.created_at >= f.departed_at AND t.state <> 'lost')
+         GROUP BY b.user_id
+    ) warning ON warning.user_id=bot.user_id";
+
 impl Database {
     /// The bot that has waited longest for its turn, or `None` if no turn is
     /// due. A bot that another worker holds is passed over.
@@ -297,6 +329,7 @@ impl Database {
             },
             turn: 0,
             removing: false,
+            alert: false,
             second_of_day: 0,
         };
         let connection = held.lock.as_ref().ok_or("no connection")?;
@@ -306,18 +339,20 @@ impl Database {
                     "SELECT bot.user_id, account.universe_id, bot.personality,
                             bot.difficulty, bot.seed, bot.active_from_hour, bot.active_hours,
                             bot.actions_per_hour, bot.turns, bot.state, bot.capabilities,
+                            warning.impact IS NOT NULL AS alert,
                             FLOOR(EXTRACT(EPOCH FROM
                                 (now() AT TIME ZONE 'UTC')::TIME))::BIGINT AS second_of_day
                      FROM bots AS bot
                      JOIN users AS account ON account.id = bot.user_id
                      JOIN universes AS universe ON universe.id = account.universe_id
-                     WHERE bot.next_turn_at <= now()
+                     {INCOMING}
+                     WHERE (bot.next_turn_at <= now() OR warning.impact IS NOT NULL)
                        AND (bot.state = 'removing' OR (bot.state = 'active' AND {MAY_PLAY}))
                        AND NOT EXISTS (
                            SELECT 1 FROM bot_turns AS open
                            WHERE open.user_id = bot.user_id AND open.state = 'planned'
                              AND open.created_at > now() - $1::BIGINT * INTERVAL '1 second')
-                     ORDER BY bot.next_turn_at, bot.user_id
+                     ORDER BY warning.impact NULLS LAST, bot.next_turn_at, bot.user_id
                      LIMIT 1
                      FOR NO KEY UPDATE OF bot SKIP LOCKED"
                 ),
@@ -350,6 +385,7 @@ impl Database {
             difficulty: small("difficulty") as u8,
             seed: row.get("seed"),
         };
+        held.alert = row.get("alert");
         held.schedule = Schedule {
             active_from_hour: small("active_from_hour") as u8,
             active_hours: small("active_hours") as u8,
@@ -424,7 +460,8 @@ impl Database {
                     "SELECT COUNT(*) FROM bots AS bot
                      JOIN users AS account ON account.id = bot.user_id
                      JOIN universes AS universe ON universe.id = account.universe_id
-                     WHERE bot.next_turn_at <= now()
+                     {INCOMING}
+                     WHERE (bot.next_turn_at <= now() OR warning.impact IS NOT NULL)
                        AND (bot.state = 'removing' OR (bot.state = 'active' AND {MAY_PLAY}))"
                 ),
                 &[],
@@ -725,9 +762,11 @@ impl Database {
                  FROM fleets
                  WHERE target_owner_id = $1 AND user_id <> $1 AND status = 'outbound'
                    AND mission_type IN ('attack', 'acs_attack', 'acs_join')
-                   AND target_planet_id IS NOT NULL
+                   AND target_kind='planet' AND arrives_at > now() AND universe_id=$2
+                   AND target_planet_id IN (SELECT id FROM planets WHERE user_id=$1 AND universe_id=$2)
+                   AND $1 IN (SELECT hostile_fleet_watchers(fleets.id))
                  GROUP BY target_planet_id ORDER BY target_planet_id",
-                &[&user_id],
+                &[&user_id,&universe_id],
             )
             .await
             .map_err(text)?

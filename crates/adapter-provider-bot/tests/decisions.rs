@@ -829,6 +829,85 @@ fn incomplete_old_or_future_scans_never_authorize_raids_and_get_rechecked() {
 }
 
 #[test]
+fn a_lone_colony_uses_visible_debris_or_an_enabled_expedition_to_escape() {
+    let mut world = fleet_world();
+    let me = profile(Personality::Miner);
+    let home = &mut world.planets[0];
+    home.attack_in = Some(600);
+    home.units.insert(Unit::SolarSatellite, 2);
+    world.expedition_hold_seconds = 3600;
+    world.debris.push((
+        Place {
+            position: 11,
+            ..HOME
+        },
+        5000,
+    ));
+    let mut caps = Capabilities::default();
+    let choice = decide_with_capabilities(&world, &me, 2, &caps);
+    assert_eq!(choice.why, "saves_from_attack");
+    assert!(matches!(
+        choice.action,
+        Action::Launch {
+            mission: "harvest",
+            ..
+        }
+    ));
+    caps.recycle = false;
+    let choice = decide_with_capabilities(&world, &me, 2, &caps);
+    let Action::Launch {
+        mission,
+        cargo,
+        hold_seconds,
+        ships,
+        ..
+    } = choice.action
+    else {
+        panic!("no expedition");
+    };
+    assert_eq!(mission, "expedition");
+    assert!(hold_seconds > 600 && cargo[2] > 0);
+    assert!(!ships.contains_key(&Unit::SolarSatellite));
+    assert_eq!(ships[&Unit::SmallCargo], 50);
+    caps.expedition = false;
+    assert_eq!(
+        decide_with_capabilities(&world, &me, 2, &caps).action,
+        Action::Rest
+    );
+    caps.expedition = true;
+    world.free_expedition_slots = 0;
+    assert_eq!(
+        decide_with_capabilities(&world, &me, 2, &caps).action,
+        Action::Rest
+    );
+}
+
+#[test]
+fn even_one_affordable_launcher_on_a_threatened_colony_precedes_a_raid() {
+    let mut world = grown();
+    let mut colony = world.planets[0].clone();
+    colony.id = 2;
+    colony.place.position = 12;
+    colony.attack_in = Some(120);
+    colony.stock = [2000, 0, 0];
+    colony
+        .shipyard
+        .retain(|offer| offer.item == Unit::RocketLauncher);
+    world.planets.push(colony);
+    world.planets[0].units = [(Unit::Cruiser, 50), (Unit::SmallCargo, 20)].into();
+    world.targets = vec![target(3, Some(report([50_000; 3], &[])))];
+    let choice = decide(&world, &profile(Personality::Aggressive), 1);
+    assert!(matches!(
+        choice.action,
+        Action::Produce {
+            planet_id: 2,
+            unit: Unit::RocketLauncher,
+            quantity: 1
+        }
+    ));
+}
+
+#[test]
 fn defence_saves_the_most_urgent_fleet_to_the_closest_available_refuge() {
     let mut world = fleet_world();
     for (id, position, incoming) in [(2, 8, Some(60)), (3, 15, None), (4, 9, None)] {
