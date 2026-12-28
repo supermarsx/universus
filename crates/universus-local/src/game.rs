@@ -228,6 +228,20 @@ impl Colony {
             group,
         })
     }
+    pub fn cancel(&mut self) -> Result<(), String> {
+        let pending = self.order.as_ref().ok_or("The queue is empty.")?;
+        let cost = self.plan(&pending.key).ok_or("Order unavailable.")?.cost;
+        for (balance, amount) in
+            self.stock
+                .iter_mut()
+                .zip([cost.metal, cost.crystal, cost.deuterium])
+        {
+            *balance += amount as f64;
+        }
+        self.order = None;
+        self.revision += 1;
+        Ok(())
+    }
     pub fn order(&mut self, key: &str) -> Result<(), String> {
         if self.order.is_some() {
             return Err("Construction is busy.".into());
@@ -263,6 +277,20 @@ impl Colony {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_returns_the_price_only_once() {
+        let mut colony = Colony::new(1);
+        let before = colony.stock;
+        colony.order("solar_plant").unwrap();
+        colony.cancel().unwrap();
+        assert_eq!(colony.stock, before);
+        assert!(colony.cancel().is_err());
+        assert_eq!(colony.revision, 2);
+        colony.order("solar_plant").unwrap();
+        colony.advance(300);
+        assert!(colony.cancel().is_err());
+        assert_eq!(colony.level("solar_plant"), 1);
+    }
     #[test]
     fn paid_once_across_restart() {
         let mut c = Colony::new(100);

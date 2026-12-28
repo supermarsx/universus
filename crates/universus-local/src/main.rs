@@ -88,7 +88,13 @@ fn snapshot(store: &Shared, cmd: Option<Action>) -> Result<Json<Value>, (StatusC
                 "Colony updated. Review the current order.".into(),
             ));
         }
-        c.order(&cmd.key).map_err(|e| (StatusCode::CONFLICT, e))?;
+        let result = if cmd.key == "cancel" {
+            c.cancel()
+        } else {
+            c.order(&cmd.key)
+        };
+        result.map_err(|e| (StatusCode::CONFLICT, e))?;
+        c.validate().map_err(|e| (StatusCode::CONFLICT, e))?;
     }
     if c.revision != guard.colony.revision {
         save(&guard.path, &c).map_err(|_| {
@@ -264,6 +270,16 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn embedded_tours_have_both_entry_points() {
+        if option_env!("UNIVERSUS_EMBED_DEMO") == Some("1") {
+            for path in ["index.html", "admin/index.html"] {
+                let (_, mime, content) = DEMO.iter().find(|f| f.0 == path).unwrap();
+                assert!(mime.starts_with("text/html"));
+                assert!(std::str::from_utf8(content).unwrap().contains("tour.js"));
+            }
+        }
+    }
     #[test]
     fn exclusive_save_and_durable_order() {
         let root = env::temp_dir().join(format!(

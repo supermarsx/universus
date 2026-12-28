@@ -32,7 +32,7 @@ On Windows run
 .\universus-local.exe serve --data "$HOME\Universus\alpha" --port 8787
 ```
 
-Open http://127.0.0.1:8787/ on this computer. Use that exact host. Build a solar plant and a mine. Watch the queue finish and check that resource production changes. Research, ships and defenses share the same timed queue. Closing the browser leaves the process running. Press Ctrl+C in the terminal to stop it. Run the same `serve` command to resume. Elapsed production and the pending order are applied on return.
+Open http://127.0.0.1:8787/ on this computer. Use that exact host. Build a solar plant and a mine. Watch the queue finish and check that resource production changes. Choose **Cancel and refund** while a task is running to recover its resources. Research, ships and defenses share the same timed queue. Closing the browser leaves the process running. Press Ctrl+C in the terminal to stop it. Run the same `serve` command to resume. Elapsed production and the pending order are applied on return.
 
 - `serve` creates a missing save. Without arguments the folder is `universus-data` under the current directory. Use a separate directory and port for each world. Only one process can open each save.
 - Stop the server and copy `colony.json` somewhere safe before editing. Set `"name": "Arcturus"` and `"speed": 100` in the existing object. Choose a speed from 1 to 10000. `stock` holds metal, crystal and deuterium in that order. Leave levels, timestamps, revision and pending orders intact. Start again to validate the file.

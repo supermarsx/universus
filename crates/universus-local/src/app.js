@@ -11,6 +11,7 @@ function draw(){
   node('h1').textContent = c.name;
   node('#speed').textContent = c.speed + '× speed · Single player';
   node('#stores').innerHTML = names.map((k,i)=>'<span>'+k+'<b>'+fmt(c.stock[i])+'</b>'+fmt(rates[i])+' / h</span>').join('')+'<span>Energy<b>'+fmt(power)+'</b>Balance</span>';
+  node('#cancel').hidden=!c.order;
   node('#queue').textContent = c.order ? 'Building '+label(c.order.key)+' · '+duration(Math.max(0,c.order.ends-c.updated)) : 'Queue available';
   node('#tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.textContent===group)));
   const cards = items.filter(item=>item.group===group);
@@ -41,6 +42,7 @@ for (const name of groups) {
  const b=document.createElement('button');b.textContent=name;
  b.onclick=()=>{group=name;if(state)draw()};node('#tabs').append(b);
 }
+node('#cancel').onclick=()=>refresh('cancel');
 node('#cards').onclick=e=>{if(e.target.dataset.key)refresh(e.target.dataset.key)};
 refresh();
 setInterval(()=>{if(!document.hidden)refresh()},1000);
