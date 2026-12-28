@@ -1,6 +1,14 @@
 # Conta e segurança
 > E-mail, palavra-passe, início de sessão em dois passos, outras formas de iniciar sessão e o que fazer se alguém entrou na tua conta.
 
+## #settings Encontrar uma definição
+Nas Definições, escreva o nome da opção. A pesquisa abrange todos os separadores. Selecione um resultado para ir até à opção.
+
+## #profile Editar o perfil público
+Em O meu perfil, escolha **Editar biografia e bandeira**. Pode escolher a bandeira de um país, a bandeira pirata ou nenhuma. Selecione o texto e use a barra de ferramentas ou Ctrl+B, Ctrl+I e Ctrl+U. Use **Pré-visualizar** para verificar listas, citações, títulos e desenhos de texto antes de guardar.
+
+Para criar uma ligação a um jogador ou aliança, selecione o identificador numérico e use o botão de inserção correspondente. Também pode inserir primeiro a referência e substituir o número em destaque. Pode incluir até oito referências distintas. Evite contactos pessoais e endereços externos.
+
 ## #email Confirma o teu endereço de e-mail
 Depois de criares a conta, enviamos-te uma ligação. Funciona durante {verify_hours} horas; podes pedir uma nova em [<page.account.email>](/account/email). Enquanto não confirmares o endereço, podes jogar, mas não escrever, fazer trocas nem comprar. Ao fim de {verify_days} dias, tens de o confirmar para continuares.
 

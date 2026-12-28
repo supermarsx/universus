@@ -1,6 +1,14 @@
 # Konto und Sicherheit
 > E-Mail, Passwort, Anmeldung in zwei Schritten, andere Wege zur Anmeldung und was du tust, wenn jemand in dein Konto eingedrungen ist.
 
+## #settings Eine Einstellung finden
+Gib in den Einstellungen den Namen der Option ein. Die Suche erfasst alle Reiter. Wähle einen Treffer, um zur Option zu springen.
+
+## #profile Öffentliches Profil bearbeiten
+Wähle unter Mein Profil die Option **Bio und Flagge bearbeiten**. Du kannst eine Landesflagge, die Piratenflagge oder keine Flagge wählen. Markiere Text und nutze die Werkzeugleiste oder Strg+B, Strg+I und Strg+U. Prüfe mit **Vorschau** Listen, Zitate, Überschriften und Textbilder vor dem Speichern.
+
+Für einen Link zu einem Spieler oder einer Allianz markierst du die numerische ID und wählst die passende Schaltfläche zum Einfügen. Du kannst auch erst den Verweis einfügen und dann die markierte Zahl ersetzen. Bis zu acht verschiedene Verweise werden zu Links. Lass persönliche Kontaktdaten und externe Adressen weg.
+
 ## #email Bestätige deine E-Mail-Adresse
 Nach der Registrierung schicken wir dir einen Link. Er gilt {verify_hours} Stunden; unter [<page.account.email>](/account/email) kannst du einen neuen anfordern. Solange die Adresse nicht bestätigt ist, kannst du spielen, aber nicht schreiben, handeln oder einkaufen. Nach {verify_days} Tagen musst du sie bestätigen, um weiterzuspielen.
 

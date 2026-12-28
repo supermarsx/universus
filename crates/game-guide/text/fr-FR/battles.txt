@@ -13,7 +13,9 @@ Une bataille commence à l’arrivée d’une attaque. Personne n’a besoin d�
 Il y a {rounds} rounds au maximum. La bataille s’arrête plus tôt quand un camp n’a plus rien. Après, tout ce qui a survécu est de nouveau intact.
 
 ## #rapid-fire Le tir rapide
-Certaines unités sont efficaces contre d’autres : après les avoir touchées, elles peuvent tirer encore, et encore. Contre un <light_fighter>, un <cruiser> a une valeur de {cruiser_shots}. Après chaque tir au but, il tire encore une fois avec une probabilité de {cruiser_again}, ce qui donne environ {cruiser_shots} tirs par round.
+Quand le tir rapide est actif, chaque tir peut en déclencher un autre dans le même round. La probabilité dépend de la cible. Par exemple, un <cruiser> a un coefficient de ×{cruiser_shots} contre un <light_fighter>. Il a cinq chances sur six de tirer à nouveau ({cruiser_again}). Chaque tir choisit une nouvelle cible. Face à une flotte de chasseurs légers, la moyenne est de six tirs.
+
+Ouvrez la fiche d’un vaisseau ou d’une défense. **Tir rapide contre** indique les cibles et **Tir rapide de** les attaquants. Le pourcentage indique la probabilité de tirer à nouveau. Le tableau donne les multiplicateurs d’Universus.
 
 @rapid_fire
 

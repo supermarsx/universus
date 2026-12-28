@@ -13,7 +13,9 @@ Ein Kampf beginnt, wenn ein Angriff ankommt. Niemand muss online sein, und niema
 Es gibt höchstens {rounds} Runden. Der Kampf endet früher, wenn eine Seite nichts mehr hat. Danach ist alles, was überlebt hat, wieder heil.
 
 ## #rapid-fire Schnellfeuer
-Manche Einheiten sind gut gegen andere: Nach einem Treffer dürfen sie vielleicht noch einmal schießen, und noch einmal. Ein <cruiser> hat Schnellfeuer {cruiser_shots}, wenn das Ziel ein <light_fighter> ist. Nach jedem Treffer schießt er mit einer Chance von {cruiser_again} noch einmal. Das ergibt etwa {cruiser_shots} Schüsse pro Runde.
+Bei aktivem Schnellfeuer kann jeder Schuss einen weiteren in derselben Runde auslösen. Die Chance hängt vom Ziel ab. Ein <cruiser> hat zum Beispiel ×{cruiser_shots}, wenn das Ziel ein <light_fighter> ist. Mit einer Chance von fünf zu sechs ({cruiser_again}) schießt er erneut. Jeder Schuss wählt ein neues Ziel. Gegen eine Flotte aus leichten Jägern sind es im Mittel sechs Schüsse.
+
+Öffne die Details eines Schiffs oder einer Verteidigungsanlage. **Schnellfeuer gegen** zeigt die Ziele und **Schnellfeuer von** die Angreifer. Der Prozentsatz gibt die Chance auf einen weiteren Schuss an. Die Tabelle enthält die Multiplikatoren von Universus.
 
 @rapid_fire
 

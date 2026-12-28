@@ -13,7 +13,9 @@ Una battaglia comincia quando arriva un attacco. Non serve che qualcuno sia onli
 I round sono al massimo {rounds}. La battaglia finisce prima se a una parte non resta più nulla. Dopo, ciò che è sopravvissuto torna come nuovo.
 
 ## #rapid-fire Fuoco rapido
-Alcune unità sono forti contro altre: dopo aver colpito possono sparare ancora, e poi ancora. Un <cruiser> ha un fuoco rapido di {cruiser_shots} contro il <light_fighter>. Dopo ogni colpo a segno può spararne un altro (probabilità: {cruiser_again}), quindi in media spara circa {cruiser_shots} colpi per round.
+Con il fuoco rapido attivo, ogni colpo può generare un altro colpo nello stesso round. La probabilità dipende dal bersaglio. Per esempio, un <cruiser> ha ×{cruiser_shots} contro un <light_fighter>. Ha cinque probabilità su sei di sparare ancora ({cruiser_again}). Ogni colpo sceglie un nuovo bersaglio. Contro una flotta di soli caccia leggeri, la media è di sei colpi.
+
+Apri i dettagli di una nave o difesa. **Fuoco rapido contro** mostra i bersagli e **Fuoco rapido da** gli attaccanti. La percentuale indica la probabilità di sparare ancora. La tabella mostra i moltiplicatori di Universus.
 
 @rapid_fire
 

@@ -1,6 +1,5 @@
   // --- The reading site -------------------------------------------------------
 
-  const guide = document.querySelector('[data-guide]');
   if (!guide) return;
   const said = guide.querySelector('[data-guide-said]');
   const wide = window.matchMedia('(min-width: 60rem)');
@@ -34,7 +33,7 @@
   });
   drawer.addEventListener('close', () => { home.after(side); if (!wide.matches) menu.focus(); });
   drawer.addEventListener('click', (event) => { if (event.target === drawer || event.target.closest('a')) drawer.close(); });
-  wide.addEventListener('change', () => { if (wide.matches && drawer.open) drawer.close(); });
+  wide.addEventListener('change', () => { if (wide.matches && drawer.open) drawer.close(); }, { signal });
   if (wide.matches) {
     const here = side.querySelector('[aria-current]');
     if (here) side.scrollTop = here.offsetTop - side.clientHeight / 2;
@@ -43,11 +42,12 @@
   // --- Which section is being read ----------------------------------------------
 
   const list = [...guide.querySelectorAll('.guide-here a')];
-  const heads = list.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+  const heads = list.map((link) => guide.querySelector('#' + CSS.escape(decodeURIComponent(link.hash.slice(1)))));
   function mark() {
-    const line = window.innerHeight / 3;
+    const line = reader ? reader.getBoundingClientRect().top + reader.clientHeight / 3 : window.innerHeight / 3;
     let at = heads.findLastIndex((head) => head && head.getBoundingClientRect().top < line);
-    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) at = heads.length - 1;
+    if (reader ? reader.clientHeight + reader.scrollTop >= reader.scrollHeight - 2
+        : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) at = heads.length - 1;
     list.forEach((link, index) => {
       if (index === Math.max(at, 0)) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
@@ -55,11 +55,11 @@
   }
   if (list.length) {
     let waiting = false;
-    window.addEventListener('scroll', () => {
+    (reader || window).addEventListener('scroll', () => {
       if (waiting) return;
       waiting = true;
       requestAnimationFrame(() => { waiting = false; mark(); });
-    }, { passive: true });
+    }, { passive: true, signal });
     mark();
   }
 
@@ -76,7 +76,7 @@
     for (const head of guide.querySelectorAll('.guide-text :is(h2, h3)[id]')) {
       const box = made('div', { class: 'guide-heading' });
       const button = made('button', { type: 'button', class: 'guide-copy', 'aria-label': `${labels.copyLink}: ${head.textContent}`, title: labels.copyLink }, '#');
-      button.addEventListener('click', () => copy(`${window.location.href.split('#')[0]}#${head.id}`, button));
+      button.addEventListener('click', () => copy(`${(labels.address || window.location.href).split('#')[0]}#${head.id}`, button));
       head.before(box);
       box.append(head, button);
     }
@@ -100,6 +100,10 @@
 
   /** The index comes when somebody searches for the first time. */
   function load() {
+    if (reader && window.guideIndex?.length) {
+      search = searchIn(window.guideIndex.flatMap(book => book.rows));
+      return Promise.resolve();
+    }
     loading ||= Promise.all(labels.indexes.split(' ').filter(Boolean).map((address) => new Promise((resolve, reject) => {
       const script = made('script', { src: address });
       script.addEventListener('load', resolve);
@@ -176,12 +180,12 @@
     // Browsers only empty the field with it.
     if (event.key === 'Escape') { event.preventDefault(); dialog.close(); }
   });
-  document.addEventListener('keydown', (event) => {
+  (reader?.closest('dialog') || document).addEventListener('keydown', (event) => {
     if (event.isComposing || event.altKey) return;
     const writing = event.target.closest?.('input, textarea, select, [contenteditable]');
     const command = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
     if (!command && (event.key !== '/' || event.ctrlKey || event.metaKey || writing)) return;
-    if (!command && document.querySelector('dialog[open]')) return;
+    if (!command && (reader || document).querySelector('dialog[open]')) return;
     event.preventDefault();
     open();
-  });
+  }, { signal });

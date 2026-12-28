@@ -9,12 +9,20 @@ use crate::markup::escape;
 
 pub const STYLE: &str = include_str!("../assets/guide.css");
 
-/// For browsers. `search.js` finds and `guide.js` shows.
-pub const SCRIPT: &str = concat!(
-    "(() => {\n'use strict';\n",
+/// Shared by the standalone pages and the in-game Help dialog.
+pub const READER: &str = concat!(
+    "function mountGuide(guide, reader, signal) {\n",
     include_str!("../assets/search.js"),
     include_str!("../assets/guide.js"),
-    "})();\n"
+    "}\n"
+);
+
+/// For browsers. `search.js` finds and `guide.js` shows.
+pub const SCRIPT: &str = concat!(
+    "((guide, reader, signal) => {\n'use strict';\n",
+    include_str!("../assets/search.js"),
+    include_str!("../assets/guide.js"),
+    "})(document.querySelector('[data-guide]'));\n"
 );
 
 /// Links between the pages of guides carry this and the id of the page until

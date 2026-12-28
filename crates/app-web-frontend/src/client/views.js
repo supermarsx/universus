@@ -44,12 +44,93 @@
     }) }).catch(() => {});
   };
 
+  // A single history entry keeps Back one step away from the unchanged game.
+  const helpPath = path => /^\/help(?:\/[a-z0-9_-]+)?$/.test(path);
+  function openHelp(address, returning = false) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'game-reader help-reader';
+    dialog.setAttribute('aria-labelledby', 'help-reader-title');
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="help-reader-title">${escapeHtml(t('page.help'))}</h2>
+      <button class="tool" type="button" aria-label="${escapeHtml(t('shell.close'))}" data-close autofocus>${icon('close')}</button></div>
+      <div class="reader-text" tabindex="0"></div>`;
+    const content = $('.reader-text', dialog);
+    const original = location.href;
+    let current, chapter;
+    document.body.append(dialog);
+    openDialog(dialog);
+    if (!returning) history.pushState({ helpReader: address }, '', original);
+    dialog.addEventListener('close', () => {
+      chapter?.abort();
+      dialog.remove();
+      if (history.state?.helpReader && location.href === original) history.back();
+    }, { once: true });
+
+    function scrollToSection(url) {
+      content.scrollTop = 0;
+      if (!url.hash) return;
+      let id;
+      try { id = decodeURIComponent(url.hash.slice(1)); } catch { return; }
+      const section = content.querySelector('#' + CSS.escape(id));
+      if (section) content.scrollTop += section.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    }
+
+    async function read(url) {
+      chapter?.abort();
+      chapter = new AbortController();
+      const { signal } = chapter;
+      current = url;
+      loading(content, t('gameplay.loading'));
+      try {
+        const reply = await fetch(url.pathname + url.search, { signal, redirect: 'error' });
+        if (!reply.ok) throw requestError(reply.status);
+        const html = await reply.text();
+        if (signal.aborted || !dialog.open) return;
+        const guide = new DOMParser().parseFromString(html, 'text/html').querySelector('#content [data-guide]');
+        if (!guide) throw requestError(502);
+        guide.querySelectorAll('script').forEach(script => script.remove());
+        guide.dataset.address = url.href;
+        content.replaceChildren(guide);
+        mountGuide(guide, content, signal);
+        finish(content);
+        content.focus({ preventScroll: true });
+        scrollToSection(url);
+      } catch (error) {
+        if (!signal.aborted && dialog.open) failure(content, error, () => read(url));
+      }
+    }
+
+    dialog.addEventListener('click', event => {
+      const link = event.target.closest?.('a[href]');
+      if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
+          event.shiftKey || event.altKey || link.target || link.hasAttribute('download')) return;
+      const url = new URL(link.getAttribute('href'), current);
+      if (url.origin !== location.origin || !helpPath(url.pathname)) return;
+      event.preventDefault();
+      history.replaceState({ helpReader: url.href }, '', original);
+      if (url.pathname === current.pathname && url.search === current.search) scrollToSection(url);
+      else read(url);
+    });
+    read(new URL(address));
+  }
+
+  function helpHistory(event) {
+    const active = $('dialog.help-reader[open]');
+    const address = event.state?.helpReader;
+    if (!address) return active?.close();
+    const url = new URL(address, location.href);
+    if (!active && url.origin === location.origin && helpPath(url.pathname)) openHelp(url.href, true);
+  }
+
   // Keep the active game and unfinished forms in place while reading.
   function gameReader(event) {
     const link = event.target.closest?.('a[href]');
     if (!link || link.origin !== location.origin || event.defaultPrevented || event.button ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.hasAttribute('download')) return;
     const path = link.pathname;
+    if (helpPath(path) && (!link.target || link.target === '_self')) {
+      event.preventDefault();
+      return openHelp(link.href);
+    }
     const title = new Map([['/terms', 'shell.terms'], ['/privacy-policy', 'shell.privacy'],
       ['/returns', 'page.returns'], ['/impressum', 'page.impressum'], ['/status', 'public.status.link']]).get(path);
     if (!title) return;
@@ -83,6 +164,7 @@
 
   startOnPage.push(() => {
     document.addEventListener('click', gameReader);
+    window.addEventListener('popstate', helpHistory);
     noticeAlerts.start();
     visits.start();
     floatingChat.start();

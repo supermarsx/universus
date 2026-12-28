@@ -13,7 +13,9 @@ Uma batalha começa quando um ataque chega. Ninguém precisa de estar em linha, 
 Há, no máximo, {rounds} rondas. A batalha acaba mais cedo quando um dos lados fica sem nada. No fim, tudo o que sobreviveu volta a estar inteiro.
 
 ## #rapid-fire Fogo rápido
-Algumas unidades são boas contra outras: depois de lhes acertarem, podem disparar de novo, e outra vez ainda. O <cruiser> tem fogo rápido {cruiser_shots} contra o <light_fighter>. Depois de cada tiro certeiro, dispara mais uma vez com uma probabilidade de {cruiser_again}, o que dá cerca de {cruiser_shots} tiros por ronda.
+Com o fogo rápido ativo, cada disparo pode dar origem a outro na mesma ronda. A probabilidade depende do alvo. Por exemplo, um <cruiser> tem ×{cruiser_shots} contra um <light_fighter>. A probabilidade de voltar a disparar é de cinco em seis ({cruiser_again}). Cada disparo escolhe um novo alvo. Contra uma frota só de caças ligeiros, a média é de seis disparos.
+
+Abra a ficha de uma nave ou defesa. **Fogo rápido contra** mostra os alvos e **Fogo rápido de** os atacantes. A percentagem indica a probabilidade de voltar a disparar. A tabela mostra os multiplicadores de Universus.
 
 @rapid_fire
 

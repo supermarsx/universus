@@ -1,6 +1,14 @@
 # Compte et sécurité
 > E-mail, mot de passe, connexion en deux étapes, autres moyens de se connecter, et que faire si quelqu’un est entré dans votre compte.
 
+## #settings Trouver un réglage
+Dans les paramètres, saisissez le nom du réglage. La recherche couvre tous les onglets. Sélectionnez un résultat pour accéder au réglage.
+
+## #profile Modifier le profil public
+Dans Mon profil, choisissez **Modifier la bio et le drapeau**. Vous pouvez choisir un drapeau national, le drapeau pirate ou aucun. Sélectionnez le texte et utilisez la barre d’outils ou Ctrl+B, Ctrl+I et Ctrl+U. Utilisez **Aperçu** pour vérifier les listes, citations, titres et dessins en texte avant d’enregistrer.
+
+Pour créer un lien vers un joueur ou une alliance, sélectionnez son identifiant numérique puis le bouton d’insertion correspondant. Vous pouvez aussi insérer la référence puis remplacer le numéro en surbrillance. Vous pouvez lier huit références distinctes. Évitez les coordonnées personnelles et les adresses externes.
+
 ## #email Confirmer votre adresse e-mail
 Après votre inscription, nous vous envoyons un lien. Il fonctionne pendant {verify_hours} heures ; vous pouvez en demander un autre sur la page [<page.account.email>](/account/email). Tant que l’adresse n’est pas confirmée, vous pouvez jouer, mais pas écrire, faire du commerce ni acheter. Au bout de {verify_days} jours, il faut la confirmer pour continuer.
 

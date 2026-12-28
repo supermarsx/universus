@@ -1,4 +1,5 @@
 // node --test tests/a11y/status.test.mjs. No game or API required.
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -13,6 +14,7 @@ const client = [
   core.slice(core.indexOf('  const meta ='), core.indexOf('  const signed =')),
   components.slice(components.indexOf('  const icon ='), components.indexOf('  const BOT_MARK')),
   components.match(/  function openDialog\(dialog\)[\s\S]*?\n  \}/)[0],
+  views.slice(views.indexOf('  const helpPath'), views.indexOf('  // Keep the active game')),
   views.match(/  function gameReader\(event\)[\s\S]*?\n  \}/)[0],
   read('src/client/status.js')
 ].join('\n');
@@ -93,4 +95,57 @@ test('opening returns from checkout keeps the order and leaves consent unchecked
   await page.key('Escape');
   assert.ok(await page.until("document.activeElement.id === 'returns' && !document.querySelector('.game-reader')", 2000));
   assert.ok(await page.js("document.querySelector('#order[open] input').value === '123' && !document.querySelector('#consent').checked"));
+});
+
+test('Help keeps the game mounted during search, chapter navigation, Back, Forward and Escape', async t => {
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    if (!req.url.startsWith('/help')) return res.end('<div style="height:800px"></div><input id="draft"><a href="/help" id="help">Help</a><div style="height:800px"></div>');
+    res.end(`<main id="content"><div class="guide" data-guide data-root="" data-indexes="">
+      <nav class="guide-side" aria-label="Contents"><a href="/help/battles">Battles</a></nav>
+      <a data-guide-menu href="#guide-side">Menu</a><a href="/help" data-guide-find>Search</a>
+      <dialog data-guide-search><input><button data-guide-close>Close</button><div class="guide-count"></div><div class="guide-results"></div></dialog>
+      <span data-guide-said></span><article class="guide-text"><h2 id="fleet">${req.url}</h2></article>
+      <script>window.unwanted = true</script></div></main>`);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const chrome = await browser();
+  t.after(() => chrome.close());
+  const page = await chrome.tab();
+  await page.size(360, 720);
+  await page.go(`http://127.0.0.1:${server.address().port}/fleet?tab=orders`);
+  const words = Object.assign({}, ...['shell', 'gameplay', 'help'].map(name => JSON.parse(read('locales/en-US/' + name + '.json'))));
+  await page.js(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + read('../game-guide/assets/guide.css'))};
+    globalThis.universusText = ${JSON.stringify(words)};
+    const registerView = () => {}, finish = () => {}, loading = () => {};
+    function mountGuide(guide, reader, signal) {
+      ${read('../game-guide/assets/search.js')}
+      ${read('../game-guide/assets/guide.js')}
+    }
+    ${client}
+    window.guideIndex = [{rows: [['/help/battles#fleet', 'Battles', 'Fleet', 'Battle']] }];
+    document.addEventListener('click', gameReader);
+    window.addEventListener('popstate', helpHistory);
+    document.querySelector('#draft').value = '123';
+    window.scrollTo(0, 620);
+    window.originalScroll = scrollY;
+    document.querySelector('#help').focus();
+    document.querySelector('#help').click();
+  })()`);
+  assert.ok(await page.until("!!document.querySelector('[data-guide-find]')", 2500));
+  await page.js(`(() => { document.querySelector('[data-guide-find]').click();
+    const box = document.querySelector('[data-guide-search] input');
+    box.value = 'Battles'; box.dispatchEvent(new Event('input')); })()`);
+  assert.ok(await page.until("!!document.querySelector('.guide-hit')", 2000));
+  await page.js("document.querySelector('.guide-hit').click()");
+  assert.ok(await page.until("document.querySelector('#fleet')?.textContent === '/help/battles'", 2000));
+  await page.js('history.back()');
+  assert.ok(await page.until("!document.querySelector('.help-reader') && document.activeElement.id === 'help'", 2000));
+  await page.js('history.forward()');
+  assert.ok(await page.until("document.querySelector('#fleet')?.textContent === '/help/battles'", 2000));
+  await page.key('Escape');
+  assert.ok(await page.until("!history.state?.helpReader && !document.querySelector('.help-reader')", 2000));
+  assert.ok(await page.js("!window.unwanted && scrollY === window.originalScroll && scrollY > 0 && location.pathname + location.search === '/fleet?tab=orders' && document.querySelector('#draft').value === '123'"));
 });

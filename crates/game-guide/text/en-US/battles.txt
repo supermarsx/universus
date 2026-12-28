@@ -13,7 +13,9 @@ A battle begins when an attack arrives. Nobody has to be online, and nobody can 
 There are at most {rounds} rounds. The battle ends earlier when one side has nothing left. After it, whatever survived is whole again.
 
 ## #rapid-fire Rapid fire
-Some units are good against others: after hitting them they may fire again, and again. A <cruiser> has {cruiser_shots} against a <light_fighter>. After each hit it fires once more with a chance of {cruiser_again}, which makes about {cruiser_shots} shots a round.
+When rapid fire is enabled, each shot can earn another shot in the same round. The unit just targeted determines the chance. For example, a <cruiser> has ×{cruiser_shots} against a <light_fighter>. That gives a five in six chance ({cruiser_again}) of firing again. Each extra shot picks a fresh target. Six shots is the average against a force made entirely of Light fighters.
+
+Open a ship or defence to see **Rapid fire against** for its targets and **Rapid fire from** for its attackers. The percentage is the chance of another shot. The table below lists the Universus multipliers.
 
 @rapid_fire
 

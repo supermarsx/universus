@@ -45,6 +45,7 @@ fn script(gallery: &str) -> String {
         include_str!("language_change.js"),
         include_str!("install.js"),
         include_str!("visits.js"),
+        game_guide::site::READER,
         include_str!("views.js"),
         gallery,
         include_str!("start.js"),

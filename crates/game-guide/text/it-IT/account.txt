@@ -1,6 +1,14 @@
 # Account e sicurezza
 > E-mail, password, accesso in due passaggi, altri modi per accedere e che cosa fare se qualcuno è entrato nel tuo account.
 
+## #settings Trovare un’impostazione
+Nelle impostazioni, digita il nome dell’opzione. La ricerca copre tutte le schede. Seleziona un risultato per raggiungere l’opzione.
+
+## #profile Modificare il profilo pubblico
+In Il mio profilo scegli **Modifica biografia e bandiera**. Puoi scegliere una bandiera nazionale, quella pirata o nessuna. Seleziona il testo e usa la barra degli strumenti o Ctrl+B, Ctrl+I e Ctrl+U. Usa **Anteprima** per verificare elenchi, citazioni, titoli e disegni di testo prima di salvare.
+
+Per creare un collegamento a un giocatore o a un’alleanza, seleziona il suo identificativo numerico e usa il pulsante di inserimento corrispondente. Puoi anche inserire prima il riferimento e sostituire il numero evidenziato. Puoi collegare fino a otto riferimenti distinti. Evita contatti personali e indirizzi esterni.
+
 ## #email Conferma il tuo indirizzo e-mail
 Dopo la registrazione ti inviamo un link. Vale per {verify_hours} ore; puoi chiederne uno nuovo in [<page.account.email>](/account/email). Finché non confermi l’indirizzo puoi giocare, ma non scrivere, commerciare o acquistare. Dopo {verify_days} giorni devi confermarlo per poter continuare.
 

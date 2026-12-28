@@ -1,6 +1,14 @@
 # Cuenta y seguridad
 > Correo, contraseña, inicio de sesión en dos pasos, otras formas de entrar y qué hacer si alguien ha entrado en tu cuenta.
 
+## #settings Buscar un ajuste
+En Ajustes, escribe el nombre de una opción. Los resultados incluyen todas las pestañas. Elige uno para ir a la opción.
+
+## #profile Editar el perfil público
+En Mi perfil, elige **Editar biografía y bandera**. Puedes elegir una bandera nacional, la pirata o ninguna. Selecciona texto y usa la barra de herramientas o Ctrl+B, Ctrl+I y Ctrl+U. Usa **Vista previa** para comprobar listas, citas, títulos y dibujos de texto antes de guardar.
+
+Para enlazar a un jugador o alianza, selecciona su identificador numérico y usa el botón de inserción correspondiente. También puedes insertar primero la referencia y cambiar el número resaltado. Puedes enlazar hasta ocho referencias distintas. Evita datos de contacto personales y direcciones externas.
+
 ## #email Confirma tu dirección de correo
 Cuando creas tu cuenta te enviamos un enlace. Funciona durante {verify_hours} horas; puedes pedir otro en [<page.account.email>](/account/email). Hasta que confirmes la dirección puedes jugar, pero no escribir, comerciar ni comprar. Pasados {verify_days} días tienes que confirmarla para seguir jugando.
 
