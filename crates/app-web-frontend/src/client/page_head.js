@@ -1,3 +1,12 @@
+  function fieldShare(place) {
+    const total = numeric(place?.fieldsMax);
+    if (total <= 0 || place.fieldsUsed == null) return '';
+    const share = (numeric(place.fieldsUsed) / total).toLocaleString(language, {
+      style: 'percent', maximumFractionDigits: 1
+    });
+    return ' <small class="field-share">(' + escapeHtml(share) + ')</small>';
+  }
+
   // --- The header of a page (UIX-024 to UIX-026) ------------------------------
   // The server writes it with the title and its height, so nothing jumps when
   // the picture and the figures arrive. The picture is the chosen planet of the
@@ -124,7 +133,7 @@
       $('.page-place', node).innerHTML = showColony && place ? `<span dir="auto">${escapeHtml(place.name)}</span> ${galaxyLink(place)}` : '';
       const { facts = showColony ? usualFacts(place) : [], running = null, action = null } = filled || {};
       const work = running ? `<div class="is-running">${icon(running.symbol)}<dt>${escapeHtml(running.text)}</dt><dd><time class="queue-time" data-ends="${serverNow() + numeric(running.endsIn) * 1000}">${escapeHtml(formatDuration(running.endsIn))}</time></dd></div>` : '';
-      $('.page-facts', node).innerHTML = `${work}${facts.slice(0, running ? 3 : 4).map(([symbol, label, value]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}`;
+      $('.page-facts', node).innerHTML = `${work}${facts.slice(0, running ? 3 : 4).map(([symbol, label, value]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}${symbol === 'fields' ? fieldShare(place) : ''}</dd></div>`).join('')}`;
       $('.page-action', node).innerHTML = action ? `<a class="button secondary compact-button" href="${escapeHtml(action.path)}">${escapeHtml(action.label)}</a>` : '';
       // The view beside it loads again when its own countdown ends.
       if (running) startCountdowns(node, () => {});

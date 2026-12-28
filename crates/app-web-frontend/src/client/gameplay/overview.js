@@ -224,7 +224,7 @@
       ['temperature', t('gameplay.overview.temperature'), t('gameplay.overview.temperature_range', { min: numeric(planet.temperatureMin), max: numeric(planet.temperatureMax) }), { text: t('tooltips.temperature') }],
       ['planet', t('gameplay.overview.diameter'), t('gameplay.kilometres', { amount: numeric(planet.diameter) })]
     ];
-    return `<section class="planet-hero" aria-labelledby="planet-title">${homeworld.html()}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value, about]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${tipWord(escapeHtml(value), about && tipCard({ icon: symbol, title: label, ...about }))}</dd></div>`).join('')}</dl></div></section>`;
+    return `<section class="planet-hero" aria-labelledby="planet-title">${homeworld.html()}<div class="hero-overlay"><div><h2 id="planet-title" dir="auto">${escapeHtml(planet.name)}</h2><p>${galaxyLink(planet)}${moon ? ` <a class="hero-moon" href="/moons?moon=${id(moon.id)}">${icon('moons')}<span dir="auto">${escapeHtml(moon.name)}</span></a>` : ''}</p></div><dl class="hero-facts">${facts.map(([symbol, label, value, about]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${tipWord(escapeHtml(value) + (symbol === 'fields' ? fieldShare(planet) : ''), about && tipCard({ icon: symbol, title: label, ...about }))}</dd></div>`).join('')}</dl></div></section>`;
   }
 
   function workList(builds, research, units) {

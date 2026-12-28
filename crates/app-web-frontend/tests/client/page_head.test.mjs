@@ -18,6 +18,7 @@ function page(head, current = null) {
   const colony = { current };
   const look = { picture: ' block' };
   const known = {
+    language: 'en-US',
     $: (selector, root) => (root ? parts[selector] : node), t: (key, values = {}) => [key, ...Object.values(values)].join(' '), escapeHtml, colony,
     daytime: { look: () => 'night', watch: () => () => {} },
     numeric: (value) => Number(value) || 0, icon: () => '', formatDuration: (seconds) => `${seconds}s`, serverNow: () => 0, startCountdowns() {},
@@ -51,6 +52,9 @@ test('the planet appears as soon as it is known, from the ground or from orbit (
   const fleet = page('fleet', planet(2));
   assert.match(fleet.text('.page-picture'), /orbit-2/);
   assert.match(fleet.text('.page-facts'), /4 163/);
+  assert.match(fleet.text('.page-facts'), /field-share">\(2\.5%\)/);
+  assert.match(page('fleet', planet(1, { fieldsUsed: 45 })).text('.page-facts'), /\(27\.6%\)/);
+  assert.doesNotMatch(page('fleet', planet(1, { fieldsMax: 0 })).text('.page-facts'), /field-share|NaN|Infinity/);
   // The page of the buildings has a card for its fields.
   assert.doesNotMatch(text('.page-facts'), /163/);
   assert.match(text('.page-facts'), /-20 20/);

@@ -16,6 +16,8 @@
 .play-note .icon { width: 1.125rem; height: 1.125rem; }
 .play-note.is-good { color: var(--good); }
 .big-number { font-size: 1.5rem; font-stretch: var(--wide); font-weight: 560; line-height: 1.3; }
+.field-share { font-size: .82em; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fields-panel .field-share { font-size: .65em; }
 .big-number + progress { height: .375rem; margin-block: var(--space-2); }
 .idle { color: var(--muted); }
 .panel h3 { margin-block: var(--space-4) var(--space-2); }
