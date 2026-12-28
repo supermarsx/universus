@@ -1518,6 +1518,12 @@ impl Database {
     }
 }
 
+const SELF_PLAYER_ADMIN: &str = "SELECT EXISTS (
+    SELECT 1 FROM staff_role_grants g JOIN roles r ON r.id = g.role_id
+    WHERE g.user_id = $1 AND r.protected AND r.name IN ('superadmin','admin')
+      AND g.universe_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
+)";
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1533,9 +1539,3 @@ mod tests {
         }
     }
 }
-
-const SELF_PLAYER_ADMIN: &str = "SELECT EXISTS (
-    SELECT 1 FROM staff_role_grants g JOIN roles r ON r.id = g.role_id
-    WHERE g.user_id = $1 AND r.protected AND r.name IN ('superadmin','admin')
-      AND g.universe_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
-)";

@@ -78,7 +78,10 @@ async fn scheduled_vacation_starts_and_returns_without_a_player_request() {
         .unwrap();
     finish_phase(&db, &client).await;
     let active: bool = client
-        .query_one("SELECT vacation_mode FROM users WHERE id = $1", &[&player.id])
+        .query_one(
+            "SELECT vacation_mode FROM users WHERE id = $1",
+            &[&player.id],
+        )
         .await
         .unwrap()
         .get(0);

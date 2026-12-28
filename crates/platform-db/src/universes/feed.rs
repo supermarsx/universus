@@ -75,7 +75,7 @@ impl Database {
                        end: &Value,
                        version: &Value| {
             if kind != "launch"
-                && !message.as_str().is_some_and(|s| !s.trim().is_empty())
+                && message.as_str().is_none_or(|s| s.trim().is_empty())
                 && !message.as_object().is_some_and(|m| {
                     m.values()
                         .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))

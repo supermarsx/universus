@@ -3848,63 +3848,6 @@ async fn support_cases_have_private_receipts_and_audited_replies() {
         i64::from(platform_db::CommunicationEvidenceKey::from_env().is_ok())
     );
     assert_eq!(case["emailQueued"], mail_count == 1);
-    if let Ok(evidence) = platform_db::CommunicationEvidenceKey::from_env() {
-        use platform_db::{
-            CommunicationActor, CommunicationChannel, DeliveryContent, DeliveryDecision,
-            COMMUNICATION_SCOPE_DISPATCH,
-        };
-        let actor = CommunicationActor::authenticated_service(
-            "service:email-test",
-            universe,
-            [COMMUNICATION_SCOPE_DISPATCH],
-        )
-        .unwrap();
-        let jobs = site
-            .database
-            .claim_communications(
-                universe,
-                CommunicationChannel::Email,
-                "receipt-test",
-                20,
-                60,
-                &actor,
-                &evidence,
-            )
-            .await
-            .unwrap();
-        let job = jobs
-            .iter()
-            .find(|job| job.template_key == "withdrawal_receipt")
-            .unwrap();
-        let DeliveryDecision::Send(mail) = site
-            .database
-            .prepare_delivery(job, &actor, &evidence)
-            .await
-            .unwrap()
-        else {
-            panic!("missing receipt")
-        };
-        assert!(
-            matches!(mail.content,DeliveryContent::Withdrawal { id: receipt, order: Some(payment), .. } if receipt==id && payment==order)
-        );
-        site.run(&format!(
-            "BEGIN;
-             SELECT set_config('app.communication_actor_subject_hmac',repeat('a',64),TRUE);
-             SELECT set_config('app.communication_change_reason','test.email',TRUE);
-             UPDATE users SET email='moved@example.test' WHERE id={0};
-             UPDATE users SET email_verified=TRUE WHERE id={0};
-             COMMIT;",
-            customer.id
-        ))
-        .await;
-        assert!(matches!(
-            site.database
-                .prepare_delivery(job, &actor, &evidence)
-                .await
-                .unwrap(),
-            DeliveryDecision::Suppress("receipt_missing")
-        ));
-    }
     let inbox = format!("/api/admin/support/cases?universeId={universe}&status=open");
     assert_eq!(
         site.call(&format!("GET {inbox}"), &helper, None).await.0,
@@ -3968,5 +3911,63 @@ async fn support_cases_have_private_receipts_and_audited_replies() {
         assert_eq!(status, 200);
         let case = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"].clone();
         assert_eq!(case["dueAt"].is_null(), kind == "other");
+    }
+    // Changing the account address revokes the existing session. Do this last.
+    if let Ok(evidence) = platform_db::CommunicationEvidenceKey::from_env() {
+        use platform_db::{
+            CommunicationActor, CommunicationChannel, DeliveryContent, DeliveryDecision,
+            COMMUNICATION_SCOPE_DISPATCH,
+        };
+        let actor = CommunicationActor::authenticated_service(
+            "service:email-test",
+            universe,
+            [COMMUNICATION_SCOPE_DISPATCH],
+        )
+        .unwrap();
+        let jobs = site
+            .database
+            .claim_communications(
+                universe,
+                CommunicationChannel::Email,
+                "receipt-test",
+                20,
+                60,
+                &actor,
+                &evidence,
+            )
+            .await
+            .unwrap();
+        let job = jobs
+            .iter()
+            .find(|job| job.template_key == "withdrawal_receipt")
+            .unwrap();
+        let DeliveryDecision::Send(mail) = site
+            .database
+            .prepare_delivery(job, &actor, &evidence)
+            .await
+            .unwrap()
+        else {
+            panic!("missing receipt")
+        };
+        assert!(
+            matches!(mail.content,DeliveryContent::Withdrawal { id: receipt, order: Some(payment), .. } if receipt==id && payment==order)
+        );
+        site.run(&format!(
+            "BEGIN;
+             SELECT set_config('app.communication_actor_subject_hmac',repeat('a',64),TRUE);
+             SELECT set_config('app.communication_change_reason','test.email',TRUE);
+             UPDATE users SET email='moved@example.test' WHERE id={0};
+             UPDATE users SET email_verified=TRUE WHERE id={0};
+             COMMIT;",
+            customer.id
+        ))
+        .await;
+        assert!(matches!(
+            site.database
+                .prepare_delivery(job, &actor, &evidence)
+                .await
+                .unwrap(),
+            DeliveryDecision::Suppress("receipt_missing")
+        ));
     }
 }

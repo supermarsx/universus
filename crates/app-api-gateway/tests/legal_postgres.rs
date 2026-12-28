@@ -96,7 +96,12 @@ async fn disclosures_are_allowlisted_and_https_links_can_be_reset() {
     assert_eq!(shown["privacyUrl"], "https://legal.example.test/privacy");
     assert!(!shown.to_string().contains("hidden"));
     for (key, field, url, local) in [
-        ("legal.returns_text", "returnsText", "returnsUrl", "/returns"),
+        (
+            "legal.returns_text",
+            "returnsText",
+            "returnsUrl",
+            "/returns",
+        ),
         ("legal.terms_text", "termsText", "termsUrl", "/terms"),
         (
             "legal.privacy_text",

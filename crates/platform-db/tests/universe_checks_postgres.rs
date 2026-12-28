@@ -280,8 +280,8 @@ async fn invitations_are_atomic_scoped_and_honour_the_launch_clock() {
         database.register_account_with(account("Alice"), Some(1), &invited),
         database.register_account_with(account("Bruno"), Some(1), &invited)
     );
-    let (winner, loser) = if a.is_ok() {
-        (a.unwrap(), b)
+    let (winner, loser) = if let Ok(winner) = a {
+        (winner, b)
     } else {
         (b.unwrap(), a)
     };

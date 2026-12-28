@@ -272,7 +272,10 @@ async fn every_achievement_is_earned_and_paid_exactly_once() {
         if entry.is_secret {
             assert_eq!(earned.translations.as_object().unwrap().len(), 6);
             assert_eq!(earned.translations["en-US"]["name"], earned.name);
-            assert_eq!(earned.translations["en-US"]["description"], earned.description);
+            assert_eq!(
+                earned.translations["en-US"]["description"],
+                earned.description
+            );
             assert_eq!(earned.art, entry.art);
         }
         let count = |table: &str, condition: String| {

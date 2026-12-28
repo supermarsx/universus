@@ -446,7 +446,7 @@ async fn login_handler(
             })
             .unwrap_or_default()
     });
-    if link.is_some() && !binding.as_ref().is_some_and(|v| !v.is_empty()) {
+    if link.is_some() && binding.as_ref().is_none_or(|v| v.is_empty()) {
         return unauthorized(INVALID_CREDENTIALS);
     }
     let client = client_block(connect_info.as_ref());
@@ -1177,7 +1177,7 @@ async fn complete_staff_link(
     let code = code.map(str::trim).filter(|v| !v.is_empty());
     // A recovery code cannot be combined with a passwordless link.
     if code.is_some_and(|v| {
-        !v.starts_with("webauthn:") && !(v.len() == 6 && v.bytes().all(|c| c.is_ascii_digit()))
+        !(v.starts_with("webauthn:") || v.len() == 6 && v.bytes().all(|c| c.is_ascii_digit()))
     }) || !confirm_bound_factor(accounts, security, owner, code, audience).await?
     {
         return Err(invalid_code().into());
@@ -1848,8 +1848,7 @@ pub(crate) fn session_repository_error(error: AuthSessionError) -> Response {
             StatusCode::FORBIDDEN,
             "password_change_required",
             "Please reset your password before signing in.",
-        )
-        .into(),
+        ),
         AuthSessionError::AccountDisabled => unauthorized(INVALID_CREDENTIALS),
         AuthSessionError::InvalidInput => bad_request("Invalid authentication session request"),
         AuthSessionError::Database(cause) => universe_is_moving(&cause)

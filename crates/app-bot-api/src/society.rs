@@ -241,13 +241,9 @@ fn text(error: AllianceError) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../platform-db/tests/bot_support/mod.rs"]
-mod bot_support;
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use bot_support::Yard;
+    use crate::bot_support::Yard;
 
     async fn claim(yard: &Yard, user: i32) -> BotTurn {
         yard.run(&format!(

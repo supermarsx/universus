@@ -703,7 +703,7 @@ fn check_change(change: &AchievementChange) -> Result<(), StaffError> {
             if !matches!(
                 locale.as_str(),
                 "en-US" | "de-DE" | "es-ES" | "fr-FR" | "it-IT" | "pt-PT"
-            ) || !fields.as_object().is_some_and(|map| map.len() == 2)
+            ) || fields.as_object().is_none_or(|map| map.len() != 2)
                 || !fields["name"].as_str().is_some_and(|s| valid_label(s, 128))
                 || !fields["description"]
                     .as_str()

@@ -127,14 +127,10 @@ fn choose(
 }
 
 #[cfg(test)]
-#[path = "../../platform-db/tests/bot_support/mod.rs"]
-mod bot_support;
-
-#[cfg(test)]
 mod tests {
     #[tokio::test]
     async fn only_planned_self_purchases_spend_expedition_finds() {
-        let yard = super::bot_support::Yard::create().await;
+        let yard = crate::bot_support::Yard::create().await;
         let bot = yard.bots(1, Some("miner"), 5).await[0];
         yard.run("UPDATE config_parameters SET current_value='true' WHERE parameter_key='bots.enabled';
                   UPDATE config_parameters SET current_value='false' WHERE parameter_key='auth.require_2fa_for_purchases';

@@ -246,7 +246,11 @@ async fn show_badges_handler(
                 (None, None) => return Err(Rejection::from(bad_request("Missing badge choice"))),
             };
             let ids = choice.badge_ids.unwrap_or_default();
-            match found(database.set_badge_visibility(user_id, visibility, &ids).await)? {
+            match found(
+                database
+                    .set_badge_visibility(user_id, visibility, &ids)
+                    .await,
+            )? {
                 BadgeChoice::Saved => Ok(json!({"badgeIds": ids, "visibility": visibility})),
                 BadgeChoice::Invalid => Err(Rejection::from(bad_request(
                     "Choose up to three different badges",

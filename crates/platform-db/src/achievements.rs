@@ -8,9 +8,9 @@
 //! that exists once.
 
 mod check_in;
-pub(crate) mod timed;
 mod prizes;
 mod seasons;
+pub(crate) mod timed;
 
 pub use prizes::*;
 pub use seasons::*;
@@ -281,7 +281,11 @@ impl Database {
 
     /// Choose the badges on the profile, in this order (ACH-007).
     pub async fn show_badges(&self, user_id: i32, badges: &[i32]) -> DbResult<BadgeChoice> {
-        let mode = if badges.is_empty() { "none" } else { "selected" };
+        let mode = if badges.is_empty() {
+            "none"
+        } else {
+            "selected"
+        };
         self.set_badge_visibility(user_id, mode, badges).await
     }
 
@@ -300,10 +304,15 @@ impl Database {
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = client.transaction().await.map_err(text)?;
         // Serialize the mode and the slots. An invalid selection rolls back both.
-        if transaction.execute(
-            "UPDATE users SET badge_visibility=$2 WHERE id=$1 AND privacy_erased_at IS NULL",
-            &[&user_id, &visibility],
-        ).await.map_err(text)? != 1 {
+        if transaction
+            .execute(
+                "UPDATE users SET badge_visibility=$2 WHERE id=$1 AND privacy_erased_at IS NULL",
+                &[&user_id, &visibility],
+            )
+            .await
+            .map_err(text)?
+            != 1
+        {
             return Ok(BadgeChoice::Invalid);
         }
         transaction
@@ -345,8 +354,8 @@ impl Database {
     /// Unlock entries that players reached before the entry existed or was
     /// switched on (ACH-014). Looks at all statistics, so it runs less often.
     pub async fn process_past_achievements(&self) -> DbResult<AchievementRun> {
-        self.process_players(
-            &format!("SELECT DISTINCT done.user_id
+        self.process_players(&format!(
+            "SELECT DISTINCT done.user_id
              FROM achievements AS entry
              JOIN player_statistics AS done
                  ON done.stat = entry.stat AND done.value >= entry.threshold
@@ -357,8 +366,8 @@ impl Database {
                  SELECT 1 FROM user_achievements AS mine
                  WHERE mine.user_id = done.user_id AND mine.achievement_id = entry.id
                    AND mine.unlocked_at IS NOT NULL)
-             ORDER BY done.user_id LIMIT $2"),
-        )
+             ORDER BY done.user_id LIMIT $2"
+        ))
         .await
     }
 
@@ -367,11 +376,13 @@ impl Database {
         let mut client = self.pool.get().await.map_err(text)?;
         let bots = client
             .query(
-                &format!("SELECT id FROM users WHERE {LEGACY_BOT} AND (
+                &format!(
+                    "SELECT id FROM users WHERE {LEGACY_BOT} AND (
                      EXISTS (SELECT 1 FROM user_achievements WHERE user_id = users.id)
                      OR EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id)
                      OR EXISTS (SELECT 1 FROM user_rewards WHERE user_id = users.id))
-                 ORDER BY id LIMIT $1"),
+                 ORDER BY id LIMIT $1"
+                ),
                 &[&PLAYERS_AT_ONCE],
             )
             .await
@@ -493,8 +504,10 @@ async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbRe
     let transaction = client.transaction().await.map_err(text)?;
     let Some(account) = transaction
         .query_opt(
-            &format!("SELECT universe_id FROM users WHERE id=$1 AND {LEGACY_BOT}
-                      FOR NO KEY UPDATE OF users SKIP LOCKED"),
+            &format!(
+                "SELECT universe_id FROM users WHERE id=$1 AND {LEGACY_BOT}
+                      FOR NO KEY UPDATE OF users SKIP LOCKED"
+            ),
             &[&user_id],
         )
         .await

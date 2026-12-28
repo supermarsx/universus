@@ -112,13 +112,9 @@ pub(crate) async fn plan(database: &Database, turn: &BotTurn) -> Result<Option<C
 }
 
 #[cfg(test)]
-#[path = "../../platform-db/tests/bot_support/mod.rs"]
-mod bot_support;
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use bot_support::Yard;
+    use crate::bot_support::Yard;
     use platform_db::StaffChange;
 
     async fn turn(yard: &Yard, kind: Option<&str>) {

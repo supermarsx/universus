@@ -448,7 +448,7 @@ async fn check_planet(
             })
             .map_err(|_| refusal("demolition_silo"))?;
         }
-        "space_dock" => {
+        "space_dock"
             if transaction
                 .query_opt(
                     "SELECT id FROM space_dock_wrecks WHERE planet_id = $1 AND claimed_at IS NULL
@@ -457,10 +457,9 @@ async fn check_planet(
                 )
                 .await
                 .map_err(map_write_db_error)?
-                .is_some()
-            {
-                return Err(refusal("demolition_wrecks"));
-            }
+                .is_some() =>
+        {
+            return Err(refusal("demolition_wrecks"));
         }
         "metal_storage" | "crystal_storage" | "deuterium_tank" => {
             let (amount, fraction) = match building {

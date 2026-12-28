@@ -17,9 +17,7 @@ use game_guide::Guide;
 
 use super::{AccessLevel, RouteEntry};
 use crate::i18n::{self, Language, Locale};
-use crate::layout::{
-    back_button, brand, escape, footer, icon, install_line, Document,
-};
+use crate::layout::{back_button, brand, escape, footer, icon, install_line, Document};
 use crate::static_files::url;
 use crate::AppState;
 

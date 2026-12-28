@@ -780,17 +780,6 @@ pub(crate) fn mask_email(email: &str) -> String {
     format!("{}@{}", first(local), domain.join("."))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn masked_addresses_keep_only_initials() {
-        assert_eq!(mask_email("person@mail.example"), "p***@m***.e***");
-        assert_eq!(mask_email("x@a.b"), "x***@a***.b***");
-    }
-}
-
 impl Database {
     /// Only the dispatcher can mint a link. Lock and consume the request
     /// together with the normal token and outbox write, even on retries.
@@ -842,5 +831,16 @@ impl Database {
             .map_err(database_error)?;
         }
         tx.commit().await.map_err(database_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masked_addresses_keep_only_initials() {
+        assert_eq!(mask_email("person@mail.example"), "p***@m***.e***");
+        assert_eq!(mask_email("x@a.b"), "x***@a***.b***");
     }
 }

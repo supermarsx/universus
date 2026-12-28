@@ -41,7 +41,10 @@ static FILES: LazyLock<Vec<(Cow<'static, str>, PackedFile)>> = LazyLock::new(|| 
         ("crystal-128.webp", shared!("objects/crystal-128.webp")),
         ("deuterium-128.webp", shared!("objects/deuterium-128.webp")),
         ("energy-128.webp", shared!("objects/energy-128.webp")),
-        ("dark_matter-128.webp", shared!("objects/dark_matter-128.webp")),
+        (
+            "dark_matter-128.webp",
+            shared!("objects/dark_matter-128.webp"),
+        ),
         ("archivo.woff2", shared!("fonts/archivo.woff2")),
         ("inter.woff2", shared!("fonts/inter.woff2")),
         ("service-pins.webp", shared!("art/service-pins.webp")),

@@ -518,7 +518,10 @@ impl SettingRule {
                 == "notifications.default_preset",
             legal_document: matches!(
                 row.get::<_, &str>("parameter_key"),
-                "legal.terms_text" | "legal.privacy_text" | "legal.returns_text" | "legal.footer_links"
+                "legal.terms_text"
+                    | "legal.privacy_text"
+                    | "legal.returns_text"
+                    | "legal.footer_links"
             ),
             is_integer: row.get("is_integer"),
             min_milli: bound("min_value")?,
@@ -568,12 +571,14 @@ impl SettingRule {
                 "all" | "none" | "boosters" | "officers" | "no_packs" => Ok(value.to_string()),
                 _ => Err("unknown paid boosts policy".into()),
             },
-            "string" if self.keyboard_keys => {
-                serde_json::from_str::<serde_json::Value>(value).ok()
-                    .filter(crate::themes::valid_keyboard_keys)
-                    .map(|keys| keys.to_string())
-                    .ok_or_else(|| "Use distinct lowercase letters or digits, or leave destinations blank".to_string())
-            }
+            "string" if self.keyboard_keys => serde_json::from_str::<serde_json::Value>(value)
+                .ok()
+                .filter(crate::themes::valid_keyboard_keys)
+                .map(|keys| keys.to_string())
+                .ok_or_else(|| {
+                    "Use distinct lowercase letters or digits, or leave destinations blank"
+                        .to_string()
+                }),
             "string" if self.notification_preset => {
                 if crate::notifications::PRESETS.contains(&value) {
                     Ok(value.to_string())

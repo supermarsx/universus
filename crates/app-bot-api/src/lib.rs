@@ -5,6 +5,9 @@
 //! removed at the admin API (`crates/app-admin-api/src/bots.rs`), which writes
 //! every change to the audit log.
 
+#[cfg(test)]
+#[path = "../../platform-db/tests/bot_support/mod.rs"]
+mod bot_support;
 pub mod play;
 mod profile;
 mod shopping;

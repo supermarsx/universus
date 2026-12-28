@@ -521,9 +521,12 @@ pub(crate) async fn legal_page(
                 <details><summary>{{public.returns.model}}</summary><p>{{public.returns.statement}}</p></details>"#,
             ));
         } else if path == "/privacy-policy" {
-            fragment.insert_str(0, &locale.render(
-                r#"<p><a href="/support?category=privacy">{{social.support.privacy}}</a></p>"#,
-            ));
+            fragment.insert_str(
+                0,
+                &locale.render(
+                    r#"<p><a href="/support?category=privacy">{{social.support.privacy}}</a></p>"#,
+                ),
+            );
         }
         // The fragment is already translated and escaped. Insert it only after
         // the document templating pass so text such as {{shell.login}} survives.
