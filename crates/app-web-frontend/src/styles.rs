@@ -58,6 +58,7 @@ mod tests {
     fn addresses_are_filled_in() {
         let css = style_sheet(|name| format!("/x/{name}"));
         assert!(css.contains("url(/x/archivo.woff2)"));
+        assert!(css.contains("url(/x/button-grain.webp)"));
         assert!(!css.contains("static:"));
         assert!(!css.contains("icons-core-") && !css.contains("icons-things-"));
     }

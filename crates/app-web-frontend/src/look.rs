@@ -313,7 +313,7 @@ const THEMES: [Theme; 30] = [
 /// For people who need more contrast: black, white and no shades between.
 const HIGH_CONTRAST: &str = "color-scheme:dark;--sun:#ffffff;--sun-bright:#ffffff;--on-sun:#000000;--metal:#e4e4ee;--crystal:#a7dbff;--deuterium:#abfada;--energy:#ffdf91;--dark-matter:#e6cafa;--void:#000000;--deck:#000000;--surface:#000000;--raised:#14141a;\
 --hover:#22222c;--line:#8f8f9c;--line-strong:#ffffff;--text:#ffffff;--muted:#dedee6;--ice:#cfd8ff;\
---edge:#ffffff80;--tint:#ffffff1a;--lit:none;--danger:#ffb3ab;--warn:#ffdc8a;--good:#a8f0c6;";
+--edge:#ffffff80;--tint:#ffffff1a;--lit:none;--button-finish:none;--danger:#ffb3ab;--warn:#ffdc8a;--good:#a8f0c6;";
 
 /// No space behind the pages, and no picture fetched for it (UIX-028): Chrome
 /// fetches the picture of a layer without contents, too.

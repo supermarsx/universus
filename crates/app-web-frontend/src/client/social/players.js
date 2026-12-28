@@ -11,6 +11,17 @@
   }
 
   function profileFlag(code) {
+    // XP is private-use and never goes through the regional names or atlas.
+    if (code === 'XP') {
+      const pirate = escapeHtml(t('social.profile.pirate'));
+      return `<span class="profile-flag pirate-flag" role="img" aria-label="${pirate}" title="${pirate}">
+        <svg viewBox="0 0 64 48" aria-hidden="true" focusable="false" fill="#fff9e8">
+          <path d="M25 29v-4C12 18 18 4 32 4s20 14 7 21v4h-3v-4h-2v4h-4v-4h-2v4z"/>
+          <path fill="#101217" d="M22 14l8 3c0 7-10 5-8-3m20 0-8 3c0 7 10 5 8-3m-10 5-2 4h4z"/>
+          <path stroke="#fff9e8" stroke-width="4" d="M14 28l36 14M50 28 14 42"/>
+          <path d="M15 30a3 3 0 1 1-3-5 3 3 0 1 1 4 2zM49 30a3 3 0 1 0 3-5 3 3 0 1 0-4 2zM15 40a3 3 0 1 0-3 5 3 3 0 1 0 4-2zM49 40a3 3 0 1 1 3 5 3 3 0 1 1-4-2z"/>
+        </svg></span>`;
+    }
     const index = profileFlags.indexOf(code);
     if (index < 0) return '';
     const name = escapeHtml(flagName(code));
@@ -22,6 +33,7 @@
     const flags = profileFlags.map(code => [code, names.of(code)]).sort((a,b) => a[1].localeCompare(b[1], language));
     return `<label>${escapeHtml(t('social.profile.flag'))}<select name="flag">
       <option value="">${escapeHtml(t('social.profile.no_flag'))}</option>
+      <option value="XP"${selected === 'XP' ? ' selected' : ''}>${escapeHtml(t('social.profile.pirate'))}</option>
       ${flags.map(([code, name]) => `<option value="${code}"${code === selected ? ' selected' : ''}>${escapeHtml(name)} (${code})</option>`).join('')}
     </select></label>`;
   }
@@ -99,7 +111,7 @@
         player.flag = flag;
         player.bio = saved.bio;
         $('[data-profile-flag]', root).innerHTML = profileFlag(flag);
-        output.innerHTML = player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'));
+        output.innerHTML = player.bio ? communityText(player.bio, true) : emptyState(t('social.profile.empty_bio'));
         wireCommunityText(output);
         close();
         notify({ tone: 'good', id: 'order', text: t('social.saved') });
@@ -132,7 +144,7 @@
         <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}${player.staffBadge ? ' ' + chatBadge(player.staffBadge) : ''}<span data-profile-flag>${profileFlag(player.flag)}</span></h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}</div></section>
         ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio aria-controls="profile-editor">${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
-          <div class="community-output" data-bio>${player.bio ? communityText(player.bio) : emptyState(t('social.profile.empty_bio'))}</div>${isMe ? '<form id="profile-editor" method="post" hidden novalidate></form>' : ''}</section>` : ''}
+          <div class="community-output" data-bio>${player.bio ? communityText(player.bio, true) : emptyState(t('social.profile.empty_bio'))}</div>${isMe ? '<form id="profile-editor" method="post" hidden novalidate></form>' : ''}</section>` : ''}
         ${isMe ? '' : profileReports(player.spyReports)}
         <div class="columns"><section class="panel">${panelHead(t('social.profile.standing'))}${dataTable({
           caption: t('social.profile.standing_caption'), rows: SCORE_KINDS, empty: '', columns: [

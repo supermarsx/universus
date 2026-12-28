@@ -76,20 +76,84 @@
 
   // A leading line break immediately after <textarea> is consumed by the HTML
   // parser. Supply one ourselves so even the first line of an artwork survives.
+  function bioToolbar() {
+    const tool = (tag, label, symbol) => {
+      const title = escapeHtml(t(label));
+      return `<button type="button" class="secondary compact-button" data-bio-tool="${tag}" aria-label="${title}" data-tip="${title}"><span aria-hidden="true">${symbol}</span></button>`;
+    };
+    return `<div class="bio-toolbar" role="group" aria-label="${escapeHtml(t('social.community.format'))}">
+      <div>${tool('b', 'social.community.bold', '<strong>B</strong>')}${tool('i', 'social.community.italic', '<em>I</em>')}${tool('u', 'social.community.underline', '<u>U</u>')}${tool('s', 'social.community.strike', '<s>S</s>')}</div>
+      <div>${tool('h', 'social.community.heading', 'H')}${tool('center', 'social.community.center', '≡')}${tool('quote', 'social.community.quote', '❝')}${tool('code', 'social.community.code', '&lt;/&gt;')}</div>
+      <div>${tool('ul', 'social.community.bullets', '• ≡')}${tool('ol', 'social.community.numbers', '1 ≡')}${tool('hr', 'social.community.divider', '─')}${tool('clear', 'social.community.clear', 'Tₓ')}</div>
+    </div>`;
+  }
+
+  function wireBioToolbar(editor, field) {
+    const apply = tag => {
+      let start = field.selectionStart, end = field.selectionEnd;
+      const value = field.value;
+      const open = '[' + tag + ']', close = '[/' + tag + ']';
+      let before = open, after = close;
+      let text = value.slice(start, end);
+      if (tag === 'hr') {
+        start = end;
+        before = '[hr]';
+        text = after = '';
+      } else if (tag === 'clear') {
+        if (start === end) { start = 0; end = value.length; text = value; }
+        // Formatting leaves the original selection inside its tags. Include
+        // all enclosing pairs so clearing immediately after a click works.
+        while (start > 0) {
+          const outer = /\[(b|i|u|s|h|center|quote|code|ul|ol|li)\]$/.exec(value.slice(0, start));
+          if (!outer || !value.startsWith('[/' + outer[1] + ']', end)) break;
+          start -= outer[0].length;
+          end += outer[0].length + 1;
+        }
+        before = after = '';
+        text = text.replace(/\[\/li\]\[li\]/g, '\n').replace(/\[\/?(?:b|i|u|s|h|center|quote|code|ul|ol|li|hr)\]/g, '');
+      } else if (value.slice(0, start).endsWith(open) && value.slice(end).startsWith(close)) {
+        start -= open.length;
+        end += close.length;
+        before = after = '';
+      } else if (tag === 'ul' || tag === 'ol') {
+        before += '[li]';
+        after = '[/li]' + after;
+        text = text.replaceAll('\n', '[/li][li]');
+      }
+      field.setRangeText(before + text + after, start, end, 'end');
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(start + before.length, start + before.length + text.length);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    for (const button of $$('[data-bio-tool]', editor)) {
+      button.addEventListener('click', () => apply(button.dataset.bioTool));
+    }
+    field.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
+      const tag = event.key.toLowerCase();
+      if (!['b', 'i', 'u'].includes(tag)) return;
+      event.preventDefault();
+      apply(tag);
+    });
+  }
+
   function communityEditor(fieldId, name, label, value = '') {
+    const bio = name === 'bio';
     const button = (kind, title) => `<button type="button" class="secondary compact-button" data-insert-ref="${kind}">${escapeHtml(title)}</button>`;
     return `<div class="community-editor" data-community-editor>
       <div class="field"><label for="${fieldId}">${escapeHtml(label)}</label>
-        <textarea id="${fieldId}" name="${name}" rows="8" wrap="off" spellcheck="false" autocapitalize="off" aria-describedby="${fieldId}-hint ${fieldId}-count ${fieldId}-error">
+        ${bio ? bioToolbar() : ''}
+        <textarea id="${fieldId}" name="${name}" rows="${bio ? 13 : 8}" wrap="off" spellcheck="false" autocapitalize="off" aria-describedby="${fieldId}-hint ${fieldId}-count ${fieldId}-error">
 ${escapeHtml(value ?? '')}</textarea>
         <p class="field-error" id="${fieldId}-error" hidden></p>
       </div>
       <div class="community-tools">
+        ${bio ? `<span class="field-hint">${escapeHtml(t('social.community.insert'))}</span>` : ''}
         ${button('player', t('social.community.player'))}${button('alliance', t('social.community.alliance'))}
         <button type="button" class="secondary compact-button" data-community-preview aria-expanded="false" aria-controls="${fieldId}-preview">${escapeHtml(t('social.community.preview'))}</button>
         <span class="field-hint" data-community-count id="${fieldId}-count"></span>
       </div>
-      <p class="field-hint" id="${fieldId}-hint">${escapeHtml(t('social.community.hint'))}</p>
+      <p class="field-hint" id="${fieldId}-hint">${bio ? escapeHtml(t('social.community.formatting_hint')) + ' ' : ''}${escapeHtml(t('social.community.hint'))}</p>
       <div class="community-output" id="${fieldId}-preview" data-community-output hidden></div>
     </div>`;
   }
@@ -111,6 +175,7 @@ ${escapeHtml(value ?? '')}</textarea>
         output.hidden = true;
         output.replaceChildren();
       };
+      if (field.name === 'bio') wireBioToolbar(editor, field);
       field.addEventListener('input', update);
       update();
       for (const button of $$('[data-insert-ref]', editor)) {
@@ -132,7 +197,7 @@ ${escapeHtml(value ?? '')}</textarea>
         output.hidden = !output.hidden;
         preview.setAttribute('aria-expanded', String(!output.hidden));
         if (output.hidden) return;
-        output.innerHTML = communityText(field.value);
+        output.innerHTML = communityText(field.value, field.name === 'bio');
         wireCommunityText(output);
       });
     }

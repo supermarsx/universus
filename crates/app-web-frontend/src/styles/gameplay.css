@@ -270,7 +270,7 @@ td .storage-line { min-width: 6.5rem; }
 .unit-steps input::-webkit-inner-spin-button, .unit-steps input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .unit-steps .compact-button { min-width: 0; min-height: 2.5rem; border-radius: 0; padding: 0; }
 .unit-steps [data-unit-step] { touch-action: manipulation; user-select: none; -webkit-touch-callout: none; }
-.unit-steps [data-unit-step]:active { background: var(--line); }
+.unit-steps [data-unit-step]:active { background-color: var(--line); }
 .unit-steps .icon { width: 1.15rem; height: 1.15rem; margin: 0; }
 .unit-steps button:first-child { border-start-start-radius: .55rem; border-end-start-radius: .55rem; }
 .unit-steps button:last-child { color: var(--ice); border-inline-start: 0; border-start-end-radius: .55rem; border-end-end-radius: .55rem; }
@@ -716,7 +716,7 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .output-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
 .output-choices { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(3.35rem, 1fr)); gap: .3rem; padding: .4rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .output-choices button { min-height: 2.5rem; padding: .25rem; font-size: var(--text-s); font-variant-numeric: tabular-nums; }
-.output-choices button[aria-pressed="true"] { background: var(--sun); color: var(--void); }
+.output-choices button[aria-pressed="true"] { background-color: var(--sun); color: var(--void); }
 .building-actions [data-pending="true"] .icon { display: none; }
 
 .order-card.facility .art::after { background: linear-gradient(transparent 84%, var(--deck)), var(--catalogue-sky, none); }

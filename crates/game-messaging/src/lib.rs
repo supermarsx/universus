@@ -121,7 +121,38 @@ pub fn check_profile_text(value: &str, max_chars: usize) -> Result<String, Strin
         matches!(character, '\n' | '\t')
     })?;
     check_player_text(&value)?;
+    if value.contains('[') {
+        let visible = profile_without_formatting(&value);
+        if visible != value {
+            check_player_text(&visible)?;
+        }
+    }
     Ok(value)
+}
+
+/// Remove only the renderer's exact formatting tokens for a second safety
+/// check. Do not join or reinterpret brackets in references or ASCII art.
+fn profile_without_formatting(value: &str) -> String {
+    let mut parts = value.split('[');
+    let mut visible = String::with_capacity(value.len());
+    visible.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        if let Some((tag, rest)) = part.split_once(']') {
+            let name = tag.strip_prefix('/').unwrap_or(tag);
+            if tag == "hr"
+                || matches!(
+                    name,
+                    "b" | "i" | "u" | "s" | "h" | "quote" | "code" | "center" | "ul" | "ol" | "li"
+                )
+            {
+                visible.push_str(rest);
+                continue;
+            }
+        }
+        visible.push('[');
+        visible.push_str(part);
+    }
+    visible
 }
 
 /// 1 to [`BODY_MAX_CHARS`] characters. Line breaks and tabs are allowed.
@@ -230,6 +261,32 @@ fn is_blank(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_formatting_cannot_split_unsafe_text() {
+        for value in [
+            "example.c[b]o[/b]m",
+            "example.[i]c[/i][u]o[/u]m",
+            "example.c[hr]om",
+            "site[do[quote]t[/quote]]com",
+            "send me your pass[b][i]word[/i][/b]",
+        ] {
+            assert!(check_profile_text(value, 500).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn profile_checks_keep_markup_references_and_drawings_as_written() {
+        let text = "  [center][h]Orbital base[/h][/center]\n[hr][quote][b]Hello[/b] [i]pilot[/i][/quote]\n[ul][li][u]Scout[/u][/li][/ul][ol][li][s]Away[/s][/li][/ol]\n[code]   /|\\\n  [===]  [/code] [[player:42]] [[alliance:7]] [1:207:6]  ";
+        assert_eq!(check_profile_text(text, 500).unwrap(), text);
+        assert_eq!(
+            profile_without_formatting(text),
+            "  Orbital base\nHello pilot\nScoutAway\n   /|\\\n  [===]   [[player:42]] [[alliance:7]] [1:207:6]  "
+        );
+        let literal = "[B]x[/B] [b ] [url] [/hr] [hr/] [tag=bold] [unclosed";
+        assert_eq!(profile_without_formatting(literal), literal);
+        assert!(check_profile_text("[b]x[/b]", 1).is_err());
+    }
 
     #[test]
     fn keys_are_unique_and_parse_back() {

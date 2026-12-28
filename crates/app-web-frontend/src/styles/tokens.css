@@ -10,6 +10,9 @@
 }
 
 :root {
+  /* The small alpha tile sits under the label and repeats at native size. */
+  --button-finish: url(static:button-grain.webp), linear-gradient(#ffffff12, transparent 52%, #0000000c);
+  --pirate-ground: #101217;
   --intro-shade: #020611e6;
   --intro-fade: #0206119c;
   --login-shadow: #0007;
@@ -128,6 +131,9 @@
     --warn: #7a5200;
     --danger: #a92c22;
   }
+}
+@media print, (forced-colors: active), (prefers-contrast: more) {
+  :root { --button-finish: none; }
 }
 @media print {
   body:has(.guide) {

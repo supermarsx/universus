@@ -106,6 +106,12 @@ async fn profile_art_is_plain_text_and_only_the_owner_can_change_it() {
     assert_eq!(put(json!({"bio":"","flag":"PT"})).await.0, StatusCode::OK);
     let (status, response) = put(json!({"bio":art})).await;
     assert_eq!(read(&app, &uri, &ben).await["data"]["flag"], "PT");
+    assert_eq!(put(json!({"bio":art,"flag":"XP"})).await.0, StatusCode::OK);
+    assert_eq!(read(&app, &uri, &ben).await["data"]["flag"], "XP");
+    assert_eq!(
+        put(json!({"bio":"","flag":"XQ"})).await.0,
+        StatusCode::BAD_REQUEST
+    );
     assert_eq!(status, StatusCode::OK, "{response}");
     assert_eq!(response["data"]["bio"], art.replace("\r\n", "\n"));
     let (rejected, _) = call(

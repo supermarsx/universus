@@ -53,6 +53,10 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   await page.js('document.querySelector("[data-edit-bio]").click()');
   assert.equal(await page.js('document.querySelector("textarea").value'), original);
+  assert.equal(await page.js('document.querySelectorAll("[data-bio-tool]").length'), 12);
+  await page.size(1280, 900);
+  assert.ok(await page.js('document.querySelector("textarea").clientWidth >= document.querySelector("#profile-editor").clientWidth - 4'));
+  await page.size(320, 720);
   assert.equal(await page.js('document.querySelector("#profile-editor").scrollWidth <= document.querySelector("#profile-editor").clientWidth'), true);
   await page.js(`window.area = document.querySelector('textarea'), area.setSelectionRange(area.value.length - 2, area.value.length),
     document.querySelector('[data-insert-ref="player"]').click()`);
@@ -75,6 +79,24 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.equal(await page.js('!area.disabled && !picker.disabled && picker.value === "PT"'), true);
   assert.equal(await page.js('area.value'), expected);
   await page.js('window.refuse=false');
+  await page.js(`window.format = key => document.querySelector('[data-bio-tool="' + key + '"]').click(),
+    change("Pilot"), area.select(), format("b"), format("i")`);
+  assert.equal(await page.js('area.value'), '[b][i]Pilot[/i][/b]');
+  await page.js('document.querySelector("[data-community-preview]").click()');
+  assert.equal(await page.js('document.querySelector("[data-community-output] strong em").textContent'), 'Pilot');
+  await page.js('format("i"), area.dispatchEvent(new KeyboardEvent("keydown",{ctrlKey:true,key:"b"}))');
+  assert.equal(await page.js('area.value'), 'Pilot');
+  await page.js('change("A\\nB"), area.select(), format("ol"), document.querySelector("[data-community-preview]").click()');
+  assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".bio-ol .bio-li"), n => n.textContent)'), ['A','B']);
+  await page.js('format("clear")');
+  assert.equal(await page.js('area.value'), 'A\nB');
+  await page.js(`change('[quote]<img src=x>[/quote][hr][i]unclosed'), document.querySelector('[data-community-preview]').click()`);
+  assert.equal(await page.js('document.querySelector(".bio-quote").textContent'), '<img src=x>');
+  assert.equal(await page.js('document.querySelectorAll("[data-community-output] img").length'), 0);
+  assert.equal(await page.js('document.querySelector("[data-community-output]").textContent.endsWith("[i]unclosed")'), true);
+  await page.js(`picker.value = "XP", picker.dispatchEvent(new Event('change'))`);
+  assert.equal(await page.js('!!document.querySelector("[data-flag-preview] .pirate-flag svg")'), true);
+  await page.js(`picker.value = "PT", picker.dispatchEvent(new Event('change'))`);
   await page.js(`change(${JSON.stringify(expected)}), document.querySelector('#profile-editor').requestSubmit()`);
   assert.deepEqual(await page.js('orders'), [{path:'/api/users/me/bio',method:'PUT',body:JSON.stringify({bio:expected,flag:'PT'})}]);
   assert.equal(await page.js('document.querySelector(".profile-flag").getAttribute("aria-label")'), 'Portugal');

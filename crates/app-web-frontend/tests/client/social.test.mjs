@@ -887,7 +887,7 @@ test('expanded Architect goals show I before II once, separate from the level 15
   assert.equal(details.html.match(/<h3>Architect/g).length, 2);
 });
 
-test('the public profile flag is optional, localized and limited to the local atlas', () => {
+test('profile flags include local pirate artwork without shifting country flags', () => {
   const { profileFlag, flagChooser } = functions(['social/players.js'], ['profileFlag', 'flagChooser']);
   assert.equal(profileFlag(), '');
   assert.equal(profileFlag('<script>'), '');
@@ -895,7 +895,25 @@ test('the public profile flag is optional, localized and limited to the local at
   const choices = flagChooser('PT');
   assert.match(choices, /value=""\>No flag/);
   assert.match(choices, /value="PT" selected>Portugal/);
-  assert.equal(choices.match(/<option /g).length, 250);
+  assert.equal(choices.match(/<option /g).length, 251);
+  assert.match(profileFlag('AD'), /flag-col-0 flag-row-0/);
+  assert.match(profileFlag('ZW'), /flag-col-8 flag-row-15/);
+  assert.equal(profileFlag('ZZ'), '');
+  for (const language of ['en-US','de-DE','es-ES','pt-PT','fr-FR','it-IT']) {
+    const labels = JSON.parse(read(`locales/${language}/social.json`));
+    const pirate = labels['social.profile.pirate'];
+    assert.ok(pirate);
+    const local = functions(['social/players.js'], ['profileFlag', 'flagChooser'], {
+      language, t: key => labels[key]
+    });
+    const selection = local.flagChooser('XP');
+    assert.ok(selection.includes(`value="XP" selected>${pirate}</option>`));
+    assert.equal(selection.match(/ selected>/g).length, 1);
+    const html = local.profileFlag('XP');
+    assert.ok(html.includes(`role="img" aria-label="${pirate}"`));
+    assert.match(html, /pirate-flag[\s\S]*<svg[\s\S]*<path/);
+    assert.doesNotMatch(html, /flag-col-|href=|src=/);
+  }
 });
 
 test('shop estimates use stationed units, gross energy, raid rules and actual job quotes', () => {
