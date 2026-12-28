@@ -40,23 +40,34 @@ test('both demos work under a project subdirectory with no backend', async t => 
   const page=await b.tab();
   await page.size(1536,964);
   await page.go(base);
-  assert.ok(await page.until('document.querySelectorAll("[data-view=buildings] .art[data-effects-ready]").length>=4'));
+  assert.ok(await page.until('window.demoSpace?.current()==="Talos"'),JSON.stringify(page.errors));
+  assert.equal(await page.js('document.querySelectorAll("[data-colony]").length'),8);
   await page.js('document.fonts.ready.then(()=>true)');
   if (process.env.DEMO_SCREENSHOT) {
     mkdirSync(join(root,'docs/images'),{recursive:true});
     const {data}=await page.cdp('Page.captureScreenshot',{format:'webp',quality:90});
     writeFileSync(join(root,'docs/images/gameplay.webp'),Buffer.from(data,'base64'));
   }
-  await page.click('[data-card=metal_mine] button');
-  assert.equal(await page.js('document.querySelector("[data-card=metal_mine]").dataset.level'),'16');
-  assert.equal(await page.js('document.querySelector("[data-stock=metal]").textContent'),'502,143');
+  await page.js('document.querySelectorAll("[data-colony]")[1].click()');
+  assert.equal(await page.js('window.demoSpace.current()'),'Nysa');
+  await page.js('document.querySelector("[data-colony]").click()');
+  await page.click('.rail [data-page=buildings]');
+  assert.ok(await page.until('document.querySelectorAll("[data-view=buildings] .art[data-effects-ready]").length>=4'));
+  const before=await page.js('demoSpace.stocks()[0]');
+  await page.click('[data-card=metal_mine] [data-action]');
+  assert.ok(await page.js('demoSpace.stocks()[0] < '+before));
+  assert.equal(await page.js('document.querySelector("[data-card=metal_mine]").dataset.level'),'28');
+  await page.click('.rail [data-page=overview]');
+  await page.click('[data-jobs] button');
+  assert.ok(await page.js('demoSpace.stocks()[0] >= '+before));
   await page.click('.rail [data-page=shipyard]');
   assert.ok(await page.until('!document.querySelector("[data-view=shipyard]").hidden'));
-  await page.click('[data-card=cruiser] button');
-  assert.match(await page.text(),/25 here/);
+  await page.js('document.querySelector("[data-card=cruiser]").scrollIntoView({block:"center"})');
+  await page.click('[data-card=cruiser] [data-action]');
+  assert.ok(await page.until('demoSpace.ships("Talos").cruiser===215',12000));
   await page.click('[data-reset]');
-  assert.ok(await page.until('document.querySelector("[data-card=cruiser]").dataset.level==="24"'));
-  for (const view of ['buildings','research','defences','shipyard','leaderboard','admin/','admin/#players','admin/#universes']) {
+  assert.ok(await page.until('window.demoSpace?.ships("Talos").cruiser===214'));
+  for (const view of ['overview','galaxy','fleet','achievements','buildings','research','defences','shipyard','leaderboard','admin/','admin/#players','admin/#universes','admin/#support','admin/#audit']) {
     await page.size(360,780);
     await page.go(base+(view.startsWith('admin/')?view:'#'+view));
     assert.ok(await page.js('document.documentElement.scrollWidth <= innerWidth'),view);
@@ -64,6 +75,8 @@ test('both demos work under a project subdirectory with no backend', async t => 
       await page.click('[data-search]');
       await page.type('Vela');
       assert.equal(await page.js('document.querySelectorAll("[data-view=players] tbody tr:not([hidden])").length'),1);
+      await page.js(`document.querySelector('[data-act=profile][data-id="3"]').click()`);
+      assert.ok(await page.until('document.querySelector(".practice-editor[open]")?.textContent.includes("Talos")'));
     }
   }
   assert.deepEqual(page.errors,[]);

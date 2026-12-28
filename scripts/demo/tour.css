@@ -18,3 +18,20 @@ body.app { padding-bottom:4rem; }
   .demo-bottom { position:static; }
   body.app { padding-bottom:5rem; }
 }
+
+.demo-account,.demo-rate,.batch {display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;font-size:var(--text-s)}
+.demo-account {margin-bottom:var(--gap);padding:.5rem .85rem;background:var(--deck);border:1px solid var(--edge);border-radius:var(--radius)}
+.demo-account span {color:var(--muted)}
+.demo-account select {margin-inline-start:auto;width:auto;max-width:100%}
+.demo-orbit {display:block;width:100%;height:auto;max-height:28rem;object-fit:cover;margin-bottom:var(--pad)}
+.demo-rate {padding:.6rem 0;border-bottom:1px solid var(--line);margin:0}
+.demo-rate:last-child {border-bottom:none}
+.demo-rate strong,.batch input {margin-inline-start:auto}
+.batch input {width:7rem}
+.colony-choice[aria-pressed=true] {color:var(--sun)}
+.demo-rate .icon,.daily-link .icon {width:1.2rem;height:1.2rem;vertical-align:middle}
+@media(max-width:60rem){
+  .tab-bar ul {display:flex;overflow-x:auto;justify-content:start}
+  .tab-bar li {flex:none;min-width:5rem}
+  .demo-orbit {min-height:10rem}
+}

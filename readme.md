@@ -12,7 +12,9 @@ You play in a browser and install nothing. Whoever runs the game hosts it on the
 
 [**Player demo**](https://supermarsx.github.io/universus/) · [**Admin demo**](https://supermarsx.github.io/universus/admin/) · [Download binaries](https://github.com/supermarsx/universus/releases) · [Standalone setup](docs/standalone.md) · [Prebuilt Docker images](docs/ghcr.md)
 
-Explore both interfaces with fictional data. The demos require no account and make no changes to a live game.
+Play as Vela, ranked fourth in Aurora. Switch between eight colonies, queue upgrades, dispatch fleets and explore nearby systems. In the admin demo, open Vela’s record, review reports and support cases, adjust universe settings and inspect the staff activity log.
+
+Both demos use fictional data. Orders and flights run on accelerated timers, and combat is simplified. Changes stay in the current tab and reset on reload. No login is required.
 
 [![Universus gameplay showing a colony and its resources](docs/images/gameplay.webp)](https://supermarsx.github.io/universus/)
 

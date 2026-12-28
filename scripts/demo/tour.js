@@ -2,7 +2,7 @@
 (() => {
   const all = selector => [...document.querySelectorAll(selector)];
   const views = all('[data-view]');
-  const status = document.querySelector('[role=status]');
+  const status = document.querySelector('[data-feedback]');
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const motion = () => { document.documentElement.dataset.motion = reduced.matches ? 'reduced' : 'full'; };
   reduced.addEventListener('change', motion);
@@ -21,40 +21,6 @@
   }
   window.addEventListener('hashchange', show);
   show();
-  const stocks = all('[data-stock]').slice(0,3);
-  const balance = stocks.map(node => Number(node.dataset.start));
-  const buttons = all('[data-price]');
-  const cost = button => button.dataset.price.split(',').map(Number);
-  for (const button of buttons) {
-    button.addEventListener('click', () => {
-      if (button.disabled) return;
-      const price = cost(button);
-      const card = button.closest('[data-card]');
-      const unit = button.dataset.action === 'Build';
-      const level = Number(card.dataset.level) + 1;
-      stocks.forEach((node,i) => {
-        balance[i] -= price[i];
-        node.textContent = balance[i].toLocaleString('en-US');
-      });
-      card.dataset.level = level;
-      card.querySelector('.level-chip').textContent = unit ? level + ' here' : 'Level ' + level;
-      status.textContent = 'Practice · ' + card.querySelector('h3').textContent + ' completed';
-      if (!unit) {
-        const next = price.map(amount => Math.ceil(amount * (button.dataset.action === 'Upgrade' ? 1.5 : 2)));
-        button.dataset.price = next.join(',');
-        button.lastChild.textContent = button.dataset.action + ' to ' + (level+1);
-        stocks.forEach((node,i) => {
-          if (price[i]) card.querySelector('.cost .resource-' + node.dataset.stock).lastChild.textContent = next[i].toLocaleString('en-US');
-        });
-      }
-      for (const item of buttons) {
-        if (cost(item).some((amount,i) => amount > balance[i])) {
-          item.disabled = true;
-          item.textContent = 'Insufficient resources';
-        }
-      }
-    });
-  }
   document.querySelector('[data-reset]')?.addEventListener('click', () => location.reload());
   document.querySelector('[data-refresh]')?.addEventListener('click', () => location.reload());
   document.querySelector('[data-search]')?.addEventListener('input', event => {

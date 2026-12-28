@@ -1,0 +1,23 @@
+.admin [data-view] [hidden], .practice-editor [hidden] {display:none!important}
+.admin [data-view] .toolbar [data-search] {margin-bottom:0}
+.admin [data-view] .toolbar label {display:grid;gap:.35rem;min-width:0;max-width:100%}
+.admin [data-view] .toolbar :is(input, select) {width:100%;min-width:0}
+.admin [data-view] .overview-links + .panel, .admin [data-view] .overview-figures + .panel {margin-block-start:var(--gap)}
+.admin [data-view] :is(th,td), .admin .demo-bottom span {overflow-wrap:anywhere}
+.admin .practice-editor {width:min(38rem,94vw);max-height:90dvh;overflow:auto;overscroll-behavior:contain}
+.practice-editor .panel-heading {display:flex;align-items:center;justify-content:space-between}
+.practice-editor :is([data-context],[data-review]) {display:grid;gap:.7rem;overflow-wrap:anywhere}
+.practice-editor details {padding:.6rem .8rem;border:1px solid var(--line);border-radius:var(--radius)}
+.practice-editor summary {cursor:pointer;font-weight:600}
+.practice-editor [data-review] {padding:1rem;background:var(--surface);border-inline-start:3px solid var(--accent)}
+.practice-editor form, .practice-editor [data-edit], .practice-editor label {display:grid;gap:.8rem;min-width:0}
+.practice-editor label {gap:.3rem}
+.practice-editor :is(textarea, select) {min-width:0;width:100%}
+.practice-editor .dialog-actions {display:flex;flex-wrap:wrap;justify-content:end;gap:.6rem}
+.practice-editor .figures .icon {vertical-align:middle}
+@media(max-width:47.9rem) {
+  .admin .tab-bar ul {display:flex;overflow-x:auto}
+  .admin .tab-bar li {flex:1 0 4.7rem}
+  .admin .demo-bottom {flex-wrap:wrap}
+  .admin .deck-tools {gap:.3rem}
+}
