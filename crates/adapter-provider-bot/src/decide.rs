@@ -1142,50 +1142,142 @@ impl Mind<'_> {
             return None;
         }
         let home = self.world.planets.first()?;
-        let trader = self.profile.personality == Personality::Trader;
+        let style = self.profile.personality;
+        let trader = style == Personality::Trader;
         if home.attack_in.is_some()
             || self.world.free_fleet_slots < 1
-            || self.dice(13) % 100 >= if trader { 50 } else { 12 }
+            || (home.count(Unit::SmallCargo) == 0 && home.count(Unit::LargeCargo) == 0)
         {
             return None;
         }
-        // How long the stock would last to fill again, by kind.
-        let fill = |kind: usize| home.stock[kind] as f64 / home.capacity[kind].max(1) as f64;
-        let most = (0..3).max_by(|a, b| fill(*a).total_cmp(&fill(*b)))?;
-        let least = (0..3).min_by(|a, b| fill(*a).total_cmp(&fill(*b)))?;
-        let enough = if trader { 0.3 } else { 0.6 };
-        if most == least || fill(most) < enough || fill(least) > fill(most) / 2.0 {
+        // Work from this planet's production and plans, and the same public
+        // order book a player sees. Never use another account's holdings.
+        let mut wishes = Vec::new();
+        self.wishes_for(home, true, &mut wishes);
+        let plan = wishes
+            .iter()
+            .filter(|wish| wish.energy <= home.energy.max(0) && self.allowed(&wish.action))
+            .max_by(|a, b| a.score.total_cmp(&b.score))
+            .map_or([0; 3], |wish| wish.cost);
+        let fill = |k: usize| home.stock[k] as f64 / home.capacity[k].max(1) as f64;
+        let pressure = |k: usize| {
+            let deficit = plan[k].saturating_sub(home.stock[k]).max(0);
+            let delay = deficit as f64 / home.per_hour[k].max(1) as f64;
+            let priority = match (style, k) {
+                (Personality::Aggressive | Personality::Explorer, 2) => 0.15,
+                (Personality::Defensive, 0) | (Personality::Miner, 1) => 0.10,
+                _ => 0.0,
+            };
+            1.0 - fill(k) + delay.min(8.0) / 10.0 + priority
+        };
+        let spare = |k: usize| {
+            let reserve = plan[k].min(home.stock[k] / 2);
+            let excess = (home.stock[k] - reserve).max(0);
+            excess
+                / if trader && fill(k) >= 0.85 {
+                    3
+                } else if trader {
+                    4
+                } else {
+                    6
+                }
+        };
+        let room = |k: usize| home.capacity[k].saturating_sub(home.stock[k]).max(0);
+        let chance = match style {
+            Personality::Trader => 75 + u32::from(self.profile.difficulty.min(10)) * 2,
+            Personality::Balanced | Personality::Miner => 24,
+            _ => 15,
+        };
+        if self.dice(13) % 100 >= chance {
             return None;
         }
-        let spare = home.stock[most] / 4;
-        let accept = self
-            .world
-            .market
-            .iter()
-            .filter(|offer| {
-                offer.gives == least
-                    && offer.wants == most
-                    && offer.wants_amount <= spare
-                    && offer.wants_amount.saturating_mul(WORTH[most])
-                        <= offer.gives_amount.saturating_mul(WORTH[least])
-            })
-            .max_by_key(|offer| (offer.gives_amount, std::cmp::Reverse(offer.id)));
-        if let Some(offer) = accept {
+        // Compare executable value, not just lot size. Skip unreachable or
+        // refused orders so one bad listing cannot hide the next best one.
+        let mut best = None;
+        for offer in &self.world.market {
+            let (buy, sell) = (offer.gives, offer.wants);
+            if buy >= 3
+                || sell >= 3
+                || buy == sell
+                || offer.gives_amount <= 0
+                || offer.wants_amount <= 0
+                || offer.gives_amount > room(buy)
+                || offer.wants_amount > spare(sell)
+            {
+                continue;
+            }
+            let paid = i128::from(offer.wants_amount) * i128::from(WORTH[sell]);
+            let received = i128::from(offer.gives_amount) * i128::from(WORTH[buy]);
+            let gain = (received - paid) as f64 / paid as f64;
+            let need = pressure(buy) - pressure(sell);
+            if received < paid || (need < 0.1 && !(trader && gain >= 0.05 && need > -0.15)) {
+                continue;
+            }
+            let Some(ships) = carriers(home, offer.wants_amount) else {
+                continue;
+            };
             let action = Action::Accept {
                 planet_id: home.id,
                 listing_id: offer.id,
-                ships: carriers(home, offer.wants_amount)?,
+                ships,
             };
-            if self.allowed(&action) {
-                return Some(because("accepts_a_trade", action));
+            let score = need + gain.min(1.0) + 0.1 * offer.gives_amount as f64 / room(buy) as f64;
+            if self.allowed(&action) && best.as_ref().is_none_or(|(old, _)| score > *old) {
+                best = Some((score, action));
             }
+        }
+        if let Some((_, action)) = best {
+            return Some(because("accepts_a_trade", action));
         }
         if self.world.own_listings >= OPEN_LISTINGS {
             return None;
         }
-        // Whole lots of the wanted goods, so that nothing is lost in rounding.
-        let wants_amount = spare * WORTH[most] / WORTH[least] / 100 * 100;
-        let gives_amount = wants_amount * WORTH[least] / WORTH[most];
+        let most = (0..3)
+            .filter(|&k| fill(k) >= if trader { 0.25 } else { 0.6 })
+            .min_by(|&a, &b| pressure(a).total_cmp(&pressure(b)))?;
+        let least = (0..3)
+            .filter(|&k| k != most && room(k) > 0)
+            .max_by(|&a, &b| pressure(a).total_cmp(&pressure(b)))?;
+        if pressure(least) - pressure(most) < if trader { 0.13 } else { 0.30 } {
+            return None;
+        }
+        // Quote below competing asks, down to reference value. Sell smaller
+        // accessible lots in crowded markets and clear more near capacity.
+        let asks = self
+            .world
+            .market
+            .iter()
+            .filter(|o| {
+                o.gives == most && o.wants == least && o.gives_amount > 0 && o.wants_amount > 0
+            })
+            .map(|o| {
+                i128::from(o.wants_amount) * i128::from(WORTH[least]) * 1000
+                    / (i128::from(o.gives_amount) * i128::from(WORTH[most]))
+            })
+            .collect::<Vec<_>>();
+        let markup = if trader && fill(most) < 0.85 && plan[least] <= home.stock[least] {
+            asks.iter()
+                .min()
+                .map_or(0, |price| (price - 10).clamp(1000, 1050) as i64 - 1000)
+        } else {
+            0
+        };
+        let hold = [Unit::LargeCargo, Unit::SmallCargo]
+            .into_iter()
+            .map(|unit| home.count(unit).saturating_mul(unit.spec().cargo) / 5 * 4)
+            .max()?;
+        let lot = spare(most).min(hold).min(300_000_000_000)
+            / if trader && asks.len() >= 2 && fill(most) < 0.85 {
+                2
+            } else {
+                1
+            };
+        let base = (lot * WORTH[most] / WORTH[least])
+            .min(room(least).saturating_mul(1000) / (1000 + markup))
+            / 300
+            * 300;
+        let wants_amount = base * (1000 + markup) / 1000;
+        let gives_amount = base * WORTH[least] / WORTH[most];
         if gives_amount < SMALLEST_TRADE {
             return None;
         }

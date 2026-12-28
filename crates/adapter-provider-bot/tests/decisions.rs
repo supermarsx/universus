@@ -726,10 +726,12 @@ fn independent_switches_gate_missions_without_blocking_eligible_alternatives() {
     ));
     let mut caps = Capabilities::default();
     let next = |caps: &Capabilities| decide_with_capabilities(&world, &me, 1, caps).why;
-    assert_eq!(next(&caps), "founds_a_colony");
-    caps.colonize = false;
+    // A verified, time-limited raid opportunity takes priority over a
+    // permanent colony slot. Without permission, expansion is still possible.
     assert_eq!(next(&caps), "raids");
     caps.attack = false;
+    assert_eq!(next(&caps), "founds_a_colony");
+    caps.colonize = false;
     assert_eq!(next(&caps), "collects_debris");
     caps.recycle = false;
     assert_eq!(next(&caps), "spies");
@@ -931,4 +933,81 @@ fn harvesting_compares_only_the_amount_that_fits_and_breaks_ties_by_distance() {
             ..
         }
     ));
+}
+
+#[test]
+fn traders_compare_rates_and_skip_infeasible_lots() {
+    let mut world = grown();
+    world.planets[0].stock = [800_000, 400_000, 10_000];
+    world.planets[0].units = [(Unit::SmallCargo, 20)].into();
+    let sale = |id, gives_amount, wants_amount| MarketOffer {
+        id,
+        gives: 2,
+        gives_amount,
+        wants: 0,
+        wants_amount,
+    };
+    world.market = vec![
+        sale(1, 20000, 60000),
+        sale(2, 10000, 24000),
+        sale(3, 50000, 90000),
+        sale(4, 1000000, 1000),
+    ];
+    let trader = profile(Personality::Trader);
+    let accepted = |p| {
+        decisions(&world, &profile(p))
+            .into_iter()
+            .filter_map(|d| match d.action {
+                Action::Accept { listing_id, .. } => Some(listing_id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let deals = accepted(trader.personality);
+    assert!(deals.len() > accepted(Personality::Miner).len());
+    assert!(deals.iter().all(|id| *id == 2));
+}
+
+#[test]
+fn traders_compete_on_lot_size_and_price_without_dumping_stock() {
+    let mut world = grown();
+    let home = &mut world.planets[0];
+    home.stock = [750_000, 400_000, 100_000];
+    home.units = [(Unit::LargeCargo, 20)].into();
+    home.buildings.clear();
+    home.research.clear();
+    home.shipyard.clear();
+    let quote = |w: &World| {
+        decisions(w, &profile(Personality::Trader))
+            .into_iter()
+            .find_map(|d| match d.action {
+                Action::Offer {
+                    gives: 0,
+                    wants: 2,
+                    gives_amount,
+                    wants_amount,
+                    ..
+                } => Some((gives_amount, wants_amount * 3000 / gives_amount)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let solo = quote(&world);
+    assert_eq!(solo.1, 1000);
+    for id in 1..=2 {
+        world.market.push(MarketOffer {
+            id,
+            gives: 0,
+            gives_amount: 30000,
+            wants: 2,
+            wants_amount: 10400,
+        });
+    }
+    let busy = quote(&world);
+    assert!(busy.0 < solo.0);
+    assert!((1000..1040).contains(&busy.1));
+    world.planets[0].stock[0] = 990_000;
+    let full = quote(&world);
+    assert!(full.0 > busy.0);
+    assert_eq!(full.1, 1000);
 }

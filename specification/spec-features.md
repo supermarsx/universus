@@ -227,7 +227,7 @@ Consent wording, age limits and network contracts need **legal advice** (OPEN-D)
 ## 13. Bots
 
 - **BOT-001** [UD9, PLAN] Computer players build, research, trade, defend and raid through the same functions, costs and limits as people.
-- **BOT-002** [CODE] Personalities: aggressive, defensive, trader, explorer, miner, balanced.
+- **BOT-002** [CODE] Personalities include aggressive, defensive, trader, explorer, miner and balanced. Traders act more frequently on public market offers, adjusting lot sizes and prices to competing offers, spare cargo space, planet stocks and planned spending. All styles reject exchange rates below reference value for the bot before fees.
 - **BOT-003** [PLAN] An admin sets the number per universe, personality, difficulty, active hours and actions per hour. All bots can be paused at once, within one minute, also those of one universe or a single one. Up to 50 can be made at a time. Difficulty is 1 to 10 (default 5); a bot is active 1 to 24 hours from a chosen hour in UTC (default 24) and acts 1 to 30 times an hour (default 6). (The numbers are `NEW`.)
 - **BOT-004** [D23] Staff may choose whether to display each bot mark. Ordinary rankings exclude bots unless enabled by the server or universe. Every bot name ends in " [BOT]", which no person can choose. Staff may supply one nickname per new bot, with automatic suggestions for unused slots. Names must be unique within the batch regardless of case, start with a letter and use 3 to 16 ASCII letters, digits or underscores. Staff titles are reserved. The server adds a short unique suffix before the mark. Existing bots keep their names.
 - **BOT-005** [PLAN] A bot performs only legal, affordable actions. After several simulated days its planet has developed.
