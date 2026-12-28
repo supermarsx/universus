@@ -14,14 +14,31 @@
   const STEP_CODES = new Set(['admin_session_required', 'admin_session_expired', 'second_factor_required',
     'second_factor_enrolment_required', 'activation_code_required', 'address_not_allowed']);
 
+  let staffLinkGeneration = 0;
+  function showStaffUpdate(updating) {
+    const status = $('.admin-updating');
+    if (!status || signedOut) return;
+    status.hidden = !updating;
+    if (updating) document.documentElement.dataset.live = 'updating';
+    else if (document.documentElement.dataset.live === 'updating') {
+      document.documentElement.dataset.live = staffSocket?.readyState === 1 ? 'connected' : 'offline';
+    }
+  }
+  document.addEventListener('universus:updating', () => showStaffUpdate(true));
+
   /**
    * Whether the secret address still is the one of this page. If not, the page
    * is emptied: what it shows belongs to a site that is no longer here.
    */
   async function checkAddress() {
+    const generation = staffLinkGeneration;
     let response;
     try { response = await fetch(`${apiPrefix}/alive`, { credentials: 'same-origin' }); }
     catch (_) { return true; }
+    if (generation === staffLinkGeneration) {
+      if ([502, 503].includes(response.status) && response.headers.get('x-universus-update') === '1') showStaffUpdate(true);
+      else if (response.ok) showStaffUpdate(false);
+    }
     if (response.status !== 404) return true;
     signedOut = true;
     signedOutHandlers.forEach((handler) => handler());

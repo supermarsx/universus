@@ -3,9 +3,10 @@
 
   async function loadMoons(root) {
     const reload = () => loadMoons(root);
-    loading(root, t('gameplay.loading'));
+    const current = beginOrders(root);
     try {
       const moons = await api('/api/moons');
+      if (!current()) return;
       if (!moons.length) {
         catalogueLight(root, null);
         root.innerHTML = `<section class="panel empty-page">${icon('moons')}<h2>${escapeHtml(t('gameplay.moons.none'))}</h2><p>${escapeHtml(t('gameplay.moons.none_text'))}</p><a class="button secondary" href="/galaxy">${escapeHtml(t('gameplay.moons.to_galaxy'))}</a></section>`;
@@ -20,6 +21,7 @@
         api('/api/planets'), api('/api/fleet'), incomingAttacks()
       ]);
       const plan = await buildingPlan(builds);
+      if (!current()) return;
       const demolishing = builds.some((order) => order.isDemolition);
       const parent = planets.find((item) => String(item.id) === String(moon.planetId));
       const phalanx = numeric(moon.buildings.sensorPhalanx);
@@ -30,7 +32,7 @@
       const panel = (name, contents) => `<div id="panel-${name}" role="tabpanel" aria-labelledby="tab-${name}"${name === chosen ? '' : ' hidden'}>${contents}</div>`;
       const held = new Map([...presentUnits(moon.ships), ...presentUnits(moon.defences)]);
       catalogueLight(root, moon);
-      root.innerHTML = `
+      orderBoard(root, moon.id, `
         ${moons.length > 1 ? `<ul class="moon-choice">${moons.map((item) => `<li><button type="button" class="colony-choice" data-moon="${escapeHtml(item.id)}"${item === moon ? ' aria-current="true"' : ''}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small></span></button></li>`).join('')}</ul>` : ''}
         <section class="planet-hero">${homeworld.html()}</section>
         <section class="panel moon-head"><div><h2 dir="auto">${escapeHtml(moon.name)}</h2><p>${galaxyLink(moon)} · ${worldName(moon) ? `${tipWord(escapeHtml(worldName(moon)), tipCard(worldCard(moon)))} · ` : ''}${escapeHtml(t('gameplay.kilometres', { amount: numeric(moon.diameter) }))} · ${escapeHtml(t('gameplay.moons.fields', { used: numeric(moon.fieldsUsed), total: numeric(moon.fieldsMax) }))}</p>${costList(moon) === '<ul class="cost"></ul>' ? `<p class="field-hint">${escapeHtml(t('gameplay.moons.no_stock'))}</p>` : costList(moon)}</div><a class="button secondary" href="/fleet?from=moon-${id(moon.id)}">${icon('fleet')}<span>${escapeHtml(t('gameplay.overview.send_fleet'))}</span></a></section>
@@ -38,7 +40,7 @@
         ${panel('buildings', `${queuePanel({ title: t('gameplay.buildings.queue'), empty: t('gameplay.moons.queue_empty'), limit: buildings[0]?.queueLimit, bonus: buildings[0]?.queueBonus, items: builds.map(buildingQueueItem) })}${forecastMode(plan, root)}<ul class="order-grid order-section">${buildings.map((item) => buildingCard(item, stock, { plan, queueSize: builds.length, busy: builds.length > 0 || unitQueue.length > 0, demolishing })).join('')}</ul>`)}
         ${panel('units', `<section class="panel"><h2>${escapeHtml(t('gameplay.overview.stationed'))}</h2>${unitTiles({ ...moon.ships, ...moon.defences }, t('gameplay.overview.none_stationed'))}</section>${queuePanel({ title: t('gameplay.shipyard.queue'), empty: t('gameplay.shipyard.queue_empty'), items: unitQueue.map(unitQueueItem) })}<section class="order-section">${units.length ? `<ul class="order-grid">${units.map((option) => unitCard(option, stock, held.get(ruleKey(option.shipType)) || 0, { queue: unitQueue, builds })).join('')}</ul>` : emptyState(t('gameplay.moons.no_units'))}</section>`)}
         ${panel('phalanx', phalanx ? phalanxPanel(moon, phalanx, scans, target) : lockedPart('phalanx', t('gameplay.moons.no_phalanx'), t('gameplay.moons.phalanx_text')))}
-        ${panel('gate', moon.hasJumpGate ? gatePanel(moon, moons) : lockedPart('gate', t('gameplay.moons.no_gate'), t('gameplay.moons.gate_text')))}`;
+        ${panel('gate', moon.hasJumpGate ? gatePanel(moon, moons) : lockedPart('gate', t('gameplay.moons.no_gate'), t('gameplay.moons.gate_text')))}`);
       homeworld.start(root, { at: moon, kind: 'moon', parent, fleets, attacks, builds, units: unitQueue });
       $$('.moon-choice [data-moon]', root).forEach((button) => button.addEventListener('click', () => { root.dataset.moon = button.dataset.moon; reload(); }));
       wireTabs($('.tabs', root), (tab) => { root.dataset.tab = tab.dataset.tab; });
@@ -58,8 +60,8 @@
       if (moon.hasJumpGate) wireGate(root, moon, at, reload);
       drawForecasts(root);
       startCountdowns(root, soon(reloadView));
-      finish(root);
-    } catch (error) { failure(root, error, reload); }
+      finishOrders(root);
+    } catch (error) { if (current()) failure(root, error, reload); }
   }
 
   /** Why a building cannot be ordered on a moon, from the code and facts of the gateway. */
@@ -137,6 +139,7 @@
       withButtonLock($('[type="submit"]', form), async () => {
         try {
           const jump = await send(`${at}/jump-gate`, { toMoonId: numeric(form.elements.to.value), ships });
+          form.reset();
           notify({ tone: 'good', id: 'gate', text: t('gameplay.moons.jumped', { count: sum(jump.ships), time: formatDuration(jump.cooldownSeconds) }) });
           reload();
         } catch (error) { feedback(form, error.message, true); }

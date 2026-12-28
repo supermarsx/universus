@@ -137,23 +137,30 @@
     refresh();
   }
 
-  async function loadOverview(root) {
-    root._stopEvents?.();
-    const reload = () => loadOverview(root);
-    loading(root, t('gameplay.loading'));
+  function refreshOverview(root) {
+    if (root.isConnected && root._overview) return loadOverview(root, true);
+  }
+
+  async function loadOverview(root, updating = false) {
+    const request = root._overviewRequest = {};
+    const current = () => root.isConnected && root._overviewRequest === request;
+    const reload = () => refreshOverview(root);
+    if (!updating) loading(root, t('gameplay.loading'));
     try {
       const { planet, planets } = await chosenPlanet(root);
+      if (!current()) return;
       const at = `/api/planets/${id(planet.id)}`;
       const [projection, builds, research, units, fleets, moons, dock, vacation, attacks, rules, entry] = await Promise.all([
         planet.resources ?? api(`${at}/resources`), api(`${at}/build-queue`), api('/api/research/queue'), api(`/api/shipyard/${id(planet.id)}/queue`),
         api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks(), jointRules(), captureApi('/api/season-pass')
       ]);
+      if (!current() || String(planet.id) !== String(root.dataset.selectedPlanet)) return;
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
       const under = fleets.filter(isFlying).sort((a, b) => a.phaseDueAt - b.phaseDueAt);
       const saved = presentUnits(dock.ships);
       const delay = vacationDelay(vacation);
       const season = entry.ok ? entry.value : null;
-      root.innerHTML = `
+      const html = `
         ${seasonPanel(season)}
         ${planetHero(planet, moon)}
         ${energyStrip(shortageOf(projection), waysLink())}
@@ -175,6 +182,17 @@
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
         </div>`;
+      root._overview?.controller.abort();
+      const controller = new AbortController();
+      const listeners = { signal: controller.signal };
+      if (root._overview?.planet === planet.id && $('[data-player-events]', root)) {
+        patchFlightBoard(root, html);
+      } else {
+        root._stopEvents?.();
+        root.innerHTML = html;
+        watchPlayerEvents(root);
+      }
+      root._overview = { planet: planet.id, controller };
       $('[data-season-pass]',root)?.addEventListener('click', event => withButtonLock(event.currentTarget, async () => {
         if (!await confirmAction({title: season.name, text: t('shell.pass', {amount: formatNumber(season.price)}) + ' · ' + t('shell.terms'), confirm: t('shell.purchase')})) return;
         try {
@@ -182,20 +200,19 @@
           notify({tone:'good',text:t('shell.active')});
           await reload();
         } catch (error) { notify({tone:'danger',text:error.message}); }
-      }));
-      watchPlayerEvents(root);
+      }), listeners);
       homeworld.start(root, { at: planet, kind: 'planet', moon, fleets, attacks, builds, units });
-      $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick)));
+      $$('[data-pick]', root).forEach((button) => button.addEventListener('click', () => colony.set(button.dataset.pick), listeners));
       const claim = $('#claim-dock', root);
       claim?.addEventListener('click', () => withButtonLock(claim, async () => {
         try {
           const answer = await send(`${at}/space-dock/claim`);
           notify({ tone: 'good', id: 'dock', text: t('gameplay.dock.claimed', { count: sum(answer.ships) }) });
-          reload();
+          await reload();
         } catch (error) { notify({ tone: 'danger', id: 'dock', text: error.message }); }
-      }));
+      }), listeners);
       const adjust = $('#adjust-production', root);
-      adjust?.addEventListener('click', () => withButtonLock(adjust, () => openProduction(planet, adjust)));
+      adjust?.addEventListener('click', () => withButtonLock(adjust, () => openProduction(planet, adjust)), listeners);
       const rename = $('#rename-planet-form', root);
       rename.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -205,16 +222,20 @@
             const answer = await send(`${at}/rename`, { name: rename.elements.name.value });
             notify({ tone: 'good', id: 'rename', text: t('gameplay.rename.done', { name: answer.newName }) });
             shell.refresh();
-            reload();
+            await reload();
           } catch (error) { feedback(rename, error.message, true); }
         });
-      });
+      }, listeners);
       const abandon = $('#abandon-open', root);
-      abandon.addEventListener('click', () => withButtonLock(abandon, () => openAbandon(planet)));
+      abandon.addEventListener('click', () => withButtonLock(abandon, () => openAbandon(planet)), listeners);
       drawForecasts(root);
-      startCountdowns(root, soon(reloadView));
-      finish(root);
-    } catch (error) { failure(root, error, reload); }
+      startCountdowns(root, soon(reload));
+      if (!updating) finish(root);
+    } catch (error) {
+      if (!current()) return;
+      if (updating) notify({ tone: 'warn', id: 'overview-refresh', text: error.message });
+      else failure(root, error, () => loadOverview(root));
+    }
   }
 
   function planetHero(planet, moon) {
@@ -376,6 +397,7 @@
   }
 
   async function openProduction(planet, opener, field) {
+    const source = opener.closest('[data-view]');
     const visible = builtOutputs(planet);
     if (!visible.length || meta('staff-view')) return;
     const path = `/api/planets/${id(planet.id)}/production-settings`;
@@ -473,7 +495,8 @@
         dialog.close();
         notify({ tone: 'good', id: 'production', text: t('gameplay.production.saved', { name: planet.name }) });
         shell.refresh();
-        reloadView();
+        if (source?.isConnected && source.dataset.view === 'buildings') await loadBuildings(source);
+        else if (source) await refreshOverview(source);
       });
     });
     document.body.append(dialog);

@@ -8,7 +8,7 @@
 
   async function loadBuildings(root) {
     const reload = () => loadBuildings(root);
-    loading(root, t('gameplay.loading'));
+    const current = beginOrders(root);
     try {
       const { planet } = await chosenPlanet(root);
       const at = `/api/planets/${id(planet.id)}`;
@@ -22,6 +22,7 @@
       // The page is of use without it, too.
       const energy = about.ok ? about.value : null;
       const plan = await buildingPlan(queue);
+      if (!current()) return;
       const running = queue.find(isRunning);
       const demolishing = queue.some((order) => order.isDemolition);
       pageHead.fill({
@@ -37,7 +38,7 @@
       const stock = stockOf(planet);
       const listed = BUILDING_GROUPS[0][1];
       const full = numeric(planet.fieldsUsed) >= numeric(planet.fieldsMax);
-      root.innerHTML = `
+      orderBoard(root, planet.id, `
         ${energy ? energyStrip(shortageIn(energy), energyWays(energy.ways, stock)) : ''}
         <div class="play-top${output ? ' building-summary' : ''}">${queuePanel({
           title: t('gameplay.buildings.queue'), empty: t('gameplay.buildings.queue_empty'),
@@ -46,7 +47,7 @@
         ${output ? buildingProduction(output) : ''}
         <section class="panel fields-panel"><h2>${escapeHtml(t('gameplay.overview.fields'))}</h2><p class="big-number">${escapeHtml(t('gameplay.of', { amount: numeric(planet.fieldsUsed), total: numeric(planet.fieldsMax) }))}${fieldShare(planet)}</p><progress max="${numeric(planet.fieldsMax)}" value="${numeric(planet.fieldsUsed)}" aria-label="${escapeHtml(t('gameplay.overview.fields'))}"></progress><p class="field-hint">${escapeHtml(full ? t('gameplay.buildings.fields_full') : t('gameplay.buildings.fields_text'))}</p></section></div>
         ${forecastMode(plan, root)}
-        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, plan, queueSize: queue.length, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`;
+        ${BUILDING_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${catalog.filter((item) => (keys ? keys.includes(ruleKey(item.buildingType)) : !listed.includes(ruleKey(item.buildingType)))).map((item) => buildingCard(item, stock, { nodes, energy, output, plan, queueSize: queue.length, busy: queue.length > 0, demolishing })).join('')}</ul></section>`).join('')}`);
       wireCatalogueTrees(root, nodes);
       $$('[data-output]', root).forEach(button => button.addEventListener('click', () =>
         withButtonLock(button, () => openProduction(planet, button, button.dataset.output))));
@@ -60,10 +61,10 @@
       wireCancel(root, (order) => `${at}/build-queue/${id(order)}/cancel`, reload);
       drawForecasts(root);
       startCountdowns(root, soon(reloadView));
-      finish(root);
+      finishOrders(root);
       showWanted(root);
       showEnergy(root);
-    } catch (error) { failure(root, error, reload); }
+    } catch (error) { if (current()) failure(root, error, reload); }
   }
 
   // The server projects each order with the previous payments, level changes,

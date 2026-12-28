@@ -27,6 +27,7 @@
   /* The small alpha tile sits under the label and repeats at native size. */
   --button-finish: url(static:button-grain.webp);
   --pirate-ground: #101217;
+  --orbit-space: #020204;
   --intro-shade: #020611e6;
   --intro-fade: #0206119c;
   --login-shadow: #0007;

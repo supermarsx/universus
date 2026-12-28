@@ -226,10 +226,10 @@ body { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
 }
 .link-lamp { width: .6rem; height: .6rem; border: 2px solid var(--muted); border-radius: 50%; }
 .link-state[data-state="live"] .link-lamp { background: var(--good); border-color: var(--good); }
-.link-state[data-state="reconnecting"], .link-state[data-state="offline"] { color: var(--warn); cursor: pointer; }
+.link-state:is([data-state="reconnecting"], [data-state="updating"]), .link-state[data-state="offline"] { color: var(--warn); cursor: pointer; }
 .link-hourglass { display: none; }
-.link-state[data-state="reconnecting"] .link-lamp { width: .6rem; border: 0; display: grid; place-content: center; }
-.link-state[data-state="reconnecting"] .link-hourglass { display: block; width: 1rem; height: 1.2rem; }
+.link-state:is([data-state="reconnecting"], [data-state="updating"]) .link-lamp { width: .6rem; border: 0; display: grid; place-content: center; }
+.link-state:is([data-state="reconnecting"], [data-state="updating"]) .link-hourglass { display: block; width: 1rem; height: 1.2rem; }
 :root[data-motion="full"] .link-hourglass { animation: hourglass-turn 3.6s ease-in-out infinite; }
 :root[data-motion="full"] .link-hourglass .sand-grain { animation: hourglass-fall .6s linear infinite; }
 :root[data-motion="full"] .link-hourglass :is(.sand-top, .sand-base) { transform-box: fill-box; transform-origin: center bottom; animation: hourglass-fill 3.6s linear infinite; }
@@ -418,7 +418,9 @@ body { padding-block-end: var(--notice-room, 0px); }
 /* A viewport crop, independent of the height of the translated page. */
 .landing-page {
   isolation: isolate;
-  --art-place: 26%;
+  --art-place: 50%;
+  --orbit-offset: 16%;
+  background-color: var(--orbit-space);
 }
 .landing-page::before, .landing-page::after, .landing-light {
   content: ""; pointer-events: none; position: fixed; inset: 0; z-index: -1;
@@ -433,35 +435,28 @@ body { padding-block-end: var(--notice-room, 0px); }
     linear-gradient(var(--shade), transparent) 0 0 / 100% 7rem no-repeat,
     linear-gradient(transparent 55%, var(--intro-shade) 99%);
 }
-/* Both light passes share the photograph's exact cover rectangle. Only
-   emission intensity varies. The nozzles, bridge and escorts stay fixed. */
+/* NASA ISS066-E-080432. The photograph never moves. Glints share its cover crop. */
+.landing-page::before, .landing-light {
+  left: var(--orbit-offset);
+  mask-image: linear-gradient(90deg, transparent, black 24%);
+}
 .landing-light { z-index: -2; overflow: hidden; container-type: size; mix-blend-mode: screen; }
 .landing-light::before, .landing-light::after {
-  position: absolute; width: max(100%, 200cqh); aspect-ratio: 2;
+  position: absolute; width: max(100%, 150cqh); aspect-ratio: 3 / 2;
   left: var(--art-place); top: 50%; translate: calc(-1 * var(--art-place)) -50%;
 }
 :root[data-motion="full"] .landing-light::before {
   content: "";
-  background:
-    radial-gradient(ellipse 2.2% 5.2% at 39.55% 52.9%, white, var(--fx-arc-2) 20%, transparent 96%),
-    radial-gradient(ellipse 2.2% 5.2% at 43.6% 59.6%, white, var(--fx-arc-2) 20%, transparent 96%),
-    radial-gradient(ellipse 1.8% 4.5% at 40.4% 61.3%, white, var(--fx-arc-3) 24%, transparent 96%),
-    radial-gradient(ellipse 8.5% 2.25% at 37.6% 53.8%, var(--fx-arc-1), transparent),
-    radial-gradient(ellipse 9.5% 2.65% at 39% 61.4%, var(--fx-arc-1), transparent);
-  animation: landing-drive 3.8s ease-in-out infinite alternate;
+  background: radial-gradient(ellipse 1.8% 2.7% at 33.65% 31.7%, var(--fx-core-2), transparent);
+  animation: landing-reflection 9s ease-in-out infinite alternate;
 }
 :root[data-motion="full"] .landing-light::after {
   content: "";
-  background:
-    radial-gradient(ellipse 1.8% 1.2% at 70.3% 34.6%, var(--fx-arc-8), transparent),
-    radial-gradient(ellipse 1.8% 1.2% at 78.1% 57%, var(--fx-arc-8), transparent),
-    radial-gradient(ellipse 2.3% 1% at 53.9% 40.6%, var(--fx-core-8), transparent),
-    radial-gradient(ellipse 1.5% 1.4% at 63.1% 55.8%, var(--fx-fire-11), transparent),
-    radial-gradient(ellipse 9% 8% at 91.4% 8%, var(--fx-core-4), transparent);
-  animation: landing-glint 6.7s ease-in-out infinite alternate;
+  background: radial-gradient(ellipse 1.25% 1.875% at 54.45% 37.6%, var(--fx-core-2), transparent);
+  animation: landing-glint 13s ease-in-out infinite alternate;
 }
-@keyframes landing-drive { 0%, 62% { opacity: .09; } 39% { opacity: .35; } 100% { opacity: .43; } }
-@keyframes landing-glint { from { opacity: .03; } to { opacity: .46; } }
+@keyframes landing-reflection { 0%, 60% { opacity: 0; } 100% { opacity: .23; } }
+@keyframes landing-glint { from { opacity: .04; } to { opacity: .26; } }
 /* The still picture: stars, and the planet in the same place as in `layout` of
    `sky.js`. Its square is 1.12 times as wide as the planet. */
 .auth-page {
@@ -498,8 +493,8 @@ body { padding-block-end: var(--notice-room, 0px); }
 :root[data-motion="full"] .auth-page::after, :root[data-motion="full"] .auth-page .public-page { transition: opacity .18s ease-out, translate .18s ease-out; }
 /* Keep the moving sky outside the header and footer text. */
 .auth-page .public-header { background: var(--void); }
-.landing { width: min(91%, 84rem); margin-inline: auto; padding-block: clamp(2.5rem, 7vh, 6rem) 3rem; }
-.landing-hero { max-width: min(32rem, 100%); text-wrap: balance; min-height: max(21rem, 57svh); padding-block-end: 2rem; }
+.landing { width: min(91%, 84rem); margin-inline: auto; padding-block: clamp(1.25rem, 4vh, 3rem) 3rem; }
+.landing-hero { max-width: min(32rem, 100%); text-wrap: balance; min-height: clamp(18rem, 43svh, 29rem); padding-block-end: 1.5rem; }
 .landing-hero .button { min-width: 8rem; min-height: 3rem; }
 .landing-hero h1 { font-size: clamp(2.35rem, 4.7vw, 4.6rem); font-stretch: 101%; letter-spacing: -.048em; font-weight: 650; line-height: 1.01; }
 .landing-hero p { margin-block: 1.1rem 1.6rem; font-size: clamp(1rem, 1.25vw, 1.15rem); color: var(--text); max-width: 39ch; }
@@ -720,9 +715,9 @@ body { padding-block-end: var(--notice-room, 0px); }
   .tab-bar ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .tab-bar .nav-link { width: 100%; flex-direction: column; justify-content: center; gap: .15rem; min-height: 3.5rem; padding: .3rem .1rem; font-size: .6875rem; font-stretch: var(--narrow); border-radius: 0; }
   .tab-bar .nav-link.active { background: none; box-shadow: inset 0 2px var(--sun); }
-  .landing-page { --art-place: 45%; }
-  .landing-page::after { background: linear-gradient(var(--shade), transparent 18%, var(--intro-fade) 34%, var(--intro-shade) 67%); }
-  .landing { padding-block-start: 14rem; }
+  .landing-page { --art-place: 50%; --orbit-offset: 0%; }
+  .landing-page::after { background: linear-gradient(var(--shade), transparent 12%, var(--intro-fade) 24%, var(--intro-shade) 56%); }
+  .landing { padding-block-start: clamp(8rem, 19svh, 12rem); }
   .landing-features { grid-template-columns: 1fr; gap: 1.5rem; }
   .landing-hero { min-height: auto; }
   .public-page { margin: 5rem auto 2rem; }

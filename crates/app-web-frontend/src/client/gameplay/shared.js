@@ -161,7 +161,109 @@
   }
   const listFormat = new Intl.ListFormat(language, { type: 'conjunction' });
 
-  /** Cancel buttons ask first, say what was refunded, and load the page again. */
+  // Only the first paint needs a loading state. A socket notification can
+  // overlap an order response, so only the newest request may draw the board.
+  function beginOrders(root) {
+    if (!root._orderRequest && root.dataset.loaded !== 'true') loading(root, t('gameplay.loading'));
+    const request = root._orderRequest = {};
+    return () => root.isConnected && root._orderRequest === request;
+  }
+
+  // Keep the live catalogue, including its loaded portraits, in the document.
+  // Patch structural elements by stable identity. Interactive fragments whose
+  // closures depend on fresh limits are wired again after insertion.
+  function patchOrders(parent, incoming) {
+    const key = node => node.id || node.dataset.card || node.dataset.build || node.dataset.research || node.classList[0] || node.tagName;
+    const available = [...parent.children];
+    let cursor = parent.firstElementChild;
+    for (const next of [...incoming.children]) {
+      const index = available.findIndex(node => node.tagName === next.tagName && key(node) === key(next));
+      if (index < 0) {
+        parent.insertBefore(next, cursor);
+        continue;
+      }
+      const [old] = available.splice(index, 1);
+      if (old !== cursor) parent.insertBefore(old, cursor);
+      cursor = old.nextElementSibling;
+      const sameArt = next.matches('.art') && old.dataset.art === next.dataset.art &&
+        old.querySelector('img')?.getAttribute('src') === next.querySelector('img')?.getAttribute('src') &&
+        old.querySelector('.facility-link')?.getAttribute('href') === next.querySelector('.facility-link')?.getAttribute('href');
+      if (sameArt || (next.matches('h2, .order-about, .order-head, .order-icon, .order-pay, .fields-panel') && old.isEqualNode(next))) continue;
+      const button = next.matches('[data-build], [data-research]');
+      if (button || next.matches('.play-top, .queue-panel, [role="tabpanel"], .order-section, .order-grid, .order-card, .order-action, .building-actions')) {
+        for (const name of old.getAttributeNames()) {
+          if (!next.hasAttribute(name) && name !== 'data-pending') old.removeAttribute(name);
+        }
+        for (const attr of next.attributes) {
+          if (old.getAttribute(attr.name) !== attr.value) old.setAttribute(attr.name, attr.value);
+        }
+        if (button) {
+          if (old.textContent !== next.textContent) old.textContent = next.textContent;
+        } else patchOrders(old, next);
+      } else old.replaceWith(next);
+    }
+    available.forEach(node => node.remove());
+  }
+
+  function orderBoard(root, site, html) {
+    if (root._orderSite !== site || !$('.queue-panel', root)) {
+      root._orderSite = site;
+      root.innerHTML = html;
+      return;
+    }
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const active = document.activeElement;
+    const here = active?.closest('.order-card, .queue-panel, .bulk-form');
+    const point = here && root.contains(here) ? here : $$('.order-card', root).find(node => {
+      const box = node.getBoundingClientRect();
+      return box.bottom > 0 && box.top < innerHeight;
+    });
+    const anchor = point && point.getBoundingClientRect();
+    const focus = describeFocus(root);
+    // Transfer only drafts from this same site and unit, not a row index.
+    const drafts = new Map();
+    const draftKey = input => input.id || input.closest('[data-bulk-key]')?.dataset.bulkKey;
+    for (const input of $$('input', root)) {
+      const key = draftKey(input);
+      if (key && input.value !== input.defaultValue) drafts.set(key, input.value);
+    }
+    for (const input of $$('input', template.content)) {
+      const key = draftKey(input);
+      if (drafts.has(key)) input.value = drafts.get(key);
+    }
+    for (const field of $$('select[id]', root)) {
+      const replacement = template.content.getElementById(field.id);
+      if (replacement && [...replacement.options].some(option => option.value === field.value)) replacement.value = field.value;
+    }
+    const rows = new Map($$('[data-bulk-key]', template.content).map(row => [row.dataset.bulkKey, row]));
+    for (const old of $$('[data-bulk-key]', root).reverse()) {
+      const row = rows.get(old.dataset.bulkKey);
+      if (row) row.parentNode.prepend(row);
+    }
+    patchOrders(root, template.content);
+    root._focus = focus;
+    root._afterOrders = () => {
+      if (focus && !active.isConnected && point?.isConnected && document.activeElement === root) {
+        const fallback = $('[data-cancel]', point) || $('h2, h3, input', point);
+        if (fallback) {
+          if (fallback.matches('h2, h3')) fallback.tabIndex = -1;
+          fallback.focus({ preventScroll: true });
+        }
+      }
+      if (!point?.isConnected || !anchor || anchor.top >= innerHeight || anchor.bottom <= 0) return;
+      const change = point.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(change) >= 1) window.scrollBy({ top: change, behavior: 'instant' });
+    };
+  }
+
+  function finishOrders(root) {
+    finish(root);
+    root._afterOrders?.();
+    delete root._afterOrders;
+  }
+
+  /** Cancel buttons ask first, say what was refunded, and refresh the orders. */
   function wireCancel(root, pathOf, reload) {
     $$('[data-cancel]', root).forEach((button) => button.addEventListener('click', () => withButtonLock(button, async () => {
       const sure = await confirmAction({ title: t('gameplay.cancel_title'), text: button.hasAttribute('data-cancel-demolition') ? t('gameplay.buildings.keep_level') : t('gameplay.cancel_text'), confirm: t('gameplay.cancel_confirm'), danger: true });
@@ -178,18 +280,21 @@
 
   /** Buttons with `data-order` place an order. `place` returns the text of the success. */
   function wireOrder(root, selector, placeOrder, reload) {
-    $$(selector, root).forEach((button) => button.addEventListener('click', () => {
-      if (!readyToOrder(button)) return;
-      return withButtonLock(button, async () => {
-        try {
-          notify({ tone: 'good', id: 'order', text: await placeOrder(button) });
-        } catch (error) {
-          return notify({ tone: 'danger', id: 'order', text: error.message });
-        }
-        shell.refresh();
-        reload();
-      });
-    }));
+    $$(selector, root).forEach((button) => {
+      // The button survives price and queue changes. Replace its handler.
+      button.onclick = () => {
+        if (!readyToOrder(button)) return;
+        return withButtonLock(button, async () => {
+          try {
+            notify({ tone: 'good', id: 'order', text: await placeOrder(button) });
+          } catch (error) {
+            return notify({ tone: 'danger', id: 'order', text: error.message });
+          }
+          shell.refresh();
+          reload();
+        });
+      };
+    });
   }
 
   // --- Unit orders, used by the shipyard, the defences, the silo and moons ---

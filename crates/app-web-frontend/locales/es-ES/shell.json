@@ -137,6 +137,7 @@
   "shell.link.connecting": "Conectando",
   "shell.link.live": "En directo",
   "shell.link.reconnecting": "Reconectando",
+  "shell.link.updating": "Actualizando",
   "shell.link.offline": "Sin conexión",
   "shell.link.lost_title": "Se han detenido las actualizaciones en directo",
   "shell.link.lost_text": "Puede que lo que ves no esté al día. Seguimos intentando reconectar.",

@@ -17,7 +17,7 @@
 
   async function loadUnits(root, view) {
     const reload = () => loadUnits(root, view);
-    loading(root, t('gameplay.loading'));
+    const current = beginOrders(root);
     try {
       const { planet } = await chosenPlanet(root);
       const at = `/api/shipyard/${id(planet.id)}`;
@@ -26,6 +26,7 @@
         api(`/api/planets/${id(planet.id)}/build-queue`),
         view.note && !root.dataset.siloDismissed && captureApi('/api/themes/current')
       ]);
+      if (!current()) return;
       const stock = stockOf(planet);
       const held = new Map(presentUnits(view.held(planet)));
       const byKey = new Map(options.map((option) => [ruleKey(option.shipType), option]));
@@ -41,13 +42,13 @@
       const locked = view.show.filter((key) => byKey.get(key)?.available === false && nodes.has(key));
       const tabs = [['units', view.title()], ['bulk', t('social.bulk.title')]];
       const chosen = wantedTab(root, tabs);
-      root.innerHTML = `
+      orderBoard(root, planet.id, `
         ${queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) })}
         ${preferences && preferences.value?.showSiloNotice !== false ? view.note() : ''}
         ${tabStrip(view.title(), tabs, chosen)}
         ${tabPanel('units', chosen, `        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0, { queue, builds })).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
         ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`)}
-        ${tabPanel('bulk', chosen, bulkTable(ready, byKey, held, { queue, builds }, view.title()))}`;
+        ${tabPanel('bulk', chosen, bulkTable(ready, byKey, held, { queue, builds }, view.title()))}`);
       keepTab(root);
       wireBulk(root, byKey, held, { queue, builds }, stock, reload);
       const notice = $('[data-silo-notice]', root);
@@ -69,7 +70,7 @@
       wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);
       drawForecasts(root);
       startCountdowns(root, soon(reloadView));
-      finish(root);
+      finishOrders(root);
       showWanted(root);
-    } catch (error) { failure(root, error, reload); }
+    } catch (error) { if (current()) failure(root, error, reload); }
   }

@@ -253,13 +253,14 @@
         connecting: () => t('shell.link.connecting'),
         live: () => t('shell.link.live'),
         reconnecting: () => t('shell.link.reconnecting'),
+        updating: () => t('shell.link.updating'),
         offline: () => t('shell.link.offline')
       };
       if (!labels[state]) return;
       button.dataset.state = state;
       $('[data-label]', button).textContent = labels[state]();
       const down = state === 'offline' || (state === 'reconnecting' && failures >= 2);
-      if (state === 'live') whenReleased(() => notices.drop((id) => id === 'link'));
+      if (state === 'live' || state === 'updating') whenReleased(() => notices.drop((id) => id === 'link'));
       else if (down && !$('#notices [data-notice="link"]') && !drawLink.told) {
         // Once per outage; the lamp keeps showing the state.
         drawLink.told = true;

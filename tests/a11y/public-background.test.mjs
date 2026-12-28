@@ -33,14 +33,14 @@ test('landing background and lights crop together and login uses the UHD frame',
     };
   })()`);
   assert.ok(await p.until('!!document.querySelector(".landing-light")'));
-  assert.deepEqual(await p.js('photo()'), [4320,2160,'cover','fixed']);
+  assert.deepEqual(await p.js('photo()'), [5568,3712,'cover','fixed']);
   for (const [width,height] of [[3840,2160],[390,844],[2560,1080]]) {
     await p.size(width,height);
-    const size = Math.max(width,height*2);
+    const size = Math.max(width * (width > 800 ? .84 : 1),height*1.5);
     assert.deepEqual(await p.js(`['::before','::after'].map(pseudo=>{
       const s=getComputedStyle(document.querySelector('.landing-light'),pseudo);
-      return [s.width,s.height,s.animationName];
-    })`), ['landing-drive','landing-glint'].map(name => [size+'px',size/2+'px',name]));
+      return [Math.round(parseFloat(s.width)),Math.round(parseFloat(s.height)),s.animationName];
+    })`), ['landing-reflection','landing-glint'].map(name => [Math.round(size),Math.round(size*2/3),name]));
   }
   await p.js('document.querySelector(".sky-pause").click()');
   assert.ok(await p.js('document.querySelector(".landing-light").hidden && !document.getAnimations().some(a=>a.animationName?.startsWith("landing-"))'));

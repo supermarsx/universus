@@ -136,6 +136,7 @@
   "shell.link.connecting": "Verbindet",
   "shell.link.live": "Live",
   "shell.link.reconnecting": "Verbindet neu",
+  "shell.link.updating": "Aktualisierung läuft",
   "shell.link.offline": "Offline",
   "shell.link.lost_title": "Keine Live-Aktualisierung mehr",
   "shell.link.lost_text": "Was du siehst, ist vielleicht veraltet. Wir versuchen weiter, die Verbindung wiederherzustellen.",

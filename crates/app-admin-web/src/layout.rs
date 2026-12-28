@@ -301,6 +301,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   </main>
 </div>
 <div class="admin-bottom">
+<div class="admin-updating" role="status" hidden>{{admin.live.updating}}</div>
 <footer class="site-footer">@languages
   <div class="session-clock" role="timer" aria-live="off" aria-labelledby="session-label" hidden>
     @icon-clock<span id="session-label">{{admin.session.remaining}}</span>

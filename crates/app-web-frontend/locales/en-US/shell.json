@@ -136,6 +136,7 @@
   "shell.link.connecting": "Connecting",
   "shell.link.live": "Live",
   "shell.link.reconnecting": "Reconnecting",
+  "shell.link.updating": "Updating",
   "shell.link.offline": "Offline",
   "shell.link.lost_title": "Live updates have stopped",
   "shell.link.lost_text": "What you see may be out of date. We keep trying to reconnect.",

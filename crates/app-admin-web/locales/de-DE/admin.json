@@ -33,6 +33,7 @@
   "shell.error.staff_chat_full": "Dieses Universum hat das Kanallimit erreicht.",
   "shell.error.staff_chat_wait": "Warte kurz, bevor du die nächste Nachricht sendest.",
   "admin.live.changed": "Die Daten haben sich geändert. Aktualisiere die Ansicht.",
+  "admin.live.updating": "Aktualisierung läuft",
   "admin.site": "Universus-Verwaltung",
   "admin.area": "Verwaltung",
   "name.superadmin": "Superadmin",

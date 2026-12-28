@@ -64,6 +64,51 @@ test('waits longer after each failure, up to a minute', (t) => {
   assert.deepEqual(b.calls, Array(3).fill('/api/auth/session'));
 });
 
+test('only the updater marker changes reconnecting and retries stay updating until ready', async (t) => {
+  const b = browser(t);
+  const checks = [];
+  b.window.fetch = async (path, init) => {
+    checks.push([path, init.credentials, init.cache]);
+    return new Response(null, {status: 503, headers: {'X-Universus-Update': '1'}});
+  };
+  b.realtime.start();
+  b.last().frame({ type: 'ready' });
+  b.last().onclose({ code: 1006 });
+  await Promise.resolve();
+  assert.equal(b.states.at(-1), 'updating');
+  b.tick(1000);
+  assert.equal(b.states.at(-1), 'updating');
+  b.last().onclose({ code: 1006 });
+  assert.deepEqual(checks, [['/ready', 'omit', 'no-store']]);
+  b.tick(2000);
+  b.last().frame({ type: 'ready' });
+  assert.equal(b.states.at(-1), 'live');
+});
+
+test('generic failures stay reconnecting, API signals count and old probes cannot undo recovery', async (t) => {
+  const b = browser(t);
+  b.window.fetch = async () => new Response(null, {status: 503});
+  b.realtime.start();
+  b.last().onclose({ code: 1006 });
+  await Promise.resolve();
+  assert.equal(b.states.at(-1), 'reconnecting');
+  b.document.dispatchEvent(new Event('universus:updating'));
+  assert.equal(b.states.at(-1), 'updating');
+  b.tick(1000);
+  b.last().frame({ type: 'ready' });
+  b.tick(20000);
+  let resolve;
+  b.window.fetch = () => new Promise(done => { resolve = done; });
+  b.last().onclose({ code: 1006 });
+  b.tick(1000);
+  b.last().frame({ type: 'ready' });
+  resolve(new Response(null, {status: 503, headers: {'X-Universus-Update': '1'}}));
+  await Promise.resolve();
+  assert.equal(b.states.at(-1), 'live');
+  b.last().onclose({ code: 1006 });
+  assert.equal(b.states.at(-1), 'reconnecting');
+});
+
 test('finds out why the server ended the connection', (t) => {
   const b = browser(t);
   b.realtime.start();

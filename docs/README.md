@@ -33,3 +33,7 @@ Explore both interfaces with fictional data. The demos require no account and ma
 - The guides as a site with search, for any web server: `cargo run --locked -p game-guide --example build-guides -- guides` writes it into the new directory `guides`. The player guide is written in `crates/game-guide/text`; `UPDATE_GUIDE=1 cargo test --locked -p app-web-frontend the_repository_has_the_guide` brings [its copy here](player-guide/README.md) up to date.
 - [Without PostgreSQL](json-dev-mode.md): why it does not run.
 - [History](../specification/spec-history.md): the first design and what became of it. Do not follow it.
+
+## Photography
+
+The opening image shows the International Space Station photographed from Crew Dragon Endeavour. Credit [NASA, ISS066-E-080432](https://images-assets.nasa.gov/image/iss066e080432/iss066e080432~orig.jpg). NASA does not endorse this game.

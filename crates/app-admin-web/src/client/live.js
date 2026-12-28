@@ -64,6 +64,8 @@
       socket.onopen = () => {
         backoff = 1000;
         socket.send('tab:' + staffTab);
+        staffLinkGeneration++;
+        showStaffUpdate(false);
         document.documentElement.dataset.live = 'connected';
         if (connected || page?.refreshChat) queue();
         connected = true;
@@ -77,7 +79,7 @@
         awaitingRead.get(answer.id)?.(answer);
       };
       socket.onclose = () => {
-        document.documentElement.dataset.live = 'offline';
+        if (document.documentElement.dataset.live !== 'updating') document.documentElement.dataset.live = 'offline';
         awaitingRead.forEach((reply) => reply(null));
         if (signedOut) return;
         reconnect = setTimeout(connect, backoff);

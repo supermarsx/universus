@@ -50,13 +50,14 @@ function page({ staff = false, readError, saveError, preview, colony = planet } 
     },
     openDialog: () => { dialog.open = true; }, notify: ({ text }) => events.push(text),
     feedback: (_, text) => { if (text) events.push(text); },
-    shell: { refresh: () => events.push('refresh') }, reloadView: () => events.push('reload')
+    shell: { refresh: () => events.push('refresh') }, loadBuildings: () => events.push('buildings updated')
   };
   const { openProduction, productionForm, productionPanel, builtOutputs } = new Function(...Object.keys(given),
     `${parts}\n${lock}\nreturn { openProduction, productionForm, productionPanel, builtOutputs };`)(...Object.values(given));
   for (const key of Object.keys(form.elements)) if (!builtOutputs(colony).includes(key)) delete form.elements[key];
   const panel = (vacation) => productionPanel({ productionPerHour: {}, productionBreakdown: {}, storageCap: {}, energy: {} }, vacation, colony);
-  return { dialog, events, fields, controls, form, change: () => change(), panel, productionForm, submit: () => submit(), open: () => openProduction(colony, { isConnected: true }) };
+  const opener = { isConnected: true, closest: () => ({ isConnected: true, dataset: { view: 'buildings' } }) };
+  return { dialog, events, fields, controls, form, change: () => change(), panel, productionForm, submit: () => submit(), open: () => openProduction(colony, opener) };
 }
 
 test('each output offers exactly 0–100% by tens and keeps zero distinct from a missing value', async () => {
@@ -177,7 +178,7 @@ test('one save sends all six numeric values and refreshes the overview and resou
   assert.match(commandId, /^[0-9a-f]{32}$/);
   assert.deepEqual(order, { url: path, method: 'POST', ...values });
   assert.equal(dialog.open, false);
-  assert.deepEqual(events.slice(2), ['Production settings saved for Terra.', 'refresh', 'reload']);
+  assert.deepEqual(events.slice(2), ['Production settings saved for Terra.', 'refresh', 'buildings updated']);
 });
 
 test('staff and vacation restrictions, failed reads and refused saves never post defaults', async () => {

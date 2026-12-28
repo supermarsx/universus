@@ -137,6 +137,7 @@
   "shell.link.connecting": "Connexion",
   "shell.link.live": "En direct",
   "shell.link.reconnecting": "Reconnexion",
+  "shell.link.updating": "Mise à jour en cours",
   "shell.link.offline": "Hors ligne",
   "shell.link.lost_title": "Les mises à jour en direct sont interrompues",
   "shell.link.lost_text": "Ce que vous voyez n’est peut-être plus à jour. Nous essayons de rétablir la connexion.",

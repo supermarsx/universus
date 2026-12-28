@@ -371,6 +371,7 @@
         return readAnswer({ ok: response.ok, status: response.status, wait: numeric(response.headers.get('retry-after')) }, payload, changes);
       } catch (error) {
         error.updating = response.headers.get('x-universus-update') === '1';
+        if (error.updating) document.dispatchEvent(new Event('universus:updating'));
         throw error;
       }
     } catch (error) {

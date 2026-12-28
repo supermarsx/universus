@@ -127,13 +127,14 @@
   });
 
   async function recallFleet(fleet) {
+    const root = page?.root;
     const sure = await confirmAction({ title: t('gameplay.fleet.recall_title'), text: t('gameplay.fleet.recall_text'), confirm: t('gameplay.fleet.recall') });
     if (!sure) return;
     try {
       await send(`/api/fleet/${id(fleet)}/recall`);
       notify({ tone: 'good', id: 'fleet', text: t('gameplay.fleet.recalled') });
     } catch (error) { notify({ tone: 'danger', id: 'fleet', text: error.message }); }
-    refreshPage();
+    await afterFleetOrder(root);
   }
 
   /** What came of a flight, with the way to its report. */
@@ -203,25 +204,97 @@
       })}</details>` : ''}`;
   };
 
+  // Preserve controls, open history, and the live planet while flights arrive.
+  // Match a flight by identity even when a faster one moves ahead of it.
+  function patchFlightBoard(target, html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const key = node => {
+      if (node.nodeType !== 1) return node.nodeName;
+      const { fleet, joint, ship, pick, recall, together, details, jointInvite, jointJoin, jointDecline } = node.dataset;
+      const identity = node.id || fleet || joint || ship || pick || recall || together || details || jointInvite || jointJoin || jointDecline;
+      return [node.tagName, node.classList[0], identity, Object.keys(node.dataset).find(key => ['details', 'recall', 'together', 'jointInvite', 'jointJoin', 'jointDecline'].includes(key)), node.matches('[data-player-events]'),
+        node.matches('.ship-tile') ? $('input', node).dataset.ship : '',
+        node.matches('.panel') ? $('h2', node)?.textContent : ''].join(':');
+    };
+    function sync(parent, desired) {
+      let cursor = parent.firstChild;
+      const available = new Map();
+      for (const child of parent.childNodes) {
+        const name = key(child);
+        if (!available.has(name)) available.set(name, []);
+        available.get(name).push(child);
+      }
+      for (const next of [...desired.childNodes]) {
+        const kept = available.get(key(next))?.shift();
+        if (!kept) {
+          parent.insertBefore(next, cursor);
+          continue;
+        }
+        if (kept !== cursor) parent.insertBefore(kept, cursor);
+        cursor = kept.nextSibling;
+        if (kept.nodeType !== 1) {
+          if (kept.nodeValue !== next.nodeValue) kept.nodeValue = next.nodeValue;
+          continue;
+        }
+        if (kept.matches('[data-homeworld], [data-player-events], #rename-planet-form, [data-pending="true"]')) continue;
+        if (kept.isEqualNode(next)) continue;
+        for (const attr of [...kept.attributes]) {
+          if (!next.hasAttribute(attr.name) && attr.name !== 'open') kept.removeAttribute(attr.name);
+        }
+        for (const { name, value } of next.attributes) {
+          if (kept.getAttribute(name) !== value) kept.setAttribute(name, value);
+        }
+        sync(kept, next);
+      }
+      while (cursor) {
+        const removed = cursor;
+        cursor = cursor.nextSibling;
+        removed.remove();
+      }
+    }
+    target._focus = describeFocus(target);
+    sync(target, template.content);
+    restoreFocus(target);
+  }
+
+  function fleetHeading(own, fleets) {
+    pageHead.fill({
+      place: own,
+      facts: [['fleet', t('gameplay.fleet.under_way'), formatNumber(fleets.filter(isFlying).length)], ['shipyard', t('gameplay.overview.stationed'), formatNumber(sum(own.ships))]],
+      action: { path: '/galaxy', label: t('page.galaxy') }
+    });
+  }
+
+  function afterFleetOrder(root) {
+    shell.refresh();
+    if (!root?.isConnected || page?.root !== root) return;
+    if (root._fleet) return refreshFleet(root);
+    if (root.dataset.view === 'overview') return refreshOverview(root);
+  }
+
   /** New movements and ship counts, without touching what the player is entering. */
   async function refreshFleet(root) {
-    if (!root._fleet) return loadFleet(root);
+    const current = root._fleet;
+    if (!current || !root.isConnected) return;
+    const ticket = current.refresh = {};
+    const active = () => root.isConnected && root._fleet === current && current.refresh === ticket;
     try {
       const state = await fleetState();
-      root._fleet.places = state.places;
-      root._fleet.groups = state.groups;
-      root._fleet.rules = state.rules;
-      root._fleet.updateRules();
+      if (!active()) return;
+      current.places = state.places;
+      current.groups = state.groups;
+      current.fleets = state.fleets;
+      current.rules = state.rules;
+      current.updateRules();
       const panel = $('#fleet-movements', root);
-      const wasOpen = $('details', panel)?.open;
-      panel._focus = describeFocus(panel);
-      panel.innerHTML = movementPanels(state);
-      if (wasOpen) $('details', panel)?.setAttribute('open', '');
-      restoreFocus(panel);
+      patchFlightBoard(panel, movementPanels(state));
       startCountdowns(panel, soon(() => refreshFleet(root)));
-      root._fleet.checkGroup();
-      root._fleet.drawCounts();
-    } catch (error) { notify({ tone: 'warn', id: 'fleet-refresh', text: error.message }); }
+      current.checkGroup();
+      current.drawCounts();
+    } catch (error) {
+      if (active()) notify({ tone: 'warn', id: 'fleet-refresh', text: error.message });
+    }
   }
 
   async function loadFleet(root) {
@@ -236,12 +309,6 @@
       const target = parsePlace(wanted.get('to'));
       const from = places.find((item) => item.key === wanted.get('from')) || places.find((item) => item.key === `planet-${root.dataset.selectedPlanet}`) || places[0];
       const system = await api(`/api/galaxy/${numeric(from.galaxy)}/${numeric(from.system)}`);
-      const own = places.find((item) => item.key === `planet-${from.planetId}`);
-      pageHead.fill({
-        place: own,
-        facts: [['fleet', t('gameplay.fleet.under_way'), formatNumber(movements.fleets.filter(isFlying).length)], ['shipyard', t('gameplay.overview.stationed'), formatNumber(sum(own.ships))]],
-        action: { path: '/galaxy', label: t('page.galaxy') }
-      });
       const mission = linkedMission(wanted.get('mission'));
       const targets = places.map((item) => `<option value="${placeKey(item)}|${item.kind}" dir="auto">${escapeHtml(item.name)} ${place(item)}${item.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</option>`).join('');
       const number = (name, label, value, extra = '') => `<div class="field"><label for="fleet-${name}">${escapeHtml(label)}</label><input id="fleet-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${escapeHtml(value)}" ${extra}></div>`;
@@ -267,6 +334,7 @@
       const form = $('#fleet-form', root);
       const state = { places, groups: movements.groups, rules: movements.rules, group: null, suggests: wanted.has('mission') && !wanted.get('join'), outside: numeric(system.positions) + 1, stop: () => { window.clearInterval(state.clock); window.clearTimeout(state.timer); } };
       root._fleet = state;
+      state.fleets = movements.fleets;
       whenLeft(root, () => state.stop());
       wireFleetForm(root, form, state);
       startCountdowns($('#fleet-movements', root), soon(() => refreshFleet(root)));
@@ -392,10 +460,9 @@
       const typed = new Map($$('[data-ship]', form).map((input) => [input.dataset.ship, input.value]));
       if (state.suggests) Object.entries(shipsToStart(missionOf(), Object.fromEntries(present))).forEach(([key, count]) => typed.set(key, count));
       const grid = $('#ship-grid', form);
-      const focused = document.activeElement?.dataset?.ship;
+      fleetHeading(from, state.fleets);
       const shown = FLYING.filter((key) => present.has(key));
-      grid.innerHTML = shown.map((key) => `<li class="ship-tile"><span class="order-icon">${icon(`u-${key}`)}</span><label for="ship-${key}">${escapeHtml(unitName(key))}</label><button type="button" class="link-button" data-all="${key}" aria-label="${escapeHtml(t('gameplay.fleet.all_named', { name: unitName(key), amount: present.get(key) }))}">${escapeHtml(t('gameplay.fleet.available', { amount: present.get(key) }))}</button><input id="ship-${key}" data-ship="${key}" type="number" inputmode="numeric" min="0" max="${present.get(key)}" step="1" placeholder="0" value="${escapeHtml(typed.get(key) ?? '')}"></li>`).join('');
-      if (focused) $(`[data-ship="${focused}"]`, grid)?.focus({ preventScroll: true });
+      patchFlightBoard(grid, shown.map((key) => `<li class="ship-tile"><span class="order-icon">${icon(`u-${key}`)}</span><label for="ship-${key}">${escapeHtml(unitName(key))}</label><button type="button" class="link-button" data-all="${key}" aria-label="${escapeHtml(t('gameplay.fleet.all_named', { name: unitName(key), amount: present.get(key) }))}">${escapeHtml(t('gameplay.fleet.available', { amount: present.get(key) }))}</button><input id="ship-${key}" data-ship="${key}" type="number" inputmode="numeric" min="0" max="${present.get(key)}" step="1" placeholder="0" value="${escapeHtml(typed.get(key) ?? '')}"></li>`).join(''));
       $('#no-ships', form).hidden = shown.length > 0;
       plansSoon();
     };
@@ -417,7 +484,7 @@
       $('#kind-choice', form).hidden = MISSIONS[mission].kinds.length < 2;
       $('#hold-choice', form).hidden = !MISSIONS[mission].holds || !rules.acsDefendEnabled;
       // The place behind the last planet belongs to expeditions alone.
-      if (mission === 'expedition') { fields.position.value = state.outside; } else if (numeric(fields.position.value) === state.outside) fields.position.value = '';
+      if (mission === 'expedition') { fields.position.value = state.outside; } else if (fields.position.readOnly && numeric(fields.position.value) === state.outside) fields.position.value = '';
       fields.position.readOnly = mission === 'expedition';
     }
     state.updateRules = () => {
@@ -433,7 +500,7 @@
       $('#free-target', form).hidden = Boolean(group);
       joined.hidden = !group;
       const blocked = group && jointBlock(group, state.rules);
-      joined.innerHTML = group ? (blocked ? `<p>${escapeHtml(blocked)}</p>` : `<p><strong>${escapeHtml(t('gameplay.joint.joining', { place: place(group.target), kind: placeKind(group.target.kind) }))}</strong><br>${escapeHtml(t('gameplay.joint.joining_text', { time: shortMoment(group.arrivesAt), latest: shortMoment(group.latestArrivalAt) }))}</p>`) + `<button type="button" class="secondary compact-button" data-leave>${escapeHtml(t('gameplay.joint.leave_form'))}</button>` : '';
+      patchFlightBoard(joined, group ? (blocked ? `<p>${escapeHtml(blocked)}</p>` : `<p><strong>${escapeHtml(t('gameplay.joint.joining', { place: place(group.target), kind: placeKind(group.target.kind) }))}</strong><br>${escapeHtml(t('gameplay.joint.joining_text', { time: shortMoment(group.arrivesAt), latest: shortMoment(group.latestArrivalAt) }))}</p>`) + `<button type="button" class="secondary compact-button" data-leave>${escapeHtml(t('gameplay.joint.leave_form'))}</button>` : '');
       $('[type="submit"] span', form).textContent = group ? t('gameplay.joint.join') : t('gameplay.fleet.send');
       plansSoon();
     }
@@ -520,11 +587,12 @@
           commands.settled(error);
           return feedback(form, error.message, true);
         }
+        if (!form.isConnected || state !== root._fleet) return shell.refresh();
         state.suggests = false;
         [...$$('[data-ship]', form), fields.metal, fields.crystal, fields.deuterium].forEach((input) => { input.value = ''; });
         if (state.group) { state.group = null; drawGroup(); }
-        shell.refresh();
-        await refreshFleet(root);
+        plansSoon();
+        await afterFleetOrder(root);
       });
     });
 

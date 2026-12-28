@@ -2,7 +2,7 @@
 
   // Views that have not moved to `registerView` in their own files yet.
   const LIVE = { live: true };
-  registerView('overview', loadOverview, { live: true, notices: true });
+  registerView('overview', loadOverview, { live: true, refresh: refreshOverview, notices: true });
   registerView('buildings', loadBuildings, LIVE);
   registerView('research', loadResearch, LIVE);
   registerView('shipyard', loadShipyard, LIVE);

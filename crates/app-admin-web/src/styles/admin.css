@@ -254,6 +254,7 @@ td .details > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
    also leaves room for the last link, the rail, and any notices. */
 .admin-bottom { position: fixed; inset: auto 0 0; z-index: 25; }
 .admin-bottom .tab-bar { position: static; }
+.admin-updating { padding: .3rem .75rem; background: var(--deck) var(--lit); color: var(--warn); font-weight: 600; text-align: center; }
 .admin-bottom .site-footer { gap: .25rem .75rem; padding: .3rem .75rem; }
 .admin-bottom .session-clock { display: flex; align-items: center; gap: .3rem; margin-inline-start: auto; font-size: .75rem; color: var(--muted); }
 .session-clock .icon { width: .85rem; height: .85rem; }

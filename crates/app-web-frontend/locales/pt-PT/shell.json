@@ -137,6 +137,7 @@
   "shell.link.connecting": "A ligar",
   "shell.link.live": "Em direto",
   "shell.link.reconnecting": "A restabelecer a ligação",
+  "shell.link.updating": "A atualizar",
   "shell.link.offline": "Sem ligação",
   "shell.link.lost_title": "As atualizações em direto pararam",
   "shell.link.lost_text": "O que vês pode estar desatualizado. Continuamos a tentar restabelecer a ligação.",

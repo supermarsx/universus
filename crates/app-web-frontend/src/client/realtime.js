@@ -33,8 +33,35 @@
     let pingTimer = 0;
     let answerTimer = 0;
 
+    // A WebSocket close carries no HTTP headers. Only a marked maintenance
+    // response may change the reconnect label, never a generic 503 or timeout.
+    let generation = 0;
+    let updateSeen = -Infinity;
+    function markedUpdate() {
+      if (!running) return;
+      updateSeen = performance.now();
+      if (state === 'reconnecting') setState('updating');
+    }
+    document.addEventListener('universus:updating', markedUpdate);
+
+    async function checkUpdate() {
+      const current = generation;
+      try {
+        const response = await window.fetch('/ready', {
+          cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5000)
+        });
+        if (generation === current && [502, 503].includes(response.status) &&
+            response.headers.get('x-universus-update') === '1') markedUpdate();
+      } catch (_) { /* A network failure alone says nothing about an update. */ }
+    }
+
     function setState(next) {
-      state = next;
+      if (next === 'live' || next === 'stopped' || next === 'offline') {
+        generation++;
+        updateSeen = -Infinity;
+      }
+      state = next === 'reconnecting' && (state === 'updating' || performance.now() - updateSeen < 10000)
+        ? 'updating' : next;
       stateListeners.forEach((listener) => listener({ state, failures, retryAt }));
     }
 
@@ -113,6 +140,7 @@
       retryAt = Date.now() + wait;
       retryTimer = window.setTimeout(connect, wait);
       setState('reconnecting');
+      if (failures === 1 && state !== 'updating') checkUpdate();
       // The browser hides why a connection was refused. If the session is
       // over, this request finds out and leads to the sign-in page. A server
       // that ended it may also want the address verified, which only a game

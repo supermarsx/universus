@@ -71,7 +71,7 @@
 
   async function loadResearch(root) {
     const reload = () => loadResearch(root);
-    loading(root, t('gameplay.loading'));
+    const current = beginOrders(root);
     try {
       const { planet, planets } = await chosenPlanet(root);
       const [levels, queue, tree, costs] = await Promise.all([
@@ -81,6 +81,7 @@
       const running = queue.find(isRunning);
       const labId = costs.find(cost => cost.planetId)?.planetId;
       const labOrders = labId && !queue.length ? await api(`/api/planets/${id(labId)}/build-queue`) : [];
+      if (!current()) return;
       const demolishing = labOrders.some(order => order.isDemolition);
       const upgrading = labOrders.some(order => ruleKey(order.buildingType ?? order.itemType) === 'research_lab');
       const blocked = queue.length ? t('tooltips.research_busy') : demolishing ? t('gameplay.buildings.demolition_busy') : upgrading ? t('refusals.laboratory_upgrading') : '';
@@ -96,7 +97,7 @@
       const isOpen = (tech) => (nodes.get(ruleKey(tech.techId))?.requirements || []).every((item) => item.met);
       const quotes = new Map(costs.map((cost) => [ruleKey(cost.techId), cost]));
       const wanted = query().get('for');
-      if (wanted && nodes.has(ruleKey(wanted))) { treeChoice = ruleKey(wanted); researchTab = 'tree'; }
+      if (!root._orderSite && wanted && nodes.has(ruleKey(wanted))) { treeChoice = ruleKey(wanted); researchTab = 'tree'; }
       const grouped = TECH_GROUPS.flatMap(([, keys]) => keys || []);
       const card = (tech) => {
         const key = ruleKey(tech.techId);
@@ -123,7 +124,7 @@
         });
       };
       const tab = (name, label) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${researchTab === name}" data-tab="${name}">${escapeHtml(label)}</button>`;
-      root.innerHTML = `
+      orderBoard(root, planet.id, `
         ${queuePanel({
           title: t('gameplay.research.queue'), empty: t('gameplay.research.queue_empty'),
           items: queue.map((order) => ({
@@ -135,7 +136,7 @@
         })}
         <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.research'))}">${tab('list', t('gameplay.research.list'))}${tab('tree', t('gameplay.research.tree'))}</div>
         <div id="panel-list" role="tabpanel" aria-labelledby="tab-list"${researchTab === 'list' ? '' : ' hidden'}>${TECH_GROUPS.map(([title, keys]) => `<section class="order-section"><h2>${escapeHtml(title())}</h2><ul class="order-grid">${levels.filter((tech) => (keys ? keys.includes(ruleKey(tech.techId)) : !grouped.includes(ruleKey(tech.techId)))).map(card).join('')}</ul></section>`).join('')}</div>
-        <div id="panel-tree" role="tabpanel" aria-labelledby="tab-tree"${researchTab === 'tree' ? '' : ' hidden'}></div>`;
+        <div id="panel-tree" role="tabpanel" aria-labelledby="tab-tree"${researchTab === 'tree' ? '' : ' hidden'}></div>`);
       wireCatalogueTrees(root, nodes);
       drawTree($('#panel-tree', root), nodes);
       wireTabs($('.tabs', root), (chosen) => { researchTab = chosen.dataset.tab; });
@@ -146,8 +147,8 @@
       wireCancel(root, (order) => `/api/research/queue/${id(order)}/cancel`, reload);
       drawForecasts(root);
       startCountdowns(root, soon(reloadView));
-      finish(root);
-    } catch (error) { failure(root, error, reload); }
+      finishOrders(root);
+    } catch (error) { if (current()) failure(root, error, reload); }
   }
 
   const NODE_KINDS = [

@@ -108,6 +108,10 @@
       <tbody>${rows.join('')}</tbody></table></div>${technology ? '' : `<p class="field-hint">${escapeHtml(t('gameplay.levels.potential'))}</p>`}`);
     const observer = new MutationObserver(sync);
     function sync() {
+      // A live queue update can keep this card but change the quoted level.
+      // An already open dialog must never order a different upgrade.
+      const stale = current !== Number(source.dataset.level) ||
+        target !== (Number($('.order-pay', source)?.dataset.targetLevel) || current + 1);
       const wait = $('.summary-wait', dialog);
       if (wait) {
         const mark = $('.order-wait [data-mark]', source);
@@ -119,7 +123,7 @@
         const clone = $(`[data-level-action="${state}"]`, dialog);
         if (!clone) continue;
         const control = $(selector, source);
-        const blocked = !source.isConnected || !control || control.disabled || control.getAttribute('aria-disabled') === 'true' || control.dataset.pending === 'true';
+        const blocked = stale || !source.isConnected || !control || control.disabled || control.getAttribute('aria-disabled') === 'true' || control.dataset.pending === 'true';
         clone.setAttribute('aria-disabled', String(blocked));
         clone.toggleAttribute('data-tip-refused', blocked);
         const title = clone.getAttribute('aria-label');
@@ -133,7 +137,7 @@
       }
     }
     sync();
-    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ['aria-label', 'disabled', 'aria-disabled', 'data-pending', 'data-tip'] });
+    observer.observe(source, { attributes: true, childList: true, subtree: true, attributeFilter: ['data-level', 'aria-label', 'disabled', 'aria-disabled', 'data-pending', 'data-tip'] });
     dialog.addEventListener('close', () => observer.disconnect(), { once: true });
     const area = $('.level-scroll', dialog);
     const row = $('[data-step="current"]', area);

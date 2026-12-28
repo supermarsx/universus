@@ -132,7 +132,8 @@ test('silo reminder keeps its link and separate preference, without writes in st
       formatNumber: String, sum: noop, queuePanel: noop, unitQueueItem: noop, emptyState: noop,
       wantedTab: noop, tabStrip: noop, tabPanel: noop, keepTab: noop, bulkTable: noop, wireBulk: noop,
       $: noop, $$: () => [], wireUnitForms: noop, wireCancel: noop, drawForecasts: noop,
-      startCountdowns: noop, soon: noop, reloadView: noop, finish: noop, showWanted: noop,
+      beginOrders: () => () => true, orderBoard: (node, _, html) => { node.innerHTML = html; },
+      startCountdowns: noop, soon: noop, reloadView: noop, finishOrders: noop, showWanted: noop,
       failure: (_, err) => { throw err; }
     };
     await new Function(...Object.keys(env), script + '\nreturn loadDefences;')(...Object.values(env))(root);

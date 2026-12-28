@@ -45,16 +45,18 @@
   const jointPanel = (groups, rules) => (groups.length ? `<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.joint.title'))}</h2><span class="count-badge">${formatNumber(groups.length)}</span></div><ul class="movements">${groups.map((group) => jointItem(group, rules)).join('')}</ul></section>` : '');
 
   async function openJointAttack(fleet) {
+    const root = page?.root;
     try {
       await send('/api/acs', { fleetId: String(fleet) });
       notify({ tone: 'good', id: 'joint', text: t('gameplay.joint.opened') });
     } catch (error) { notify({ tone: 'danger', id: 'joint', text: error.message }); }
-    refreshPage();
+    await afterFleetOrder(root);
   }
 
   /** Stays open, so that several allies can be asked one after the other. */
   function inviteToJointAttack(group) {
-    const state = page?.root._fleet;
+    const root = page?.root;
+    const state = root?._fleet;
     const invited = state?.groups.find((item) => String(item.groupId) === String(group))?.invitations?.length || 0;
     let remaining = (state?.rules.acsMaxInvitations ?? Infinity) - invited;
     const dialog = document.createElement('dialog');
@@ -82,7 +84,7 @@
           $('[type="submit"]', form).hidden = true;
           $('[data-close]', dialog).focus();
         } else form.elements.username.focus();
-        refreshPage();
+        await afterFleetOrder(root);
       });
     });
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -90,11 +92,12 @@
   }
 
   async function declineJointAttack(group) {
+    const root = page?.root;
     try {
       await send(`/api/acs/${id(group)}/decline`);
       notify({ tone: 'good', id: 'joint', text: t('gameplay.joint.declined') });
     } catch (error) { notify({ tone: 'danger', id: 'joint', text: error.message }); }
-    refreshPage();
+    await afterFleetOrder(root);
   }
 
   /** When a planned flight arrives and is back if it leaves at `now`. The clock

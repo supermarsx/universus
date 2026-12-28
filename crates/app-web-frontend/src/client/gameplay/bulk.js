@@ -37,6 +37,9 @@
   }
 
   function wireBulk(root, byKey, held, context, stock, reload) {
+    if (root._bulkTimer === undefined) whenLeft(root, () => clearInterval(root._bulkTimer));
+    clearInterval(root._bulkTimer);
+    root._bulkTimer = null;
     const form = $('.bulk-form', root);
     if (!form) return;
     const submit = $('[type="submit"]', form);
@@ -109,12 +112,13 @@
           feedback(form, error.message, true);
           return;
         } finally { form.inert = false; }
+        for (const { input } of rows) input.value = '';
+        update();
         notify({ tone: 'good', id: 'order', text: t('social.bulk.done') });
         shell.refresh();
         reload();
       });
     });
     update();
-    const timer = setInterval(() => { if (!document.hidden && !form.closest('[hidden]')) update(); }, 1000);
-    whenLeft(root, () => clearInterval(timer));
+    root._bulkTimer = setInterval(() => { if (!document.hidden && !form.closest('[hidden]')) update(); }, 1000);
   }
