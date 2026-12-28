@@ -749,7 +749,7 @@ pub(crate) async fn email_link_page(
     Html(render_public_page(&state, locale, path, &body))
 }
 
-const NEWEST_UNIVERSE: &str = r#"<section class="newest-universe" data-newest-universe aria-labelledby="latest-title" hidden></section>"#;
+const NEWEST_UNIVERSE: &str = r#"<section class="newest-universe" data-newest-universe aria-labelledby="latest-title" hidden><h2 id="latest-title">{{public.intro.latest}}</h2></section>"#;
 
 pub(crate) async fn home_page(
     Extension(state): Extension<Arc<AppState>>,

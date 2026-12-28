@@ -212,6 +212,7 @@ See [Payments](providers.md#payments). A provider is on when all it needs is the
 | `PAYMENTS_LIVE_ENABLED` | `false` | `true` allows real money, once staff have entered seller, terms, countries, age and retention |
 | `PAYMENTS_INTERVAL_SECS` | `60` | Seconds between two rounds that ask providers about open orders |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRETS` | empty | Key, and signing secrets of the notices. Several secrets with commas |
+| `STRIPE_FUNDING_WEBHOOK_SECRET` | empty | Separate signing secret for the [donations and membership endpoint](providers.md#server-funding). Leave empty to disable hosted funding. |
 | `STRIPE_CHECKOUT_DOMAIN` | empty | Your own domain for the payment page at Stripe, if you have one |
 | `PAYPAL_MODE` | `test` | `test` or `live` |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_IDS` | empty | The app, and the ids of its webhooks |
