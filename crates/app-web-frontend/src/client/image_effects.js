@@ -49,6 +49,36 @@
     };
     const mines = new Set(['metal_mine', 'crystal_mine', 'deuterium_synthesizer']);
 
+    // Nozzle centres and aft vectors in each 128 x 85 portrait. Ground
+    // equipment, satellites and hulls with concealed engines have no jets.
+    const drives = {
+      small_cargo: [[119,25,-14], [121,34,-14]],
+      large_cargo: [[123,17,-12], [125,23,-12], [124,30,-12]],
+      light_fighter: [[113,26,-16]],
+      heavy_fighter: [[95,11,-21], [121,22,-21]],
+      cruiser: [[123,30,-12]],
+      battleship: [[125,29,-17], [125,34,-17]],
+      colony_ship: [[120,23,-11], [122,29,-11]],
+      recycler: [[124,22,-15], [124,32,-15]],
+      espionage_probe: [[103,37,-7]],
+      bomber: [[74,16,-32], [85,19,-32]],
+      destroyer: [[124,27,-7], [124,32,-7]],
+      battlecruiser: [[124,27,-14]],
+      salvager: [[122,23,-17], [120,32,-17]],
+      surveyor: [[118,35,-6], [119,43,-6]]
+    };
+    function engineTrails(key) {
+      const jets = drives[key].map(([x, y, angle]) => {
+        const length = Math.min(34, (129 - x) / Math.cos(angle * Math.PI / 180));
+        return `<g transform="translate(${x} ${y}) rotate(${angle}) scale(${length / 24} 1)">
+          <polygon points="0,-2 7,-1.7 24,0 7,1.7 0,2"/>
+          <polygon points="0,-1.3 21,0 0,1.3"/>
+          <polygon points="0,-.8 12,0 0,.8"/>
+        </g>`;
+      }).join('');
+      return `<svg viewBox="0 0 128 85" preserveAspectRatio="xMidYMid slice" focusable="false">${jets}</svg>`;
+    }
+
     function paintSkin(frame) {
       const key = frame.dataset.art;
       if (!key && !frame.matches?.('.scene-picture')) return;
@@ -58,16 +88,18 @@
       let look;
       if ((!key && frame.closest('[data-view="overview"]')) || (preview && decoration)) {
         if (['signal-beacon', 'matrix-decoration'].includes(decoration)) look = decoration;
-      } else if (ship && (shipSkin === 'signal-hull' || shipSkin === 'neon-fleet-trail' ||
+      } else if (ship && (shipSkin === 'signal-hull' ||
+          (shipSkin === 'neon-fleet-trail' && Object.hasOwn(drives, key)) ||
           (['cruiser', 'battleship'].includes(key) && shipSkin === 'matrix-' + key))) look = shipSkin;
       else if (building && (buildingSkin === 'signal-facade' ||
           (mines.has(key) && buildingSkin === 'solar-foundry'))) look = buildingSkin;
       const old = frame.querySelector(':scope > [data-livery]');
-      if (old?.dataset.livery === look) return;
+      if (old?.dataset.livery === look && (!look || old.dataset.portrait === key)) return;
       old?.remove();
       if (!look) return;
       const layer = document.createElement('span');
       layer.dataset.livery = look;
+      if (key) layer.dataset.portrait = key;
       layer.setAttribute('aria-hidden', 'true');
       if (look.startsWith('matrix-')) {
         // A looped strip of binary markings behind the illuminated inlay.
@@ -84,7 +116,9 @@
       }
       if (look === 'signal-beacon' || look === 'matrix-decoration') {
         layer.classList.add('livery-monument');
-      } else if (look !== 'neon-fleet-trail') {
+      } else if (look === 'neon-fleet-trail') {
+        layer.insertAdjacentHTML('beforeend', engineTrails(key));
+      } else {
         const path = ship ? hull[key] : facade[key];
         layer.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 128 ${key === 'excavator' ? 128 : 85}" preserveAspectRatio="none" focusable="false"><path d="${path}"/><path d="${path}"/></svg>`);
       }
@@ -179,7 +213,7 @@
       changed.forEach(check);
     }).observe(document.documentElement, {
       subtree: true, childList: true, attributes: true,
-      attributeFilter: ['src', 'srcset', 'sizes', 'media', 'data-head', 'data-light', 'data-building-skin', 'data-ship-skin', 'data-decoration']
+      attributeFilter: ['src', 'srcset', 'sizes', 'media', 'data-head', 'data-art', 'data-light', 'data-building-skin', 'data-ship-skin', 'data-decoration']
     });
     document.querySelectorAll(selector).forEach(check);
     window.matchMedia('(min-width: 60rem), (min-resolution: 1.5dppx)').addEventListener('change', () => {

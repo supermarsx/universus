@@ -306,7 +306,7 @@
     const targets = new Map([
       ['solar-foundry', ['building-skin', 'metal_mine']],
       ['signal-facade', ['building-skin', 'metal_mine']],
-      ['neon-fleet-trail', ['ship-skin', 'cruiser']],
+      ['neon-fleet-trail', ['ship-skin', 'bomber']],
       ['matrix-cruiser', ['ship-skin', 'cruiser']],
       ['matrix-battleship', ['ship-skin', 'battleship']],
       ['signal-hull', ['ship-skin', 'cruiser']],

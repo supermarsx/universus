@@ -52,16 +52,11 @@
 .livery-rain span:nth-child(3n) { color: var(--fx-arc-4); opacity: .5; }
 .livery-rain span:nth-child(2n) { --rain-time: 7.3s; opacity: .63; }
 .livery-rain span:nth-child(5n) { --rain-time: 11s; }
-[data-livery="neon-fleet-trail"] {
-  --exhaust: var(--light-at, 94% 35%);
-  background: radial-gradient(ellipse 7% 5% at var(--exhaust), white, var(--fx-arc-2) 28%, transparent),
-    radial-gradient(ellipse 34% 1.65% at var(--exhaust), white 4%, var(--fx-plasma-1) 33%, transparent),
-    radial-gradient(ellipse 38% 11% at var(--exhaust), var(--fx-plasma-1), transparent 78%);
+[data-livery="neon-fleet-trail"] polygon:first-child {
+  fill: var(--fx-plasma-1); filter: blur(.85px); opacity: .8;
 }
-[data-art="battleship"] [data-livery] { --exhaust: 98% 38%; }
-[data-art="colony_ship"] [data-livery] { --exhaust: 96% 33%; }
-[data-art="espionage_probe"] [data-livery] { --exhaust: 80% 47%; }
-[data-art="deathstar"] [data-livery] { --exhaust: 93% 54%; }
+[data-livery="neon-fleet-trail"] polygon:nth-child(2) { fill: var(--fx-arc-2); }
+[data-livery="neon-fleet-trail"] polygon:last-child { fill: white; }
 
 /* A holographic obelisk, grounded in an elliptic projection ring on the
    planet. The two sides catch different intensities of the same emission. */
