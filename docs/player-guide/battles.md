@@ -14,11 +14,13 @@ There are at most 6\* rounds. The battle ends earlier when one side has nothing 
 
 ## Rapid fire
 
-Some units are good against others: after hitting them they may fire again, and again. A Cruiser has 6 against a Light fighter. After each hit it fires once more with a chance of 83.33%, which makes about 6 shots a round.
+When rapid fire is enabled, each shot can earn another shot in the same round. The unit just targeted determines the chance. For example, a Cruiser has ×6 against a Light fighter. That gives a 5 in 6 chance (83.33%) of firing again. Each extra shot picks a fresh target. Six shots is the average against a force made entirely of Light fighters.
+
+Open a ship or defence to see **Rapid fire against** for its targets and **Rapid fire from** for its attackers. The percentage is the chance of another shot. The table below lists the Universus multipliers.
 
 *Who has rapid fire against whom*
 
-| Unit | Shots against |
+| Unit | Targets and rapid-fire multipliers |
 | --- | --- |
 | Small cargo ship | Espionage probe 5, Solar satellite 5 |
 | Large cargo ship | Espionage probe 5, Solar satellite 5 |

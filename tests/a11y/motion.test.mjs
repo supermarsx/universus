@@ -82,6 +82,35 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
   assert.equal(Math.max(...tracks.filter(track => track.name === 'deck-salvo').map(pulses)), 3);
   for (const track of tracks) assert.ok(pulses(track) <= 3, JSON.stringify(track));
   t.diagnostic(`${portraits.length} portraits and ${tracks.length} animation tracks exercised`);
+  // The station holds its primary beam while the impact ripple spreads.
+  const shot = await page.js(`(() => {
+    const station = document.querySelector('[data-art="deathstar"]');
+    const tracks = station.getAnimations({subtree:true});
+    const frame = progress => {
+      for (const track of tracks) {
+        const { duration, delay } = track.effect.getTiming();
+        track.pause();
+        track.currentTime = duration * progress + delay;
+      }
+      const beam = getComputedStyle(station, '::before');
+      return { opacity: Number(beam.opacity), image: beam.backgroundImage,
+        lens: Number(getComputedStyle(station, '::after').opacity) };
+    };
+    const build = frame(.38), start = frame(.54), end = frame(.77);
+    const duration = tracks.find(a => a.animationName === 'fortress-fire').effect.getTiming().duration;
+    station.removeAttribute('data-effects-ready');
+    const stopped = station.getAnimations({subtree:true}).length === 0;
+    station.setAttribute('data-effects-ready', '');
+    return { build, start, end, duration, stopped };
+  })()`);
+  assert.ok(shot.stopped && shot.build.opacity === 0 && shot.build.lens > .5);
+  assert.ok(shot.duration * (.77 - .54) >= 2000, 'full beam holds for at least two seconds');
+  for (const frame of [shot.start, shot.end]) {
+    assert.equal(frame.opacity, 1);
+    assert.match(frame.image, /rgb\(255, 255, 255\)/);
+    assert.match(frame.image, /rgb\(255, 8, 38\)/);
+  }
+  assert.notEqual(shot.start.image, shot.end.image, 'the impact ripple expands independently of the beam');
   // Independent equipment slots recolor the emission, not the ship or sky.
   const beams = await page.js(`(() => {
     const root = document.documentElement;

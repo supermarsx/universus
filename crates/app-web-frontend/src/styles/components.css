@@ -79,7 +79,7 @@ select:disabled { cursor: not-allowed; }
     background:
       linear-gradient(45deg, transparent 50%, var(--ice) 50%) no-repeat right 18px center / 6px 6px,
       linear-gradient(-45deg, transparent 50%, var(--ice) 50%) no-repeat right 12px center / 6px 6px,
-      var(--raised) var(--lit);
+      var(--raised);
   }
   select:dir(rtl) { background-position-x: 12px, 18px, 0; }
   select:where(:not([multiple], [size]:not([size="1"]))) option { background: var(--raised); color: var(--text); }

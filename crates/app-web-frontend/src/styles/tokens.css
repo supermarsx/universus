@@ -11,7 +11,7 @@
 
 :root {
   /* The small alpha tile sits under the label and repeats at native size. */
-  --button-finish: url(static:button-grain.webp), linear-gradient(#ffffff12, transparent 52%, #0000000c);
+  --button-finish: url(static:button-grain.webp);
   --pirate-ground: #101217;
   --intro-shade: #020611e6;
   --intro-fade: #0206119c;
@@ -180,6 +180,7 @@
   --fx-plasma-5: #ff80c2;
   --fx-plasma-green: #4fff83;
   --fx-laser-red: #ff0826;
+  --fx-laser-shadow: #48000e;
   --fx-beam-pink: #ff2799;
   --fx-beam-green: #22ff73;
   --fx-fire-1: #f8c568;

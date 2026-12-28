@@ -207,6 +207,13 @@
 
   const unitDetails = new WeakMap();
   const combatFields = [['attack','spec.attack'], ['shield','spec.shield'], ['structure','spec.integrity']];
+  const statIcons = {
+    attack: 'm-attack', shield: 't-shielding_technology', structure: 'stat-hull',
+    hull: 'stat-hp', speed: 'stat-speed', cargo: 'stat-cargo', fuel: 'stat-fuel'
+  };
+  function statLabel(field, key) {
+    return `<span class="unit-stat">${icon(statIcons[field])}<span>${escapeHtml(t('gameplay.' + key))}</span></span>`;
+  }
   const statNumber = value => numeric(value).toLocaleString(language, { maximumFractionDigits: 2 });
 
   // Mirror the combat engine's stopping probability of 1 / RF per shot.
@@ -214,15 +221,15 @@
     const label = key => escapeHtml(t(`gameplay.spec.${key}`));
     const against = option.stats.rapidFire || [];
     const incoming = catalog.flatMap(other => (other.stats?.rapidFire || [])
-      .filter(row => row.shipType === option.shipType)
+      .filter(row => ruleKey(row.shipType) === ruleKey(option.shipType))
       .map(row => ({ shipType: other.shipType, value: row.value })));
     const percent = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 2 });
     const section = (key, entries) => {
       const rows = entries.filter(row => row.value > 1).sort((a,b) => b.value - a.value);
       if (!rows.length) return '';
-      return `<details open><summary>${label(key)} · ${formatNumber(rows.length)}</summary>
+      return `<details open class="rapid-table"><summary>${icon(key === 'against' ? 'rapid-out' : 'rapid-in')}${label(key)} · ${formatNumber(rows.length)}</summary>
         <table><thead><tr><th>${label('unit')}</th><th>${label('rapid')}</th><th>${label('again')}</th></tr></thead><tbody>
-        ${rows.map(({shipType, value}) => `<tr><th scope="row">${escapeHtml(unitName(shipType))}</th><td>×${formatNumber(value)}</td><td class="modified">${percent.format(1 - 1 / value)}</td></tr>`).join('')}
+        ${rows.map(({shipType, value}) => `<tr><th scope="row"><span class="unit-stat">${simulatorImage(ruleKey(shipType))}<span>${escapeHtml(unitName(shipType))}</span></span></th><td>×${formatNumber(value)}</td><td class="modified">${percent.format(1 - 1 / value)}</td></tr>`).join('')}
         </tbody></table></details>`;
     };
     const tables = section('against', against) + section('incoming', incoming);
@@ -242,7 +249,7 @@
     const fields = [...combatFields, ['hull','spec.hp']];
     if (stats.speed) fields.push(['speed','fleet.speed'], ['cargo','spec.cargo'], ['fuel','spec.fuelRate']);
     const label = key => escapeHtml(t(`gameplay.spec.${key}`));
-    const rows = fields.map(([field, key]) => `<tr><th scope="row">${escapeHtml(t('gameplay.' + key))}</th><td>${statNumber(baseStats[field])}</td><td${stats[field] !== baseStats[field] ? ' class="modified"' : ''}>${statNumber(stats[field])}</td></tr>`).join('');
+    const rows = fields.map(([field, key]) => `<tr><th scope="row">${statLabel(field, key)}</th><td>${statNumber(baseStats[field])}</td><td${stats[field] !== baseStats[field] ? ' class="modified"' : ''}>${statNumber(stats[field])}</td></tr>`).join('');
     dialog.insertAdjacentHTML('beforeend', `<div class="unit-data">
       <section><h3>${label('specs')}${stats.speed ? '' : ' · ' + label('stationary')}</h3>
       <table><thead><tr><th></th><th>${label('base')}</th><th>${label('current')}</th></tr></thead><tbody>${rows}</tbody></table>

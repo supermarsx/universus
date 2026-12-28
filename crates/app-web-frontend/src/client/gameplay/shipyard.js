@@ -63,7 +63,7 @@
         if (!option?.stats) continue;
         unitDetails.set(card, { option, options, held: view.held });
         $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
-          `<div><dt>${escapeHtml(t('gameplay.' + name))}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}</dl>`);
+          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}</dl>`);
       }
       wireUnitForms(root, options, (shipType, quantity) => sendOnce('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);

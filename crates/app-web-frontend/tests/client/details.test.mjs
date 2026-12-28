@@ -33,8 +33,8 @@ function page(drawn = '') {
     openDialog: (dialog) => opened.push(dialog.innerHTML),
     $: () => null, $$: (_, source) => source.facts ?? []
   };
-  const parts = ['art', 'shared', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { rapidMatchups, aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList, prerequisiteTable };`)(...Object.values(known));
+  const parts = ['art', 'shared', 'simulator_images', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { rapidMatchups, statLabel, aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList, prerequisiteTable };`)(...Object.values(known));
   made.tips = tips;
   made.pressArrow = () => {
     const link = { pathname: '/shipyard' };
@@ -241,6 +241,22 @@ test('the detail tree lists reached and missing levels without a badge', () => {
   assert.match(table, /Reached.*9<\/td>\s*<td>6/);
   assert.doesNotMatch(table, /need-badge/);
   assert.doesNotMatch(prerequisiteTable([]), /<table/);
+});
+
+test('specs use distinct icons and both directions show the actual ship or defence', () => {
+  const { rapidMatchups, statLabel } = page('hash|cruiser:p rocket_launcher:p');
+  const icons = new Set();
+  const sprite = read('static/icons.svg');
+  for (const [field,key] of Object.entries({attack:'spec.attack',shield:'spec.shield',structure:'spec.integrity',hull:'spec.hp',speed:'fleet.speed',cargo:'spec.cargo',fuel:'spec.fuelRate'})) {
+    const name = statLabel(field, key).match(/<i ([^>]+)>/)[1];
+    assert.ok(sprite.includes(`id="${name}"`));
+    icons.add(name);
+  }
+  assert.equal(icons.size, 7);
+  const cruiser = { shipType: 'cruiser', stats: { rapidFire: [{ shipType: 'rocketLauncher', value: 10 }] } };
+  const defence = { shipType: 'rocket_launcher', stats: {} };
+  assert.match(rapidMatchups(cruiser), /rapid-out[\s\S]*object-rocket_launcher-128.hash.webp/);
+  assert.match(rapidMatchups(defence, [cruiser]), /rapid-in[\s\S]*object-cruiser-128.hash.webp/);
 });
 
 test('rapid fire shows the chance of another shot from both sides of the matchup', () => {
