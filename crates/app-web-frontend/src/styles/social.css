@@ -955,6 +955,11 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
 @media (pointer: coarse) {
   .bio-toolbar button.compact-button { min-width: 2.6rem; min-height: 2.6rem; }
 }
+[data-relationships]:empty { display: none; }
+.profile-relations .plain-list li { flex-wrap: wrap; gap: .5rem; }
+.profile-relations li > div { min-width: 0; overflow-wrap: anywhere; }
+.profile-relations li small { display: block; margin-block-start: .25rem; color: var(--muted); }
+.profile-relations .compact-button { white-space: normal; overflow-wrap: anywhere; }
 .profile-flag-field { display: flex; align-items: flex-end; gap: .5rem; }
 .profile-flag-field label { display: grid; min-width: 0; gap: .35rem; width: min(100%, 24rem); }
 .profile-flag-field select { width: 100%; min-width: 0; }

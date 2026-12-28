@@ -5,7 +5,7 @@ import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
 const css = ['tokens', 'base', 'components', 'gameplay', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n');
-const scripts = ['shared', 'community', 'players'].map(name => read('src/client/social/' + name + '.js')).join('\n');
+const scripts = ['shared', 'community', 'relationships', 'players'].map(name => read('src/client/social/' + name + '.js')).join('\n');
 const words = JSON.parse(read('locales/en-US/social.json'));
 
 test('public bios preserve artwork, preview internal references on demand and save only on the owner profile', async t => {
@@ -24,8 +24,10 @@ test('public bios preserve artwork, preview internal references on demand and sa
     const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, feedback = (form, message) => { form.querySelector('.form-feedback').textContent = message; }, notify = () => {};
     const numeric = Number, validateForm = form => form.checkValidity(), withButtonLock = (_, f) => f(), openDialog = d => d.showModal();
     const jsonBody = JSON.stringify, query = () => new URLSearchParams(window.search || '');
+    const meta = () => '', confirmAction = async () => true;
     window.lookups = []; window.orders = [];
     const captureApi = async path => {
+      if (path === '/api/users/8/relationships') return {ok:true, value:{canContact:true,entries:[]}};
       if (path === '/api/users/42/profile') {
         lookups.push(path);
         return {ok:true, value:{id:42,username:'Mira'}};
@@ -60,9 +62,15 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.equal(await page.js('document.querySelector("#profile-editor").scrollWidth <= document.querySelector("#profile-editor").clientWidth'), true);
   await page.js(`window.area = document.querySelector('textarea'), area.setSelectionRange(area.value.length - 2, area.value.length),
     document.querySelector('[data-insert-ref="player"]').click()`);
-  assert.deepEqual(await page.js('lookups'), []);
-  await page.js('document.querySelector("[data-community-preview]").click()');
+  assert.equal(await page.js('area.value'), original);
+  assert.ok(await page.until('document.querySelector("[data-ref-index]")?.textContent.includes("@Mira")'));
   assert.deepEqual(await page.js('lookups'), ['/api/users/42/profile']);
+  await page.key('ArrowDown');
+  await page.key('Enter');
+  assert.equal(await page.js('document.activeElement === area'), true);
+  assert.deepEqual(await page.js('orders'), []);
+  await page.js('document.querySelector("[data-community-preview]").click()');
+  assert.deepEqual(await page.js('lookups'), ['/api/users/42/profile', '/api/users/42/profile']);
   assert.equal(await page.js('document.querySelector("[data-community-output] a").getAttribute("href")'), '/players?id=42');
   const expected = original.slice(0, -2) + '[[player:42]]';
   assert.equal(await page.js('area.value'), expected);
@@ -119,6 +127,8 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".profile-intel li a"),a=>a.getAttribute("href"))'), ['/galaxy?at=1:207:6','/reports?spy=73','/simulator?spy=73']);
   assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   assert.equal(await page.js('document.querySelectorAll("[data-edit-bio], img").length'), 0);
+  await page.click('[data-relationship="request"]');
+  assert.deepEqual(await page.js('orders.at(-1)'), {path:'/api/users/8/relationships',method:'PUT',body:JSON.stringify({action:'request'})});
 });
 
 test('achievement rates, public visibility and manual selections', async t => {
@@ -152,4 +162,67 @@ test('achievement rates, public visibility and manual selections', async t => {
     {visibility:'selected',badgeIds:[1,2,3]}, {visibility:'none',badgeIds:[]}, {visibility:'auto',badgeIds:[]}
   ]);
   assert.deepEqual(page.errors, []);
+});
+
+test('alliance descriptions insert only selected search results and ignore stale or mismatched answers', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  await page.size(320, 720);
+  await page.js(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+    const language = 'en-US', texts = ${JSON.stringify(words)}, t = key => texts[key] || key, formatNumber = String;
+    const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    window.paths = [];
+    const captureApi = async path => {
+      paths.push(path);
+      if (path === '/api/chat/mentions?prefix=ol') return new Promise(resolve => {
+        window.delayed = () => resolve({ok:true,value:[{id:7,username:'Old'}]});
+      });
+      if (path === '/api/chat/mentions?prefix=mi') return {ok:true,value:[{id:42,username:'Mira'}, {id:53,username:'Milo'}]};
+      if (path === '/api/users/10/profile') return {ok:true,value:{id:99,username:'Wrong'}};
+      if (path === '/api/alliances?search=st&page=1') return {ok:true,value:{alliances:[{id:62,tag:'ST',name:'Stars <img>'}]}};
+      if (path === '/api/alliances/62') return {ok:true,value:{id:62,tag:'ST'}};
+      throw new Error(path);
+    };
+    ${['shared','community'].map(name => read('src/client/social/' + name + '.js')).join('\n')}
+    document.body.innerHTML = '<form>' + communityEditor('description','description','Profile','  Secret note  ') + '</form>';
+    window.submitted = false;
+    $('form').onsubmit = e => { e.preventDefault(); window.submitted = true; };
+    wireCommunityEditors(document.body);
+    window.area = $('textarea');
+    window.search = text => {
+      const input = $('[data-ref-picker] input');
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+    };
+    area.setSelectionRange(2, 13);
+    $('[data-insert-ref="player"]').click();
+  })()`);
+  assert.equal(await page.js('document.activeElement.value'), '');
+  await page.js('search("ol")');
+  assert.ok(await page.until('typeof delayed === "function"'));
+  await page.js('search("mi")');
+  assert.ok(await page.until('document.querySelectorAll("[data-ref-index]").length === 2'));
+  await page.js('delayed()');
+  assert.equal(await page.js('document.querySelector("[data-ref-index]").textContent'), '@Mira#42');
+  await page.key('ArrowUp');
+  assert.equal(await page.js('document.querySelector("[aria-selected=true]").textContent'), '@Milo#53');
+  await page.key('Escape');
+  assert.ok(await page.js('document.activeElement === area && area.value === "  Secret note  "'));
+  await page.js('document.querySelector(\'[data-insert-ref="player"]\').click(), search("#10")');
+  assert.ok(await page.until('document.querySelector("[data-ref-picker] [role=status]").textContent.includes("No matches")'));
+  await page.key('Enter');
+  assert.equal(await page.js('area.value'), '  Secret note  ');
+  await page.click('[data-insert-ref="alliance"]');
+  await page.type('st');
+  assert.ok(await page.until('document.querySelector("[data-ref-index]")?.textContent.includes("Stars <img>")'));
+  assert.ok(await page.js('!document.querySelector("img") && document.documentElement.scrollWidth <= innerWidth'));
+  await page.click('[data-ref-index="0"] bdi');
+  assert.ok(await page.js('area.value === "  [[alliance:62]]  " && document.activeElement === area && !submitted'));
+  await page.click('[data-community-preview]');
+  assert.ok(await page.until('document.querySelector("[data-community-output] a")?.getAttribute("href") === "/alliance?id=62"'));
+  assert.deepEqual(await page.js('paths'), ['/api/chat/mentions?prefix=ol', '/api/chat/mentions?prefix=mi',
+    '/api/users/10/profile', '/api/alliances?search=st&page=1', '/api/alliances/62']);
 });

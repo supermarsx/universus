@@ -259,6 +259,118 @@ async fn treasury_over_http() {
 }
 
 #[tokio::test]
+async fn alliance_operations_are_private_by_side_and_sharing_ends_on_departure() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let officer = sign_in(&db, "Officer", "player").await;
+    let spy = sign_in(&db, "Scout", "player").await;
+    let ally = sign_in(&db, "Wing", "player").await;
+    let rival = sign_in(&db, "Rival", "player").await;
+    let ours = found(&db, &app, &officer, "AAA", &[&spy, &ally]).await;
+    let theirs = found(&db, &app, &rival, "BBB", &[]).await;
+    let war = ok(
+        &app,
+        "POST",
+        "/api/alliance/diplomacy/wars",
+        &officer,
+        Some(json!({"allianceId":theirs})),
+    )
+    .await["id"]
+        .clone();
+    let ops = "/api/alliance/operations";
+    let profile = format!("/api/alliances/{ours}");
+    let orders = json!({"action":"orders","allianceId":ours,"warId":war,"orders":"Guard the moons","previous":""});
+    assert_eq!(
+        status(&app, "POST", ops, &spy, Some(orders.clone())).await,
+        StatusCode::FORBIDDEN
+    );
+    ok(&app, "POST", ops, &officer, Some(orders.clone())).await;
+    assert_eq!(
+        status(&app, "POST", ops, &officer, Some(orders)).await,
+        StatusCode::CONFLICT
+    );
+    let board = ok(&app, "GET", ops, &ally, None).await;
+    assert_eq!(board["fronts"][0]["orders"], "Guard the moons");
+    assert_eq!(board["fronts"][0]["enemies"][0]["id"], rival.id);
+    assert_eq!(
+        ok(&app, "GET", ops, &rival, None).await["fronts"][0]["orders"],
+        ""
+    );
+    assert!(ok(&app, "GET", &profile, &rival, None)
+        .await
+        .get("publicRelations")
+        .is_none());
+    let publish = json!({"action":"publish","allianceId":ours,"enabled":true});
+    assert_eq!(
+        status(&app, "POST", ops, &spy, Some(publish.clone())).await,
+        StatusCode::FORBIDDEN
+    );
+    ok(&app, "POST", ops, &officer, Some(publish)).await;
+    let published = ok(&app, "GET", &profile, &rival, None).await;
+    assert_eq!(published["publicRelations"][0]["kind"], "war");
+    assert!(!published.to_string().contains("Guard the moons"));
+
+    let sql = db.client().await;
+    let report:i32=sql.query_one(
+       "INSERT INTO espionage_reports(universe_id,spy_id,target_owner_id,target_kind,target_galaxy,target_system,target_position,detail_level,probes_sent,counter_espionage_chance,resources)
+        VALUES(1,$1,$2,'planet',1,2,3,'resources',1,0,'{\"metal\":127}') RETURNING id",
+       &[&spy.id,&rival.id]).await.unwrap().get(0);
+    let path = format!("/api/reports/espionage/{report}");
+    let share = |enabled: bool| {
+        Some(json!({"action":"share","reportId":report,"allianceId":ours,"enabled":enabled}))
+    };
+    assert_eq!(
+        status(&app, "GET", &path, &ally, None).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        status(&app, "POST", ops, &officer, share(true)).await,
+        StatusCode::NOT_FOUND
+    );
+    ok(&app, "POST", ops, &spy, share(true)).await;
+    assert_eq!(
+        ok(&app, "GET", ops, &ally, None).await["reports"][0]["reportId"],
+        report
+    );
+    let intel = ok(&app, "GET", &path, &ally, None).await;
+    assert_eq!(intel["resources"]["metal"], 127);
+    assert_eq!(intel["allianceShare"]["mine"], false);
+    assert!(intel["ships"].is_null());
+    assert_eq!(
+        status(&app, "GET", &path, &rival, None).await,
+        StatusCode::NOT_FOUND
+    );
+    ok(&app, "POST", ops, &spy, share(false)).await;
+    assert_eq!(
+        status(&app, "GET", &path, &ally, None).await,
+        StatusCode::NOT_FOUND
+    );
+    ok(&app, "POST", ops, &spy, share(true)).await;
+    ok(&app, "POST", "/api/alliance/leave", &ally, None).await;
+    assert_eq!(
+        status(&app, "GET", &path, &ally, None).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        status(&app, "GET", ops, &ally, None).await,
+        StatusCode::NOT_FOUND
+    );
+    ok(&app, "POST", "/api/alliance/leave", &spy, None).await;
+    assert_eq!(
+        status(&app, "GET", &path, &officer, None).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        ok(&app, "GET", ops, &officer, None).await["reports"],
+        json!([])
+    );
+    assert_eq!(
+        ok(&app, "GET", &path, &spy, None).await["resources"]["metal"],
+        127
+    );
+}
+
+#[tokio::test]
 async fn directory_diplomacy_and_logo() {
     let db = TestDatabase::create().await;
     let app = router(&db);

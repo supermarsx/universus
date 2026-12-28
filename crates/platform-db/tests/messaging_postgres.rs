@@ -768,6 +768,40 @@ async fn msg_006_moderators_see_the_reported_message_and_five_before_it() {
 }
 
 #[tokio::test]
+async fn msg_007_report_world_captures_visible_names_only_for_the_current_owner() {
+    let world = World::new().await;
+    let owner = world.player("Artemis").await;
+    let reporter = world.player("Giotto").await;
+    let wrong = world.player("Athena").await;
+    let row = world
+        .client
+        .query_one(
+            "SELECT galaxy::int,system::int,position::int,name FROM planets WHERE user_id=$1",
+            &[&owner],
+        )
+        .await
+        .unwrap();
+    let at = [row.get(0), row.get(1), row.get(2)];
+    let report = |player| {
+        world
+            .database
+            .report_world_name(reporter, player, at, ReportReason::Insult, None)
+    };
+    assert!(report(wrong).await.is_err());
+    let case = report(owner).await.unwrap();
+    assert_eq!(case, report(owner).await.unwrap());
+    let evidence = world
+        .client
+        .query_one(
+            "SELECT reported_text FROM moderation_reports WHERE case_id=$1",
+            &[&case],
+        )
+        .await
+        .unwrap();
+    assert!(evidence.get::<_, String>(0).contains(row.get::<_, &str>(3)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn msg_007_names_alliances_and_circulars() {
     let world = World::new().await;
     let (anna, ben, eve) = (
@@ -846,6 +880,41 @@ async fn msg_007_names_alliances_and_circulars() {
         Err(MessagingError::NotFound("Case")),
         "only cases about messages open messages"
     );
+    world
+        .client
+        .execute("UPDATE users SET bio='Bad words' WHERE id=$1", &[&anna])
+        .await
+        .unwrap();
+    for kind in [
+        platform_db::ReportedKind::PlayerBio,
+        platform_db::ReportedKind::PlayerProfile,
+    ] {
+        assert!(database
+            .report_profile(anna, anna, kind, ReportReason::Insult, None)
+            .await
+            .is_err());
+        let case = database
+            .report_profile(ben, anna, kind, ReportReason::Insult, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            case,
+            database
+                .report_profile(ben, anna, kind, ReportReason::Insult, None)
+                .await
+                .unwrap()
+        );
+        let records = world
+            .client
+            .query(
+                "SELECT reported_text FROM moderation_reports WHERE case_id=$1",
+                &[&case],
+            )
+            .await
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert!(records[0].get::<_, String>(0).contains("Bad words"));
+    }
     let name = database
         .report_player_name(ben, anna, ReportReason::Insult, None)
         .await

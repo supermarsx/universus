@@ -14,6 +14,7 @@
 
 mod diplomacy;
 mod members;
+mod operations;
 mod pages;
 mod treasury;
 

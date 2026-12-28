@@ -104,6 +104,8 @@ pub const NOTICE_EVENTS: &[&str] = &[
     "peace_proposed",
     "planet_moved",
     "planets_relocated",
+    "player_friend_request",
+    "player_war",
     "private_message",
     "proposal_refused",
     "purchase_receipt",
@@ -277,7 +279,11 @@ pub async fn notify(
         setting.get::<_, bool>("is_active") && priority >= setting.get::<_, i32>("min_priority");
     let in_game =
         considered && setting.get::<_, bool>("enabled") || setting.get::<_, bool>("is_mandatory");
-    let category = setting.get::<_, Option<String>>("outbound_category");
+    // Profile declarations follow private-message in-game preferences only.
+    let category = match input.metadata.as_ref().and_then(|m| m["event"].as_str()) {
+        Some("player_friend_request" | "player_war") => None,
+        _ => setting.get::<_, Option<String>>("outbound_category"),
+    };
     // A receipt is always sent. Everything else needs the player's choice.
     let by_email = match category.as_deref() {
         Some("transactional") => true,

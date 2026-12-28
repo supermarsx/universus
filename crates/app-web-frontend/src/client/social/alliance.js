@@ -13,7 +13,12 @@
 
   const allianceHead = (alliance, actions = '') => `<section class="panel alliance-head">${allianceLogo(alliance)}<div><h2><bdi>[${escapeHtml(alliance.tag)}] ${escapeHtml(alliance.name)}</bdi></h2><p>${escapeHtml(t('social.alliance.members', { count: numeric(alliance.memberCount) }))} · ${escapeHtml(t('social.alliance.score', { count: numeric(alliance.score) }))}${alliance.rank ? ` · ${escapeHtml(t('social.alliance.place', { rank: numeric(alliance.rank) }))}` : ''}</p><p class="field-hint">${escapeHtml(t('social.alliance.founded_by'))} ${playerLink(alliance.founderId, alliance.founderName)} · ${momentOf(alliance.createdAt)}</p></div><div class="button-row">${actions}</div></section>`;
 
-  const allianceWords = (alliance) => (alliance.description ? communityText(alliance.description) : emptyState(t('social.alliance.no_description')));
+  function allianceWords(alliance) {
+    const words = alliance.description ? communityText(alliance.description) : emptyState(t('social.alliance.no_description'));
+    if (!alliance.publicRelations?.length) return words;
+    return words + `<ul class="plain-list">${alliance.publicRelations.map(item => `<li>${allianceLink(item.allianceId, item.tag, item.name)}
+      ${item.kind === 'war' ? statusChip(t('social.war.have'), 'danger') : statusChip(t('social.pact.have'), 'good')}</li>`).join('')}</ul>`;
+  }
 
   /** The own alliance, or null. */
   async function ownAlliance() {
@@ -96,7 +101,9 @@
       ]
     })}</section></div>`;
     $('[data-apply]', root)?.addEventListener('click', () => openApplication(alliance, reload));
-    $('[data-report]', root).addEventListener('click', () => openReport({ title: t('social.report.alliance_title', { name: alliance.name }), address: '/api/player-reports', target: { kind: 'alliance_text', targetId: alliance.id } }));
+    $('[data-report]', root).addEventListener('click', () => openReport({ title: t('social.report.alliance_title', { name: alliance.name }), address: '/api/player-reports', target: { kind: 'alliance_text', targetId: alliance.id },
+      subjects: [['alliance_text', t('social.report.alliance')], ['alliance_name', t('social.report.tag')]]
+    }));
     wireDeeds(root, '[data-pact]', async () => {
       await send('/api/alliance/diplomacy/pacts', { allianceId: alliance.id });
       return t('social.pact.offered', { name: alliance.name });

@@ -71,7 +71,7 @@ const REFUSALS: &[(&str, &str)] = &[
     ("At most 40 names at a time", "invalid_request"),
     ("box must be inbox or outbox", "invalid_request"),
     ("scope must be all, chat or messages", "invalid_request"),
-    ("kind must be player_name or alliance_text", "invalid_request"),
+    ("Unknown public report subject", "invalid_request"),
     ("locked must be true or false", "invalid_request"),
     ("Use before or after, not both", "invalid_request"),
     ("blockedUserId or username is required", "invalid_request"),

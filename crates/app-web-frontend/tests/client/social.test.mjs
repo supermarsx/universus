@@ -959,3 +959,45 @@ test('shop estimates use stationed units, gross energy, raid rules and actual jo
   assert.match(view({ship_losses:5}), /<td>100<\/td><td>95/);
   assert.match(view({fleet_speed:30}), /Example/);
 });
+
+test('relationship controls belong only to participants and incoming requests', () => {
+  const { relationshipPanel } = functions(['social/relationships.js'], ['relationshipPanel'], {
+    playerLink: (id, name) => id + '-' + name, statusChip: String, panelHead: String
+  });
+  const person = {id: 42, username:'Ada'};
+  const row = {id: 99, username:'Ben', revision:5, state:'request', incoming:true};
+  const participant = relationshipPanel(person, false, {entries:[row]});
+  assert.match(participant, /data-relationship="accept" data-peer="42" data-revision="5"/);
+  assert.doesNotMatch(participant, /data-relationship="share"/);
+  const own = relationshipPanel(person, true, {entries:[{...row,incoming:false}]});
+  assert.match(own, /data-relationship="cancel" data-peer="99"/);
+  assert.doesNotMatch(own, /data-relationship="accept"/);
+  const publicRow = relationshipPanel(person, false, {entries:[{id:8, username:'Cyrus',state:'friends', public:true}]});
+  assert.match(publicRow, /Cyrus/);
+  assert.doesNotMatch(publicRow, /data-relationship/);
+  assert.equal(relationshipPanel(person, false, {canContact:false,entries:[]}), '');
+  assert.match(relationshipPanel(person, false, {canContact:true,entries:[]}), /data-relationship="war"/);
+  assert.match(relationshipPanel(person, true, {entries:[{...row,state:'friends',sharing:true}]}), /data-relationship="hide"/);
+});
+
+test('relationship changes wait for confirmation, bind the peer and revision, and skip staff views', async () => {
+  let confirmed = false, handler, staff = false;
+  const calls = [];
+  const { loadRelationships } = functions(['social/relationships.js'], ['loadRelationships'], {
+    meta: () => staff, panelHead: String, confirmAction: async () => confirmed,
+    captureApi: async path => { calls.push(path); return {ok:true,value:{entries:[]}}; },
+    api: async (path,options) => { calls.push([path,options.method,JSON.parse(options.body)]); },
+    wireDeeds: (_, selector, callback) => { handler = callback; }
+  });
+  const slot = {isConnected:true}, person = {id:42, username:'Ada'};
+  await loadRelationships(slot, person, true);
+  const button = {dataset:{relationship:'accept',peer:'99',revision:'7'},closest:()=>null,textContent:'Accept'};
+  await handler(button);
+  assert.deepEqual(calls, ['/api/users/42/relationships']);
+  confirmed = true;
+  await handler(button);
+  assert.deepEqual(calls[1], ['/api/users/99/relationships','PUT',{action:'accept',revision:7}]);
+  staff = true;
+  await loadRelationships(slot, person, true);
+  assert.equal(calls.length, 2);
+});

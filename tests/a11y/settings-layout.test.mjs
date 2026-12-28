@@ -59,7 +59,7 @@ test('language row, six flags, Save and queue tabs fit at phone and desktop size
     assert.equal(marks.length, 6);
     assert.ok(!marks.includes('none'));
     if (!native) {
-      await page.js('document.querySelector(\'.field-menu [lang="it-IT"]\').click()');
+      await page.js('document.querySelector(\'.field-menu .locale-flag[lang="it-IT"]\').click()');
       assert.equal(await page.js('document.querySelector(".language-choice > span").lang'), 'it-IT');
       await page.js('document.querySelector("[data-language] button").click()');
       assert.deepEqual(await page.js('[window.saved,window.chosen]'), [['/api/account/language','PUT','it-IT'],'it-IT']);

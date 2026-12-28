@@ -194,8 +194,9 @@ struct ReportMessageRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReportPlayerRequest {
-    /// `player_name` or `alliance_text`.
+    /// Public subject. Evidence is resolved by the server, never supplied by the reporter.
     kind: String,
+    at: Option<[i32; 3]>,
     target_id: i32,
     reason: String,
     note: Option<String>,
@@ -384,6 +385,29 @@ async fn report_player_handler(
     let (user_id, database) = caller(&user, database)?;
     let note = input.note.as_deref();
     match input.kind.as_str() {
+        "world_name" => {
+            let at = input
+                .at
+                .ok_or_else(|| bad_request("Unknown public report subject"))?;
+            database
+                .report_world_name(user_id, input.target_id, at, reason, note)
+                .await
+        }
+        "player_profile" | "player_bio" => {
+            let kind = if input.kind == "player_bio" {
+                platform_db::ReportedKind::PlayerBio
+            } else {
+                platform_db::ReportedKind::PlayerProfile
+            };
+            database
+                .report_profile(user_id, input.target_id, kind, reason, note)
+                .await
+        }
+        "alliance_name" => {
+            database
+                .report_alliance_content(user_id, input.target_id, true, reason, note)
+                .await
+        }
         "player_name" => {
             database
                 .report_player_name(user_id, input.target_id, reason, note)
@@ -394,7 +418,7 @@ async fn report_player_handler(
                 .report_alliance_text(user_id, input.target_id, reason, note)
                 .await
         }
-        _ => return Err(bad_request("kind must be player_name or alliance_text").into()),
+        _ => return Err(bad_request("Unknown public report subject").into()),
     }
     .map_err(refuse)?;
     Ok(reported())

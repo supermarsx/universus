@@ -91,6 +91,8 @@ Keep at least **two Superadmins** so another person can review grants. The sole-
 
 **Recover access.** In Players, open the personal details of a verified primary account. A local Superadmin can request a password reset email or require a password change at the next login. Both queue a link for delivery to the verified address. The email worker must be configured. Wait five minutes between requests. Clearing the requirement leaves existing reset requests intact. Requiring a change leaves current sessions open. Staff never receive a copy of the reset link.
 
+**Review a content report.** The Reports queue distinguishes a username, a bio, an entire player profile, an alliance name or tag, an alliance description and a planet or moon name. The game records the public text when the report arrives. Compare it with the current profile before acting. Reports about a chat line, private message or circular continue to use their own evidence rules.
+
 **Moderate a public room.** In Chat log, select the universe and the global, trade or help room. Adjust the minimum interval between messages or clear messages through the last message you reviewed. Clearing hides the messages from players and preserves staff evidence. New arrivals stay visible. A player mute can cover one room or all channels.
 
 **Configure bots.** Open a bot from Players to use its roster controls, edit its username or rename its colonies. Selecting a schedule preset rolls new hours. The dice button rolls hours independently. In Game settings, turn on Show bots on the leaderboard to count bots in ordinary standings. Universes inherit the server setting until you override it. The default is off. Season prizes and achievement rarity still exclude bots.

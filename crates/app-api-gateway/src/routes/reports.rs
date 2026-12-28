@@ -220,10 +220,17 @@ async fn get_espionage_handler(
         return universe_required();
     };
     match database
-        .espionage_report_for_user(&user.user_id, universe_id, &report_id)
+        .visible_spy_report(&user.user_id, universe_id, &report_id)
         .await
     {
-        Ok(Some(report)) => success(espionage_payload(&report)),
+        Ok(Some((report, alliance, mine, shared))) => {
+            let mut payload = espionage_payload(&report);
+            if let Some(alliance_id) = alliance {
+                payload["allianceShare"] =
+                    serde_json::json!({"allianceId":alliance_id,"mine":mine,"shared":shared});
+            }
+            success(payload)
+        }
         Ok(None) => not_found("Report not found"),
         Err(error) => failed(&error),
     }

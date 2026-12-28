@@ -221,7 +221,11 @@
       if (!position) { target.innerHTML = ''; return; }
       const slot = slotAt(position);
       const at = { galaxy: view.galaxy, system: view.system, position };
-      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2>${galaxyPlayer(slot)}${slot.moon ? `<p>${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}</p>` : ''}<p class="idle">${worldName(slot) ? `${tipWord(escapeHtml(worldName(slot)), tipCard(worldCard(slot)))} · ` : ''}${escapeHtml(t('gameplay.galaxy.orbit', { distance: numeric(view.star.orbits[position - 1]) }))}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}</section>`;
+      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2>${galaxyPlayer(slot)}${slot.moon ? `<p>${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}</p>` : ''}<p class="idle">${worldName(slot) ? `${tipWord(escapeHtml(worldName(slot)), tipCard(worldCard(slot)))} · ` : ''}${escapeHtml(t('gameplay.galaxy.orbit', { distance: numeric(view.star.orbits[position - 1]) }))}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}${slot.playerId && !slot.isOwn ? `<button type="button" class="secondary compact-button" data-world-report>${escapeHtml(t('social.report.world'))}</button>` : ''}</section>`;
+      $('[data-world-report]', target)?.addEventListener('click', () => openReport({
+        title: t('social.report.world') + ' ' + place(at), address: '/api/player-reports',
+        target: { kind: 'world_name', targetId: Number(slot.playerId), at: [at.galaxy, at.system, at.position] }
+      }));
       if (focus) {
         const card = $('.slot-card', target);
         card.focus({ preventScroll: true });

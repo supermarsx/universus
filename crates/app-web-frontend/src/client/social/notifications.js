@@ -47,6 +47,7 @@
     if (facts.espionageReportId) return `/reports?spy=${id(facts.espionageReportId)}`;
     if (facts.missileReportId) return `/reports?missile=${id(facts.missileReportId)}`;
     if (event === 'joint_attack_invitation') return `/fleet?join=${id(facts.groupId)}`;
+    if (event === 'player_friend_request' || event === 'player_war') return '/players';
     if (event === 'application_received') return '/alliance/manage?tab=applications';
     if (event === 'invited') return '/alliance';
     if (event === 'circular') return '/messages?kind=alliance';

@@ -34,6 +34,20 @@ function tab(server) {
   return { world, ...new Function(...Object.keys(helpers), code)(...Object.values(helpers)) };
 }
 
+test('orders and individual spy reports are reauthorized even within the fresh window', async () => {
+  for (const path of ['/api/alliance/operations', '/api/reports/espionage/7']) {
+    const { world, answers } = tab({ [path]: { orders: 'Only our side' } });
+    let pass = answers.begin();
+    assert.equal((await answers.read(path)).orders, 'Only our side');
+    answers.end(pass);
+    delete world.server[path];
+    pass = answers.begin();
+    await assert.rejects(answers.read(path), { status: 404 });
+    answers.end(pass);
+    assert.deepEqual(world.asked, [path, path]);
+  }
+});
+
 test('a page seen before is drawn from memory, and asked for again at once', async () => {
   const { world, answers } = tab({ '/api/planets': [{ metal: 5 }] });
   let pass = answers.begin();

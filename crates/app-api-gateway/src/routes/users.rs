@@ -21,6 +21,16 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/users/leaderboard", ActorPolicy::Player),
     rule!("GET", "/api/users/me", ActorPolicy::Player),
     rule!("PUT", "/api/users/me/bio", ActorPolicy::Player),
+    rule!(
+        "GET",
+        "/api/users/:user_id/relationships",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "PUT",
+        "/api/users/:user_id/relationships",
+        ActorPolicy::Player
+    ),
     rule!("GET", "/api/users/:user_id/profile", ActorPolicy::Player),
 ];
 
@@ -28,6 +38,10 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/users/me", get(me_handler))
         .route("/api/users/me/bio", put(bio_handler))
+        .route(
+            "/api/users/:user_id/relationships",
+            get(relationships).put(change_relationship),
+        )
         .route("/api/users/leaderboard", get(leaderboard_handler))
         .route("/api/users/:user_id/profile", get(profile_handler))
 }
@@ -56,8 +70,12 @@ async fn me_handler(
         actor.role.to_ascii_lowercase().as_str(),
         "admin" | "superadmin"
     );
-    let identity = json!({
+    // The web client unwraps data. Keep both identity aliases and the legacy
+    // top-level response consistent for permissions and display preferences.
+    let mut identity = json!({
         "id": account.id,
+        "universeId": account.universe_id,
+        "badgeVisibility": account.badge_visibility,
         "combatStyles": account.combat_styles,
         "username": account.username,
         "avatar": account.avatar,
@@ -66,6 +84,13 @@ async fn me_handler(
         "is_admin": is_admin,
         "dark_matter": account.dark_matter,
     });
+    if actor.email.is_some() && (account.can_review_player || account.can_review_chat) {
+        identity["reviewTools"] = json!({
+            "mode": account.review_mode,
+            "player": account.can_review_player,
+            "chat": account.can_review_chat,
+        });
+    }
     let mut answer = json!({
         "id": account.id,
         "universeId": account.universe_id,
@@ -83,12 +108,8 @@ async fn me_handler(
         "user": identity,
         "data": identity,
     });
-    if actor.email.is_some() && (account.can_review_player || account.can_review_chat) {
-        answer["reviewTools"] = json!({
-            "mode": account.review_mode,
-            "player": account.can_review_player,
-            "chat": account.can_review_chat,
-        });
+    if let Some(tools) = identity.get("reviewTools") {
+        answer["reviewTools"] = tools.clone();
     }
     add_standing(&mut answer, &standing);
     Json(answer).into_response()
@@ -166,6 +187,70 @@ async fn bio_handler(
         Ok(Ok(bio)) => success(json!({ "bio": bio })),
         Ok(Err(reason)) => bad_request(&reason),
         Err(error) => unavailable("profile", &error).into_response(),
+    }
+}
+
+async fn relationships(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Extension(claims): Extension<platform_auth::Claims>,
+    Path(wanted): Path<i32>,
+) -> Response {
+    if super::staff_view::is_view(&claims) {
+        return not_found("No such player");
+    }
+    let (database, viewer, universe) = match player(&user.user_id, db).await {
+        Ok(found) => found,
+        Err(refused) => return refused.into_response(),
+    };
+    match database
+        .player_relationships(viewer, wanted, universe)
+        .await
+    {
+        Ok(Some(data)) => {
+            let mut response = success(data);
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("private, no-store"),
+            );
+            response
+        }
+        Ok(None) => not_found("No such player"),
+        Err(error) => unavailable("relationships", &error).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RelationshipInput {
+    action: String,
+    revision: Option<i32>,
+}
+
+async fn change_relationship(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Extension(claims): Extension<platform_auth::Claims>,
+    Path(wanted): Path<i32>,
+    payload: Result<Json<RelationshipInput>, JsonRejection>,
+) -> Response {
+    if super::staff_view::is_view(&claims) {
+        return not_found("No such player");
+    }
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid request body");
+    };
+    let (database, viewer, universe) = match player(&user.user_id, db).await {
+        Ok(found) => found,
+        Err(refused) => return refused.into_response(),
+    };
+    match database
+        .change_player_relationship(viewer, wanted, universe, &input.action, input.revision)
+        .await
+    {
+        Ok(true) => success(json!({})),
+        Ok(false) => bad_request("Relationship unavailable"),
+        Err(error) => unavailable("relationships", &error).into_response(),
     }
 }
 

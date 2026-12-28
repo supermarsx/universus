@@ -825,3 +825,67 @@ async fn bot_visibility_follows_staff_settings_and_invalidates_cached_orders() {
         );
     }
 }
+
+#[tokio::test]
+async fn player_relationships_need_consent_and_respect_blocks() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let cy = sign_in(&db, "Cyrus", "player").await;
+    let a = format!("/api/users/{}/relationships", ada.id);
+    let b = format!("/api/users/{}/relationships", ben.id);
+    let from_ada = |body| call(&app, "PUT", &b, &ada, Some(body));
+    let from_ben = |body| call(&app, "PUT", &a, &ben, Some(body));
+    let request = json!({"action":"request"});
+    assert_eq!(
+        call(&app, "PUT", &a, &ada, Some(request.clone())).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(from_ada(request.clone()).await.0, StatusCode::OK);
+    let entries = read(&app, &b, &ben).await["data"]["entries"].clone();
+    assert_eq!(entries[0]["state"], "request");
+    assert_eq!(entries[0]["incoming"], true);
+    let revision = &entries[0]["revision"];
+    let command = |action: &str| json!({"action":action,"revision":revision});
+    assert_eq!(from_ada(command("accept")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(from_ben(command("share")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(from_ben(command("accept")).await.0, StatusCode::OK);
+    assert_eq!(from_ada(command("share")).await.0, StatusCode::OK);
+    assert_eq!(read(&app, &b, &cy).await["data"]["entries"], json!([]));
+    assert_eq!(from_ben(command("share")).await.0, StatusCode::OK);
+    let public = read(&app, &b, &cy).await["data"]["entries"].clone();
+    assert_eq!(public[0]["state"], "friends");
+    assert!(public[0].get("revision").is_none());
+    assert_eq!(from_ben(command("hide")).await.0, StatusCode::OK);
+    assert_eq!(read(&app, &b, &cy).await["data"]["entries"], json!([]));
+    assert_eq!(from_ben(command("cancel")).await.0, StatusCode::OK);
+    assert_eq!(from_ada(request.clone()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(from_ben(json!({"action":"war"})).await.0, StatusCode::OK);
+    assert_eq!(
+        read(&app, &a, &ada).await["data"]["entries"][0]["state"],
+        "war"
+    );
+    assert_eq!(from_ben(command("cancel")).await.0, StatusCode::BAD_REQUEST);
+    run(
+        &db,
+        &format!(
+            "INSERT INTO player_blocks(user_id,blocked_user_id,block_scope) VALUES ({},{},'chat')",
+            ada.id, ben.id
+        ),
+    )
+    .await;
+    assert_eq!(read(&app, &a, &ada).await["data"]["entries"], json!([]));
+    assert_eq!(from_ben(request.clone()).await.0, StatusCode::BAD_REQUEST);
+    run(
+        &db,
+        &format!(
+            "DELETE FROM player_blocks WHERE user_id={0};
+      INSERT INTO theme_preferences (user_id,dm_privacy) VALUES ({0},'nobody')
+      ON CONFLICT (user_id) DO UPDATE SET dm_privacy='nobody'",
+            ada.id
+        ),
+    )
+    .await;
+    assert_eq!(from_ben(request).await.0, StatusCode::BAD_REQUEST);
+}

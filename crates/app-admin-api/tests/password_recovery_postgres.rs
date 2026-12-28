@@ -95,7 +95,7 @@ async fn state(sql: &tokio_postgres::Client, id: i32) -> (bool, bool, bool) {
 #[tokio::test]
 async fn password_recovery_is_scoped_to_the_verified_address_and_rate_limited() {
     let db = TestDatabase::create().await;
-    let sql = db.client().await;
+    let mut sql = db.client().await;
     let key = platform_db::CommunicationEvidenceKey::new(vec![7; 32]).unwrap();
     let app = app_admin_api::build_router(
         AppState::new(db.database()).with_evidence_key(Some(key.clone())),
@@ -171,10 +171,7 @@ async fn password_recovery_is_scoped_to_the_verified_address_and_rate_limited() 
         )
         .await
         .unwrap();
-    assert_eq!(
-        before.get::<_, Value>(0),
-        json!({"changeOnLogin":false})
-    );
+    assert_eq!(before.get::<_, Value>(0), json!({"changeOnLogin":false}));
     assert_eq!(
         before.get::<_, Value>(1),
         json!({"resetQueued":true,"changeOnLogin":true})
@@ -211,11 +208,20 @@ async fn password_recovery_is_scoped_to_the_verified_address_and_rate_limited() 
     let (status, reply) = call(&app, &route, &admin, request("send")).await;
     assert_eq!(status, 200, "{reply}");
     assert_eq!(state(&sql, id).await, (false, true, true));
-    sql.execute(
+    let tx = sql.transaction().await.unwrap();
+    tx.query_one(
+        "SELECT set_config('app.communication_actor_subject_hmac',repeat('c',64),true),
+                set_config('app.communication_change_reason','test.address_change',true)",
+        &[],
+    )
+    .await
+    .unwrap();
+    tx.execute(
         "UPDATE users SET email='replacement@example.test' WHERE id=$1",
         &[&id],
     )
     .await
     .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(state(&sql, id).await, (false, false, true));
 }

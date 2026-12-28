@@ -124,7 +124,7 @@
       listen(document, 'pointerdown', event => { if (!menu.contains(event.target) && event.target !== field) close(); });
       listen(document, 'focusin', event => { if (!menu.contains(event.target)) close(); });
       listen(forced, 'change', () => close(true));
-      listen(menu, 'click', event => choose(items.find(item => item.row === event.target)));
+      listen(menu, 'click', event => choose(items.find(item => item.row.contains(event.target))));
       listen(menu, 'keydown', event => {
         if (event.key === 'Tab') { close(true); return; }
         if (event.metaKey || event.ctrlKey || event.isComposing) return;

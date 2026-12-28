@@ -42,19 +42,31 @@ async fn review_shortcuts_require_current_permissions_and_remember_display_only(
     assert_eq!(put(&app, &player, CHOICE, highlighted.clone()).await.0, 400);
     assert_eq!(get(&app, &staff, CHOICE).await["reviewMode"], "normal");
     assert_eq!(put(&app, &staff, CHOICE, highlighted).await.0, 200);
+    let (status, account) = call(&app, "GET", me, &staff, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let data = &account["data"];
+    assert_eq!(data["id"], staff.id);
+    assert_eq!(data["universeId"], 1);
+    assert_eq!(data, &account["user"]);
+    assert_eq!(data["reviewTools"], account["reviewTools"]);
     assert_eq!(
-        get(&app, &staff, me).await["reviewTools"],
+        data["reviewTools"],
         json!({"player":true, "chat":true, "mode":"highlight"})
     );
     let (_, unchanged) = put(&app, &staff, CHOICE, json!({"chatUnread":false})).await;
     assert_eq!(unchanged["reviewMode"], "highlight");
     assert_eq!(
-        put(&app, &staff, CHOICE, json!({"reviewMode":"edit"})).await.0,
+        put(&app, &staff, CHOICE, json!({"reviewMode":"edit"}))
+            .await
+            .0,
         400
     );
     db.client()
         .await
-        .execute("DELETE FROM staff_role_grants WHERE user_id = $1", &[&staff.id])
+        .execute(
+            "DELETE FROM staff_role_grants WHERE user_id = $1",
+            &[&staff.id],
+        )
         .await
         .unwrap();
     assert!(get(&app, &staff, me).await["reviewTools"].is_null());

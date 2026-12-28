@@ -198,7 +198,7 @@
     draw();
   }
 
-  function showSpying(target, report) {
+  function showSpying(target, report, root) {
     const part = (title, contents, hidden) => `<section class="panel"><h2>${escapeHtml(title)}</h2>${hidden ? `<p class="plan-hint">${icon('lock')}<span>${escapeHtml(t('gameplay.reports.not_seen'))}</span></p>` : contents}</section>`;
     const levels = (values, prefix, nameOf) => {
       const entries = presentUnits(values);
@@ -208,6 +208,16 @@
     const hides = (name) => report.unknown.includes(name);
     target.innerHTML = `<section class="battle-head"><p>${moment(report.createdAt)} · ${galaxyLink(at)} · ${escapeHtml(placeKind(at.kind))}</p><h2 dir="auto">${markBots(at.username ?? t('gameplay.reports.unknown_player'))}</h2><p>${escapeHtml(t('gameplay.reports.probes', { count: numeric(report.probesSent) }))}</p><div class="button-row">${fightAgain(at, at.kind)}<a class="button secondary compact" href="/simulator?spy=${id(report.reportId)}">${escapeHtml(t('page.simulator'))}</a><a class="button secondary compact" href="/fleet?mission=espionage&to=${placeKey(at)}&kind=${escapeHtml(at.kind)}">${icon('m-espionage')}<span>${escapeHtml(missionName('espionage'))}</span></a></div></section>
       <div class="columns">${part(t('gameplay.reports.resources'), costList(report.resources || {}), !report.resources)}${part(t('gameplay.fleet.ships_label'), unitTiles(report.ships, t('gameplay.reports.nothing')), hides('ships'))}${part(t('page.defences'), unitTiles(report.defenses, t('gameplay.reports.nothing')), hides('defenses'))}${part(t('page.buildings'), levels(report.buildings, 'b', buildingName), hides('buildings'))}${part(t('page.research'), levels(report.research, 't', techName), hides('research'))}</div>`;
+    const share = report.allianceShare;
+    if (!share) return;
+    const label = t(share.shared ? 'social.ops.unshare' : 'social.ops.share');
+    $('.battle-head .button-row', target).insertAdjacentHTML('beforeend', `<a class="button secondary compact" href="/alliance/wars">${escapeHtml(t('social.ops.intel'))}</a>
+      ${share.mine ? `<button type="button" class="secondary compact" data-share-spy>${escapeHtml(label)}</button>` : ''}`);
+    if (share.mine) wireDeeds(target, '[data-share-spy]', async () => {
+      if (!share.shared && !await confirmAction({ title: label, text: t('social.ops.consent'), confirm: label })) return '';
+      await send('/api/alliance/operations', { action: 'share', allianceId: share.allianceId, reportId: report.reportId, enabled: !share.shared });
+      return t('social.saved');
+    }, () => loadReports(root));
   }
 
   function showMissiles(target, report) {

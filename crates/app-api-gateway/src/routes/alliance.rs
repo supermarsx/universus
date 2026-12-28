@@ -107,6 +107,8 @@ pub const POLICIES: &[RouteAuthorization] = &[
         ActorPolicy::Player
     ),
     rule!("POST", "/api/alliance/circulars", ActorPolicy::Player),
+    rule!("GET", "/api/alliance/operations", ActorPolicy::Player),
+    rule!("POST", "/api/alliance/operations", ActorPolicy::Player),
     rule!("GET", "/api/alliance/diplomacy", ActorPolicy::Player),
     rule!("POST", "/api/alliance/diplomacy/pacts", ActorPolicy::Player),
     rule!(
@@ -200,6 +202,10 @@ pub fn router() -> Router {
             post(decline_invitation_handler),
         )
         .route("/api/alliance/circulars", post(circular_handler))
+        .route(
+            "/api/alliance/operations",
+            get(operations).post(change_operations),
+        )
         .route("/api/alliance/diplomacy", get(diplomacy_handler))
         .route("/api/alliance/diplomacy/pacts", post(propose_pact_handler))
         .route(
@@ -390,6 +396,8 @@ struct TransferShips {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProfilePayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public_relations: Option<Value>,
     id: i32,
     name: String,
     tag: String,
@@ -409,6 +417,7 @@ struct ProfilePayload {
 impl From<AllianceProfileRow> for ProfilePayload {
     fn from(row: AllianceProfileRow) -> Self {
         Self {
+            public_relations: None,
             logo_url: row.has_uploaded_logo.then(|| {
                 format!(
                     "/api/alliances/{}/logo?universe={}",
@@ -598,7 +607,13 @@ async fn profile_handler(
         .alliance_profile(user_id, id(&alliance_id)?)
         .await
         .map_err(refuse)?;
-    Ok(success(ProfilePayload::from(row)))
+    let relations = database
+        .public_alliance_relations(row.id, row.universe_id)
+        .await
+        .map_err(refuse)?;
+    let mut payload = ProfilePayload::from(row);
+    payload.public_relations = relations;
+    Ok(success(payload))
 }
 
 async fn roster_handler(
@@ -666,8 +681,14 @@ async fn apply_handler(
 async fn home_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
     let (user_id, database) = caller(&user, db)?;
     let home = database.alliance_home(user_id).await.map_err(refuse)?;
+    let relations = database
+        .public_alliance_relations(home.profile.id, home.profile.universe_id)
+        .await
+        .map_err(refuse)?;
+    let mut profile = ProfilePayload::from(home.profile);
+    profile.public_relations = relations;
     Ok(success(HomePayload {
-        profile: home.profile.into(),
+        profile,
         my_rank: home.my_rank,
         my_rights: home.my_rights,
         logo_presets: &LOGO_PRESETS,
@@ -987,6 +1008,74 @@ async fn circular_handler(
 // ---------------------------------------------------------------------------
 // Diplomacy
 // ---------------------------------------------------------------------------
+
+async fn operations(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+    let (user, database) = caller(&user, db)?;
+    Ok(success(
+        database.alliance_operations(user).await.map_err(refuse)?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum OperationsRequest {
+    Orders {
+        alliance_id: i32,
+        war_id: i32,
+        orders: String,
+        previous: String,
+    },
+    Share {
+        alliance_id: i32,
+        report_id: i32,
+        enabled: bool,
+    },
+    Publish {
+        alliance_id: i32,
+        enabled: bool,
+    },
+}
+
+async fn change_operations(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<OperationsRequest>,
+) -> Handled {
+    let (user, db) = caller(&user, db)?;
+    match body(payload)? {
+        OperationsRequest::Orders {
+            alliance_id,
+            war_id,
+            orders,
+            previous,
+        } => {
+            db.set_alliance_orders(user, alliance_id, war_id, &orders, &previous)
+                .await
+        }
+        OperationsRequest::Share {
+            alliance_id,
+            report_id,
+            enabled,
+        } => {
+            db.share_alliance_intelligence(user, alliance_id, report_id, enabled)
+                .await
+        }
+        OperationsRequest::Publish {
+            alliance_id,
+            enabled,
+        } => {
+            db.publish_alliance_relations(user, alliance_id, enabled)
+                .await
+        }
+    }
+    .map_err(refuse)?;
+    Ok(done())
+}
 
 /// `relations` holds every pact and open war in one list; the details follow.
 async fn diplomacy_handler(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {

@@ -143,14 +143,14 @@ const COMBAT_SOURCE: &str = "FROM seen
         ON defender.id = report.defender_id AND defender.privacy_erased_at IS NULL
     WHERE report.universe_id = $1";
 
-const ESPIONAGE_SELECT: &str = "SELECT report.id, target.username, report.target_kind,
+const ESPIONAGE_SELECT: &str = "SELECT report.id, report.spy_id, report.target_owner_id, report.shared_alliance_id, target.username, report.target_kind,
         EXTRACT(EPOCH FROM report.created_at)::BIGINT AS created_at_unix,
         report.target_galaxy, report.target_system, report.target_position,
         report.detail_level, report.probes_sent,
         report.resources, report.ships, report.defenses, report.buildings, report.research
     FROM espionage_reports AS report
     JOIN users AS target ON target.id = report.target_owner_id
-    WHERE report.universe_id = $1 AND report.spy_id = $2";
+    WHERE report.universe_id = $1";
 
 impl Database {
     /// Battles the player took part in, newest first. `before` continues after
@@ -408,7 +408,7 @@ impl Database {
         client
             .query(
                 &format!(
-                    "{ESPIONAGE_SELECT} AND {}
+                    "{ESPIONAGE_SELECT} AND report.spy_id = $2 AND {}
                      ORDER BY report.created_at DESC, report.id DESC LIMIT $4",
                     older_than("espionage_reports", "report.", "created_at", "$3::INTEGER")
                 ),
@@ -422,6 +422,39 @@ impl Database {
             .await
             .map(|rows| rows.iter().map(map_espionage_report).collect())
             .map_err(|error| error.to_string())
+    }
+
+    /// One detail view. A share is a reference to the original, never a copy.
+    /// Both sides' current membership and account visibility are read in this statement.
+    pub async fn visible_spy_report(
+        &self,
+        user_id: &str,
+        universe: i64,
+        report_id: &str,
+    ) -> DbResult<Option<(EspionageReportRow, Option<i32>, bool, bool)>> {
+        let (Ok(user), Ok(report)) = (user_id.parse::<i32>(), report_id.parse::<i32>()) else {
+            return Ok(None);
+        };
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        let row=client.query_opt(&format!(
+            "WITH candidate AS ({ESPIONAGE_SELECT} AND report.id=$3)
+             SELECT candidate.*, a.id AS alliance_id
+             FROM candidate JOIN users viewer ON viewer.id=$2 AND viewer.universe_id=$1
+             LEFT JOIN alliance_members m ON m.user_id=viewer.id
+             LEFT JOIN alliances a ON a.id=m.alliance_id AND a.universe_id=$1 AND a.disbanded_at IS NULL
+             WHERE candidate.spy_id=$2 OR (
+               candidate.shared_alliance_id=a.id AND viewer.privacy_erased_at IS NULL
+               AND NOT viewer.privacy_erasure_pending AND NOT viewer.privacy_restriction_active
+               AND EXISTS (SELECT 1 FROM alliance_members source WHERE source.alliance_id=a.id AND source.user_id=candidate.spy_id)
+               AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (candidate.spy_id,candidate.target_owner_id)
+                   AND (u.privacy_erased_at IS NOT NULL OR u.privacy_erasure_pending OR u.privacy_restriction_active)))"
+        ), &[&universe,&user,&report]).await.map_err(|e|e.to_string())?;
+        Ok(row.map(|r| {
+            let mine = r.get::<_, i32>("spy_id") == user;
+            let alliance: Option<i32> = r.get("alliance_id");
+            let shared = r.get::<_, Option<i32>>("shared_alliance_id").is_some();
+            (map_espionage_report(&r), alliance, mine, shared)
+        }))
     }
 
     /// One espionage report, only for the spy.
@@ -438,7 +471,7 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         client
             .query_opt(
-                &format!("{ESPIONAGE_SELECT} AND report.id = $3"),
+                &format!("{ESPIONAGE_SELECT} AND report.spy_id = $2 AND report.id = $3"),
                 &[&universe_id, &user_id, &report_id],
             )
             .await

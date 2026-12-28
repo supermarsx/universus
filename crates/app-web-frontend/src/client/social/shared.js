@@ -276,13 +276,17 @@ ${escapeHtml(value ?? '')}</textarea>
 
   const REPORT_REASONS = ['insult', 'harassment', 'spam', 'illegal', 'real_money', 'other'];
   /** `address` takes `{ reason, note }` and what is in `target`. */
-  function openReport({ title, address, target = {} }) {
+  function openReport({ title, address, target = {}, subjects = [] }) {
+    const subject = subjects.length ? choiceHtml({
+      fieldId: 'report-subject', name: 'kind', label: t('social.report.subject'),
+      options: subjects, value: target.kind
+    }) : '';
     formDialog({
       title, text: t('social.report.text'), submit: t('social.report.send'), danger: true,
-      fields: choiceHtml({ fieldId: 'report-reason', name: 'reason', label: t('social.report.reason'), empty: t('social.choose'), options: REPORT_REASONS.map((reason) => [reason, t(`social.report.reason_${reason}`)]) })
+      fields: subject + choiceHtml({ fieldId: 'report-reason', name: 'reason', label: t('social.report.reason'), empty: t('social.choose'), options: REPORT_REASONS.map((reason) => [reason, t(`social.report.reason_${reason}`)]) })
         + fieldHtml({ fieldId: 'report-note', name: 'note', label: t('social.report.note'), kind: 'textarea', rows: 3, max: 500, required: false }),
       task: async (inputs) => {
-        await send(address, { ...target, reason: inputs.reason.value, ...(inputs.note.value.trim() ? { note: inputs.note.value.trim() } : {}) });
+        await send(address, { ...target, ...(subjects.length ? { kind: inputs.kind.value } : {}), reason: inputs.reason.value, ...(inputs.note.value.trim() ? { note: inputs.note.value.trim() } : {}) });
         return t('social.report.done');
       }
     });

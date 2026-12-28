@@ -143,8 +143,9 @@
       root.innerHTML = `
         <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}${player.staffBadge ? ' ' + chatBadge(player.staffBadge) : ''}<span data-profile-flag>${profileFlag(player.flag)}</span></h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
           <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}${!isMe && me.reviewTools ? staffReview.control(me, Number(player.id)) : ''}</div></section>
-        ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio aria-controls="profile-editor">${escapeHtml(t('social.profile.edit_bio'))}</button>` : '')}
+        ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio aria-controls="profile-editor">${escapeHtml(t('social.profile.edit_bio'))}</button>` : `<button type="button" class="secondary compact-button" data-report-bio>${escapeHtml(t('social.report.bio_action'))}</button>`)}
           <div class="community-output" data-bio>${player.bio ? communityText(player.bio, true) : emptyState(t('social.profile.empty_bio'))}</div>${isMe ? '<form id="profile-editor" method="post" hidden novalidate></form>' : ''}</section>` : ''}
+        <div data-relationships></div>
         ${isMe ? '' : profileReports(player.spyReports)}
         <div class="columns"><section class="panel">${panelHead(t('social.profile.standing'))}${dataTable({
           caption: t('social.profile.standing_caption'), rows: SCORE_KINDS, empty: '', columns: [
@@ -156,8 +157,16 @@
         <section class="panel">${panelHead(t('page.achievements'))}<p class="big-number">${escapeHtml(t('social.achievements.points', { count: numeric(player.achievementPoints) }))}</p><p>${escapeHtml(t('social.profile.earned', { count: numeric(player.achievementsEarned) }))}</p>${recentMilestones(player.recentAchievements)}<h3>${escapeHtml(t('social.badges'))}</h3>${player.badges.length ? badgeTiles(player.badges) : emptyState(t('social.profile.no_badges'))}</section></div>`;
       wireCommunityText(root);
       if (isMe) wireProfileEditor(root, player);
+      loadRelationships($('[data-relationships]', root), player, isMe);
       $('[data-block]', root)?.addEventListener('click', () => openBlock(player.username, reload, block || player.id));
-      $('[data-report]', root)?.addEventListener('click', () => openReport({ title: t('social.report.name_title', { name: player.username }), address: '/api/player-reports', target: { kind: 'player_name', targetId: player.id } }));
+      const report = kind => openReport({
+        title: t('social.report.name_title', { name: player.username }), address: '/api/player-reports',
+        target: { kind, targetId: player.id },
+        subjects: [['player_profile', t('social.report.profile')], ['player_name', t('social.report.username')],
+          ...(player.bio ? [['player_bio', t('social.profile.bio')]] : [])]
+      });
+      $('[data-report]', root)?.addEventListener('click', () => report('player_profile'));
+      $('[data-report-bio]', root)?.addEventListener('click', () => report('player_bio'));
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }

@@ -1178,7 +1178,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Kept("A record of two alliances, by number only.")])
         .months_if(Category::GameHistory, "terminated_at", "terminated_at IS NOT NULL"),
     table("alliance_wars", "Wars between alliances.")
-        .personal(&["declaration_message"])
+        .personal(&["declaration_message", "attacker_orders", "defender_orders"])
         .not_exported("It belongs to the alliances. Your battles in it are in the export.")
         .erase(&[Erase::Kept("A record of two alliances.")])
         // Its battles go with it, so it waits for the last of them.
@@ -1493,6 +1493,12 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         ])
         .months_if(Category::Moderation, "closed_at", "status = 'closed'")
         .codes(&["subject_kind", "subject_id", "status", "decision"]),
+    table("player_relationships", "Player friendship requests, friendships and declarations of war.")
+        .people(&["user_id", "other_id"])
+        .rows("relationships", "user_id = $1 OR other_id = $1", &["user_public", "other_public"])
+        .erase(&[Erase::Delete("user_id = $1 OR other_id = $1")])
+        .account()
+        .codes(&["state"]),
     table("player_blocks", "Whom a player does not want to hear from.")
         .people(&["user_id", "blocked_user_id"])
         .personal(&["reason"])

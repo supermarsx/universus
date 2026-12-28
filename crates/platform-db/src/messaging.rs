@@ -616,6 +616,30 @@ impl Database {
         reason: ReportReason,
         note: Option<&str>,
     ) -> MessagingResult<i64> {
+        self.report_profile(
+            reporter_id,
+            player_id,
+            ReportedKind::PlayerName,
+            reason,
+            note,
+        )
+        .await
+    }
+
+    pub async fn report_profile(
+        &self,
+        reporter_id: i32,
+        player_id: i32,
+        kind: ReportedKind,
+        reason: ReportReason,
+        note: Option<&str>,
+    ) -> MessagingResult<i64> {
+        if !matches!(
+            kind,
+            ReportedKind::PlayerName | ReportedKind::PlayerBio | ReportedKind::PlayerProfile
+        ) {
+            return Err(MessagingError::Invalid("Invalid profile subject".into()));
+        }
         let mut client = self.pool.get().await?;
         let transaction = client.transaction().await?;
         let universe_id = lock_player(&transaction, reporter_id).await?;
@@ -624,21 +648,39 @@ impl Database {
                 "You cannot report yourself".to_string(),
             ));
         }
-        let name = transaction
+        let row = transaction
             .query_opt(
-                "SELECT username FROM users
-                 WHERE id = $1 AND universe_id = $2 AND privacy_erased_at IS NULL
-                 FOR KEY SHARE",
+                "SELECT username::text, COALESCE(bio,'') AS bio, profile_flag,
+                    (SELECT cosmetic_code FROM player_cosmetics
+                     WHERE user_id = users.id AND kind = 'avatar' AND worn) AS avatar
+             FROM users WHERE id=$1 AND universe_id=$2 AND privacy_erased_at IS NULL
+               AND NOT privacy_erasure_pending AND NOT privacy_restriction_active
+               AND deleted_at IS NULL AND account_status IS DISTINCT FROM 'deleted'
+             FOR SHARE",
                 &[&player_id, &universe_id],
             )
             .await?
-            .ok_or(MessagingError::NotFound("Player"))?
-            .get::<_, String>("username");
+            .ok_or(MessagingError::NotFound("Player"))?;
+        let name = match kind {
+            ReportedKind::PlayerName => row.get::<_, String>("username"),
+            ReportedKind::PlayerBio => row.get::<_, String>("bio"),
+            _ => format!(
+                "{}\n{} · {}\n{}",
+                row.get::<_, String>("username"),
+                row.get::<_, Option<String>>("profile_flag")
+                    .unwrap_or_default(),
+                row.get::<_, Option<String>>("avatar").unwrap_or_default(),
+                row.get::<_, String>("bio")
+            ),
+        };
+        if name.trim().is_empty() {
+            return Err(MessagingError::NotFound("Player"));
+        }
         let case_id = file_player_report(
             &transaction,
             &PlayerReport {
                 reporter_id,
-                kind: ReportedKind::PlayerName,
+                kind,
                 subject_id: i64::from(player_id),
                 accused_id: Some(player_id),
                 reason,
@@ -651,11 +693,67 @@ impl Database {
         Ok(case_id)
     }
 
+    /// Match both coordinates and owner. A stale selection must never report
+    /// the next player who colonized a position.
+    pub async fn report_world_name(
+        &self,
+        reporter_id: i32,
+        player_id: i32,
+        at: [i32; 3],
+        reason: ReportReason,
+        note: Option<&str>,
+    ) -> MessagingResult<i64> {
+        if reporter_id == player_id {
+            return Err(MessagingError::Invalid(
+                "You cannot report yourself".to_string(),
+            ));
+        }
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        let universe = lock_player(&tx, reporter_id).await?;
+        let row=tx.query_opt(
+            "SELECT p.id, concat('[',p.galaxy,':',p.system,':',p.position,'] ',p.name,
+                    chr(10) || m.name) AS shown
+             FROM planets p JOIN users u ON u.id=p.user_id AND u.universe_id=p.universe_id
+             LEFT JOIN moons m ON m.planet_id=p.id AND m.destroyed_at IS NULL
+             WHERE p.universe_id=$1 AND p.user_id=$2 AND p.galaxy=$3 AND p.system=$4 AND p.position=$5
+               AND u.privacy_erased_at IS NULL AND NOT u.privacy_restriction_active AND NOT u.privacy_erasure_pending
+               AND u.deleted_at IS NULL AND u.account_status IS DISTINCT FROM 'deleted' FOR SHARE OF p",
+            &[&universe,&player_id,&at[0],&at[1],&at[2]]).await?.ok_or(MessagingError::NotFound("Planet"))?;
+        let id = file_player_report(
+            &tx,
+            &PlayerReport {
+                reporter_id,
+                kind: ReportedKind::WorldName,
+                subject_id: i64::from(row.get::<_, i32>("id")),
+                accused_id: Some(player_id),
+                reason,
+                note,
+                reported_text: Some(row.get("shown")),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
     /// Reports the name, tag and description of an alliance of the caller's universe.
     pub async fn report_alliance_text(
         &self,
         reporter_id: i32,
         alliance_id: i32,
+        reason: ReportReason,
+        note: Option<&str>,
+    ) -> MessagingResult<i64> {
+        self.report_alliance_content(reporter_id, alliance_id, false, reason, note)
+            .await
+    }
+
+    pub async fn report_alliance_content(
+        &self,
+        reporter_id: i32,
+        alliance_id: i32,
+        name_only: bool,
         reason: ReportReason,
         note: Option<&str>,
     ) -> MessagingResult<i64> {
@@ -666,13 +764,13 @@ impl Database {
             .query_opt(
                 "SELECT alliance.founder_id,
                         concat('[', alliance.tag, '] ', alliance.name,
-                               chr(10) || NULLIF(alliance.description, '')) AS shown
+                               CASE WHEN NOT $3 THEN chr(10) || NULLIF(alliance.description, '') END) AS shown
                  FROM alliances AS alliance
                  JOIN users AS founder ON founder.id = alliance.founder_id
                  WHERE alliance.id = $1 AND founder.universe_id = $2
                    AND founder.privacy_erased_at IS NULL AND alliance.disbanded_at IS NULL
-                 FOR KEY SHARE OF founder",
-                &[&alliance_id, &universe_id],
+                 FOR SHARE OF alliance, founder",
+                &[&alliance_id, &universe_id, &name_only],
             )
             .await?
             .ok_or(MessagingError::NotFound("Alliance"))?;
@@ -680,7 +778,11 @@ impl Database {
             &transaction,
             &PlayerReport {
                 reporter_id,
-                kind: ReportedKind::AllianceText,
+                kind: if name_only {
+                    ReportedKind::AllianceName
+                } else {
+                    ReportedKind::AllianceText
+                },
                 subject_id: i64::from(alliance_id),
                 accused_id: Some(alliance.get("founder_id")),
                 reason,
@@ -704,6 +806,10 @@ pub enum ReportedKind {
     AllianceCircular,
     ChatLine,
     PlayerName,
+    PlayerProfile,
+    PlayerBio,
+    WorldName,
+    AllianceName,
     AllianceText,
 }
 
@@ -714,6 +820,10 @@ impl ReportedKind {
             Self::AllianceCircular => "alliance_circular",
             Self::ChatLine => "chat_line",
             Self::PlayerName => "player_name",
+            Self::PlayerProfile => "player_profile",
+            Self::PlayerBio => "player_bio",
+            Self::WorldName => "world_name",
+            Self::AllianceName => "alliance_name",
             Self::AllianceText => "alliance_text",
         }
     }

@@ -21,6 +21,7 @@ mod galaxy;
 mod gameplay;
 mod home_debris;
 mod leaderboard;
+mod relationships;
 mod leases;
 mod live;
 mod marketplace;
