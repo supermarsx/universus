@@ -185,7 +185,7 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
 .order-card { grid-template-rows: auto auto 1fr; align-content: start; }
 /* The hourglass is the wait for stock. The clock is the duration of the work. */
 .order-wait, .wait-ways { display: flex; flex-wrap: wrap; gap: var(--badge-gap); align-items: center; min-width: 0; }
-.order-wait:has([data-mark][hidden] + [hidden]) { display: none; }
+.order-wait:has([data-storage-needs][hidden]):has([data-mark][hidden] + [hidden]) { display: none; }
 .order-wait .wait-mark { --badge-tone: var(--sun-bright); cursor: help; }
 .order-wait .wait-mark:is(:hover, :focus-visible) { color: var(--badge-tone); background: var(--hover); }
 .order-wait.is-stuck .wait-mark { --badge-tone: var(--warn); }
@@ -245,7 +245,7 @@ td .storage-line { min-width: 6.5rem; }
 .requirements .need-badge .icon { margin: 0; flex: none; }
 .need-badge .need-count { --badge-tone: var(--warn); }
 .requirements .need-badge:is(:hover, :focus-visible, [aria-describedby]) .need-count { border-color: var(--warn); }
-.requirements li:has(.need-badge) { align-items: center; }
+.requirements li:has(.need-badge) { align-items: center; flex-wrap: wrap; gap: var(--badge-gap); }
 .requirements li { min-width: 0; max-width: 100%; display: flex; align-items: start; gap: var(--space-2); }
 .requirements .icon { width: .95rem; height: .95rem; margin-block-start: .15rem; color: var(--warn); }
 .requirements .is-met .icon { color: var(--good); }

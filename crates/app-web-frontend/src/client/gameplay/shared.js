@@ -65,11 +65,11 @@
   /** What is missing for a building, technology or unit, from the tech tree. */
   const requirementName = (requirement) => (texts[`gameplay.tech.${ruleKey(requirement.id)}`] ? techName(requirement.id) : buildingName(requirement.id));
   const requirementText = (item) => t('gameplay.requirement', { name: requirementName(item), level: numeric(item.level), current: numeric(item.currentLevel) });
-  function requirementList(requirements, { onlyMissing = false } = {}) {
+  function requirementList(requirements, { onlyMissing = false, storage = '' } = {}) {
     const missing = requirements.filter(item => !item.met);
     const complete = onlyMissing ? '' : requirements.filter(item => item.met).map(item =>
       `<li class="is-met">${icon('check')}<span>${escapeHtml(requirementText(item))}</span></li>`).join('');
-    if (!missing.length) return complete ? `<ul class="requirements">${complete}</ul>` : '';
+    if (!missing.length && !storage) return complete ? `<ul class="requirements">${complete}</ul>` : '';
     const title = t('gameplay.missing_requirements');
     const rows = missing.flatMap(item => {
       const current = numeric(item.currentLevel);
@@ -81,7 +81,8 @@
     const text = t('gameplay.levels.current') + ' → ' + t('gameplay.required_level');
     const tip = tipCard({ icon: 'lock', title, text, rows });
     const label = [title, missing.length, ...missing.map(requirementText)].join(' · ');
-    return `<ul class="requirements"><li><span class="order-caption">${escapeHtml(title)}</span><button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}><span class="need-count">${icon('lock')}<bdi>${missing.length}</bdi></span></button></li>${complete}</ul>`;
+    const lock = missing.length ? `<button type="button" class="tip-word need-badge" aria-label="${escapeHtml(label)}"${tip}><span class="need-count">${icon('lock')}<bdi>${missing.length}</bdi></span></button>` : '';
+    return `<ul class="requirements"><li><span class="order-caption">${escapeHtml(title)}</span>${lock}${storage}</li>${complete}</ul>`;
   }
 
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
@@ -392,7 +393,7 @@
     symbol, title, about, key: ruleKey(node.id), locked: true, stock,
     cost: option ? { metal: option.metal, crystal: option.crystal, deuterium: option.deuterium } : null,
     badge: `<span class="status-chip locked">${escapeHtml(t('gameplay.locked'))}</span>`,
-    body: requirementList(node.requirements, { onlyMissing: true })
+    body: requirementList(node.requirements, { onlyMissing: true, storage: storageNeed(option, stock) })
   });
 
   /** `order(unit, quantity)` sends it. Shows the total before that, live. */

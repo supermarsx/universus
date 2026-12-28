@@ -18,7 +18,7 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
   await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.js(`document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">'`);
   await page.js(`(() => {
-    const texts = ${read('locales/en-US/gameplay.json')};
+    const texts = { ...${read('locales/en-US/gameplay.json')}, ...${read('locales/en-US/forecast.json')} };
     const language = 'en-US', signedOutHandlers = new Set(), numeric = Number;
     const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
     const t = (key, vars={}) => texts[key].replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
@@ -28,10 +28,13 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
     ${shared.slice(0, shared.indexOf('  const FLYING'))}
     ${shared.slice(shared.indexOf('  const requirementName'), shared.indexOf('  /** One thing that can be ordered'))}
     ${buildings.slice(buildings.indexOf('  function improvementBadge'), buildings.indexOf('  /** Works for planets and moons.', buildings.indexOf('  function improvementBadge')))}
-    document.body.innerHTML = requirementList([{ id: 'researchLab', level: 4, currentLevel: 1, met: false }, { id: 'laser_technology', level: 2, currentLevel: 0, met: false }]) +
+    ${forecast.slice(forecast.indexOf('  function storageBadge'), forecast.indexOf('  /** The same in two'))}
+    const STORAGES = {metal:'metal_storage', crystal:'crystal_storage'};
+    const storage = storageBadge([{why:'storage',name:'metal',level:3},{why:'storage',name:'crystal',level:2}], {metal:42000,crystal:24000}, {metal:10000,crystal:10000});
+    document.body.innerHTML = requirementList([{ id: 'researchLab', level: 4, currentLevel: 1, met: false }, { id: 'laser_technology', level: 2, currentLevel: 0, met: false }], { storage }) +
       improvementBadge({ currentLevel: 0, nextLevel: 1, levels: [{level:0,effects:{storage:10000}}, {level:1,effects:{storage:20000}}] }, 'metal_storage');
   })()`);
-  for (const [selector, expected] of [['.need-badge', 'Build level 2'], ['.forecast-badge', '+10000']]) {
+  for (const [selector, expected] of [['.need-badge', 'Build level 2'], ['.storage-need', 'Storage too small'], ['.forecast-badge', '+10000']]) {
     const point = await page.js(`(() => {
       const box = document.querySelector('${selector}').getBoundingClientRect();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -46,13 +49,21 @@ test('requirements and storage badges open on tap and fit a narrow screen', asyn
     })()`);
     assert.ok(result[0].includes(expected), result[0]);
     if (selector === '.need-badge') {
-      assert.equal(await page.js("document.querySelectorAll('.need-badge').length"), 1);
+      assert.equal(await page.js("document.querySelectorAll('.requirements li .need-badge').length"), 2);
       assert.equal(await page.js("document.querySelector('.requirements .order-caption').innerText.trim()"), 'Missing requirements');
       assert.equal(await page.js("document.querySelector('.need-badge').innerText.trim()"), '2');
       assert.ok(await page.js("Math.abs(document.querySelector('.need-count').getBoundingClientRect().height-28.8)<1"));
       assert.match(result[0], /Research laboratory/);
       assert.match(result[0], /1 → 4/);
       assert.match(result[0], /Laser technology/);
+    }
+    if (selector === '.storage-need') {
+      assert.match(result[0], /Metal storage/);
+      assert.match(result[0], /10000 → 42000/);
+      assert.match(result[0], /Crystal storage/);
+      assert.match(result[0], /Build level 3/);
+      assert.equal(await page.js("document.querySelector('.storage-need').innerText.trim()"), '2');
+      assert.equal(await page.js("document.querySelector('.need-badge').offsetTop === document.querySelector('.storage-need').offsetTop"), true);
     }
     assert.deepEqual(result.slice(1), [true, 'tip']);
     await page.key('Escape');

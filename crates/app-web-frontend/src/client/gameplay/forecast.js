@@ -153,6 +153,24 @@
     }[wait.why]();
   }
 
+  function storageNeed(cost, stock) {
+    if (!cost || !stock || stock.moon) return '';
+    const outlook = outlookFor(stock);
+    return outlook ? storageBadge(blockers(cost, waitFor(cost, outlook).missing, outlook), cost, outlook.cap) : '';
+  }
+
+  function storageBadge(reasons, cost, cap) {
+    const stores = reasons.filter(reason => reason.why === 'storage');
+    if (!stores.length) return '';
+    const title = t('forecast.storage_small');
+    const rows = stores.map(({ name, level }) => [
+      buildingName(STORAGES[name]), `${formatNumber(cap[name])} → ${formatNumber(cost[name])} · ${t('gameplay.build_level', { level })}`, 'warn'
+    ]);
+    const tip = tipCard({ icon: 'storage', title, text: t('gameplay.production.storage') + ' → ' + t('gameplay.levels.cost'), rows });
+    const label = [title, ...rows.map(([name, value]) => name + ' ' + value)].join(' · ');
+    return `<button type="button" class="tip-word need-badge storage-need" aria-label="${escapeHtml(label)}"${tip}><span class="need-count">${icon('storage')}<bdi>${stores.length}</bdi></span></button>`;
+  }
+
   /** The same in two or three words, for the mark. */
   function noWaitName(wait, isMoon) {
     if (wait.why === 'energy') return t('forecast.energy_low');
@@ -230,7 +248,7 @@
    * help. Empty while all is there. `stock` is from `stockOf`; `units` says how
    * many the stock pays for, for something of which several can be ordered.
    */
-  const priceLine = (cost, stock, units = null, key = '') => `<span class="order-block" data-order-block hidden></span><div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}"><div class="order-prices order-short" hidden><span class="order-caption" data-order-short></span><div data-deficit></div></div><span class="order-caption wait-caption" aria-hidden="true">${escapeHtml(t('forecast.enough_in', { time: '' }).trim())}</span>${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
+  const priceLine = (cost, stock, units = null, key = '') => `<span class="order-block" data-order-block hidden></span><div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}"><div class="order-prices order-short" hidden><span class="order-caption" data-order-short></span><div data-deficit></div></div><div data-storage-needs hidden></div><span class="order-caption wait-caption" aria-hidden="true">${escapeHtml(t('forecast.enough_in', { time: '' }).trim())}</span>${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
 
   /** What each line shows now, for its tooltip. */
   const waits = new WeakMap();
@@ -280,10 +298,17 @@
       deficit.parentElement.hidden = !amounts;
       setText($('[data-order-short]', line), amounts ? t('forecast.resources_short') : '');
     }
+    const needs = $('[data-storage-needs]', line);
+    const badge = storageBadge(reasons, whole, outlook.cap);
+    if (needs && needs.dataset.shown !== badge) {
+      needs.dataset.shown = badge;
+      needs.innerHTML = badge ? requirementList([], { storage: badge }) : '';
+      needs.hidden = !badge;
+    }
     const mark = $('[data-mark]', line);
     if (!isShort) drawMark(mark, {});
     else if (wait.why) {
-      const label = [...new Set((reasons.length ? reasons : [wait]).map(reason => noWaitName(reason, isMoon)))].join(' · ');
+      const label = [...new Set((reasons.length ? reasons : [wait]).filter(reason => reason.why !== 'storage').map(reason => noWaitName(reason, isMoon)))].join(' · ');
       drawMark(mark, { icons: ['warning'], text: label, label });
     }
     else {

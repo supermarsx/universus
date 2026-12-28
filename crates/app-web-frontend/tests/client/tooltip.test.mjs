@@ -30,7 +30,7 @@ function scripts(given = {}) {
     art: { html: () => '' },
     RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given
   };
-  const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony', 'priceLine', 'outlookOf', 'blockers', 'waitFor', 'waitCard', 'describeOrder', 'orderShortfall'];
+  const names = ['tipText', 'tipCard', 'tipLive', 'refusal', 'tipWord', 'tipSign', 'shortNumber', 'tipHtml', 'tipPlace', 'tipMakers', 'resourceCard', 'storageState', 'coordinatesCard', 'orderTip', 'learnColony', 'storageNeed', 'priceLine', 'outlookOf', 'blockers', 'waitFor', 'waitCard', 'describeOrder', 'orderShortfall'];
   return new Function(...Object.keys(known), `${read('src/client/tooltip.js')}\n${read('src/client/gameplay/forecast.js')}\n${read('src/client/gameplay/energy.js')}\n${read('src/client/gameplay/tips.js')}\nreturn { ${names.join(', ')} };`)(...Object.values(known));
 }
 
@@ -186,6 +186,22 @@ test('nothing is guessed: what the server does not say is not there', () => {
   const away = resourceCard('metal', { projection: projection({ onVacation: true }), stock: stock({ rate: 0 }) });
   assert.equal(away.text, texts['gameplay.production.vacation']);
   assert.ok(!(texts['tooltips.safe'] in rowsOf(away)), 'nobody can attack');
+});
+
+test('storage requirements count only short stores, including after a delivery over capacity', () => {
+  const { storageNeed, learnColony } = scripts();
+  const stock = { planet: 7 };
+  const cost = { metal: 30000, crystal: 20000, deuterium: 10000 };
+  const update = metal => learnColony({ id: 7, metal }, { storageCap: { metal: 10000, crystal: 10000, deuterium: 10000 } });
+  update(0);
+  assert.match(storageNeed(cost, stock), /<bdi>2<\/bdi>/);
+  update(31000);
+  const badge = storageNeed(cost, stock);
+  assert.match(badge, /<bdi>1<\/bdi>/);
+  assert.match(badge, /Crystal storage/);
+  assert.doesNotMatch(badge, /Metal storage/);
+  assert.equal(storageNeed({ ...cost, crystal: 10000 }, stock), '');
+  assert.equal(storageNeed(cost, { moon: {} }), '');
 });
 
 test('the mark of a price has all of it in its tooltip, and every reason (ECO-011)', () => {

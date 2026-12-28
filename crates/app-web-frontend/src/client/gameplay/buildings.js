@@ -303,8 +303,10 @@
     const { levels, badge, tree } = catalogueInfo(item.levels, node, name, item.currentLevel);
     const missing = node && node.requirements.some((requirement) => !requirement.met);
     if (!item.quote) {
-      const reason = missing ? requirementList(node.requirements, { onlyMissing: true })
-        : item.missingRequirements?.length ? requirementList(item.missingRequirements)
+      const price = item.levels?.find(row => numeric(row.level) === numeric(item.currentLevel) + 1)?.cost;
+      const storage = price ? storageNeed(price, stock) : '';
+      const reason = missing ? requirementList(node.requirements, { onlyMissing: true, storage })
+        : item.missingRequirements?.length ? requirementList(item.missingRequirements, { storage })
           : `<p class="order-reason">${icon('info')}${escapeHtml(moonRefusal(item.refusalCode, item) || item.unavailableReason || '')}</p>`;
       return orderCard({ symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, locked: true, stock, level: item.currentLevel, badge, tree, action, body: reason + levels });
     }
