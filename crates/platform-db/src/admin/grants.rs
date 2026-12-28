@@ -131,33 +131,25 @@ impl Kept {
 }
 
 impl StaffChange {
-    /// Do not extend the self-grant exception to refunds, fleet actions,
-    /// queue edits, relocations or any new action just because it has value.
-    pub(super) fn is_direct_gift(&self) -> bool {
-        match self {
-            Self::AdjustResources {
-                metal,
-                crystal,
-                deuterium,
-                ..
-            } => {
-                let amounts = [*metal, *crystal, *deuterium];
-                amounts.iter().all(|n| *n >= 0) && amounts.iter().any(|n| *n > 0)
-            }
-            Self::AdjustUnits { units, .. } => {
-                units.values().all(|n| *n >= 0) && units.values().any(|n| *n > 0)
-            }
-            Self::AdjustDarkMatter { amount, .. } => *amount > 0,
-            Self::SetResearch {
-                level,
-                expected_level,
-                ..
-            } => level > expected_level,
-            // The previous level is checked with the site locked.
-            Self::SetBuilding { level, .. } => *level > 0,
-            Self::ShopGrant { .. } | Self::Reward(GameRewardChange::Give { .. }) => true,
-            _ => false,
-        }
+    /// Player sheet operations only. Staff roles, account security, payment
+    /// disputes and reviews of one's own sanctions are separate workflows.
+    pub(super) fn is_player_edit(&self) -> bool {
+        matches!(
+            self,
+            Self::AdjustResources { .. }
+                | Self::AdjustUnits { .. }
+                | Self::AdjustDarkMatter { .. }
+                | Self::SetResearch { .. }
+                | Self::SetBuilding { .. }
+                | Self::QueueBuilding { .. }
+                | Self::CancelBuilding { .. }
+                | Self::MovePlanet { .. }
+                | Self::RecallFleet { .. }
+                | Self::RetryFleet { .. }
+                | Self::SendFleetHome { .. }
+                | Self::ShopGrant { .. }
+                | Self::Reward(GameRewardChange::Give { .. })
+        )
     }
 
     /// Without a wildcard, so that a new change cannot be forgotten.
@@ -604,7 +596,7 @@ pub(super) async fn decide(
                              OR ($1 <> $4 AND NOT same_household($1, $4) AND staff_outranks($1, $4, $2))
                              OR ($1 = $4 AND $5 AND EXISTS (
                                 SELECT 1 FROM staff_role_grants g JOIN roles r ON r.id = g.role_id
-                                WHERE g.user_id = $1 AND r.protected AND r.name = 'superadmin'
+                                WHERE g.user_id = $1 AND r.protected AND r.name IN ('superadmin','admin')
                                   AND g.universe_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
                              )))
                         AS may_still,
@@ -615,7 +607,7 @@ pub(super) async fn decide(
                     &row.get::<_, Option<i64>>("universe_id"),
                     &row.get::<_, String>("permission"),
                     &player,
-                    &asked.change.is_direct_gift(),
+                    &asked.change.is_player_edit(),
                 ],
             )
             .await?;

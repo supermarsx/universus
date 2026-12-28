@@ -649,7 +649,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | RBA-009 | `adm/rbac::a_limited_role_cannot_be_passed_on_without_its_limits` |
 | RBA-010 | `adm/rbac::a_role_ends_at_its_moment_and_not_a_microsecond_later` |
 | RBA-011 | `adm/rbac::adm_014_to_016_the_audit_log_is_complete_atomic_and_append_only` |
-| RBA-012 | `adm/admin::nobody_blocks_themselves_or_peers_or_confiscates_their_own_resources` |
+| RBA-012 | `adm/admin::administrators_can_adjust_their_own_resources_but_not_block_themselves_or_peers` |
 | ACT-001 | `adm/admin::act_001_personal_data_is_for_those_who_may_see_it_and_viewing_is_recorded` |
 | ACT-002 | `adm/admin::act_002_a_ban_ends_sessions_stops_play_and_ends_by_itself`, `adm/admin::a_mute_and_a_ban_reach_an_open_window_within_seconds` |
 | ACT-003 | `adm/admin::act_002_a_ban_ends_sessions_stops_play_and_ends_by_itself` |
@@ -669,7 +669,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | ACT-017 | `adm/admin::act_010_two_moderators_cannot_decide_the_same_case` (part) |
 | ACT-018 | `adm/platform::a_change_never_overwrites_a_later_one_unseen` (part) |
 | ACT-019 | `adm/admin::act_019_several_players_need_a_second_confirmation` |
-| ACT-020 | `adm/value::superadmins_cannot_benefit_household_members_or_self_target_other_actions`, `adm/value::superadmin_direct_self_gifts_apply_but_confiscations_and_peer_grants_do_not`, `adm/value::superadmin_self_rewards_and_shop_grants_still_require_applicable_review`, `adm/value::every_route_that_changes_something_says_what_it_is_worth` |
+| ACT-020 | `adm/value::superadmins_cannot_benefit_household_members_or_self_target_other_actions`, `adm/value::superadmin_can_adjust_own_gameplay_in_both_directions_but_not_peers`, `adm/value::superadmin_self_rewards_and_shop_grants_still_require_applicable_review`, `adm/value::every_route_that_changes_something_says_what_it_is_worth` |
 | ACT-021 | `adm/value::dark_matter_above_the_limit_waits_for_somebody_else`, `adm/value::the_limit_holds_for_requests_at_the_same_moment`, `crates/app-api-gateway/tests/authorization_matrix.rs::staff_give_nothing_through_the_player_api` |
 | ACT-022 | `adm/value::prices_in_real_money_are_for_finance_and_superadmins` |
 | ACT-023 | `adm/value::nobody_gains_from_a_price_they_set` |

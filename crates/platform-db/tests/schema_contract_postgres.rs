@@ -682,9 +682,25 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
                     .map(|item| &item.text)
                     .collect();
                 assert_eq!(keys.len(), 10);
-                for key in keys {
-                    for (direction, comparison) in [("ASC", ">"), ("DESC", "<")] {
+                let join = "LEFT JOIN board ON board.user_id = u.id";
+                for (direction, comparison) in [("ASC", ">"), ("DESC", "<")] {
+                    let descending = direction == "DESC";
+                    let rank = if descending {
+                        "COALESCE(board.place, 0)"
+                    } else {
+                        "COALESCE(board.place, 9223372036854775807)"
+                    };
+                    let place = if descending {
+                        "NULLIF(page.ordering, 0)"
+                    } else {
+                        "NULLIF(page.ordering, 9223372036854775807)"
+                    };
+                    for key in keys.iter().map(|k| k.as_str()).chain([rank]) {
                         let page = sql
+                            .replace("{candidate_join}", if key == rank { join } else { "" })
+                            .replace("{page_join}", if key == rank { "" } else { join })
+                            .replace("{place}", if key == rank { place } else { "board.place" })
+                            .replace("{online_seconds}", "300")
                             .replace("{player_key}", key)
                             .replace("{direction}", direction)
                             .replace("{comparison}", comparison);

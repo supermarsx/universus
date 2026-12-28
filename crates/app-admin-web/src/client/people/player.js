@@ -231,46 +231,21 @@
     if (row.id !== ownId) return actions;
     const allowed = ['refresh-presence'];
     if (mayGrantSelf(row)) {
-      if (can('game:resources')) allowed.push('resources', 'units', 'building', 'research');
+      if (can('game:resources')) allowed.push('resources', 'units', 'building', 'research', 'queue-building', 'cancel-building');
+      if (can('user:write')) allowed.push('move');
+      if (can('fleet:manage')) allowed.push('recall');
       if (can('payments:refund')) allowed.push('dark-matter', 'gift');
       if (mayGiveShopItem()) allowed.push('shop-grant');
     }
     return Object.fromEntries(allowed.map(name => [name, actions[name]]));
   }
 
-  // Keep the normal reason, identity check, approval and retry path. For a
-  // self-grant constrain both the input and the actual change it represents.
-  function playerValue(row, operation, options, site = null) {
+  // The same limits, review steps and audit reason apply to both directions.
+  function playerValue(row, operation, options) {
     const path = `/api/admin/users/${row.id}/${operation}`;
-    if (row.id !== ownId) return change(path, options);
-    if (!mayGrantSelf(row) || !can(operation === 'dark-matter' ? 'payments:refund' : 'game:resources')) return null;
-    const resources = operation === 'resources';
-    const levels = operation === 'research' ? row.research || {} : operation === 'buildings' ? site : null;
-    const selected = operation === 'research' ? 'technology' : 'building';
-    const hint = t(levels ? 'people.own.level' : 'people.own.positive');
-    const minimum = values => levels ? numeric(levels[values[selected].value]) + 1 : resources ? 0 : 1;
-    const fields = options.fields.map(field => {
-      if (field.type !== 'number') return field;
-      return { ...field, attributes: `min="${resources ? 0 : 1}" step="1"${levels ? ' max="100"' : ''}`,
-        hint: resources ? t('people.own.stock', { amount: formatNumber(Math.floor(numeric(site[field.name]))) }) : hint };
-    });
-    return change(path, {
-      ...options, fields,
-      effect: operation === 'research' ? t('people.own.research') : options.effect,
-      wire(form) {
-        if (!levels) return;
-        const update = () => { form.elements.level.min = String(minimum(form.elements)); };
-        form.elements[selected].addEventListener('change', update);
-        update();
-      },
-      body(sent) {
-        const amounts = fields.filter(field => field.type === 'number').map(field => Number(sent.values[field.name].value));
-        if (!amounts.some(amount => amount > 0) || amounts.some(amount => !Number.isSafeInteger(amount) || amount < minimum(sent.values))) {
-          throw new Error(hint);
-        }
-        return options.body(sent);
-      }
-    });
+    if (row.id === ownId && (!mayGrantSelf(row) ||
+        !can(operation === 'dark-matter' ? 'payments:refund' : 'game:resources'))) return null;
+    return change(path, options);
   }
 
   function changeResources(row, site, kind) {
@@ -392,6 +367,7 @@
       try { [row] = await Promise.all([rowApi(`/api/admin/users/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
       const own = row.id === ownId;
+      const readOnly = own && !mayGrantSelf(row);
       const tools = playerActions(row);
       const awards = [
         row.banned && statusChip(t('people.banned'), 'danger'),
@@ -411,16 +387,16 @@
         ${row.isBot && !own && can('bot:manage') ? '<div data-player-bot></div>' : ''}
         ${tools}${playerChecks(row)}
         <section class="panel">${tabbed(t('people.parts'), [
-          ['colonies', t('people.colonies'), colonyTable(row, own)],
+          ['colonies', t('people.colonies'), colonyTable(row, readOnly)],
           ['work', t('people.work'), `${dataTable({
             caption: t('people.fleets'), rows: row.fleets, empty: t('people.fleets.none'), columns: [
               { label: t('people.fleet'), value: (item) => `${pretty(item.missionType)} ${item.fleetId}` },
               { label: t('people.state'), html: (item) => `${escapeHtml(pretty(item.status))}${numeric(item.failedAttempts) ? ` ${statusChip(t('people.failed_tries', { count: item.failedAttempts }), 'danger')}` : ''}` },
               { label: t('people.due'), html: (item) => time(item.dueAtUnix) },
               { label: t('people.cargo'), html: (item) => costList(item.cargo) },
-              { label: t('people.action'), html: (item) => !own && can('fleet:manage') && ['outbound', 'holding'].includes(item.status) ? button('recall', t('people.recall'), { id: item.fleetId, about: String(item.fleetId) }) : nothing }
+              { label: t('people.action'), html: (item) => !readOnly && can('fleet:manage') && ['outbound', 'holding'].includes(item.status) ? button('recall', t('people.recall'), { id: item.fleetId, about: String(item.fleetId) }) : nothing }
             ]
-          })}${playerOrders(row, own)}`],
+          })}${playerOrders(row, readOnly)}`],
           ['research', t('people.research'), ((!own || mayGrantSelf(row)) && can('game:resources') && row.researchOptions?.length ? button('research', t('people.research.change')) : '') + (levels.length ? `<ul class="amounts wide-amounts">${levels.map(([key, level]) => `<li><span>${escapeHtml(pretty(key))}</span> <strong>${escapeHtml(formatNumber(level))}</strong></li>`).join('')}</ul>` : emptyState(t('people.research.none')))],
           ['history', t('people.history'), `<div class="history">${historyOf(row)}</div>`],
           ['personal', t('people.personal'), personalOf(row)],

@@ -1091,7 +1091,7 @@ impl Database {
             let requester = asked
                 .as_ref()
                 .map_or(staff_id, |(_, _, _, grant)| grant.requested_by);
-            let self_grant = target.player_id() == Some(requester) && about.is_direct_gift();
+            let self_grant = target.player_id() == Some(requester) && about.is_player_edit();
             target = target.giving(self_grant);
         }
         let permission = match change.setting() {
@@ -1105,7 +1105,8 @@ impl Database {
             StaffActionSpec {
                 name: change.name(),
                 permission,
-                destructive: change.is_destructive(),
+                destructive: change.is_destructive()
+                    || (target.player_id() == Some(staff_id) && about.is_player_edit()),
                 target: target.clone(),
                 reason: Some(reason.to_string()),
             },

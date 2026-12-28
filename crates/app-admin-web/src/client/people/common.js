@@ -38,7 +38,7 @@
   // Never infer that exception from a wildcard permission or a matching local id.
   function mayGrantSelf(row) {
     return ownId > 0 && row.id === ownId && row.canSelfGrant === true
-      && Array.isArray(row.roles) && row.roles.includes('superadmin')
+      && Array.isArray(row.roles) && row.roles.some(role => role === 'superadmin' || role === 'admin')
       && (!pageShard() || row.shardId == null || String(row.shardId) === pageShard());
   }
   /** Lists name staff by number. Nobody means that a rule or the system did it. */

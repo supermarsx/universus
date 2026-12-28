@@ -443,6 +443,17 @@ impl StaffActor {
             && roles.iter().any(|role| role == "superadmin")
     }
 
+    pub async fn can_edit_own_player(&self, db: &Database) -> Result<bool, StaffError> {
+        let Identity::Session { user_id, .. } = &self.identity else {
+            return Ok(false);
+        };
+        let client = db.pool.get().await?;
+        Ok(client
+            .query_one(SELF_PLAYER_ADMIN, &[user_id])
+            .await?
+            .get(0))
+    }
+
     pub(crate) fn session_id(&self) -> Option<&str> {
         match &self.identity {
             Identity::Session { session_id, .. } | Identity::Visitor { session_id, .. } => {
@@ -930,15 +941,20 @@ impl<'a> StaffAction<'a> {
         })
     }
 
-    /// Self-grants are limited to the explicit gift types and local Superadmins.
+    /// Only interactive, local administrators may edit their own gameplay.
     async fn check_rank(&self, user_id: i32) -> Result<(), StaffError> {
         let Some(player_id) = self.spec.target.player_id else {
             return Ok(());
         };
         let self_grant = self.spec.target.self_grant
             && self.spec.destructive
-            && self.actor.local_superadmin(&self.roles)
-            && self.actor.user_id() == Some(user_id);
+            && matches!(self.actor.identity, Identity::Session { .. })
+            && self.actor.user_id() == Some(user_id)
+            && self
+                .transaction
+                .query_one(SELF_PLAYER_ADMIN, &[&user_id])
+                .await?
+                .get::<_, bool>(0);
         if player_id == user_id {
             if self_grant {
                 return Ok(());
@@ -1517,3 +1533,9 @@ mod tests {
         }
     }
 }
+
+const SELF_PLAYER_ADMIN: &str = "SELECT EXISTS (
+    SELECT 1 FROM staff_role_grants g JOIN roles r ON r.id = g.role_id
+    WHERE g.user_id = $1 AND r.protected AND r.name IN ('superadmin','admin')
+      AND g.universe_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
+)";

@@ -226,9 +226,6 @@ pub(super) async fn set_building(
     }
     let stock = lock_site(work.transaction, owner, site, Some(column)).await?;
     let old = stock.current_level.unwrap_or_default();
-    if owner == work.staff_id && level < old {
-        return Err(StaffError::OwnAccount);
-    }
     if old == level {
         return Err(StaffError::Conflict("no_change"));
     }

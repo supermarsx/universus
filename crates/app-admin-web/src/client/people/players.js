@@ -11,6 +11,7 @@
   function playerBatches(filter, read) {
     const checkpoints = [null];
     let missing = [];
+    let total;
     const direction = filter.direction === 'desc' ? -1 : 1;
     const value = row => ['username', 'alliance'].includes(filter.sort) ? row.sortKey : BigInt(row.sortKey ?? row.id);
     function earlier(a, b) {
@@ -25,6 +26,7 @@
       if (!number) {
         const first = await read();
         missing = first.missing || [];
+        total = !missing.length && Number.isSafeInteger(first.total) ? first.total : undefined;
         for (const row of first.rows) {
           if (!groups.has(row.shardId)) groups.set(row.shardId, []);
           groups.get(row.shardId).push(row);
@@ -52,8 +54,22 @@
         else if (!next.has(name)) next.set(name, undefined);
       }
       if (!checkpoints[number + 1]) checkpoints[number + 1] = next;
-      return { rows, more: next.size > 0, missing };
+      return { rows, more: next.size > 0, missing, total };
     };
+  }
+
+  // Target the selected universe's shard, and keep that shard on every row
+  // for links and bulk actions. The query also narrows access within the shard.
+  function playerSearch(filter, worlds) {
+    const world = worlds.find(item => String(item.id) === filter.universeId);
+    return playerBatches(filter, async (shardId, afterId) => {
+      const first = shardId == null && afterId == null;
+      const path = '/api/admin/users' + search({ ...filter, afterId, count: first || undefined, limit: PLAYER_BATCH + 1 });
+      const target = shardId ?? world?.shardId;
+      const answer = await staffApi(path, { headers: shardOf({ shardId: target }) });
+      const { rows, missing } = listed(answer, 'players');
+      return { rows: target ? rows.map(row => ({ ...row, shardId: target })) : rows, missing, total: answer.total };
+    });
   }
 
   function playerPresence(row, detail = false) {
@@ -133,10 +149,21 @@
     // What was searched stays out of addresses, which are kept in logs. The
     // browser keeps it for the way back to this page.
     const before = window.history.state?.players || {};
+    let places;
+    try { places = await staffApi('/api/admin/places'); }
+    catch (error) { return failure(root, error, () => showPlayers(root)); }
+    if (!root.isConnected) return;
+    const worlds = places.universes || [];
+    const choices = worlds.map(world => [String(world.id), `${world.name} (#${world.id})`]);
+    // Never broaden a saved filter when the directory is temporarily incomplete.
+    if (before.universeId && !choices.some(([id]) => id === before.universeId)) {
+      choices.push([before.universeId, '#' + before.universeId]);
+    }
     const several = can('user:ban') || can('user:warn');
-    root.innerHTML = `<form class="panel player-filters search" role="search" aria-label="${say('people.list')}" method="post" novalidate>
+    root.innerHTML = `${missingShards(places.unavailableShards || [])}<form class="panel player-filters search" role="search" aria-label="${say('people.list')}" method="post" novalidate>
         ${control({ name: 'search', type: 'search', label: t('people.search.name'), value: before.search || '', attributes: 'maxlength="60" autocomplete="off" enterkeyhint="search" spellcheck="false" autocapitalize="none"' })}
         ${can('user:personal') ? control({ name: 'email', label: t('people.search.email'), type: 'text', value: before.email || '', attributes: 'maxlength="254" inputmode="email" autocomplete="off" spellcheck="false" autocapitalize="none"' }) : ''}
+        ${control({ name: 'universeId', label: t('people.universe'), value: before.universeId || '', options: [['', t('people.search.all')], ...choices] })}
         ${control({ name: 'bot', label: t('people.account_kind'), value: before.bot || '', options: [['', t('people.search.all')], ['false', t('people.human')], ['true', t('people.bot')]] })}
         ${control({ name: 'banned', label: t('people.search.state'), value: before.banned || '', options: [['', t('people.search.all')], ['true', t('people.search.banned')], ['false', t('people.search.not_banned')]] })}
         ${can('user:personal') ? control({ name: 'inactivity', label: t('people.inactivity'), value: before.inactivity || '', options: [['', t('people.search.all')], ...inactivityOptions()] }) : ''}
@@ -173,13 +200,10 @@
     async function show(keep = false) {
       const turn = ++revision;
       const active = () => turn === revision && list.isConnected;
-      if (!keep) applied = { search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', bot: form.elements.bot.value, banned: form.elements.banned.value, inactivity: form.elements.inactivity?.value || '' };
+      if (!keep) applied = { universeId: form.elements.universeId.value, search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', bot: form.elements.bot.value, banned: form.elements.banned.value, inactivity: form.elements.inactivity?.value || '' };
       const filter = { ...applied, sort, direction };
       window.history.replaceState({ ...window.history.state, players: filter }, '');
-      const read = playerBatches(filter, async (shardId, afterId) => {
-        const path = '/api/admin/users' + search({ ...filter, afterId, limit: PLAYER_BATCH + 1 });
-        return listed(await staffApi(path, { headers: shardOf({ shardId }) }), 'players');
-      });
+      const read = playerSearch(filter, worlds);
       const heading = columns.map(([key, label]) => {
         const order = sort !== key ? 'none' : direction === 'asc' ? 'ascending' : 'descending';
         return `<th scope="col" aria-sort="${order}"><button type="button" class="link-button" data-sort="${key}">${escapeHtml(label)} <span aria-hidden="true">${order === 'none' ? '↕' : direction === 'asc' ? '↑' : '↓'}</span></button></th>`;
@@ -236,7 +260,7 @@
         pane.setAttribute('aria-busy', 'true');
         loading(status, t('people.list'));
         try {
-          const { rows, more, missing } = await read(number);
+          const { rows, more, missing, total } = await read(number);
           if (!active()) return;
           status.replaceChildren();
           finish(status);
@@ -271,7 +295,9 @@
             pane.focus({ preventScroll: true });
           }
           const start = batches[0].number * PLAYER_BATCH;
-          $('[data-range]', list).textContent = t('people.page.visible', { count: formatNumber(start + 1) + '–' + formatNumber(start + visible.length) });
+          const end = start + visible.length;
+          const range = formatNumber(start + 1) + '–' + formatNumber(end);
+          $('[data-range]', list).textContent = t('people.page.visible', { count: total >= end ? range + ' / ' + formatNumber(total) : range });
           prev.hidden = !start;
           next.hidden = !batches.at(-1).more;
           const all = $('[data-select-page]', list);
@@ -303,6 +329,7 @@
       return show();
     }
     form.addEventListener('submit', event => { event.preventDefault(); apply(); });
+    form.elements.universeId.addEventListener('change', apply);
     $('[data-clear-search]', form).addEventListener('click', () => {
       $$('input,select', form).forEach(field => { field.value = ''; });
       sort = 'leaderboard';

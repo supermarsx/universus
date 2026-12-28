@@ -127,6 +127,8 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SearchQuery {
+    universe_id: Option<i64>,
+    count: Option<bool>,
     search: Option<String>,
     email: Option<String>,
     banned: Option<bool>,
@@ -209,6 +211,14 @@ async fn search(
     let Some(scope) = staff.access.scope(permission) else {
         return error(StatusCode::FORBIDDEN, "permission_denied");
     };
+    // Routing selects a shard, not a permission or a universe within it.
+    // Narrow the authorized scope for the rows, totals and the cursor alike.
+    let scope = match query.universe_id {
+        None => scope,
+        Some(id) if id <= 0 => return error(StatusCode::BAD_REQUEST, "input"),
+        Some(id) if staff.access.allows_in(permission, id) => StaffScope::Universes(vec![id]),
+        Some(_) => return error(StatusCode::FORBIDDEN, "permission_denied"),
+    };
     let filter = PlayerFilter {
         search: query.search,
         email: query.email,
@@ -220,11 +230,19 @@ async fn search(
         after_id: query.after_id,
         limit: query.limit.unwrap_or(50),
     };
-    match state.database.search_players(&scope, &filter).await {
-        Ok(players) => match view_targets(&state, &staff, &players).await {
-            Ok(eligible) => ok(
-                json!({"players": players.iter().map(|player| summary_json(player, &eligible, staff.access.allows_in(Permission::UserPersonal, player.universe_id))).collect::<Vec<_>>()}),
-            ),
+    match state
+        .database
+        .search_players_page(&scope, &filter, query.count.unwrap_or(false))
+        .await
+    {
+        Ok((players, total)) => match view_targets(&state, &staff, &players).await {
+            Ok(eligible) => {
+                let mut answer = json!({"players": players.iter().map(|player| summary_json(player, &eligible, staff.access.allows_in(Permission::UserPersonal, player.universe_id))).collect::<Vec<_>>()});
+                if let Some(total) = total {
+                    answer["total"] = json!(total);
+                }
+                ok(answer)
+            }
             Err(refused) => staff_error(refused),
         },
         Err(refused) => staff_error(refused),
@@ -268,7 +286,10 @@ async fn detail(
                     "canSelfGrant",
                     json!(
                         staff.actor.user_id() == Some(id)
-                            && staff.actor.local_superadmin(&staff.access.roles)
+                            && match staff.actor.can_edit_own_player(&state.database).await {
+                                Ok(allowed) => allowed,
+                                Err(error) => return staff_error(error),
+                            }
                     ),
                 ),
                 ("darkMatter", json!(player.dark_matter)),

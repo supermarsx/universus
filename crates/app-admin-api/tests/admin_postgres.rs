@@ -488,7 +488,7 @@ async fn act_004_a_banned_player_produces_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nobody_blocks_themselves_or_peers_or_confiscates_their_own_resources() {
+async fn administrators_can_adjust_their_own_resources_but_not_block_themselves_or_peers() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;
     let other_boss = site.staff("OtherBoss", "superadmin").await;
@@ -514,7 +514,7 @@ async fn nobody_blocks_themselves_or_peers_or_confiscates_their_own_resources() 
     }
     let own = json!({"planetId": boss.planet_id, "metal": -5});
     let route = format!("POST /api/admin/users/{}/resources", boss.id);
-    assert_eq!(site.refused(&route, &boss, own).await, "403 own_account");
+    site.change(&route, &boss, own).await;
     assert_eq!(
         site.number("SELECT COUNT(*) FROM users WHERE is_banned")
             .await,
@@ -1091,6 +1091,58 @@ async fn msg_006_only_reported_messages_open_and_every_opening_is_recorded() {
         .call(&route, &support, Some(json!({"reason": "Curious"})))
         .await;
     assert_eq!(status, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn player_search_filters_universe_totals_and_cursors_by_permission() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let member = site.player("Helper").await;
+    site.run(&format!(
+        "INSERT INTO universes (id,name,speed) VALUES(2,'Second',1);
+         INSERT INTO staff_role_grants(user_id,role_id,universe_id,reason)
+         SELECT {},id,1,'test' FROM roles WHERE name='mod';
+         INSERT INTO users (username,email,password_hash,universe_id,is_banned)
+         SELECT 'Pilot' || n, n || '@example.test', '!test!', 1 + n % 2, n = 6
+         FROM generate_series(1,6) n",
+        member.id
+    ))
+    .await;
+    let scoped = site.sign_in(member.id).await;
+    site.db.open_staff_session(&scoped.session).await;
+    let query =
+        "/api/admin/users?search=Pilot&sort=username&bot=false&banned=false&limit=1&count=true";
+    let all = site.read(query, &boss).await;
+    assert_eq!(all["total"], 5);
+    assert_eq!(site.read(query, &scoped).await["total"], 2);
+    let first = site.read(&format!("{query}&universeId=1"), &scoped).await;
+    assert_eq!(first["total"], 2);
+    assert_eq!(first["players"][0]["username"], "Pilot2");
+    let cursor = first["players"][0]["id"].as_i64().unwrap();
+    let next = site
+        .read(&format!("{query}&universeId=1&afterId={cursor}"), &scoped)
+        .await;
+    assert!(next.get("total").is_none());
+    assert_eq!(next["players"][0]["username"], "Pilot4");
+    let other = site.read(&format!("{query}&universeId=2"), &boss).await;
+    assert_eq!(other["total"], 3);
+    assert_eq!(other["players"][0]["username"], "Pilot1");
+    assert_eq!(
+        site.read(
+            "/api/admin/users?search=Pilot2&universeId=2&count=true",
+            &boss
+        )
+        .await["total"],
+        0
+    );
+    for (id, status) in [(0, 400), (-1, 400), (2, 403)] {
+        assert_eq!(
+            site.call(&format!("GET {query}&universeId={id}"), &scoped, None)
+                .await
+                .0,
+            status
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

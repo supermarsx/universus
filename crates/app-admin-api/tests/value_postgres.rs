@@ -47,6 +47,12 @@ const TO_A_PLAYER: &[&str] = &[
 /// Each exception has a successful delivery test below. A new endpoint
 /// must still reject the actor as a target until explicitly covered.
 const DIRECT_GIFTS: &[&str] = &[
+    "POST /api/admin/fleets/:id/recall",
+    "POST /api/admin/fleets/:id/retry",
+    "POST /api/admin/fleets/:id/send-home",
+    "POST /api/admin/planets/:id/move",
+    "POST /api/admin/users/:id/buildings/cancel",
+    "POST /api/admin/users/:id/buildings/queue",
     "POST /api/admin/users/:id/achievements/:entry",
     "POST /api/admin/users/:id/badges/:entry",
     "POST /api/admin/users/:id/buildings",
@@ -666,7 +672,7 @@ async fn superadmins_cannot_benefit_household_members_or_self_target_other_actio
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn superadmin_direct_self_gifts_apply_but_confiscations_and_peer_grants_do_not() {
+async fn superadmin_can_adjust_own_gameplay_in_both_directions_but_not_peers() {
     let office = Office::open().await;
     let boss = office.staff("Boss", "superadmin").await;
     let peer = office.staff("Peer", "superadmin").await;
@@ -705,7 +711,6 @@ async fn superadmin_direct_self_gifts_apply_but_confiscations_and_peer_grants_do
         3
     );
     assert_eq!(office.dark_matter(&boss).await, dm + 100);
-    let before = office.belongings(&boss).await;
     for (action, body) in [
         ("resources", json!({"planetId":planet,"metal":-1})),
         (
@@ -727,13 +732,11 @@ async fn superadmin_direct_self_gifts_apply_but_confiscations_and_peer_grants_do
             json!({"planetId":planet,"building":"robotics_factory","level":1}),
         ),
     ] {
-        assert_eq!(
-            office.change(&route(&boss, action), &boss, body).await,
-            (403, json!("own_account")),
-            "{action}"
-        );
+        office.done(&route(&boss, action), &boss, body).await;
     }
-    assert_eq!(office.belongings(&boss).await, before);
+    assert_eq!(office.number(&stock("cruiser")).await, 1);
+    assert_eq!(office.number(&stock("robotics_factory")).await, 1);
+    assert_eq!(office.dark_matter(&boss).await, dm + 99);
     assert_eq!(
         office
             .change(

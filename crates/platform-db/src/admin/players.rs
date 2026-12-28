@@ -88,6 +88,16 @@ const PLAYER_KEY_VACATION: &str = "COALESCE(u.vacation_mode, false)::INTEGER";
 const PLAYER_KEY_INACTIVITY: &str = "CASE u.inactivity
     WHEN 'warning' THEN 1 WHEN 'inactive' THEN 2 WHEN 'long' THEN 3 ELSE 0 END";
 
+const PLAYER_MATCH: &str = "WHERE u.universe_id > 0 AND u.privacy_erased_at IS NULL
+              AND ($1::BIGINT[] IS NULL OR u.universe_id = ANY($1))
+              AND ($2::INTEGER IS NULL OR u.id = $2)
+              AND ($3::TEXT IS NULL OR u.id::TEXT = $3
+                   OR strpos(lower(u.username), lower($3)) > 0)
+              AND ($4::TEXT IS NULL OR lower(btrim(u.email)) = lower(btrim($4)))
+              AND ($5::BOOLEAN IS NULL OR u.is_banned = $5)
+              AND ($10::BOOLEAN IS NULL OR u.is_bot = $10)
+              AND ($8::TEXT IS NULL OR u.inactivity = $8)";
+
 fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
     let player_key = match sort {
         "id" => PLAYER_KEY_ID,
@@ -162,15 +172,7 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
             LEFT JOIN player_scores s ON s.user_id = u.id
             LEFT JOIN (SELECT user_id, COUNT(*) AS amount FROM user_blocks
                        WHERE block_type = 'warning' GROUP BY user_id) w ON w.user_id = u.id
-            WHERE u.universe_id > 0 AND u.privacy_erased_at IS NULL
-              AND ($1::BIGINT[] IS NULL OR u.universe_id = ANY($1))
-              AND ($2::INTEGER IS NULL OR u.id = $2)
-              AND ($3::TEXT IS NULL OR u.id::TEXT = $3
-                   OR strpos(lower(u.username), lower($3)) > 0)
-              AND ($4::TEXT IS NULL OR lower(btrim(u.email)) = lower(btrim($4)))
-              AND ($5::BOOLEAN IS NULL OR u.is_banned = $5)
-              AND ($10::BOOLEAN IS NULL OR u.is_bot = $10)
-              AND ($8::TEXT IS NULL OR u.inactivity = $8)
+            {PLAYER_MATCH}
          ), page AS MATERIALIZED (
             SELECT id, ordering FROM candidates
             WHERE $6::INTEGER IS NULL OR CASE WHEN $9::TEXT = 'id' THEN id {comparison} $6
@@ -178,6 +180,7 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
             ORDER BY ordering {direction}, id {direction} LIMIT $7
          )
          SELECT u.id, u.username, u.universe_id, u.is_bot, a.tag AS alliance_tag,
+                CASE WHEN $11::BOOLEAN THEN (SELECT COUNT(*) FROM reviewed u {PLAYER_MATCH}) END AS matched,
                 {place} AS leaderboard_rank,
                 COALESCE(s.total_score, 0)::BIGINT AS score,
                 COALESCE(u.is_banned, false) AS is_banned,
@@ -234,6 +237,17 @@ impl Database {
         scope: &StaffScope,
         filter: &PlayerFilter,
     ) -> Result<Vec<PlayerSummary>, StaffError> {
+        Ok(self.search_players_page(scope, filter, false).await?.0)
+    }
+
+    /// The first page may include a filtered total. Cursor reads skip the count.
+    pub async fn search_players_page(
+        &self,
+        scope: &StaffScope,
+        filter: &PlayerFilter,
+        count: bool,
+    ) -> Result<(Vec<PlayerSummary>, Option<i64>), StaffError> {
+        let count = count && filter.after_id.is_none();
         let given = |text: &Option<String>| {
             text.as_deref()
                 .map(str::trim)
@@ -243,7 +257,7 @@ impl Database {
         let sort = filter.sort.as_deref().unwrap_or("id");
         let sql = player_page(sort, filter.descending)?;
         let client = self.pool.get().await?;
-        Ok(client
+        let rows = client
             .query(
                 &sql,
                 &[
@@ -257,12 +271,12 @@ impl Database {
                     &filter.inactivity,
                     &sort,
                     &filter.bot,
+                    &count,
                 ],
             )
-            .await?
-            .iter()
-            .map(summary)
-            .collect())
+            .await?;
+        let total = count.then(|| rows.first().map_or(0, |row| row.get("matched")));
+        Ok((rows.iter().map(summary).collect(), total))
     }
 
     pub async fn player_universe(&self, user_id: i32) -> Result<i64, StaffError> {
@@ -305,6 +319,7 @@ impl Database {
                     &None::<String>,
                     &"id",
                     &None::<bool>,
+                    &false,
                 ],
             )
             .await?
