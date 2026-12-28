@@ -646,11 +646,10 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
         for literal in literals {
             let mut sql = one_line(&literal.text);
             if literal.is_template {
-                if file == "achievements.rs" && sql.contains("{ELIGIBLE_PLAYER}") {
-                    sql = sql.replace(
-                        "{ELIGIBLE_PLAYER}",
-                        &constant("leaderboard.rs", "ELIGIBLE_PLAYER"),
-                    );
+                if file == "achievements.rs" && sql.contains("{population}") {
+                    let active = constant("leaderboard.rs", "ACTIVE_PLAYER");
+                    let human = constant("leaderboard.rs", "HUMAN_PLAYER");
+                    sql = sql.replace("{population}", &format!("{active} AND {human}"));
                 }
                 for other in literals {
                     if let Some(constant) = &other.constant {
