@@ -9,7 +9,10 @@ const defaults = { overview: 'o', buildings: 'b', research: 'r', shipyard: 's', 
 const defaultValue = JSON.stringify(defaults);
 const key = 'navigation.keyboard_keys';
 const setting = { category: 'navigation', key, name: 'Keys', dataType: 'string', editable: true, minValue: null, maxValue: null, value: defaultValue, defaultValue };
-const category = { category: 'navigation', settings: 2 };
+const switches = ['keyboard_enabled', 'quick_start_enabled', 'quick_start_automatic'].map(id => ({
+  ...setting, key: 'navigation.' + id, name: '', dataType: 'boolean', value: 'true', defaultValue: 'true'
+}));
+const category = { category: 'navigation', settings: 4 };
 
 function load(language = 'en-US', permissions = ['game:config', 'game:config:write']) {
   const texts = JSON.parse(read('locales/' + language + '/configuration.json'));
@@ -20,7 +23,7 @@ function load(language = 'en-US', permissions = ['game:config', 'game:config:wri
       const universeId = Number(headers['X-Universus-Universe']) || undefined;
       const expected = universeId ? 'universeId=' + universeId + '&category=navigation' : 'category=navigation';
       assert.equal(path, '/api/admin/settings?' + expected);
-      return { categories: [{ ...category }], settings: [{ ...setting, universeId, inherited: Boolean(universeId) }] };
+      return { categories: [{ ...category }], settings: [setting, ...switches].map(row => ({ ...row, universeId, inherited: Boolean(universeId) })) };
     },
     $: (selector, node) => ({ value: node[/name="([\w-]+)"/.exec(selector)[1]] })
   };
@@ -37,11 +40,38 @@ test('global and scoped keyboard policy follows normal settings permissions and 
   assert.deepEqual(app.settingField(policy).options.map(([value]) => value), ['true', 'false']);
   for (const scope of [{}, { universeId: 7 }]) {
     const { categories, settings } = await app.readSettings(scope, 'navigation');
-    assert.equal(categories[0].displayName, 'Keyboard navigation');
+    assert.equal(categories[0].displayName, 'Navigation and quick start');
     assert.equal(settings[0].name, 'Default shortcut keys');
     assert.equal(settings[0].universeId, scope.universeId);
     assert.equal(settings[0].inherited, Boolean(scope.universeId));
     assert.match(app.settingField(settings[0]).hint, /Overview \(O\)/);
+  }
+});
+
+test('quick start controls are translated, editable with permission and inherit per universe', async () => {
+  for (const language of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
+    const texts = JSON.parse(read('locales/' + language + '/configuration.json'));
+    const app = load(language);
+    const viewer = load(language, ['game:config']);
+    for (const scope of [{}, { universeId: 7 }]) {
+      const { categories, settings } = await app.readSettings(scope, 'navigation');
+      assert.equal(categories[0].displayName, texts['configuration.settings.navigation']);
+      assert.equal(categories[0].description, texts['configuration.settings.navigation_hint']);
+      for (const key of ['quick_start_enabled', 'quick_start_automatic']) {
+        const row = settings.find(item => item.key === 'navigation.' + key);
+        assert.equal(row.universeId, scope.universeId);
+        assert.equal(row.inherited, Boolean(scope.universeId));
+        assert.ok(row.name && row.description);
+        assert.equal(row.name, texts['configuration.settings.' + key]);
+        assert.equal(row.description, texts['configuration.settings.' + key + '_hint']);
+        assert.equal(app.mayChangeSetting(row), true);
+        assert.equal(viewer.mayChangeSetting(row), false);
+        const field = app.settingField(row);
+        assert.deepEqual(field.options, [['true', texts['configuration.on']], ['false', texts['configuration.off']]]);
+        const hint = scope.universeId ? 'global_is' : 'default_is';
+        assert.equal(field.hint, texts['configuration.settings.' + hint].replace('{value}', texts['configuration.on']));
+      }
+    }
   }
 });
 

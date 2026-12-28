@@ -27,6 +27,7 @@
     'career_first_war_won_4', 'career_arsenal_4', 'career_metal_empire_4'
   ];
   function badgePicture(badge) {
+    if (badge.code === 'signal-badge') return '<span aria-hidden="true" class="goal-picture first-signal"></span>';
     if (badge.code?.endsWith('-badge') && typeof shopArt === 'function') {
       const pin = shopArt(badge.code, 'cosmetic');
       if (pin.includes('shop-pins')) return pin.replace('shop-art ', 'shop-art goal-picture ');

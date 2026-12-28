@@ -26,6 +26,7 @@ fn script(gallery: &str) -> String {
         include_str!("tooltip.js"),
         gameplay::SHARED,
         include_str!("realtime.js"),
+        include_str!("quick_start.js"),
         include_str!("shell.js"),
         include_str!("page_head.js"),
         include_str!("auth.js"),

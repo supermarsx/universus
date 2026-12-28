@@ -252,7 +252,7 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   await hit('[data-reaction-picker]');
   await hit('[data-react="clap"]');
   assert.equal(await page.js(`document.querySelector('[data-react="clap"]').getAttribute('aria-pressed')`), 'true');
-  await hit('[data-chat-player="7"]');
+  await hit('.chat-meta [data-chat-player="7"]');
   assert(await page.until('!!document.querySelector(".chat-card .mention-medal")'));
   assert.match(await page.js('document.querySelector(".chat-card").textContent'), /16.*Admiral/s);
   await page.key('Escape');
@@ -288,12 +288,27 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   await moveAway();
   assert.equal(await toolsVisible(), false);
   await hover();
+  assert(await page.until('document.querySelector(".chat-card:not([hidden]) a")?.getAttribute("href") === "/players?id=7"'));
+  assert(await page.js('!!document.querySelector(".chat-card [data-mention-player]")'));
   assert(await toolsVisible());
   assert.deepEqual(await lineGeometry(), beforeMenu);
   await moveAway();
+  assert(await page.until('document.querySelector(".chat-card").hidden'));
   assert.equal(await toolsVisible(), false);
+  await page.js('document.querySelector("button.chat-initial").focus()');
+  assert(await page.until('document.activeElement.getAttribute("aria-expanded") === "true" && !document.querySelector(".chat-card").hidden'));
+  await page.key('Escape');
+  assert(await page.js('document.activeElement.matches(".chat-initial") && document.querySelector(".chat-card").hidden'));
   await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  assert(await page.until('document.activeElement.matches(".chat-card a")', 1500));
+  await page.key('Escape');
+  const bodyPoint = await page.js(`(() => {
+    const box = document.querySelector('[data-chat-body]').getBoundingClientRect();
+    return { x: box.left + 4, y: box.top + 6 };
+  })()`);
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [bodyPoint] });
   await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   assert(await page.until('document.activeElement.matches(".chat-line")', 1500));
   assert(await toolsVisible());

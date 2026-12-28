@@ -158,10 +158,11 @@
       hide();
       current = target;
       const who = target.dataset.chatPlayer;
-      const name = $('bdi', target)?.textContent || target.textContent.slice(1);
+      const author = target.hasAttribute('data-mention') ? null : target.closest('[data-line]')?.dataset;
+      const name = author?.handle || $('bdi', target)?.textContent || target.textContent.slice(1);
       target.setAttribute('aria-expanded', 'true');
       const canMention = !input.disabled && who !== String(me.id) && /^[a-z0-9_-]{3,32}$/i.test(name);
-      card.innerHTML = `<div><span data-chat-identity>${mentionIdentity({ name })}</span><button type="button" class="tool" data-dismiss-card aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
+      card.innerHTML = `<div><span data-chat-identity>${mentionIdentity({ name, avatar: author?.avatar })}</span><button type="button" class="tool" data-dismiss-card aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
         <small role="status">${escapeHtml(t('gameplay.loading'))}</small>
         <div><a href="/players?id=${id(who)}">${escapeHtml(t('page.players'))}</a>
         ${who !== String(me.id) ? `<button type="button" class="tool" data-private-player aria-label="${escapeHtml(t('social.chat.private', { name }))}"${tipText(t('social.chat.private', { name }))}>${icon('messages')}</button>` : ''}
@@ -193,7 +194,7 @@
     const trigger = '[data-chat-player]';
     log.addEventListener('pointerover', event => {
       const target = event.target.closest(trigger);
-      if (!target || event.pointerType !== 'mouse' || card.contains(document.activeElement)) return;
+      if (!target || target.contains(event.relatedTarget) || event.pointerType !== 'mouse' || card.contains(document.activeElement)) return;
       clearTimeout(timer);
       timer = setTimeout(() => show(target), 250);
     });
@@ -201,7 +202,10 @@
       clearTimeout(timer);
       if (!card.contains(document.activeElement) && !document.activeElement?.closest(trigger)) timer = setTimeout(hide, 320);
     }
-    log.addEventListener('pointerout', event => { if (event.target.closest(trigger)) leave(); });
+    log.addEventListener('pointerout', event => {
+      const target = event.target.closest(trigger);
+      if (target && !target.contains(event.relatedTarget)) leave();
+    });
     card.addEventListener('pointerenter', () => clearTimeout(timer));
     card.addEventListener('pointerleave', leave);
     log.addEventListener('focusin', event => {

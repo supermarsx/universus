@@ -91,6 +91,43 @@ async fn the_own_account_is_the_stored_one() {
 }
 
 #[tokio::test]
+async fn quick_start_is_per_account_and_respects_the_universe_policy() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let initial = read(&app, "/api/users/me", &ada).await;
+    assert_eq!(
+        initial["data"]["quickStart"],
+        json!({"seen":false,"enabled":true,"automatic":true})
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "/api/users/me/quick-start",
+                &ada,
+                Some(json!({}))
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+    run(&db, "UPDATE config_parameters SET current_value='false' WHERE parameter_key='navigation.quick_start_enabled';
+        UPDATE universes SET game_settings=game_settings || jsonb_build_object('navigation.quick_start_automatic','false') WHERE id=1").await;
+    assert_eq!(
+        read(&app, "/api/users/me", &ada).await["quickStart"],
+        json!({"seen":true,"enabled":false,"automatic":false})
+    );
+    assert_eq!(
+        read(&app, "/api/users/me", &ben).await["quickStart"]["seen"],
+        false
+    );
+}
+
+#[tokio::test]
 async fn profile_art_is_plain_text_and_only_the_owner_can_change_it() {
     let db = TestDatabase::create().await;
     let app = router(&db);

@@ -8,12 +8,14 @@
   function categoryPicker(items, name) {
     const kinds = COSMETIC_KINDS.filter((kind) => items.some((item) => item.kind === kind));
     if (kinds.length < 2) return '';
-    return '<div class="category-picker" role="group" aria-label="' + escapeHtml(t('commerce.tab.' + name)) + '">' +
-      ['all', ...kinds].map((kind) => {
-        const count = kind === 'all' ? items.length : items.filter((item) => item.kind === kind).length;
-        return '<button type="button" class="secondary compact-button" data-kind="' + kind + '" aria-pressed="false">' +
-          escapeHtml(kind === 'all' ? t('commerce.kind.all') : cosmeticKind(kind)) + ' <span>' + formatNumber(count) + '</span></button>';
-      }).join('') + '</div>';
+    const buttons = ['all', ...kinds].map(kind => {
+      const count = kind === 'all' ? items.length : items.filter(item => item.kind === kind).length;
+      const label = kind === 'all' ? t('commerce.kind.all') : cosmeticKind(kind);
+      return `<button type="button" class="matrix-filter" data-kind="${kind}" aria-pressed="false">
+        <span class="matrix-filter-name">${escapeHtml(label)}</span>
+        <span class="matrix-filter-count">${formatNumber(count)}</span></button>`;
+    });
+    return `<div class="matrix-filters"><div class="category-picker" role="group" aria-label="${escapeHtml(t('commerce.tab.' + name))}">${buttons.join('')}</div></div>`;
   }
 
   function wireCategories(root, name, items) {

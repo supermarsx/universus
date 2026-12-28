@@ -100,7 +100,7 @@ pub const OLD_VOLUMES: [&str; 2] = ["redis_data", "rabbitmq_data"];
 /// Answers one request. The language is chosen as on the site: first the cookie, then
 /// what the browser asks for.
 const CLOSED_PAGE: &str = r#"set -f
-end=$(printf '\r') chosen='' asked='' resume='location.replace(location.pathname+location.search)'
+end=$(printf '\r') chosen='' asked='' resume='location.replace(location.origin+location.pathname+location.search)'
 read -r request || exit 0
 case "$request" in "GET "*) resume='location.reload()' ;; esac
 while read -r line; do
@@ -114,12 +114,12 @@ done
 words() {
     lang=${1%%[-;]*}
     case "$lang" in
-        en) title='Updating Universus' text='Keep this tab open. The game will reopen automatically as soon as the update is complete.' next='Next check in' checking='Checking connection…' ;;
-        de) title='Universus wird aktualisiert' text='Lass diesen Tab geöffnet. Das Spiel öffnet sich automatisch, sobald das Update abgeschlossen ist.' next='Nächste Prüfung in' checking='Verbindung wird geprüft…' ;;
-        es) title='Actualizando Universus' text='Deja esta pestaña abierta. El juego volverá a abrirse automáticamente cuando termine la actualización.' next='Próxima comprobación en' checking='Comprobando la conexión…' ;;
-        fr) title='Mise à jour d’Universus' text='Gardez cet onglet ouvert. Le jeu se rouvrira automatiquement dès la fin de la mise à jour.' next='Prochaine vérification dans' checking='Vérification de la connexion…' ;;
-        it) title='Aggiornamento di Universus' text='Lascia aperta questa scheda. Il gioco si riaprirà automaticamente al termine dell’aggiornamento.' next='Prossimo controllo tra' checking='Verifica della connessione…' ;;
-        pt) title='A atualizar o Universus' text='Mantém este separador aberto. O jogo volta a abrir automaticamente assim que a atualização terminar.' next='Nova verificação em' checking='A verificar a ligação…' ;;
+        en) title='Game update in progress' text='The game will open automatically in this tab as soon as the update is complete.' next='Next check in' checking='Checking availability…' retry='Check now' ;;
+        de) title='Spiel wird aktualisiert' text='Das Spiel öffnet sich automatisch in diesem Tab, sobald das Update abgeschlossen ist.' next='Nächste Prüfung in' checking='Verfügbarkeit wird geprüft…' retry='Jetzt prüfen' ;;
+        es) title='Actualización en curso' text='El juego se abrirá automáticamente en esta pestaña cuando termine la actualización.' next='Próxima comprobación en' checking='Comprobando disponibilidad…' retry='Comprobar ahora' ;;
+        fr) title='Mise à jour en cours' text='Le jeu s’ouvrira automatiquement dans cet onglet dès que la mise à jour sera terminée.' next='Prochaine vérification dans' checking='Vérification en cours…' retry='Vérifier maintenant' ;;
+        it) title='Aggiornamento in corso' text='Il gioco si aprirà automaticamente in questa scheda al termine dell’aggiornamento.' next='Prossimo controllo tra' checking='Verifica della disponibilità…' retry='Verifica ora' ;;
+        pt) title='Atualização em curso' text='O jogo abrirá automaticamente neste separador assim que a atualização terminar.' next='Nova verificação em' checking='A verificar a disponibilidade…' retry='Verificar agora' ;;
         *) return 1 ;;
     esac
 }
@@ -132,57 +132,85 @@ page=$(cat <<HTML
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <noscript><meta http-equiv="refresh" content="15"></noscript>
-<title>$title</title>
+<title>Universus · $title</title>
+<meta name="robots" content="noindex">
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;position:relative;overflow-x:hidden;
-background:radial-gradient(ellipse at 50% 120%,#263d5e,transparent 58%),linear-gradient(#070910,#0e1321);
-color:#f6f7fb;text-align:center;font:1rem/1.6 system-ui,sans-serif}
-body:before,body:after{content:"";position:absolute;inset:0;pointer-events:none}
-body:before{background:radial-gradient(1px 1px at 26% 38%,#fff9,transparent) 0 0/193px 137px,
+[hidden]{display:none!important}
+body{margin:0;min-height:100svh;display:grid;place-items:center;position:relative;
+padding:2rem 1rem;color:#f5f8ff;text-align:center;font:1rem/1.6 system-ui,sans-serif;
+background:radial-gradient(ellipse at 50% 110%,#163869 0%,transparent 62%),linear-gradient(145deg,#060914,#0a1427 52%,#050914)}
+body:before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(1.2px 1.2px at 26% 38%,#fff9,transparent) 0 0/193px 137px,
 radial-gradient(1px 1px at 80% 73%,#b5d6ff99,transparent) 0 0/97px 113px,
-radial-gradient(1.5px 1.5px at 45% 21%,#fff9,transparent) 0 0/307px 223px}
-body:after{top:80%;background:radial-gradient(ellipse 75% 160% at 50% 182%,#080d17 96%,#192e48 99%,#90c5ee 99.7%,#4786b620 100.5%,transparent 109%)}
-main{width:min(100%,32rem);padding:3rem 1.5rem 12vh;position:relative;z-index:1}
-.orbit{display:grid;place-items:center;margin:auto;width:4.25rem;aspect-ratio:1;border:1px solid #ffffff25;border-radius:50%;position:relative}
-.orbit:before{content:"";width:57%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 75% 75%,#080d18 35%,#1a3551 62%,#9edbff 77%,#ffdcac 81%);box-shadow:-4px -3px 20px #81bfff33}
-.orbit:after{content:"";position:absolute;inset:-4px;border-radius:50%;background:radial-gradient(circle at 50% 5%,#ffe8cd 2px,#ffd09855 3px,transparent 7px);animation:orbit 8s linear infinite}
-@keyframes orbit{to{transform:rotate(1turn)}}
-@media(prefers-reduced-motion:reduce){.orbit:after{animation:none}}
-h1{font-size:clamp(1.6rem,4vw,2.1rem);letter-spacing:-.03em;line-height:1.2;margin:1.7rem 0 .85rem}
-p{margin:0 auto;max-width:38ch;color:#bac6db;text-wrap:balance}
-small{display:inline-flex;align-items:center;gap:.56rem;max-width:100%;margin-top:1.65rem;padding:.4rem .86rem .4rem .62rem;
-background:#101b2c;border:1px solid #354763;border-radius:2rem;color:#c6d6eb;font-size:.86rem;font-weight:500;line-height:1.45}
-small svg{flex:none;width:1.28rem;height:1.28rem;transform:rotate(-90deg);color:#94dcff}
+radial-gradient(1.6px 1.6px at 45% 21%,#fff9,transparent) 0 0/307px 223px}
+main{width:min(100%,34rem);min-width:0;padding:1rem 0 6vh;position:relative;z-index:1;overflow-wrap:anywhere}
+.art{position:relative;width:min(12rem,58vw);aspect-ratio:1.55;margin:0 auto 1.25rem;isolation:isolate}
+.planet,.orbit,.orbit:after{position:absolute;border-radius:50%}
+.planet{height:81%;aspect-ratio:1;top:10%;left:50%;transform:translateX(-50%);
+background:radial-gradient(circle at 74% 77%,#070d1d 30%,#0f2244 55%,#28558e 68%,#5fabe2 76%,#e0f6ff 81%);
+box-shadow:inset 2px 2px 4px #bde8ff88,-6px -6px 32px #5dafff42,0 0 70px #609dff26}
+.orbit{inset:25% 1%;transform:rotate(-21deg);border:1px solid #89caff78}
+.back{z-index:-1}
+.front{border-top-color:transparent;border-left-color:transparent;border-bottom-color:#b4dbffb3;clip-path:inset(48% 0 0)}
+.orbit:after{content:"";width:.55rem;height:.55rem;background:#fff2cf;box-shadow:0 0 5px #ffe4a8,0 0 14px #ffae46;
+offset-path:ellipse(50% 50% at 50% 50%);offset-distance:6%;animation:orbit 18s linear infinite}
+@keyframes orbit{to{offset-distance:106%}}
+.brand{display:flex;justify-content:center;align-items:center;gap:1rem;color:#ffda99;text-transform:uppercase;
+font-weight:700;font-size:.81rem;letter-spacing:.3em}
+.brand:before,.brand:after{content:"";width:2.5rem;height:1px;background:linear-gradient(90deg,transparent,#ffd69999)}
+.brand:after{transform:rotate(180deg)}
+h1{font-size:clamp(1.75rem,4vw,2.52rem);font-weight:650;letter-spacing:-.04em;line-height:1.14;margin:.7rem 0 1rem;text-wrap:balance}
+p{margin:0 auto;max-width:39ch;color:#becfe5;text-wrap:balance}
+#status{display:flex;align-items:center;justify-content:center;gap:.8rem;margin:2rem auto 0;
+width:min(100%,23rem);min-height:4rem;padding:.6rem .88rem;border-radius:1rem;border:1px solid #425974;
+background:#101f36;box-shadow:0 .7rem 2rem #01061455;
+color:#dbe9fa;font-size:.92rem;font-weight:500;line-height:1.35}
+
+#status svg{flex:none;width:1.45rem;height:1.45rem;transform:rotate(-90deg);color:#94dcff}
 .arc{stroke-dasharray:100;stroke-linecap:round;animation:count 10s linear forwards}
-#seconds{font-variant-numeric:tabular-nums;min-width:2.4em;font-weight:650;color:#fff;border-inline-start:1px solid #43536b;padding-inline-start:.6rem}
+#label{text-align:start;flex:1}
+#seconds{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700;color:#fff}
 #seconds:empty{display:none}
 .checking .arc{animation:none;stroke-dasharray:28 72}
-.checking svg{animation:orbit .95s linear infinite}
+.checking svg{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(270deg)}}
 @keyframes count{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
-@media(prefers-reduced-motion:reduce){.arc,.checking svg{animation:none}}
-[hidden]{display:none}
+button{min-height:2.75rem;margin-top:.5rem;padding:.4rem .8rem;
+border:0;border-radius:.6rem;background:transparent;color:#a9d8ff;cursor:pointer;font:600 .88rem/1.3 system-ui,sans-serif}
+button span{font-size:1.2rem;margin-right:.45rem}
+button:hover{background:#7cbdff1f;color:white}
+button:focus-visible{outline:2px solid #ffda99;outline-offset:2px}
+button[aria-disabled=true]{cursor:wait;color:#9eb0ca}
+@media(max-height:36rem){main{padding:0}.art{width:8rem;margin-bottom:.6rem}#status{margin-top:1rem}}
+@media(prefers-reduced-motion:reduce){.orbit:after,.arc,.checking svg{animation:none}}
 </style>
 </head>
 <body>
 <main>
-<div class="orbit" aria-hidden="true"></div>
+<div class="art" aria-hidden="true"><div class="orbit back"></div><div class="planet"></div><div class="orbit front"></div></div>
+<div class="brand">Universus</div>
 <h1>$title</h1>
 <p>$text</p>
-<small id="status" hidden data-checking="$checking">
+<div id="status" hidden data-checking="$checking">
 <svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" aria-hidden="true">
 <circle cx="12" cy="12" r="9" stroke="rgb(57,78,103)"/><circle class="arc" cx="12" cy="12" r="9" pathLength="100" stroke="currentColor"/>
 </svg>
-<span id="label" role="status">$next</span> <span id="seconds">10 s</span></small>
+<span id="label" role="status">$next</span><span id="seconds" role="timer">10 s</span></div>
+<button id="retry" hidden><span aria-hidden="true">&#8635;</span>$retry</button>
 </main>
 <script>
-const line=document.getElementById('status'), seconds=document.getElementById('seconds');
-const label=document.getElementById('label'), next=label.textContent;
-let deadline=Date.now()+10000;
-line.hidden=false;
-async function tick(){
+const byId=id=>document.getElementById(id);
+const line=byId('status'),seconds=byId('seconds'),label=byId('label'),retry=byId('retry'),next=label.textContent;
+let deadline=Date.now()+10000, timer, pending=false;
+line.hidden=retry.hidden=false;
+function tick(){
   const left=Math.ceil((deadline-Date.now())/1000);
-  if(left>0){seconds.textContent=left+' s';setTimeout(tick,500);return}
+  if(left>0){seconds.textContent=left+' s';timer=setTimeout(tick,250)}
+  else check();
+}
+async function check(){
+  if(pending)return;
+  pending=true;clearTimeout(timer);retry.setAttribute('aria-disabled','true');
   line.classList.add('checking');label.textContent=line.dataset.checking;seconds.textContent='';
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),5000);
@@ -190,8 +218,10 @@ async function tick(){
     const reply=await fetch('/ready',{cache:'no-store',signal:controller.signal});
     if(reply.ok && (await reply.json()).status==='ok'){$resume;return}
   }catch{}finally{clearTimeout(timeout)}
+  pending=false;retry.removeAttribute('aria-disabled');
   line.classList.remove('checking');label.textContent=next;deadline=Date.now()+10000;tick();
 }
+retry.addEventListener('click',check);
 tick();
 </script>
 </body></html>
@@ -2117,6 +2147,13 @@ mod tests {
             }
         }
         assert!(count >= 6);
+        assert!(CLOSED_PAGE.contains("The game will open automatically in this tab"));
+        assert!(!CLOSED_PAGE.contains("reopen"));
+        for line in CLOSED_PAGE.lines().filter(|line| line.contains(") title=")) {
+            for word in ["text", "next", "checking", "retry"] {
+                assert!(line.contains(&format!(" {word}='")), "{line}");
+            }
+        }
     }
 
     #[test]
@@ -2145,6 +2182,8 @@ mod tests {
             assert!(headers.contains("X-Universus-Update: 1"));
             assert!(page.contains(r#"<html lang="es">"#));
             assert!(page.contains("fetch('/ready'") && page.contains(action));
+            assert!(page.contains("Comprobar ahora") && page.contains(r#"role="timer""#));
+            assert!(!page.contains("$resume"));
             assert_eq!(page.contains("location.reload()"), method == "GET");
             assert!(page.contains("<noscript>") && page.contains("prefers-reduced-motion"));
         }

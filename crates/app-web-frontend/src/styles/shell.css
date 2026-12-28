@@ -457,23 +457,76 @@ body { padding-block-end: var(--notice-room, 0px); }
 :root[data-motion="full"] .auth-page::after, :root[data-motion="full"] .auth-page .public-page { transition: opacity .18s ease-out, translate .18s ease-out; }
 /* Keep the moving sky outside the header and footer text. */
 .auth-page .public-header { background: var(--void); }
-.landing { padding: clamp(2rem, 11vh, 8rem) clamp(1rem, 4vw, 3rem) 3rem; }
-.landing-hero { max-width: min(32rem, 100%); text-wrap: balance; }
+.landing { width: min(91%, 84rem); margin-inline: auto; padding-block: clamp(2.5rem, 7vh, 6rem) 3rem; }
+.landing-hero { max-width: min(32rem, 100%); text-wrap: balance; min-height: clamp(21rem, 29vw, 36rem); padding-block-end: 2rem; }
 .landing-hero .button { min-width: 8rem; min-height: 3rem; }
-.landing-hero h1 { letter-spacing: -.035em; }
-.landing-features li { min-width: 0; }
-.auth-page .public-page:has(#login-form) { border-radius: 1.1rem; border-color: var(--line-strong); box-shadow: 0 1.5rem 5rem var(--login-shadow); }
+.landing-hero h1 { font-size: clamp(2.35rem, 4.7vw, 4.6rem); font-stretch: 101%; letter-spacing: -.048em; font-weight: 650; line-height: 1.01; }
+.landing-hero p { margin-block: 1.1rem 1.6rem; font-size: clamp(1rem, 1.25vw, 1.15rem); color: var(--text); max-width: 39ch; }
+.landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-block-start: 2rem; }
+.landing-features li { min-width: 0; padding-block-start: 1.15rem; border-block-start: 1px solid var(--line); }
+.landing-features .icon { color: var(--sun); width: 1.5rem; height: 1.5rem; vertical-align: middle; margin-inline-end: .7rem; }
+.landing-features h2 { display: inline; vertical-align: middle; }
+.landing-features p { color: var(--muted); margin-block-start: .55rem; }
+.login-pair {
+  width: min(88%, 74rem); margin: clamp(1rem, 5vh, 5rem) auto 2rem;
+  display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 27rem);
+  gap: 2rem; justify-content: space-between; align-items: start;
+}
+.login-pair .public-page {
+  width: 100%; margin: 0; border-radius: 1.1rem; border-color: var(--line-strong);
+  border-block-start: 2px solid var(--sun); box-shadow: 0 1.5rem 5rem var(--login-shadow);
+  padding: clamp(1.05rem, 2.5vw, 1.75rem); background: var(--deck) var(--lit);
+}
+.login-pair .public-page h1 { font-size: 2rem; letter-spacing: -.03em; margin-block-end: 1rem; }
+#login-form, #login-form [data-step] { gap: .75rem; }
 #login-form .wide { min-height: 3rem; }
 #login-form input { min-height: 2.85rem; }
+#login-form .form-aside { text-align: end; margin-block-start: -.5rem; }
 #login-terms { line-height: 1.55; }
-.landing-hero h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); font-weight: 560; line-height: 1.04; }
-.landing-hero p { margin-block: 1.1rem 1.6rem; font-size: 1.0625rem; color: var(--text); max-width: 42ch; }
-.worlds { display: flex; gap: clamp(.5rem, 3vw, 2.5rem); margin-block: clamp(3rem, 14vh, 9rem) 0; }
-.worlds img { width: clamp(2.6rem, 9vw, 6rem); height: auto; border-radius: 50%; clip-path: circle(49%); }
-.landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-block-start: 2.5rem; padding-block-start: 1.75rem; border-top: 1px solid var(--limb); max-width: 72rem; }
-.landing-features .icon { color: var(--sun); width: 1.75rem; height: 1.75rem; }
-.landing-features h2 { margin-block: .5rem .3rem; }
-.landing-features p { color: var(--muted); }
+.auth-page.is-leaving .newest-universe { visibility: hidden; }
+
+.newest-universe {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; padding: clamp(1rem, 2vw, 1.4rem);
+  min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--line-strong); border-radius: 1.1rem;
+  background: linear-gradient(114deg, var(--tint), transparent 55%), color-mix(in srgb, var(--deck) 96%, transparent);
+  box-shadow: 0 1rem 3rem var(--login-shadow);
+}
+.login-pair .newest-universe { margin-block-start: clamp(3rem, 18vh, 12rem); }
+.intro-world { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .9rem; align-items: center; }
+.intro-world::before {
+  content: ""; width: 3.75rem; aspect-ratio: 1; background: url(static:world-3.webp) center / cover;
+  border-radius: 50%; outline: 1px solid var(--more); outline-offset: .25rem; margin-inline: .25rem;
+}
+.intro-kicker { color: var(--ice); font-size: var(--text-xs); font-weight: 640; letter-spacing: .12em; text-transform: uppercase; }
+.intro-world h2 { font-size: clamp(1.4rem, 3vw, 1.85rem); letter-spacing: -.025em; }
+.intro-world dl { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .55rem 1.5rem; }
+.newest-universe dt { color: var(--muted); font-size: var(--text-s); line-height: 1.25; }
+.newest-universe dd { font-weight: 610; margin-block-start: .15rem; }
+.intro-rates { display: grid; gap: .8rem; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: .9rem; border-block: 1px solid var(--line); }
+.intro-rates div { display: flex; flex-direction: column-reverse; justify-content: start; }
+.intro-rates dd { color: var(--sun-bright); font-size: 1.27rem; font-stretch: var(--wide); line-height: 1.2; margin-block: 0 .25rem; }
+.intro-entry { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .75rem; font-size: var(--text-s); color: var(--muted); }
+.intro-entry a { font-size: var(--text-m); color: var(--good); font-weight: 590; padding-block: .25rem; }
+.intro-entry a:hover { color: var(--text); }
+.newest-universe .signup-rules { padding: 0; border: none; background: none; }
+.newest-universe .signup-rules > summary { color: var(--ice); padding-block: .3rem; font-size: var(--text-s); }
+.newest-universe .signup-rules[open] > summary { margin-block-end: .75rem; }
+.newest-universe .signup-rules .field-hint { max-width: none; }
+@media (min-width: 60rem) {
+  .landing .newest-universe { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); column-gap: 2rem; align-items: center; }
+  .landing .intro-rates { border-block: none; padding-block: 0; border-inline-start: 1px solid var(--line); padding-inline-start: 2rem; }
+  .landing .signup-rules:not([open]) { justify-self: end; }
+  .landing .signup-rules[open] { grid-column: 1 / -1; }
+  .landing .signup-rules[open] dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+}
+@media (max-width: 54rem) {
+  .login-pair { width: min(27rem, 100% - 2rem); margin-block-start: 1.5rem; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+  .login-pair .newest-universe { margin-block-start: 0; }
+}
+@media (max-width: 25rem) {
+  .intro-rates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .intro-world::before { width: 2.75rem; }
+}
 
 .public-page { flex: 0 1 auto; width: min(27rem, 100% - 2rem); margin: clamp(1rem, 7vh, 5rem) auto auto clamp(1rem, 9vw, 11rem); padding: clamp(1.25rem, 4vw, 1.9rem); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--sun); border-radius: var(--radius); box-shadow: 0 1.5rem 4rem var(--shade); }
 .public-page h1 { margin-block-end: 1.25rem; }
@@ -575,7 +628,7 @@ body { padding-block-end: var(--notice-room, 0px); }
   .landing-page { --art-height: 23rem; --art-place: 84%; background-image: linear-gradient(transparent, transparent), linear-gradient(var(--shade), transparent), linear-gradient(transparent 46%, var(--void) 97%), var(--art); }
   .landing { padding-block-start: 14rem; }
   .landing-features { grid-template-columns: 1fr; gap: 1.5rem; }
-  .worlds { margin-block-start: 2.5rem; justify-content: space-between; }
+  .landing-hero { min-height: auto; }
   .public-page { margin: 5rem auto 2rem; }
   /* The sign alone stands for the name; what is still too long for one line goes below. */
   .public-header { flex-wrap: wrap; row-gap: .25rem; padding-block: .75rem; }

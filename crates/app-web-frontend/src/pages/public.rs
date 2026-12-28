@@ -729,18 +729,12 @@ pub(crate) async fn email_link_page(
     Html(render_public_page(&state, locale, path, &body))
 }
 
+const NEWEST_UNIVERSE: &str = r#"<section class="newest-universe" data-newest-universe aria-labelledby="latest-title" hidden></section>"#;
+
 pub(crate) async fn home_page(
     Extension(state): Extension<Arc<AppState>>,
     Language(locale): Language,
 ) -> Html<String> {
-    let worlds: String = (0..6)
-        .map(|index| {
-            format!(
-                r#"<li><img src="{}" alt="" width="96" height="96" loading="lazy"></li>"#,
-                url(&format!("world-{index}.webp"))
-            )
-        })
-        .collect();
     let feature = |name: &str, title: &str, text: &str| {
         format!(
             r#"<li>{}<h2>{{{{{title}}}}}</h2><p>{{{{{text}}}}}</p></li>"#,
@@ -754,7 +748,7 @@ pub(crate) async fn home_page(
     <p>{{{{public.home.lead}}}}</p>
     <div class="button-row"><a class="button" href="/register">{{{{public.home.register}}}}</a><a class="button secondary" href="/login">{{{{public.home.login}}}}</a></div>
   </section>
-  <ul class="worlds" aria-hidden="true">{worlds}</ul>
+  {NEWEST_UNIVERSE}
   <ul class="landing-features">{colony}{fleet}{alliance}</ul>
 </main>"#,
         colony = feature("buildings", "public.home.colony", "public.home.colony_text"),
@@ -783,6 +777,11 @@ pub(crate) fn render_public_page(
 </main>"#,
         crate::i18n::page_key(path)
     );
+    let body = if path == "/login" {
+        format!(r#"<div class="login-pair">{body}{NEWEST_UNIVERSE}</div>"#)
+    } else {
+        body
+    };
     public_document(state, locale, path, "auth-page", &body)
 }
 

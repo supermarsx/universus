@@ -140,6 +140,7 @@ pub struct PlayerProfileRow {
 /// The player's own account, for `/api/users/me`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnAccountRow {
+    pub quick_start: serde_json::Value,
     pub review_mode: String,
     pub can_review_player: bool,
     pub can_review_chat: bool,
@@ -357,7 +358,11 @@ impl Database {
         // XP is a private-use code for the game's pirate flag.
         const FLAGS: &str = "XP AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW";
         if let Some(code) = flag {
-            if !code.is_empty() && !FLAGS.split_ascii_whitespace().any(|allowed| allowed == code) {
+            if !code.is_empty()
+                && !FLAGS
+                    .split_ascii_whitespace()
+                    .any(|allowed| allowed == code)
+            {
                 return Ok(Err("Invalid profile flag".into()));
             }
         }
@@ -499,11 +504,31 @@ impl Database {
         )))
     }
 
+    pub async fn mark_quick_start_seen(&self, user: i32) -> DbResult<()> {
+        self.pool
+            .get()
+            .await
+            .map_err(text)?
+            .execute(
+                "UPDATE users SET quick_start_seen = TRUE WHERE id = $1 AND NOT quick_start_seen",
+                &[&user],
+            )
+            .await
+            .map_err(text)?;
+        Ok(())
+    }
+
     pub async fn own_account(&self, user_id: i32) -> DbResult<Option<OwnAccountRow>> {
         let client = self.pool.get().await.map_err(text)?;
         let row = client
             .query_opt(
                 "SELECT account.id, account.universe_id, account.username, account.email, account.badge_visibility,
+                    jsonb_build_object('seen',account.quick_start_seen,
+                        'enabled',COALESCE(scope.game_settings->>'navigation.quick_start_enabled',
+                            (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.quick_start_enabled' AND retired_at IS NULL),'false')='true',
+                        'automatic',COALESCE(scope.game_settings->>'navigation.quick_start_automatic',
+                            (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.quick_start_automatic' AND retired_at IS NULL),'false')='true'
+                    ) AS quick_start,
                     staff_review_permissions(account.id, account.universe_id) AS own_permissions,
                     COALESCE((SELECT review_mode FROM theme_preferences WHERE user_id = account.id), 'normal') AS review_mode,
                     COALESCE((SELECT jsonb_object_agg(kind, cosmetic_code)
@@ -514,6 +539,7 @@ impl Database {
                         COALESCE(account.dark_matter, 0)::BIGINT AS dark_matter,
                         COALESCE(to_jsonb(research) - 'user_id' - 'created_at', '{}') AS research
                  FROM users AS account LEFT JOIN research ON research.user_id = account.id
+                 JOIN universes scope ON scope.id = account.universe_id
                  WHERE account.id = $1 AND account.privacy_erased_at IS NULL",
                 &[&user_id],
             )
@@ -522,6 +548,7 @@ impl Database {
         Ok(row.map(|row| {
             let held: Vec<String> = row.get("own_permissions");
             OwnAccountRow {
+                quick_start: row.get("quick_start"),
                 review_mode: row.get("review_mode"),
                 can_review_player: platform_auth::Permission::UserRead.granted_by(&held),
                 can_review_chat: platform_auth::Permission::ContentModerate.granted_by(&held),

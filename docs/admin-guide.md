@@ -24,7 +24,7 @@ You sign in with the account you play with. The site also asks for the code of y
 - For 30 minutes after verification you can reopen Admin in the same session. Activity does not extend this window. Locking ends reuse. Sensitive changes still check for fresh verification.
 - Do not pass on the address of the site, and do not bookmark it on shared machines. If somebody may know it, replace it on the page "Security".
 - Everything you do is in the audit log under your name, and so is opening personal data. Write reasons that a stranger can understand; the player may get to read some of them.
-- Only a Superadmin signed in on the local server can grant items to their own player. Open your player sheet to add resources, Dark Matter, units, building or research levels, shop items and rewards. Give a reason and confirm your identity. The usual audit and approval rules apply. Another Superadmin can review a self-grant. All other actions on yourself or staff of your rank or above remain blocked.
+- A local administrator with an active global administrator or Superadmin role can edit their own gameplay from Players. A warning identifies your account. The same action permissions, reasons, identity checks and approvals apply to changes in either direction. Role changes, sanctions and payment disputes remain separate from gameplay edits.
 
 ## Reviewing a player
 
@@ -95,6 +95,12 @@ Keep at least **two Superadmins** so another person can review grants. The sole-
 
 **Moderate a public room.** In Chat log, select the universe and the global, trade or help room. Adjust the minimum interval between messages or clear messages through the last message you reviewed. Clearing hides the messages from players and preserves staff evidence. New arrivals stay visible. A player mute can cover one room or all channels.
 
+**Bot permissions.** Limit a single bot in Players or select several in Bots. Each permission limits the selected personality. Attackers and balanced bots scout public targets with probes and require their own report from the last 30 minutes revealing both ships and defenses. They weigh fuel, cargo and risk before launching. Defense includes evacuation. Trade, recycling, colonization and expeditions can each be disabled.
+
+Alliance management, joining and shopping start off. Bots can accept invitations, apply to visibly bot-led recruiting alliances and manage applications as founders. Shopping requires a positive daily budget and allows one officer or booster per rolling 24 hours, funded by expedition finds after debits. Purchase restrictions still apply. Bots cannot make payments or send gifts.
+
+**Trading styles.** Choose Trader and enable trading for a frequent market participant. Traders compare public listings with local storage, production and the cost of their next planned upgrade. They discount competing asks down to the reference rate, offer smaller lots in busy markets and clear more stock near capacity. Miners favor crystal, defensive bots favor metal, and expedition and attack fleets favor fuel. Trading still requires available cargo ships and a fleet slot. A planet facing an incoming attack suspends trades.
+
 **Configure bots.** Open a bot from Players to use its roster controls, edit its username or rename its colonies. Selecting a schedule preset rolls new hours. The dice button rolls hours independently. In Game settings, turn on Show bots on the leaderboard to count bots in ordinary standings. Universes inherit the server setting until you override it. The default is off. Season prizes and achievement rarity still exclude bots.
 
 ## How to
@@ -106,6 +112,12 @@ Keep at least **two Superadmins** so another person can review grants. The sole-
 **Maintenance.** Universes, choose one, write the notice in English at least, start. Nothing is lost: what became due follows when you end it.
 
 **Change a value.** In Game settings, choose Global defaults or a universe. An inherited value follows changes to the global default on that database server. Set an override to keep a value fixed, even if it matches the current default. Reset an override to resume inheritance. Changes affect new orders and flights. Production changes apply from the time of the change, including while players are offline.
+
+**Set up navigation and quick start.** In Game settings, choose Global defaults or a universe and open **Navigation and quick start**. Each switch inherits independently until you override it. Reset a universe override to follow the global value again.
+
+- **Enable the quick start guide** (`navigation.quick_start_enabled`) lets players start or replay the tour from Settings. Turning it off also disables automatic offers.
+- **Offer the guide on first login** (`navigation.quick_start_automatic`) lets new players take or skip the tour. Both switches default to on. Existing players can replay the guide without receiving an automatic prompt. To offer the tour only on demand, leave the guide enabled and turn off this second switch.
+- **Allow keyboard navigation** lets players opt in to shortcuts in Settings. Shortcuts start off for each player. Edit **Default shortcut keys** to choose the bindings for players who follow the defaults. Leave a key unassigned to remove a shortcut.
 
 **Configure alliance combat.** In Game settings, choose Global defaults or a universe and open Alliance Combat System (ACS). Staff need the combat settings permission. Turning off ACS blocks new groups, invitations, joins, defensive missions and depot extensions. Fleets already launched continue and can be recalled. Separate switches control joint attacks, allied defense and participation by pact partners.
 

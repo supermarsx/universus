@@ -67,6 +67,10 @@ test('chat role codes have localized text in visible and continued messages, nev
     };
     const { chatBadge, chatLine } = new Function(...Object.keys(args), script + '\nreturn { chatBadge, chatLine };')(...Object.values(args));
     const line = staffBadge => chatLine({ id: 2, author: 'Raven', authorId: 7, sentAt: 990, text: 'Ready', staffBadge }, {id: 4}, {kind: 'help'});
+    assert.match(line(null), /<button [^>]*class="chat-initial"[^>]*data-chat-player="7"[^>]*>R<\/button>/);
+    const deleted = chatLine({ id: 3, author: null, authorId: null, sentAt: 990, text: 'Ready' }, {id: 4}, {kind: 'help'});
+    assert.match(deleted, /<span class="chat-initial" aria-hidden="true">/);
+    assert.doesNotMatch(deleted, /data-chat-player/);
     for (const role of ['superadmin','super_game_master','game_master','super_mod','mod','community_mod','support','admin','moderator','staff']) {
       const expected = labels['social.chat.' + (role === 'support' ? 'role_support' : role)];
       assert.ok(expected, locale + ' ' + role);

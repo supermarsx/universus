@@ -42,6 +42,8 @@ fn keys() -> Vec<&'static str> {
             "chat.floating_default",
             "chat.floating_position",
             "chat.floating_unread",
+            "navigation.quick_start_enabled",
+            "navigation.quick_start_automatic",
             "navigation.keyboard_enabled",
             "navigation.keyboard_keys",
             "gameplay.paid_boosts",

@@ -14,6 +14,7 @@
     }
     add('settings', 'profile', 'account.profile.title', 'h2', 'public.field.username');
     add('settings', 'language', 'account.language.title', '#language', 'account.language.label');
+    if (typeof quickStart !== 'undefined' && quickStart.available()) add('settings', 'tour', 'shell.tour.title', '[data-tour-replay]', 'shell.tour.replay');
     add('settings', 'keyboard', 'account.keyboard.title', '#keyboard-navigation', 'account.keyboard.enable');
     add('settings', 'avatar', 'shell.avatar.title', '[data-account-avatars]');
     add('settings', 'household', 'account.household.title', '#household-name', 'account.household.name');

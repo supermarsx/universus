@@ -3,7 +3,7 @@
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use game_leaderboard::Board;
 use platform_db::{Database, PlayerProfileRow, PlayerStanding};
@@ -20,6 +20,7 @@ use crate::response::{bad_request, not_found, success};
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/users/leaderboard", ActorPolicy::Player),
     rule!("GET", "/api/users/me", ActorPolicy::Player),
+    rule!("POST", "/api/users/me/quick-start", ActorPolicy::Player),
     rule!("PUT", "/api/users/me/bio", ActorPolicy::Player),
     rule!(
         "GET",
@@ -37,6 +38,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/users/me", get(me_handler))
+        .route("/api/users/me/quick-start", post(finish_guide))
         .route("/api/users/me/bio", put(bio_handler))
         .route(
             "/api/users/:user_id/relationships",
@@ -44,6 +46,23 @@ pub fn router() -> Router {
         )
         .route("/api/users/leaderboard", get(leaderboard_handler))
         .route("/api/users/:user_id/profile", get(profile_handler))
+}
+
+async fn finish_guide(
+    AuthUser(actor): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+) -> Response {
+    if actor.email.is_none() {
+        return bad_request("Read-only session");
+    }
+    let (database, viewer, _) = match player(&actor.user_id, db).await {
+        Ok(found) => found,
+        Err(refused) => return refused.into_response(),
+    };
+    match database.mark_quick_start_seen(viewer).await {
+        Ok(()) => success(json!({"seen":true})),
+        Err(error) => unavailable("account", &error).into_response(),
+    }
 }
 
 async fn me_handler(
@@ -84,6 +103,9 @@ async fn me_handler(
         "is_admin": is_admin,
         "dark_matter": account.dark_matter,
     });
+    if actor.email.is_some() {
+        identity["quickStart"] = account.quick_start;
+    }
     if actor.email.is_some() && (account.can_review_player || account.can_review_chat) {
         identity["reviewTools"] = json!({
             "mode": account.review_mode,
@@ -108,6 +130,9 @@ async fn me_handler(
         "user": identity,
         "data": identity,
     });
+    if let Some(guide) = identity.get("quickStart") {
+        answer["quickStart"] = guide.clone();
+    }
     if let Some(tools) = identity.get("reviewTools") {
         answer["reviewTools"] = tools.clone();
     }

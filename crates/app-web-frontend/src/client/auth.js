@@ -702,6 +702,51 @@
       ${groups.filter(section => section.rows.length).map(section => `<details><summary>${escapeHtml(section.title)}</summary><dl>${section.rows.join('')}</dl></details>`).join('')}`;
   }
 
+  // Use only the same public projection that registration offers. A launch
+  // can be scheduled in the future, and older worlds may have no launch date.
+  function latestUniverse(items) {
+    const start = world => world.launchAt ?? world.createdAt ?? 0;
+    return items.filter(world => world && Number.isSafeInteger(world.id) && world.id > 0
+      && typeof world.name === 'string' && ['online', 'maintenance'].includes(world.state))
+      .sort((a, b) => start(b) - start(a) || b.id - a.id)[0];
+  }
+
+  function universeSpotlight(item) {
+    const label = key => escapeHtml(t(`public.rules.${key}`));
+    const status = !item.registrationOpen ? t('public.intro.closed')
+      : item.launchPending ? t('public.register.reserve') : t('public.rules.open');
+    const entry = [item.invitationOnly && label('invitation'), item.approvalRequired && label('approval')].filter(Boolean);
+    const start = item.launchAt ?? item.createdAt;
+    const date = Number.isFinite(start) && Number.isFinite(new Date(start * 1000).getTime())
+      ? new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(start * 1000)) : '';
+    const number = new Intl.NumberFormat(language, { maximumFractionDigits: 6 });
+    const rules = item.rules || {};
+    const stats = [
+      ['speed', item.speed], ['local_fleet', item.fleetFactor],
+      ['production', rules['resources.production_multiplier']], ['ship_speed', rules['fleet.ship_speed_multiplier']],
+      ['build_time', rules['buildings.time_multiplier']], ['research_time', rules['research.time_multiplier']]
+    ].filter(([, value]) => Number.isFinite(value));
+    return `<header class="intro-world">
+      <div><p class="intro-kicker">${escapeHtml(t('public.intro.latest'))}</p><h2 id="latest-title"><bdi>${escapeHtml(item.name)}</bdi></h2></div>
+      <dl><div><dt>${label('players')}</dt><dd>${escapeHtml(number.format(item.playerCount))}</dd></div>
+        ${date ? `<div><dt>${item.launchAt == null ? escapeHtml(t('public.intro.created')) : label('launch')}</dt><dd>${escapeHtml(date)}</dd></div>` : ''}
+      </dl></header>
+      <dl class="intro-rates">${stats.map(([key, value]) => `<div><dt>${label(key)}</dt><dd>${escapeHtml(number.format(value))}×</dd></div>`).join('')}</dl>
+      <div class="intro-entry">
+        ${item.registrationOpen ? `<a href="/register?universe=${item.id}">${escapeHtml(status)} <span aria-hidden="true">↗</span></a>` : `<span>${escapeHtml(status)}</span>`}
+        ${entry.length ? `<span>${entry.join(' · ')}</span>` : ''}
+      </div>
+      <details class="signup-rules">${registrationRules(item)}</details>`;
+  }
+
+  async function showLatestUniverse(card) {
+    const result = await captureApi('/api/universe');
+    const world = result.ok && Array.isArray(result.value) && latestUniverse(result.value);
+    if (!world) return;
+    card.innerHTML = universeSpotlight(world);
+    card.hidden = false;
+  }
+
   function wireRegister(form) {
     const { username, email, password, universe } = form.elements;
     const field = $('[data-universe]', form);
@@ -984,5 +1029,6 @@
     });
     $$('[data-still-loading]').forEach((node) => node.remove());
     $$('[data-providers]').forEach(wireProviders);
+    $$('[data-newest-universe]').forEach(showLatestUniverse);
   }
 

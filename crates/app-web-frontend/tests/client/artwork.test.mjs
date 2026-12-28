@@ -42,3 +42,23 @@ test('static memory hits are version-specific and never trap explicit updates or
   assert.equal(hit(old, 'default', 'POST'), undefined);
   assert.equal(hit('https://game.test/game-api/planets'), undefined);
 });
+
+test('First Signal uses one full image across the shop, player profile and standalone staff badge', () => {
+  const script = read('../../src/client/social/badge_art.js');
+  const code = 'signal-badge';
+  const staff = new Function(script + 'return badgePicture;')();
+  const { shopArt, badgePicture } = new Function(read('../../src/client/commerce/shared.js') +
+    script + 'return {shopArt,badgePicture};')();
+  assert.equal(staff({code}), badgePicture({code}));
+  for (const html of [staff({code}), shopArt(code, 'cosmetic'), shopArt(code)]) {
+    assert.match(html, /first-signal/);
+    assert.doesNotMatch(html, /shop-pins|shop-[xy]\d|col-|row-|sheet-/);
+  }
+  assert.match(shopArt('matrix-badge'), /shop-pins shop-x0 shop-y2/);
+  assert.match(shopArt('im-rich-badge'), /shop-pins shop-x1 shop-y3/);
+  const css = read('../../src/styles/components.css');
+  assert.match(css, /\.goal-picture\.first-signal, \.shop-art\.first-signal\s*\{\s*background:[^;]*url\(static:first-signal\.webp\) center \/ contain no-repeat/);
+  for (const file of ['../../src/static_files.rs', '../../../app-admin-web/src/assets.rs']) {
+    assert.match(read(file), /art\/first-signal\.webp/);
+  }
+});

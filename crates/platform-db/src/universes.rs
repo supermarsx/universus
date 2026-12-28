@@ -114,6 +114,7 @@ pub struct UniverseRow {
     pub public_rules: Value,
     pub season: Option<Value>,
     pub registration_open: bool,
+    pub created_at: i64,
     pub launch_at: Option<i64>,
     pub launch_pending: bool,
     pub preregistration_open: bool,
@@ -856,6 +857,7 @@ async fn universe_rows<C: GenericClient + Sync>(
                          AND ((p.data_type = 'boolean' AND effective IN ('true', 'false'))
                            OR (p.data_type = 'number' AND effective ~ '^-?(0|[1-9][0-9]{0,17})([.][0-9]{1,9})?$'))
                     ), '{}'::jsonb) AS public_rules,
+                    EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at,
                     EXTRACT(EPOCH FROM launch_at)::BIGINT AS launch_at,
                     (launch_at > statement_timestamp()) IS TRUE AS launch_pending,
                     preregistration_open, invitation_only, show_selector_when_single,
@@ -885,6 +887,7 @@ async fn universe_rows<C: GenericClient + Sync>(
                 public_rules: row.get("public_rules"),
                 season: row.get("season"),
                 registration_open: row.get("registration_open"),
+                created_at: row.get("created_at"),
                 launch_at: row.get("launch_at"),
                 launch_pending: row.get("launch_pending"),
                 preregistration_open: row.get("preregistration_open"),

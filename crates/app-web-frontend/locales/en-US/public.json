@@ -1,4 +1,7 @@
 {
+  "public.intro.latest": "Newest universe",
+  "public.intro.created": "Created",
+  "public.intro.closed": "Registration closed",
   "public.home.title": "Your first colony is waiting",
   "public.home.lead": "Build it up, launch your fleet and find allies in a galaxy shared with other players. It plays in your browser.",
   "public.home.register": "Create account",

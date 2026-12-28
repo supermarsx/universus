@@ -468,6 +468,9 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .goal-picture.goal-locked { background: var(--deck) url(static:secret.webp) center / cover; }
+.goal-picture.first-signal, .shop-art.first-signal {
+  background: var(--deck) url(static:first-signal.webp) center / contain no-repeat;
+}
 .goal-picture.service-pin { background-image: url(static:service-pins.webp); background-size: 400% 400%; }
 .goal-picture.career-pin { background-image: url(static:shop-pins.webp); background-size: 400% 400%; }
 .goal-picture.sheet-a { background-image: url(static:goals-a.webp); }

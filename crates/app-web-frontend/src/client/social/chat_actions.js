@@ -122,12 +122,15 @@
     const role = chatBadgeCode(line.staffBadge);
     const portrait = line.avatar ? shopArt(line.avatar, 'cosmetic')
       : escapeHtml(Array.from(name.trim())[0]?.toUpperCase() || '');
+    const avatar = line.author && line.authorId
+      ? `<button type="button" class="chat-initial" aria-label="${escapeHtml(t('page.players') + ' - ' + name)}" data-chat-player="${escapeHtml(line.authorId)}" aria-controls="chat-card" aria-expanded="false">${portrait}</button>`
+      : `<span class="chat-initial" aria-hidden="true">${portrait}</span>`;
     const sent = unixOf(line.sentAt);
     const date = new Date(sent * 1000);
     const today = date.toDateString() === new Date(serverNow()).toDateString();
     const stamp = today ? chatClock.format(date) : shortOf(line.sentAt);
     return `<li class="chat-line${mine ? ' is-mine' : ''}" tabindex="-1" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}" data-handle="${escapeHtml(name)}" data-role="${role}" data-avatar="${escapeHtml(line.avatar || '')}" data-sent="${sent}" data-day="${date.toDateString()}"${quote ? ' data-has-reply' : ''}>
-      <span class="chat-initial" aria-hidden="true">${portrait}</span>
+      ${avatar}
       <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${escapeHtml(chatBadgeName(role))}</span><small${today && !line.editedAt ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time>${line.editedAt ? chatEditMarker() : ''}</small></div>
       <span class="line-tools">${tools.join('')}</span>${more}
       ${quote}<p dir="auto" data-chat-body>${chatBody(line, me, channel)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;
@@ -289,6 +292,7 @@
         closePicker();
         return;
       }
+      if (event.key === 'Escape' && event.target.closest('[data-chat-player][aria-expanded="true"]')) return;
       if (event.key === 'Escape' && event.target.closest('[data-line]')) {
         event.stopPropagation();
         input.focus({ preventScroll: true });

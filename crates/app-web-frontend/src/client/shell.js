@@ -306,6 +306,7 @@
       // current page. This is intentionally outside resource refresh().
       const revision = avatarRevision;
       captureApi('/api/users/me').then(answer => {
+        if (answer.ok && typeof quickStart !== 'undefined') quickStart.configure(answer.value?.quickStart);
         if (answer.ok && answer.value?.avatar && revision === avatarRevision) setAvatar(answer.value.avatar);
         if (answer.ok && answer.value?.combatStyles) {
           for (const [kind, style] of Object.entries(answer.value.combatStyles)) {

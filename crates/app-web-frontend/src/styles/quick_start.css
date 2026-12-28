@@ -1,0 +1,33 @@
+/* A native modal keeps the highlighted control inert until the player exits. */
+dialog.quick-start[open] {
+  position: fixed; inset: 0; margin: 0; width: 100%; height: 100%;
+  max-width: none; max-height: none; padding: 0; border: 0; border-radius: 0;
+  overflow: hidden; background: transparent; box-shadow: none;
+}
+dialog.quick-start::backdrop { background: transparent; }
+dialog.quick-start:has(.tour-focus[hidden]) { background: var(--shade); }
+.tour-focus {
+  position: absolute; border: 2px solid var(--sun-bright); border-radius: .65rem;
+  box-shadow: 0 0 0 150vmax var(--shade); pointer-events: none;
+}
+.tour-body {
+  position: absolute; inset: 0; margin: auto; height: fit-content;
+  max-height: calc(100dvh - 20px); width: min(25rem, 100% - 20px);
+  overflow: auto; overscroll-behavior: contain; padding: clamp(.85rem, 3vw, 1.25rem);
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--lit), var(--surface); box-shadow: 0 1rem 2rem var(--shade);
+  overflow-wrap: anywhere;
+}
+.tour-focus:not([hidden]) + .tour-body { margin: 0; inset: auto; }
+.tour-top, .tour-actions, .tour-settings { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.tour-top, .tour-settings { justify-content: space-between; }
+.tour-top strong { font-size: .85rem; color: var(--ice); }
+.tour-body progress { display: block; width: 100%; height: .3rem; margin-block: .55rem 1rem; accent-color: var(--sun); }
+.tour-body h2 { font-size: 1.3rem; margin-block-end: .5rem; }
+.tour-body p { line-height: 1.55; }
+.tour-actions { margin-block-start: 1rem; justify-content: flex-end; }
+.tour-actions [data-back] { margin-inline-end: auto; }
+.tour-body button, .tour-settings button { min-height: 2.6rem; white-space: normal; }
+.tour-settings[hidden], .tour-actions [hidden] { display: none; }
+.tour-settings > h2 { margin: 0; }
+@media (forced-colors: active) { .tour-focus { border-color: Highlight; } }

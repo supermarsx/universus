@@ -41,12 +41,14 @@
         </div>
         <button type="submit">${text('account.save')}</button>${FORM_FEEDBACK}
         <span class="sr-only" id="language-hint">${text('account.language.text')}</span></form></section></div>
+      <section class="panel tour-settings" data-tour-settings hidden><h2>${text('shell.tour.title')}</h2><button type="button" class="secondary compact-button" data-tour-replay>${text('shell.tour.replay')}</button></section>
       <section class="panel" id="keyboard-navigation" hidden></section>
       <section class="panel" data-account-avatars></section>
       <section class="panel"><h2>${text('account.household.title')}</h2><p>${text('account.household.text')}</p>
         ${household.length ? `<ul class="plain-list">${household.map((person) => `<li><span><strong dir="auto">${escapeHtml(person.name)}</strong> <small>${text('account.household.since', { date: formatDateTime(person.declaredAtUnix * 1000) })}</small></span><button type="button" class="secondary compact-button" data-withdraw="${escapeHtml(person.name)}" aria-label="${text('account.household.withdraw_name', { name: person.name })}">${text('account.household.withdraw')}</button></li>`).join('')}</ul>` : emptyState(t('account.household.none'))}
         <form method="post" class="stacked-form narrow-form" data-household novalidate>${accountField({ id: 'household-name', label: t('account.household.name'), hint: t('account.household.hint'), attributes: 'type="text" name="name" required maxlength="32" autocomplete="off" spellcheck="false"' })}<button type="submit" class="secondary">${text('account.household.add')}</button>${FORM_FEEDBACK}</form></section>`;
     finish(root);
+    if (typeof quickStart !== 'undefined') quickStart.settings($('[data-tour-settings]', root));
     keyboardNavigation.settings($('#keyboard-navigation', root));
     loadAccountAvatars($('[data-account-avatars]', root));
     const locale = $('#language', root);
