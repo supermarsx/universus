@@ -111,6 +111,29 @@ while read -r line; do
         [Aa]ccept-[Ll]anguage:*) asked=${line#*:} ;;
     esac
 done
+# The regular asset server is offline. Only these literal request targets
+# map to files. Never interpolate a request path into a filesystem path.
+assets=/universus-static
+file='' mime=image/webp
+case "$request" in
+    "GET /_update/first-light.webp HTTP/"*) file=art/first-light.webp ;;
+    "GET /_update/station.webp HTTP/"*) file=objects/deathstar-256.webp ;;
+    "GET /_update/grain.webp HTTP/"*) file=art/button-grain.webp ;;
+    "GET /_update/inter.woff2 HTTP/"*) file=fonts/inter.woff2 mime=font/woff2 ;;
+    "GET /_update/archivo.woff2 HTTP/"*) file=fonts/archivo.woff2 mime=font/woff2 ;;
+    "GET /ready HTTP/"*) printf 'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nRetry-After: 10\r\nX-Universus-Update: 1\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n'; exit 0 ;;
+esac
+if [ -n "$file" ] && [ -f "$assets/$file" ] && [ -r "$assets/$file" ]; then
+    printf 'HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %s\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n' "$mime" "$(wc -c < "$assets/$file")"
+    cat "$assets/$file"
+    exit 0
+fi
+art=''
+if [ -r "$assets/art/first-light.webp" ]; then
+    art='@font-face{font-family:Inter;src:url(/_update/inter.woff2);font-weight:100 900;font-display:swap;size-adjust:97%}
+@font-face{font-family:Archivo;src:url(/_update/archivo.woff2);font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+:root{--ship:url(/_update/first-light.webp);--station:url(/_update/station.webp);--grain:url(/_update/grain.webp)}'
+fi
 words() {
     lang=${1%%[-;]*}
     case "$lang" in
@@ -135,60 +158,60 @@ page=$(cat <<HTML
 <title>Universus · $title</title>
 <meta name="robots" content="noindex">
 <style>
+$art
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;min-height:100svh;display:grid;place-items:center;position:relative;
-padding:2rem 1rem;color:#f5f8ff;text-align:center;font:1rem/1.6 system-ui,sans-serif;
-background:radial-gradient(ellipse at 50% 110%,#163869 0%,transparent 62%),linear-gradient(145deg,#060914,#0a1427 52%,#050914)}
-body:before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(1.2px 1.2px at 26% 38%,#fff9,transparent) 0 0/193px 137px,
-radial-gradient(1px 1px at 80% 73%,#b5d6ff99,transparent) 0 0/97px 113px,
-radial-gradient(1.6px 1.6px at 45% 21%,#fff9,transparent) 0 0/307px 223px}
-main{width:min(100%,34rem);min-width:0;padding:1rem 0 6vh;position:relative;z-index:1;overflow-wrap:anywhere}
-.art{position:relative;width:min(12rem,58vw);aspect-ratio:1.55;margin:0 auto 1.25rem;isolation:isolate}
-.planet,.orbit,.orbit:after{position:absolute;border-radius:50%}
-.planet{height:81%;aspect-ratio:1;top:10%;left:50%;transform:translateX(-50%);
-background:radial-gradient(circle at 74% 77%,#070d1d 30%,#0f2244 55%,#28558e 68%,#5fabe2 76%,#e0f6ff 81%);
-box-shadow:inset 2px 2px 4px #bde8ff88,-6px -6px 32px #5dafff42,0 0 70px #609dff26}
-.orbit{inset:25% 1%;transform:rotate(-21deg);border:1px solid #89caff78}
-.back{z-index:-1}
-.front{border-top-color:transparent;border-left-color:transparent;border-bottom-color:#b4dbffb3;clip-path:inset(48% 0 0)}
-.orbit:after{content:"";width:.55rem;height:.55rem;background:#fff2cf;box-shadow:0 0 5px #ffe4a8,0 0 14px #ffae46;
-offset-path:ellipse(50% 50% at 50% 50%);offset-distance:6%;animation:orbit 18s linear infinite}
-@keyframes orbit{to{offset-distance:106%}}
-.brand{display:flex;justify-content:center;align-items:center;gap:1rem;color:#ffda99;text-transform:uppercase;
-font-weight:700;font-size:.81rem;letter-spacing:.3em}
-.brand:before,.brand:after{content:"";width:2.5rem;height:1px;background:linear-gradient(90deg,transparent,#ffd69999)}
-.brand:after{transform:rotate(180deg)}
-h1{font-size:clamp(1.75rem,4vw,2.52rem);font-weight:650;letter-spacing:-.04em;line-height:1.14;margin:.7rem 0 1rem;text-wrap:balance}
-p{margin:0 auto;max-width:39ch;color:#becfe5;text-wrap:balance}
-#status{display:flex;align-items:center;justify-content:center;gap:.8rem;margin:2rem auto 0;
-width:min(100%,23rem);min-height:4rem;padding:.6rem .88rem;border-radius:1rem;border:1px solid #425974;
-background:#101f36;box-shadow:0 .7rem 2rem #01061455;
-color:#dbe9fa;font-size:.92rem;font-weight:500;line-height:1.35}
-
-#status svg{flex:none;width:1.45rem;height:1.45rem;transform:rotate(-90deg);color:#94dcff}
+:root{color-scheme:dark;background:#0b0e1c;color:#f7f1e7;font:1rem/1.55 Inter,system-ui,sans-serif}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;align-items:center;
+padding:clamp(1rem,6vh,5rem) clamp(1rem,7vw,10rem);position:relative;isolation:isolate}
+body:before{content:"";position:fixed;inset:0;z-index:-1;
+background:linear-gradient(90deg,#020611ad,transparent 58%),linear-gradient(transparent 62%,#02061182),
+var(--ship,none) 26% center/cover no-repeat,radial-gradient(ellipse at 87% 68%,#29426a,#0b0e1c 70%)}
+main{width:min(100%,27rem);min-width:0;overflow-wrap:anywhere;padding:clamp(1.1rem,3vw,2rem);
+border:1px solid #7888af91;border-top:2px solid #f3a257;border-radius:1.1rem;
+box-shadow:0 1.5rem 5rem #0008,inset 0 1px #fff1;
+background:linear-gradient(135deg,#2835555e,transparent 58%),var(--grain,none),#101529f5}
+.brand{font:650 1.04rem/1.2 Archivo,system-ui,sans-serif;font-stretch:125%;letter-spacing:.025em;
+display:flex;align-items:center;gap:.85rem}
+.station{width:3.75rem;aspect-ratio:1;border-radius:50%;position:relative;flex:none;
+background:var(--station,none) 96% 8%/156% auto no-repeat,radial-gradient(circle at 75% 25%,#bac4de,#465776 36%,#050914 74%);
+box-shadow:0 0 1.5rem #78b5ff40,inset 0 0 0 1px #d2e4ff54}
+.station:before{content:"";position:absolute;inset:-.24rem;border:1px solid #7888af7a;border-radius:50%;
+border-top-color:#ffc793;border-right-color:#f3a257;animation:orbit 12s linear infinite}
+.station:after{content:"";position:absolute;inset:56% auto auto 23%;width:14%;aspect-ratio:1;border-radius:50%;
+background:radial-gradient(white,#78dfff 15%,#1687ff55 47%,transparent);box-shadow:0 0 .45rem #148aff88;animation:lamp 3.5s ease-in-out infinite alternate}
+@keyframes orbit{to{transform:rotate(360deg)}}
+@keyframes lamp{from{opacity:.42}to{opacity:.94}}
+h1{font-size:clamp(1.72rem,3vw,2.24rem);font-weight:650;letter-spacing:-.043em;line-height:1.12;margin:1.8rem 0 .85rem;text-wrap:balance}
+p{margin:0;color:#c5cfe3;text-wrap:pretty}
+#status{display:flex;align-items:center;gap:.75rem;margin:1.65rem 0 .85rem;
+min-height:3.45rem;padding:.65rem .82rem;border-radius:.68rem;border:1px solid #364363;
+background:#0b0e1cba;color:#dbe9fa;font-size:.92rem;font-weight:500;line-height:1.35}
+#status svg{flex:none;width:1.4rem;height:1.4rem;transform:rotate(-90deg);color:#ffc793}
 .arc{stroke-dasharray:100;stroke-linecap:round;animation:count 10s linear forwards}
-#label{text-align:start;flex:1}
+#label{flex:1}
 #seconds{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700;color:#fff}
 #seconds:empty{display:none}
 .checking .arc{animation:none;stroke-dasharray:28 72}
 .checking svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(270deg)}}
 @keyframes count{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
-button{min-height:2.75rem;margin-top:.5rem;padding:.4rem .8rem;
-border:0;border-radius:.6rem;background:transparent;color:#a9d8ff;cursor:pointer;font:600 .88rem/1.3 system-ui,sans-serif}
-button span{font-size:1.2rem;margin-right:.45rem}
-button:hover{background:#7cbdff1f;color:white}
-button:focus-visible{outline:2px solid #ffda99;outline-offset:2px}
-button[aria-disabled=true]{cursor:wait;color:#9eb0ca}
-@media(max-height:36rem){main{padding:0}.art{width:8rem;margin-bottom:.6rem}#status{margin-top:1rem}}
-@media(prefers-reduced-motion:reduce){.orbit:after,.arc,.checking svg{animation:none}}
+button{display:flex;align-items:center;justify-content:center;gap:.55rem;width:100%;min-height:2.9rem;
+border:1px solid #ffc793;border-radius:.62rem;background:var(--grain,none),linear-gradient(#ffbd7d,#f3a257);color:#231309;
+cursor:pointer;font:650 .96rem/1.3 Inter,system-ui,sans-serif;box-shadow:inset 0 1px #fff4,0 .4rem 1.1rem #02061140}
+button span{font-size:1.35rem}
+button:hover{background-color:#ffc793;filter:brightness(1.08)}
+button:focus-visible{outline:2px solid #ffda99;outline-offset:3px}
+button[aria-disabled=true]{cursor:wait;opacity:.72}
+@media(max-width:48rem){body{justify-items:center;align-items:end;padding-block-start:min(20svh,12rem)}
+body:before{background-position:center,center,53% center,center}}
+@media(max-height:36rem){body{padding-block:1rem}main{padding:1rem}.station{width:2.75rem}h1{margin-top:1rem}#status{margin-top:1rem}}
+@media(prefers-reduced-motion:reduce){.station:before,.station:after,.arc,.checking svg{animation:none}}
 </style>
 </head>
 <body>
 <main>
-<div class="art" aria-hidden="true"><div class="orbit back"></div><div class="planet"></div><div class="orbit front"></div></div>
-<div class="brand">Universus</div>
+<div class="brand"><span class="station" aria-hidden="true"></span>Universus</div>
 <h1>$title</h1>
 <p>$text</p>
 <div id="status" hidden data-checking="$checking">
@@ -766,6 +789,18 @@ impl Deploy<'_> {
         }
         let image = c.database_image();
         let port = DOOR_PORT.to_string();
+        // Keep artwork out of the command line (which has a tight size limit).
+        // Only the public asset tree is exposed, never the project or settings.
+        let public = c.place.root.join("crates/app-web-frontend/static");
+        let mount = format!(
+            "type=bind,src={},dst=/universus-static,readonly",
+            shown(&public)
+        );
+        let mount_index = arguments.len();
+        let with_art = public.is_dir() && !shown(&public).contains(',');
+        if with_art {
+            arguments.extend(["--mount", &mount]);
+        }
         arguments.extend([
             "--entrypoint",
             "nc",
@@ -786,6 +821,13 @@ impl Deploy<'_> {
         }
         // Without the page the game is closed as well.
         let mut shown = c.look(&arguments)?;
+        if with_art && !shown.worked {
+            // A remote engine may not have the same checkout path. The
+            // self-contained page still needs to answer during the update.
+            self.hide_closed_page()?;
+            arguments.drain(mount_index..mount_index + 2);
+            shown = c.look(&arguments)?;
+        }
         for (network, names) in &names {
             if !shown.worked {
                 break;
