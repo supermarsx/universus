@@ -157,6 +157,9 @@ async fn current_theme_handler(
         "keyboardKeys": look.keyboard_keys,
         "keyboardDefaults": look.keyboard_defaults,
         "keyboardInherited": look.keyboard_inherited,
+        "notificationPopup": look.notification_popup,
+        "notificationPopupAllowed": look.notification_popup_allowed,
+        "notificationPopupInherited": look.notification_popup_inherited,
         "highContrast": look.high_contrast,
         "motion": look.motion,
         "motionAsked": look.motion_asked,
@@ -210,6 +213,9 @@ async fn preferences(
         "keyboardKeys": look.keyboard_keys,
         "keyboardDefaults": look.keyboard_defaults,
         "keyboardInherited": look.keyboard_inherited,
+        "notificationPopup": look.notification_popup,
+        "notificationPopupAllowed": look.notification_popup_allowed,
+        "notificationPopupInherited": look.notification_popup_inherited,
         "motion": look.motion,
         "motionAsked": look.motion_asked,
         // For a page of the version before that is still open.
@@ -251,11 +257,20 @@ async fn get_preferences_handler(
     preferences(&database, user_id, look, chat).await
 }
 
+// A missing field keeps the saved value. JSON null explicitly clears it.
+fn popup_choice<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Option<bool>>, D::Error> {
+    Option::<bool>::deserialize(input).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateThemePreferencesRequest {
     theme_key: Option<String>,
     keyboard_navigation: Option<bool>,
+    #[serde(default, deserialize_with = "popup_choice")]
+    notification_popup: Option<Option<bool>>,
     keyboard_keys: Option<Value>,
     theme_mode: Option<String>,
     motion: Option<String>,
@@ -302,6 +317,7 @@ async fn update_preferences_handler(
             &LookChange {
                 theme: input.theme_key,
                 keyboard_navigation: input.keyboard_navigation,
+                notification_popup: input.notification_popup,
                 keyboard_keys: input.keyboard_keys,
                 theme_mode: input.theme_mode,
                 motion: input.motion.or_else(|| {

@@ -35,6 +35,17 @@ test('signed-in demo shells work below the Pages project path',async t=>{
       const shot=await p.cdp('Page.captureScreenshot',{format:'webp',quality:92});
       writeFileSync('docs/images/gameplay.webp',Buffer.from(shot.data,'base64'));
     }
+    if(role==='player'){
+      assert.ok(await p.until("!!document.querySelector('#alerts-link[aria-haspopup=dialog]')",3000));
+      await p.click('#alerts-link');
+      assert.ok(await p.until("document.querySelectorAll('.notice-preview li').length===5",2500));
+      await p.click('.notice-preview-links a');
+      assert.ok(await p.until("!!document.querySelector('[data-notice-search]')",3000));
+      await p.js(`(()=>{const q=document.querySelector('[data-notice-search]');q.value='Lyra';q.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+      assert.ok(await p.until("document.querySelector('#notification-list')?.innerText.includes('Lyra') && !document.querySelector('#notification-list').innerText.includes('Solar plant')",3000));
+      await p.js("document.querySelector('[data-notice-search]').value='',document.querySelector('[data-notice-archive]').click()");
+      assert.ok(await p.until("!!document.querySelector('[data-notice-action=restore]')",3000));
+    }
     for(const to of links){
       await p.js(`[...document.querySelectorAll('.rail a.nav-link')].find(a=>a.pathname===${JSON.stringify(to)}).click()`);
       await p.until(`practiceLocation.pathname===${JSON.stringify(to)} && !document.querySelector('#content [aria-busy=true]')`,2500);

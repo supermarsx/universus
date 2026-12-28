@@ -123,6 +123,23 @@ export async function prepare() {
     COMMIT;`);
   const [[home]] = await sql(`SELECT id FROM planets WHERE user_id=${vela} AND name='Talos'`);
   await community(Number(home));
+  // Give the bell, inbox and archive distinct states, with real searchable
+  // titles and message text. No external delivery jobs are created.
+  await sql(`INSERT INTO notifications
+    (user_id, notification_type_id, title, message, priority, created_at, is_read, read_at, is_archived, archived_at)
+    SELECT ${vela}, t.id, n.title, n.message, t.default_priority, now()-n.age,
+           n.seen, CASE WHEN n.seen THEN now()-n.age+interval '2 minutes' END,
+           n.filed, CASE WHEN n.filed THEN now()-n.age+interval '3 minutes' END
+    FROM (VALUES
+      ('building_complete','Solar plant complete','Talos · Solar plant reached level 28.',interval '12 minutes',false,false),
+      ('fleet_returned','Convoy returned','Twelve cargo ships returned to Talos from Lyra.',interval '43 minutes',false,false),
+      ('research_complete','Plasma technology complete','The research network completed plasma technology level 9.',interval '2 hours',false,false),
+      ('shipyard_complete','Surveyors ready','Six new surveyors are ready for duty at Talos.',interval '4 hours',true,false),
+      ('building_complete','Crystal mine complete','Lyra · Crystal mine reached level 20.',interval '9 hours',true,false),
+      ('fleet_returned','Scouts returned','The scouts are back from the outer ring of Iona.',interval '14 hours',true,false),
+      ('research_complete','Impulse drive complete','Impulse drive level 11 is now available across the fleet.',interval '2 days',true,true)
+    ) AS n(kind,title,message,age,seen,filed)
+    JOIN notification_types t ON t.type_name=n.kind`);
   const pilot=await signIn('Vela');
   await request(pilot,'POST','/api/support/cases',{
     category:'other',subject:'gameplay',details:'Can I recall my transport to Lyra before it arrives?'

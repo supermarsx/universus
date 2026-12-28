@@ -46,6 +46,8 @@ fn keys() -> Vec<&'static str> {
             "navigation.quick_start_automatic",
             "navigation.keyboard_enabled",
             "navigation.keyboard_keys",
+            "navigation.notification_popup_enabled",
+            "navigation.notification_popup_default",
             "gameplay.paid_boosts",
             "gameplay.achievement_points_multiplier",
             "gameplay.season_prize_transfers_enabled",

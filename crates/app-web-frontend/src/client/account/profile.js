@@ -93,6 +93,51 @@
     })) || 'custom';
   }
 
+  async function popupPreference(panel) {
+    if (meta('staff-view')) return;
+    const path = '/api/themes/user/preferences';
+    const result = await captureApi(path, { fresh: true });
+    if (!panel.isConnected || signedOut) return;
+    panel.hidden = false;
+    if (!result.ok) return failure(panel, new Error(result.error), () => popupPreference(panel));
+    panel.innerHTML = switchRow({ label: t('account.notify.popup.title'), detail: t('account.notify.popup.hint'),
+      data: { popup: 'bell' } }) +
+      `<p class="field-hint" data-popup-source></p><button class="secondary compact-button" type="button" data-popup-reset>${escapeHtml(t('account.notify.popup.reset'))}</button>${FORM_FEEDBACK}`;
+    const toggle = $('[data-popup]', panel);
+    const reset = $('[data-popup-reset]', panel);
+    let current = result.value;
+    function paint() {
+      toggle.checked = current.notificationPopupAllowed && current.notificationPopup;
+      toggle.disabled = !current.notificationPopupAllowed;
+      reset.hidden = !current.notificationPopupAllowed || current.notificationPopupInherited;
+      reset.disabled = false;
+      $('[data-popup-source]', panel).textContent = !current.notificationPopupAllowed ? t('account.notify.popup.disabled')
+        : current.notificationPopupInherited ? t('account.notify.preset.default') : t('account.notify.popup.personal');
+    }
+    keyboardNavigation.apply(current);
+    paint();
+    async function save(notificationPopup) {
+      if (toggle.disabled) return;
+      const focused = document.activeElement;
+      toggle.disabled = reset.disabled = true;
+      try {
+        current = await api(path, { method: 'PUT', body: jsonBody({ notificationPopup }) });
+        if (signedOut) return;
+        keyboardNavigation.apply(current);
+        feedback(panel, t('account.saved'));
+      } catch (error) {
+        feedback(panel, error.message, true);
+      } finally {
+        paint();
+        if (document.activeElement === document.body && panel.contains(focused)) {
+          (reset.hidden ? toggle : focused).focus({ preventScroll: true });
+        }
+      }
+    }
+    toggle.addEventListener('change', () => save(toggle.checked));
+    reset.addEventListener('click', () => save(null));
+  }
+
   async function loadChannels(root) {
     loading(root, t('account.loading'));
     let types;
@@ -110,6 +155,7 @@
     const presetName = (key) => t(`account.notify.preset.${key}`);
     const presetLabel = (key) => key === 'default' ? `${presetName(key)} · ${presetName(types[0]?.defaultPreset || 'standard')}` : presetName(key);
     root.innerHTML = `<p class="lead">${text('account.notify.text')}</p>
+      <section class="panel" id="notification-popup" tabindex="-1" hidden></section>
       <section class="panel">
         <fieldset aria-describedby="preset-hint">
           <legend>${text('account.notify.preset.title')}</legend>
@@ -131,6 +177,7 @@
     })}</section>`).join('')}`;
     $$('table', root).forEach((table) => table.classList.add('channel-table'));
     finish(root);
+    popupPreference($('#notification-popup', root));
     const picker = $('#notice-preset', root);
     const apply = $('[data-apply-preset]', root);
     let active;
@@ -145,7 +192,7 @@
     picker.addEventListener('change', () => { apply.disabled = selected() === active; });
     // Serialize bulk and individual edits. Keep the existing controls and focus.
     const save = async (type, change) => {
-      const controls = $$('input, select', root).filter((control) => !control.disabled);
+      const controls = $$('input, select', root).filter((control) => !control.disabled && !control.hasAttribute('data-popup'));
       controls.forEach((control) => { control.disabled = true; });
       apply.disabled = true;
       try {

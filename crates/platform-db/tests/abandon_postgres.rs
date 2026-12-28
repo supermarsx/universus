@@ -1060,7 +1060,8 @@ async fn an_existing_database_keeps_its_history() {
              ALTER TABLE notification_types
                  ADD COLUMN email_allowed BOOLEAN NOT NULL DEFAULT TRUE;
              ALTER TABLE notifications ALTER COLUMN title DROP NOT NULL,
-                 ALTER COLUMN message DROP NOT NULL;
+                 ALTER COLUMN message DROP NOT NULL,
+                 ADD COLUMN delivery_only BOOLEAN NOT NULL DEFAULT FALSE;
              ALTER TABLE universe_merges ADD COLUMN switched_at TIMESTAMPTZ,
                  ADD COLUMN source_speed INTEGER, ADD COLUMN target_speed INTEGER;
              ALTER TABLE universes ADD COLUMN landing_until TIMESTAMPTZ,

@@ -724,6 +724,14 @@ test('older notification pages preserve the unread filter, deduplicate and stop 
   assert.deepEqual(previous, noticeBatch([5, 4], '1000001:4'));
 });
 
+test('archive search applies to every cursor without an inbox-only unread filter', async () => {
+  const { noticePage } = functions(['social/notifications.js'], ['noticePage'], { api: async url => {
+    assert.equal(url, '/api/notifications?paged=true&limit=30&search=Moon%20%26%20ice&archived=true&before=100%3A4');
+    return noticeBatch([3]);
+  } });
+  assert.deepEqual(await noticePage(noticeBatch([4], '100:4'), 'older', true, () => true, 'Moon & ice', true), noticeBatch([4,3]));
+});
+
 test('a live burst spans multiple pages without skipping a gap or losing older notifications', async () => {
   const previous = noticeBatch([5, 4, 3, 2], '100:2');
   const responses = [noticeBatch([8, 7], '200:7'), noticeBatch([6, 5], '200:5')];

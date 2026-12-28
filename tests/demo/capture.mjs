@@ -70,6 +70,8 @@ async function capture(role) {
           extra.push(...more.map(path=>'/api/admin/'+path),'/api/universe/1/merge');
         }else{
           extra.push('/api/account/language','/api/player-blocks','/api/messages?box=sent&limit=30');
+          extra.push('/api/themes/current','/api/themes/user/preferences',
+            '/api/notifications?paged=true&limit=30','/api/notifications?paged=true&limit=30&archived=true');
           for(const board of ['players','alliances'])for(const kind of ['total','economy','military','research'])extra.push('/api/leaderboard/'+board+'?category='+kind+'&page=1');
           for(let i=1;i<=8;i++)extra.push('/api/users/'+i+'/profile?intel=true','/api/shop-enhanced/worn?players='+i);
           const items=key=>data.responses['/game-api/api/'+key]?.data||[];

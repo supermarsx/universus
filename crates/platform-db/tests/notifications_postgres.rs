@@ -511,3 +511,199 @@ async fn shape(db: &TestDatabase) -> Vec<String> {
         .map(|row| row.get(0))
         .collect()
 }
+
+#[tokio::test]
+async fn folders_and_literal_search_apply_before_paging_and_stay_owner_scoped() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let owner = player(&database, "FolderOwner").await;
+    let other = player(&database, "AnotherPlayer").await;
+    let mut ids = Vec::new();
+    for (user, title, text) in [
+        (owner, "First 100%_Clear", "Fleet arrived"),
+        (owner, "Second", "At 100%_CLEAR"),
+        (owner, "Third", "At 100xxClear"),
+        (other, "Foreign 100%_clear", "Private"),
+    ] {
+        let NotifyOutcome::Stored(row) = database
+            .create_notification(&NotificationInput::new(user, "fleet_returned", title, text))
+            .await
+            .unwrap()
+        else {
+            panic!("expected an in-game notification");
+        };
+        ids.push(row.id);
+    }
+    let client = db.client().await;
+    client
+        .batch_execute("UPDATE notifications SET created_at=now()")
+        .await
+        .unwrap();
+    let page = database
+        .search_notifications_before(owner, false, 1, None, false, Some(" 100%_cLeAr "))
+        .await
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].0.id, ids[1]);
+    let cursor = Some((page[0].1, page[0].0.id));
+    let next = database
+        .search_notifications_before(owner, false, 1, cursor, false, Some("100%_clear"))
+        .await
+        .unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].0.id, ids[0]);
+    assert!(!database.archive_notification(other, ids[1]).await.unwrap());
+    assert_eq!(
+        database.delete_notification(other, ids[1]).await.unwrap(),
+        None
+    );
+    assert!(database.archive_notification(owner, ids[1]).await.unwrap());
+    assert_eq!(database.notification_unread_count(owner).await.unwrap(), 2);
+    assert_eq!(
+        database
+            .list_notifications(owner, false, 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    let archived = database
+        .search_notifications_before(owner, false, 10, None, true, Some("FLEET_RET"))
+        .await
+        .unwrap();
+    assert_eq!(archived.len(), 1);
+    let read = &archived[0].0;
+    assert_eq!(read.id, ids[1]);
+    assert!(read.is_read && read.read_at_unix.is_some());
+    assert!(!database
+        .set_notification_archived(other, ids[1], false)
+        .await
+        .unwrap());
+    assert!(database
+        .set_notification_archived(owner, ids[1], false)
+        .await
+        .unwrap());
+    assert_eq!(database.notification_unread_count(owner).await.unwrap(), 2);
+    assert_eq!(
+        database.list_notifications(owner, false, 10).await.unwrap()[1],
+        *read
+    );
+    assert_eq!(
+        database.delete_notification(owner, ids[1]).await.unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        database.delete_notification(owner, ids[1]).await.unwrap(),
+        None
+    );
+    assert!(database.archive_notification(owner, ids[0]).await.unwrap());
+    assert_eq!(
+        database.delete_notification(owner, ids[0]).await.unwrap(),
+        Some(true)
+    );
+    assert_eq!(database.notification_unread_count(other).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn pending_receipt_survives_deletion_and_cleanup_until_delivery_finishes() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let owner = player(&database, "ReceiptOwner").await;
+    let other = player(&database, "AnotherBuyer").await;
+    let NotifyOutcome::Stored(row) = database
+        .create_notification(&NotificationInput::new(
+            owner,
+            "purchase_receipt",
+            "Receipt",
+            "Paid",
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("receipt must be delivered");
+    };
+    assert_eq!(
+        database.delete_notification(other, row.id).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        database.delete_notification(owner, row.id).await.unwrap(),
+        Some(false)
+    );
+    assert!(database.archive_notification(owner, row.id).await.unwrap());
+    let client = db.client().await;
+    client
+        .execute(
+            "UPDATE notifications SET archived_at=now()-INTERVAL '31 days' WHERE id=$1",
+            &[&row.id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .cleanup_archived_notifications_older_than_days(30, 10)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        database.delete_notification(owner, row.id).await.unwrap(),
+        Some(false)
+    );
+    client
+        .execute(
+            "UPDATE communication_outbox SET state='suppressed', terminal_at=now()
+                    WHERE user_id=$1 AND template_key='receipt'",
+            &[&owner],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        database.delete_notification(owner, row.id).await.unwrap(),
+        Some(true)
+    );
+}
+
+#[tokio::test]
+async fn email_only_notices_are_not_an_inbox_or_archive() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let owner = player(&database, "MailOnly").await;
+    let client = db.client().await;
+    client
+        .execute(
+            "INSERT INTO notification_preferences
+            (user_id, notification_type_id, enabled, email_enabled)
+            SELECT $1,id,FALSE,TRUE FROM notification_types WHERE type_name='fleet_returned'",
+            &[&owner],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .create_notification(&fleet_returned(owner))
+            .await
+            .unwrap(),
+        NotifyOutcome::Suppressed
+    );
+    let id: i32 = client
+        .query_one(
+            "SELECT id FROM notifications WHERE user_id=$1 AND delivery_only",
+            &[&owner],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    for archived in [false, true] {
+        assert!(database
+            .search_notifications_before(owner, false, 10, None, archived, None)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(!database
+            .set_notification_archived(owner, id, archived)
+            .await
+            .unwrap());
+    }
+    assert_eq!(database.delete_notification(owner, id).await.unwrap(), None);
+}

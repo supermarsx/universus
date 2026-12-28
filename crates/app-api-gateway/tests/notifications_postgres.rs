@@ -302,3 +302,73 @@ async fn notification_presets_are_personal_and_preserve_delivery_choices() {
         .iter()
         .all(|r| r["inherited"] == true && r["browser"] == false));
 }
+
+#[tokio::test]
+async fn notification_folders_search_and_delete_are_personal() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let admin = sign_in(&db, "Admin", "superadmin").await;
+    let (_,body)=call(&app,"POST",LIST,&admin,Some(json!({"userId":player.id,"type":"under_attack","title":"Raid","message":"Incoming 50%!"}))).await;
+    let id = body["data"]["notification"]["id"].as_i64().unwrap();
+    for action in ["archive", "restore", "delete"] {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                &format!("{LIST}/{id}/{action}?userId={}", player.id),
+                &other,
+                None
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    for (action, folder, expected) in [
+        ("", "false", 1),
+        ("archive", "true", 1),
+        ("restore", "false", 1),
+        ("archive", "true", 1),
+        ("delete", "true", 0),
+    ] {
+        if !action.is_empty() {
+            assert_eq!(
+                call(
+                    &app,
+                    "POST",
+                    &format!("{LIST}/{id}/{action}"),
+                    &player,
+                    None
+                )
+                .await
+                .0,
+                StatusCode::OK
+            );
+        }
+        for (term, count) in [("RAID", expected), ("50%25", expected), ("absent", 0)] {
+            let (_, response) = call(
+                &app,
+                "GET",
+                &format!("{LIST}?paged=true&archived={folder}&search={term}"),
+                &player,
+                None,
+            )
+            .await;
+            assert_eq!(response["data"]["items"].as_array().unwrap().len(), count);
+        }
+        if folder == "true" {
+            assert_eq!(
+                call(&app, "GET", LIST, &player, None).await.1["data"],
+                json!([])
+            );
+            assert_eq!(
+                call(&app, "GET", &format!("{LIST}/unread-count"), &player, None)
+                    .await
+                    .1["data"]["unreadCount"],
+                0
+            );
+        }
+    }
+}

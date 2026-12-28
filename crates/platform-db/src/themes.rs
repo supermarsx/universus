@@ -91,6 +91,9 @@ pub struct PlayerLook {
     pub theme: String,
     pub keyboard_navigation: bool,
     pub keyboard_navigation_allowed: bool,
+    pub notification_popup: bool,
+    pub notification_popup_allowed: bool,
+    pub notification_popup_inherited: bool,
     pub keyboard_keys: Value,
     pub chat_dock_width: i16,
     pub chat_dock_height: i16,
@@ -147,6 +150,8 @@ pub struct LookChange {
     pub chat_dock: Option<[i16; 2]>,
     pub theme: Option<String>,
     pub keyboard_navigation: Option<bool>,
+    /// Omitted keeps the current choice. An explicit null restores inheritance.
+    pub notification_popup: Option<Option<bool>>,
     pub keyboard_keys: Option<Value>,
     pub chat_dock_width: Option<i16>,
     pub chat_dock_height: Option<i16>,
@@ -179,6 +184,9 @@ fn read(row: Option<Row>) -> PlayerLook {
         return PlayerLook {
             keyboard_navigation: false,
             keyboard_navigation_allowed: false,
+            notification_popup: true,
+            notification_popup_allowed: false,
+            notification_popup_inherited: true,
             keyboard_keys: default_keyboard_keys(),
             keyboard_defaults: default_keyboard_keys(),
             keyboard_inherited: true,
@@ -245,10 +253,14 @@ fn read(row: Option<Row>) -> PlayerLook {
     let custom = row
         .get::<_, Option<Value>>("keyboard_keys")
         .filter(valid_keyboard_keys);
+    let popup = row.get::<_, Option<bool>>("notification_popup");
     PlayerLook {
         theme,
         keyboard_navigation: row.get("keyboard_navigation"),
         keyboard_navigation_allowed: row.get("keyboard_navigation_allowed"),
+        notification_popup: popup.unwrap_or_else(|| row.get("notification_popup_default")),
+        notification_popup_allowed: row.get("notification_popup_allowed"),
+        notification_popup_inherited: popup.is_none(),
         keyboard_inherited: custom.is_none(),
         keyboard_keys: custom.unwrap_or_else(|| keyboard_defaults.clone()),
         keyboard_defaults,
@@ -353,6 +365,13 @@ impl Database {
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
                         COALESCE(look.keyboard_navigation, FALSE) AS keyboard_navigation,
+                        look.notification_popup,
+                        COALESCE(scope.game_settings ->> 'navigation.notification_popup_enabled',
+                            (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.notification_popup_enabled' AND retired_at IS NULL),
+                            'true') = 'true' AS notification_popup_allowed,
+                        COALESCE(scope.game_settings ->> 'navigation.notification_popup_default',
+                            (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.notification_popup_default' AND retired_at IS NULL),
+                            'true') = 'true' AS notification_popup_default,
                         look.keyboard_keys,
                         COALESCE(scope.game_settings ->> 'navigation.keyboard_enabled',
                             (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.keyboard_enabled' AND retired_at IS NULL),
@@ -563,7 +582,7 @@ impl Database {
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
                      queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
-                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode)
+                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
@@ -577,8 +596,10 @@ impl Database {
                          COALESCE($23::BOOLEAN, FALSE), COALESCE($24::JSONB, '{}'::JSONB),
                          COALESCE($25::SMALLINT, 0), COALESCE($26::SMALLINT, 0),
                          COALESCE($27::TEXT[], ARRAY['global','trade','help','alliance']),
-                         COALESCE($28::TEXT, 'role'), COALESCE($29::TEXT, 'normal'))
+                         COALESCE($28::TEXT, 'role'), COALESCE($29::TEXT, 'normal'), $30::BOOLEAN)
                  ON CONFLICT (user_id) DO UPDATE SET
+                    notification_popup = CASE WHEN $31::BOOLEAN THEN EXCLUDED.notification_popup
+                                              ELSE theme_preferences.notification_popup END,
                     chat_dock_width = COALESCE($25, theme_preferences.chat_dock_width),
                     chat_dock_height = COALESCE($26, theme_preferences.chat_dock_height),
                     keyboard_navigation = COALESCE($23, theme_preferences.keyboard_navigation),
@@ -639,6 +660,8 @@ impl Database {
                     &change.staff_badge_places,
                     &change.staff_badge_style,
                     &change.review_mode,
+                    &change.notification_popup.flatten(),
+                    &change.notification_popup.is_some(),
                 ],
             )
             .await?;

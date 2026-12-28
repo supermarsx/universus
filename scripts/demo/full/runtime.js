@@ -49,6 +49,7 @@
   };
   const find=key=>fixtures[key]||fixtures[key.split('?')[0]]||fixtures[Object.keys(fixtures).find(k=>k.split('?')[0]===key.split('?')[0])];
   const lookup=key=>find(key)?.data;
+  lookup.exact=key=>fixtures[key]?.data;
   const unavailableResult={success:false,error:{code:'PRACTICE_ONLY',message:'This action needs a live account.'}};
   window.fetch=async (input,init={})=>{
     const url=new URL(input.url||input,route());
@@ -62,6 +63,8 @@
     const key=pathname.replace(/^\/(?:game-api|staff)\//,'/')+search;
     if((init.method||'GET')==='GET'){
       window.practiceSettle?.();
+      const live = window.practiceRead?.(key,lookup);
+      if(live!==undefined)return json({success:true,data:live});
       if(key.startsWith('/api/page-ads?'))return json({before:[],after:[],sidebar:[]});
       const entry=find(key);
       if(entry)return json(entry);

@@ -22,6 +22,8 @@ const UNAVAILABLE: &str = "Notifications are unavailable";
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListQuery {
+    archived: Option<bool>,
+    search: Option<String>,
     unread_only: Option<bool>,
     paged: Option<bool>,
     before: Option<String>,
@@ -84,6 +86,21 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/notifications/preferences/:type_name",
         ActorPolicy::Player
     ),
+    rule!(
+        "POST",
+        "/api/notifications/:notification_id/archive",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/notifications/:notification_id/restore",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/notifications/:notification_id/delete",
+        ActorPolicy::Player
+    ),
     rule!("POST", "/api/notifications/read-all", ActorPolicy::Player),
     rule!(
         "GET",
@@ -115,6 +132,18 @@ pub fn router() -> Router {
         .route(
             "/api/notifications/:notification_id/read",
             post(mark_read_handler),
+        )
+        .route(
+            "/api/notifications/:notification_id/archive",
+            post(|user, places, id| change_folder(user, places, id, NoticeAction::Archive)),
+        )
+        .route(
+            "/api/notifications/:notification_id/restore",
+            post(|user, places, id| change_folder(user, places, id, NoticeAction::Restore)),
+        )
+        .route(
+            "/api/notifications/:notification_id/delete",
+            post(|user, places, id| change_folder(user, places, id, NoticeAction::Delete)),
         )
         .route("/api/notifications/read-all", post(mark_all_read_handler))
 }
@@ -159,7 +188,17 @@ async fn list_notifications_handler(
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    if query.paged.unwrap_or(false) || query.before.is_some() {
+    let search = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if search.is_some_and(|s| s.contains('\0') || s.chars().count() > 160) {
+        return bad_request("Invalid notification search");
+    }
+    let archived = query.archived.unwrap_or(false);
+    let paged = query.paged.unwrap_or(false) || query.before.is_some();
+    if paged || archived || search.is_some() {
         let before = match query.before.as_deref() {
             None => None,
             Some(value) => match notification_cursor(value) {
@@ -169,11 +208,13 @@ async fn list_notifications_handler(
         };
         let limit = query.limit.unwrap_or(30).clamp(1, 100);
         let mut rows = match database
-            .notifications_before(
+            .search_notifications_before(
                 user_id,
                 query.unread_only.unwrap_or(false),
                 limit + 1,
                 before,
+                archived,
+                search,
             )
             .await
         {
@@ -191,6 +232,9 @@ async fn list_notifications_handler(
             .into_iter()
             .map(|(row, _)| to_notification(row))
             .collect();
+        if !paged {
+            return success(items);
+        }
         return success(serde_json::json!({"items":items, "nextCursor":next}));
     }
     match database
@@ -267,6 +311,44 @@ async fn create_notification_handler(
         Err(NotificationCreateError::Notify(NotifyError::UnknownUser(_))) => {
             not_found("Player not found")
         }
+        Err(error) => unavailable(&error),
+    }
+}
+
+enum NoticeAction {
+    Archive,
+    Restore,
+    Delete,
+}
+
+async fn change_folder(
+    AuthUser(user): AuthUser,
+    places: Places,
+    Path(notification_id): Path<i32>,
+    action: NoticeAction,
+) -> Response {
+    let (owner, database) = match target(&user, None, &places).await {
+        Ok(target) => target,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let result = match action {
+        NoticeAction::Delete => match database.delete_notification(owner, notification_id).await {
+            Ok(Some(false)) => return conflict("Receipt delivery pending"),
+            result => result.map(|deleted| deleted.unwrap_or(false)),
+        },
+        NoticeAction::Archive | NoticeAction::Restore => {
+            database
+                .set_notification_archived(
+                    owner,
+                    notification_id,
+                    matches!(action, NoticeAction::Archive),
+                )
+                .await
+        }
+    };
+    match result {
+        Ok(true) => success(serde_json::json!({})),
+        Ok(false) => not_found("Notification not found"),
         Err(error) => unavailable(&error),
     }
 }

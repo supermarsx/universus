@@ -18,6 +18,7 @@
     add('settings', 'keyboard', 'account.keyboard.title', '#keyboard-navigation', 'account.keyboard.enable');
     add('settings', 'avatar', 'shell.avatar.title', '[data-account-avatars]');
     add('settings', 'household', 'account.household.title', '#household-name', 'account.household.name');
+    add('notifications', 'popup', 'account.notify.popup.title', '#notification-popup', 'account.notify.popup.hint');
     add('notifications', 'preset', 'account.notify.preset.title', '#notice-preset', 'account.notify.preset.quiet');
     for (const channel of ['inApp', 'sound', 'browser', 'email', 'sms']) {
       add('notifications', channel, 'account.notify.' + channel, '[data-channel="' + channel + '"]');

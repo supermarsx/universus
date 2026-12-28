@@ -296,9 +296,78 @@
     return ok({...status,credited});
   }
 
+  // Both bell and inbox operate on the same captured rows for this tab.
+  const inbox='/api/notifications', preferences='/api/themes/user/preferences';
+  let notices, popupDefault;
+  const archived=new Set();
+  function noticeRows(get) {
+    if(!notices) {
+      const read=get.exact||get, page=inbox+'?paged=true&limit=30';
+      const active=read(page)?.items||[], filed=read(page+'&archived=true')?.items||[];
+      for(const row of filed) archived.add(row.id);
+      notices=[...active,...filed];
+    }
+    return notices;
+  }
+  const stamp=row=>Number(row.createdAt.split(':')[1])*1e6;
+  const markRead=row=>{
+    if(row.isRead)return false;
+    row.isRead=true;
+    row.readAt='unix:'+Math.floor(Date.now()/1000);
+    return true;
+  };
+  window.practiceRead=(key,get)=>{
+    const [path,query]=key.split('?');
+    if(path===inbox+'/unread-count') {
+      return {unreadCount:noticeRows(get).filter(n=>!n.isRead&&!archived.has(n.id)).length};
+    }
+    if(path!==inbox)return;
+    const args=new URLSearchParams(query);
+    const before=args.get('before'), paged=!!before||args.get('paged')==='true';
+    const [time,id]=(before||'').split(':').map(Number);
+    const search=(args.get('search')||'').trim().toLowerCase();
+    const unread=args.get('unreadOnly')==='true', filed=args.get('archived')==='true';
+    const limit=Math.min(100,Math.max(1,Number(args.get('limit')||(paged?30:50))));
+    const rows=noticeRows(get).filter(row=>archived.has(row.id)===filed && (!unread||!row.isRead)
+      && (!before||stamp(row)<time||(stamp(row)===time&&row.id<id))
+      && (!search||[row.type,row.title,row.message].some(text=>text?.toLowerCase().includes(search))))
+      .sort((a,b)=>stamp(b)-stamp(a)||b.id-a.id);
+    const items=rows.slice(0,limit), last=items.at(-1);
+    return paged?{items,nextCursor:rows.length>limit?stamp(last)+':'+last.id:null}:items;
+  };
+
   const visited = new Set();
   let totalViews;
   function handle(path,body,get) {
+    if(path===preferences && Object.hasOwn(body,'notificationPopup')) {
+      const choice=body.notificationPopup, look=get(preferences), current=get('/api/themes/current');
+      if(!look||!current||Object.keys(body).length!==1)return;
+      if(choice!==null&&typeof choice!=='boolean')return refuse('Invalid bell setting.');
+      popupDefault??=look.notificationPopupInherited?look.notificationPopup:true;
+      for(const target of [look,current]) {
+        target.notificationPopup=choice??popupDefault;
+        target.notificationPopupInherited=choice===null;
+      }
+      return ok(look);
+    }
+    if(path===inbox+'/read-all') {
+      const updated=noticeRows(get).filter(n=>!archived.has(n.id)&&markRead(n)).length;
+      return ok({updated});
+    }
+    const notice=path.match(/^\/api\/notifications\/(\d+)\/(read|archive|restore|delete)$/);
+    if(notice) {
+      const row=noticeRows(get).find(n=>same(n.id,notice[1]));
+      if(!row)return refuse('Notification not found.','not_found');
+      if(notice[2]==='read')return ok({success:true,alreadyRead:!markRead(row)});
+      if(notice[2]==='archive') {
+        markRead(row);
+        archived.add(row.id);
+      } else {
+        archived.delete(row.id);
+        if(notice[2]==='delete')notices.splice(notices.indexOf(row),1);
+      }
+      return ok({});
+    }
     if(path==='/api/users/me/profile-visibility') {
       const me=get('/api/users/me');
       const profile=get('/api/users/'+me.id+'/profile');

@@ -166,10 +166,17 @@
       : `<span class="notice-seen">${escapeHtml(t('social.notices.seen'))}</span>`;
   }
 
-  function noticeRow(notice) {
+  function noticeActions(notice, archived) {
+    const action = (name, label) => `<button type="button" class="link-button${name === 'delete' ? ' is-bad' : ''}" data-notice-action="${name}" aria-label="${escapeHtml(label + ' · ' + noticeTitle(notice))}">${escapeHtml(label)}</button>`;
+    return `<div class="notice-actions">${archived
+      ? action('restore', t('social.notices.restore')) + action('delete', t('social.notices.delete'))
+      : action('archive', t('social.notices.archive'))}</div>`;
+  }
+
+  function noticeRow(notice, archived) {
     return `<li data-notice-id="${escapeHtml(notice.id)}" class="notice-row${notice.isRead ? '' : ' is-unread'}">
       <small>${escapeHtml(shortOf(notice.createdAt))}</small>${noticeContent(notice)}
-      ${noticeReadButton(notice.isRead ? [] : [notice], noticeTitle(notice))}</li>`;
+      ${noticeReadButton(notice.isRead ? [] : [notice], noticeTitle(notice))}${noticeActions(notice, archived)}</li>`;
   }
 
   // Group in arrival order first. Sorting only the displayed summaries keeps
@@ -187,18 +194,18 @@
     return entries.sort((a, b) => sign * (sort.key === 'subject' ? collator.compare(a.subject, b.subject) : a[sort.key] - b[sort.key]) || b.date - a.date);
   }
 
-  function noticeEntry({ items, unread, priority, subject }) {
+  function noticeEntry({ items, unread, priority, subject }, archived) {
     const first = items[0];
     const group = items.length > 1;
-    const content = group ? `<details><summary><strong>${escapeHtml(subject)}</strong>${unread.length ? `<small>${escapeHtml(t('social.notices.group_unread', { count: unread.length }))}</small>` : ''}</summary><ul>${items.map(noticeRow).join('')}</ul></details>` : noticeContent(first);
+    const content = group ? `<details><summary><strong>${escapeHtml(subject)}</strong>${unread.length ? `<small>${escapeHtml(t('social.notices.group_unread', { count: unread.length }))}</small>` : ''}</summary><ul>${items.map(item => noticeRow(item, archived)).join('')}</ul></details>` : noticeContent(first);
     return `<tr${group ? '' : ` data-notice-id="${escapeHtml(first.id)}"`} class="${group ? 'notice-group ' : ''}${unread.length ? 'is-unread' : ''}">
       <th scope="row"><div class="notice-subject"><span class="order-icon${first.type === 'under_attack' ? ' is-bad' : ''}">${icon(noticeSymbol(first.type))}</span>${content}</div></th>
       <td>${escapeHtml(shortOf(first.createdAt))}</td>
       <td><span class="notice-priority${priority >= 4 ? ' is-bad' : ''}"><span class="sr-only">${escapeHtml(t('social.notices.priority'))} </span>${escapeHtml(formatNumber(priority))} / 5</span></td>
-      <td>${unread.length ? `<span class="sr-only">${escapeHtml(t('social.messages.unread'))}</span>` : ''}${noticeReadButton(unread, subject)}</td></tr>`;
+      <td>${unread.length ? `<span class="sr-only">${escapeHtml(t('social.messages.unread'))}</span>` : ''}${noticeReadButton(unread, subject)}${group ? '' : noticeActions(first, archived)}</td></tr>`;
   }
 
-  function noticeTable(notices, sort) {
+  function noticeTable(notices, sort, archived = false) {
     const columns = ['subject', 'date', 'priority', 'status'];
     const heading = (key) => {
       const direction = key === sort.key ? (sort.desc ? 'descending' : 'ascending') : '';
@@ -207,13 +214,14 @@
     };
     return `<table class="notice-table"><caption>${escapeHtml(t('social.notices.sort_hint'))}</caption>
       <thead><tr>${columns.map(heading).join('')}</tr></thead>
-      <tbody class="notice-list">${orderedNotices(notices, sort).map(noticeEntry).join('')}</tbody></table>`;
+      <tbody class="notice-list">${orderedNotices(notices, sort).map(entry => noticeEntry(entry, archived)).join('')}</tbody></table>`;
   }
 
   // Use the server cursor unchanged: the displayed time has only second precision.
   // Refreshes usually need one request. After a burst, follow pages to the
   // previous list before joining the two so there cannot be a hole in between.
-  async function noticePage(previous, mode, unread, current) {
+  async function noticePage(previous, mode, unread, current, search = '', archived = false) {
+    const filters = (search ? '&search=' + id(search) : '') + (archived ? '&archived=true' : unread ? '&unreadOnly=true' : '');
     const rows = new Map();
     if (mode === 'older') previous.items.forEach((item) => rows.set(item.id, item));
     let before = mode === 'older' ? previous.nextCursor : null;
@@ -221,7 +229,7 @@
     while (current()) {
       visited.add(before);
       const limit = mode === 'reload' ? Math.min(100, Math.max(NOTICE_PAGE, previous.items.length - rows.size)) : NOTICE_PAGE;
-      const page = await api(`/api/notifications?paged=true&limit=${limit}${unread ? '&unreadOnly=true' : ''}${before ? `&before=${id(before)}` : ''}`, { fresh: true });
+      const page = await api(`/api/notifications?paged=true&limit=${limit}${filters}${before ? `&before=${id(before)}` : ''}`, { fresh: true });
       if (!current()) return;
       if (!Array.isArray(page?.items) || (page.nextCursor !== null && (!page.items.length || !page.nextCursor || visited.has(page.nextCursor)))) {
         throw new Error(t('shell.error.request_refused'));
@@ -278,9 +286,16 @@
   async function loadNotifications(root) {
     const tabs = [['list', t('page.notifications')], ['choices', t('social.notices.choices')]];
     const chosen = wantedTab(root, tabs);
-    root.innerHTML = `${tabStrip(t('page.notifications'), tabs, chosen)}${tabPanel('list', chosen, `<section class="panel"><div class="mail-tools"><label class="check-line"><input type="checkbox" id="only-unread"><span>${escapeHtml(t('social.notices.only_unread'))}</span></label><button type="button" class="secondary compact-button" data-read-all>${escapeHtml(t('social.notices.read_all'))}</button></div><div id="notification-list"></div><div class="notice-pager"><span role="status" aria-atomic="true" tabindex="-1"></span><button type="button" class="secondary" data-older aria-controls="notification-list" hidden>${escapeHtml(t('social.older'))}</button></div><div data-page-error></div></section>`)}${tabPanel('choices', chosen, '<section class="panel" id="notice-choices"></section>')}`;
+    root.innerHTML = `${tabStrip(t('page.notifications'), tabs, chosen)}${tabPanel('list', chosen, `<section class="panel"><div class="mail-tools">
+        <label class="notice-search">${escapeHtml(t('social.notices.search'))}<input type="search" data-notice-search maxlength="160" aria-controls="notification-list"></label>
+        <label class="check-line"><input type="checkbox" data-notice-archive><span>${escapeHtml(t('social.notices.archived'))}</span></label>
+        <label class="check-line"><input type="checkbox" id="only-unread"><span>${escapeHtml(t('social.notices.only_unread'))}</span></label><button type="button" class="secondary compact-button" data-read-all>${escapeHtml(t('social.notices.read_all'))}</button></div><div id="notification-list"></div><div class="notice-pager"><span role="status" aria-atomic="true" tabindex="-1"></span><button type="button" class="secondary" data-older aria-controls="notification-list" hidden>${escapeHtml(t('social.older'))}</button></div><div data-page-error></div></section>`)}${tabPanel('choices', chosen, '<section class="panel" id="notice-choices"></section>')}`;
     const list = $('#notification-list', root);
     const onlyUnread = $('#only-unread', root);
+    const archive = $('[data-notice-archive]', root);
+    const query = $('[data-notice-search]', root);
+    const all = $('[data-read-all]', root);
+    let search = '', debounce;
 
     const more = $('[data-older]', root);
     const status = $('.notice-pager [role="status"]', root);
@@ -304,6 +319,7 @@
     const unwatch = watchNotices(load);
     root._stopNotices = () => {
       stopped = true;
+      clearTimeout(debounce);
       observer?.disconnect();
       unwatch();
     };
@@ -321,7 +337,9 @@
       const key = anchor?.dataset.noticeId || $('[data-notice-id]', anchor || list)?.dataset.noticeId;
       const top = anchor?.getBoundingClientRect().top;
       list._focus = describeFocus(list);
-      list.innerHTML = notices.length ? noticeTable(notices, sort) : emptyState(t(onlyUnread.checked ? 'social.notices.none_unread' : 'social.notices.none'));
+      list.innerHTML = notices.length ? noticeTable(notices, sort, archive.checked)
+        : emptyState(t(search ? 'social.notices.no_results' : archive.checked ? 'social.notices.empty_archive'
+          : onlyUnread.checked ? 'social.notices.none_unread' : 'social.notices.none'));
       if (open.size) $$('details', list).forEach((node) => {
         node.open = $$('[data-notice-id]', node).some((row) => open.has(row.dataset.noticeId));
       });
@@ -360,7 +378,7 @@
       list.setAttribute('aria-busy', 'true');
       if (mode !== 'live') status.textContent = t('gameplay.loading');
       try {
-        const page = await noticePage(history, mode, onlyUnread.checked, current);
+        const page = await noticePage(history, mode, onlyUnread.checked, current, search, archive.checked);
         if (!current()) return;
         if (mode === 'live' && JSON.stringify(history) === JSON.stringify(page)) {
           if (!more.hidden && auto < 3) observer?.observe(more);
@@ -395,6 +413,31 @@
         $(`[data-notice-sort="${CSS.escape(key)}"]`, list)?.focus({ preventScroll: true });
         return;
       }
+      const action = event.target.closest('[data-notice-action]');
+      if (action) return withButtonLock(action, async () => {
+        const key = action.closest('[data-notice-id]').dataset.noticeId;
+        const item = history.items.find(row => String(row.id) === key);
+        if (!item) return;
+        try {
+          switch (action.dataset.noticeAction) {
+            case 'archive': await send(`/api/notifications/${id(key)}/archive`); break;
+            case 'restore': await send(`/api/notifications/${id(key)}/restore`); break;
+            case 'delete':
+              if (!await confirmAction({ title: t('social.notices.delete'), text: t('social.notices.confirm', { title: noticeTitle(item) }),
+                confirm: t('social.notices.delete'), danger: true }) || stopped) return;
+              await send(`/api/notifications/${id(key)}/delete`);
+              break;
+            default: return;
+          }
+          shell.refresh();
+          if (!stopped && document.activeElement === document.body) status.focus({ preventScroll: true });
+          load('reload');
+        } catch (error) {
+          if (action.dataset.noticeAction === 'delete' && error.status === 409) {
+            notify({ tone: 'danger', id: 'notices', text: t('social.notices.receipt_pending') });
+          } else tellRefusal(error, 'notices');
+        }
+      });
       const button = event.target.closest('[data-read]');
       if (button) return withButtonLock(button, async () => {
         try {
@@ -416,7 +459,11 @@
       auto = 0;
       load('older');
     });
-    onlyUnread.addEventListener('change', () => {
+    function filter() {
+      clearTimeout(debounce);
+      search = query.value.trim();
+      onlyUnread.closest('label').hidden = archive.checked;
+      all.hidden = archive.checked || !!search;
       history = { items: [], nextCursor: null };
       list.replaceChildren();
       more.hidden = true;
@@ -424,6 +471,16 @@
       pending = null;
       auto = 0;
       load('initial');
+    }
+    onlyUnread.addEventListener('change', filter);
+    archive.addEventListener('change', filter);
+    query.addEventListener('input', event => {
+      clearTimeout(debounce);
+      all.hidden = archive.checked || !!query.value.trim();
+      if (!event.isComposing && query.value.trim() !== search) debounce = setTimeout(filter, 250);
+    });
+    query.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) filter();
     });
     wireDeeds(root, '[data-read-all]', async () => { await send('/api/notifications/read-all'); shell.refresh(); return t('social.notices.all_read'); }, () => load('reload'));
     showNoticeChoices($('#notice-choices', root));
@@ -486,6 +543,94 @@
     tone.start();
     tone.stop(audio.currentTime + .5);
     tone.onended = () => audio.close();
+  }
+
+  function previewNotices(items) {
+    if (!items.length) return emptyState(t('social.notices.none'));
+    return `<ul>${items.slice(0, 5).map(item => `<li class="${item.isRead ? '' : 'is-unread'}">
+      <span class="order-icon${item.priority >= 4 ? ' is-bad' : ''}">${icon(noticeSymbol(item.type))}</span>
+      <div>${noticeContent(item)}<div class="notice-preview-meta"><small>${escapeHtml(shortOf(item.createdAt))}</small>
+      ${noticeReadButton(item.isRead ? [] : [item], noticeTitle(item))}</div></div></li>`).join('')}</ul>`;
+  }
+
+  function wireNoticePreview() {
+    const bell = $('#alerts-link');
+    if (!bell) return;
+    let dialog;
+    function sync() {
+      if (keyboardNavigation.notificationPopup()) bell.setAttribute('aria-haspopup', 'dialog');
+      else {
+        bell.removeAttribute('aria-haspopup');
+        dialog?.close();
+      }
+    }
+    sync();
+    document.addEventListener('notificationpopupchange', sync);
+    bell.addEventListener('click', event => {
+      if (!keyboardNavigation.notificationPopup() || event.defaultPrevented || event.button ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (dialog?.open) return;
+      const panel = document.createElement('dialog');
+      dialog = panel;
+      panel.className = 'notice-preview';
+      panel.setAttribute('aria-labelledby', 'notice-preview-title');
+      panel.innerHTML = `<div class="dialog-heading"><h2 id="notice-preview-title">${escapeHtml(t('shell.alerts'))}</h2>
+        <button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
+        <div data-preview-list>${escapeHtml(t('gameplay.loading'))}</div>
+        <div role="status"></div>
+        <div class="notice-preview-links"><a class="button" href="/notifications">${escapeHtml(t('shell.all_notifications'))}</a></div>`;
+      document.body.append(panel);
+      const list = $('[data-preview-list]', panel);
+      const status = $('[role="status"]', panel);
+      let revision = 0, last;
+      async function refresh() {
+        const mine = ++revision;
+        try {
+          const page = await api('/api/notifications?paged=true&limit=5', { fresh: true });
+          if (revision !== mine || !panel.open) return;
+          const html = previewNotices(page.items);
+          status.textContent = '';
+          if (html !== last) {
+            const focused = document.activeElement;
+            const key = focused?.dataset.read || focused?.dataset.visit;
+            const field = focused?.dataset.read ? 'read' : 'visit';
+            list.innerHTML = last = html;
+            if (key) ($(`[data-${field}="${CSS.escape(key)}"]`, list) || $('[data-close]', panel)).focus({ preventScroll: true });
+          }
+        } catch (_) {
+          if (revision !== mine || !panel.open) return;
+          if (!last) list.textContent = '';
+          status.innerHTML = `${escapeHtml(t('shell.view.failed'))} <button type="button" class="link-button" data-retry>${escapeHtml(t('shell.view.retry'))}</button>`;
+        }
+      }
+      panel.addEventListener('click', e => {
+        if (e.target.closest('[data-retry]')) return refresh();
+        const button = e.target.closest('[data-read]');
+        const link = e.target.closest('[data-visit]');
+        if (!link && !button) return;
+        const mark = async () => {
+          try {
+            await send(`/api/notifications/${id(button?.dataset.read || link.dataset.visit)}/read`);
+            shell.refresh();
+            if (panel.open) await refresh();
+          } catch (error) {
+            if (panel.open) status.textContent = t('shell.error.request_refused');
+            else tellRefusal(error, 'notices');
+          }
+        };
+        if (button) withButtonLock(button, mark);
+        else mark();
+      });
+      const stop = watchNotices(refresh);
+      panel.addEventListener('close', () => {
+        stop();
+        panel.remove();
+        if (dialog === panel) dialog = null;
+      }, { once: true });
+      openDialog(panel);
+      refresh();
+    });
   }
 
   const noticeAlerts = (() => {

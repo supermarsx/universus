@@ -167,6 +167,7 @@
   startOnPage.push(() => {
     document.addEventListener('click', gameReader);
     window.addEventListener('popstate', helpHistory);
+    wireNoticePreview();
     noticeAlerts.start();
     visits.start();
     floatingChat.start();

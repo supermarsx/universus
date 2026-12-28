@@ -106,6 +106,7 @@
   "shell.settings": "Definições da conta",
   "shell.security": "Segurança",
   "shell.logout": "Terminar sessão",
+  "shell.all_notifications": "Ver todas as notificações",
   "shell.alerts": "Notificações",
   "shell.alerts_unread": {
     "one": "Notificações, {count} por ler",

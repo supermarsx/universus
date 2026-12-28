@@ -106,6 +106,7 @@
   "shell.settings": "Impostazioni account",
   "shell.security": "Sicurezza",
   "shell.logout": "Esci",
+  "shell.all_notifications": "Vedi tutte le notifiche",
   "shell.alerts": "Notifiche",
   "shell.alerts_unread": {
     "one": "Notifiche, {count} non letta",

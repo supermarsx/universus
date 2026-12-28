@@ -302,10 +302,10 @@ pub async fn notify(
                 INSERT INTO notifications
                     (user_id, notification_type_id, title, message, priority,
                      reference_type, reference_id, metadata,
-                     is_read, read_at, is_archived, archived_at)
+                     is_read, read_at, is_archived, archived_at, delivery_only)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                         NOT $9, CASE WHEN NOT $9 THEN now() END,
-                        NOT $9, CASE WHEN NOT $9 THEN now() END)
+                        NOT $9, CASE WHEN NOT $9 THEN now() END, NOT $9)
                 RETURNING *
              )
              SELECT stored.id, stored.user_id, types.type_name, types.category,
@@ -540,6 +540,22 @@ impl Database {
         limit: i64,
         before: Option<(i64, i32)>,
     ) -> DbResult<Vec<(NotificationRow, i64)>> {
+        self.search_notifications_before(user_id, unread_only, limit, before, false, None)
+            .await
+    }
+
+    /// The folder, literal substring and cursor all apply before the page limit.
+    /// Delivery-only rows back email/SMS jobs and never appear in either folder.
+    pub async fn search_notifications_before(
+        &self,
+        user_id: i32,
+        unread_only: bool,
+        limit: i64,
+        before: Option<(i64, i32)>,
+        archived: bool,
+        search: Option<&str>,
+    ) -> DbResult<Vec<(NotificationRow, i64)>> {
+        let search = search.map(str::trim).filter(|text| !text.is_empty());
         let (micros, id) = before.unzip();
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
@@ -558,14 +574,26 @@ impl Database {
                  JOIN notification_types AS types ON types.id = entries.notification_type_id
                  WHERE entries.user_id = $1
                    AND ($2::BOOLEAN = FALSE OR entries.is_read IS NOT TRUE)
-                   AND entries.is_archived IS NOT TRUE
+                   AND NOT entries.delivery_only
+                   AND COALESCE(entries.is_archived, FALSE) = $6
+                   AND ($7::TEXT IS NULL OR strpos(lower(entries.title), lower($7)) > 0
+                        OR strpos(lower(entries.message), lower($7)) > 0
+                        OR strpos(lower(types.type_name), lower($7)) > 0)
                    AND (entries.expires_at IS NULL OR entries.expires_at > now())
                    AND ($4::BIGINT IS NULL OR (entries.created_at, entries.id) <
                         (TIMESTAMP 'epoch' + ($4 / 1000000) * INTERVAL '1 second'
                            + ($4 % 1000000) * INTERVAL '1 microsecond', $5::INTEGER))
                  ORDER BY entries.created_at DESC, entries.id DESC
                  LIMIT $3",
-                &[&user_id, &unread_only, &limit.clamp(1, 500), &micros, &id],
+                &[
+                    &user_id,
+                    &unread_only,
+                    &limit.clamp(1, 500),
+                    &micros,
+                    &id,
+                    &archived,
+                    &search,
+                ],
             )
             .await
             .map_err(|error| error.to_string())?;
@@ -639,17 +667,58 @@ impl Database {
     }
 
     pub async fn archive_notification(&self, user_id: i32, notification_id: i32) -> DbResult<bool> {
+        self.set_notification_archived(user_id, notification_id, true)
+            .await
+    }
+
+    pub async fn set_notification_archived(
+        &self,
+        user_id: i32,
+        notification_id: i32,
+        archived: bool,
+    ) -> DbResult<bool> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let affected = client
             .execute(
                 "UPDATE notifications
-                 SET is_archived = TRUE, archived_at = COALESCE(archived_at, now())
-                 WHERE id = $1 AND user_id = $2",
-                &[&notification_id, &user_id],
+                 SET is_archived = $3,
+                     archived_at = CASE WHEN $3 THEN COALESCE(archived_at, now()) END,
+                     is_read = TRUE, read_at = COALESCE(read_at, now())
+                 WHERE id = $1 AND user_id = $2 AND NOT delivery_only
+                   AND (expires_at IS NULL OR expires_at > now())",
+                &[&notification_id, &user_id, &archived],
             )
             .await
             .map_err(|error| error.to_string())?;
         Ok(affected > 0)
+    }
+
+    /// None means absent or inaccessible. Some(false) means the mail worker
+    /// still needs this receipt. Only Some(true) confirms permanent deletion.
+    pub async fn delete_notification(
+        &self,
+        user_id: i32,
+        notification_id: i32,
+    ) -> DbResult<Option<bool>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let result = client
+            .query_opt(
+                "WITH target AS (
+                    SELECT id, notification_receipt_pending(user_id, id) AS pending
+                    FROM notifications
+                    WHERE id = $1 AND user_id = $2 AND NOT delivery_only
+                      AND (expires_at IS NULL OR expires_at > now())
+                    FOR UPDATE
+                 ), removed AS (
+                    DELETE FROM notifications AS entry USING target
+                    WHERE entry.id = target.id AND NOT target.pending RETURNING entry.id
+                 )
+                 SELECT EXISTS (SELECT 1 FROM removed) FROM target",
+                &[&notification_id, &user_id],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(result.map(|row| row.get(0)))
     }
 
     /// Delete up to `batch_size` expired notifications.
@@ -661,6 +730,7 @@ impl Database {
                  WHERE id IN (
                     SELECT id FROM notifications
                     WHERE expires_at IS NOT NULL AND expires_at < now()
+                      AND NOT notification_receipt_pending(user_id, id)
                     ORDER BY id
                     LIMIT $1
                     FOR UPDATE SKIP LOCKED
@@ -685,6 +755,7 @@ impl Database {
                     SELECT id FROM notifications
                     WHERE is_archived = TRUE
                       AND archived_at < now() - make_interval(days => $1)
+                      AND NOT notification_receipt_pending(user_id, id)
                     ORDER BY id
                     LIMIT $2
                     FOR UPDATE SKIP LOCKED

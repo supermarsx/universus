@@ -8,7 +8,7 @@ const source = readFileSync(new URL('./player-actions.js', import.meta.url), 'ut
 function practice() {
   let now = 0;
   const window = {};
-  runInNewContext(source, { window, Date: { now: () => now } });
+  runInNewContext(source, { window, URLSearchParams, Date: { now: () => now } });
   const planet = {
     id:'4', name:'Talos', fieldsUsed:12, fieldsMax:190, accountDarkMatter:400,
     metal:20000, crystal:10000, deuterium:4190, buildings:{metalMine:1, missileSilo:1},
@@ -26,6 +26,15 @@ function practice() {
   const item = {buildingType:'metalMine',quote,levels,available:true,currentLevel:1,queueLimit:3};
   const option = {metal:50,crystal:10,available:true,maxPerOrder:100,maxWaitingOrders:4,buildTimeSeconds:1};
   const responses = {
+    '/api/themes/current':{notificationPopup:true,notificationPopupAllowed:true,notificationPopupInherited:true},
+    '/api/themes/user/preferences':{themeKey:'polar',notificationPopup:true,notificationPopupAllowed:true,notificationPopupInherited:true},
+    '/api/notifications?paged=true&limit=30':{items:Array.from({length:7},(_,i)=>({
+      id:8-i, createdAt:'unix:200000', type:'fleet_returned', isRead:i>=4,
+      title:i===0?'Lyra':'Convoy',message:i===1?'Talos':'Iona'
+    }))},
+    '/api/notifications?paged=true&limit=30&archived=true':{items:[
+      {id:1,createdAt:'unix:180000',type:'building_complete',isRead:true,title:'Crystal mine'}
+    ]},
     '/api/planets':[planet],
     '/api/planets/4/buildings':[item,{buildingType:'researchLab',currentLevel:1}],
     '/api/planets/4/build-queue':[],
@@ -42,8 +51,48 @@ function practice() {
   };
   const get = path=>responses[path];
   const act = (path,body={})=>window.practiceAction(path,body,get);
-  return {get,act,item,planet,advance(ms){ now+=ms; window.practiceSettle(); }};
+  return {get,act,read:path=>window.practiceRead(path,get),item,planet,advance(ms){ now+=ms; window.practiceSettle(); }};
 }
+
+test('the notification bell shares settings with the full site and can restore inheritance',()=>{
+  const {act,get}=practice(), path='/api/themes/user/preferences';
+  const set=notificationPopup=>act(path,{notificationPopup});
+  assert.equal(set(false).data.notificationPopupInherited,false);
+  assert.equal(get('/api/themes/current').notificationPopup,false);
+  assert.ok(set('false').error);
+  assert.equal(set(null).data.themeKey,'polar');
+  assert.equal(get('/api/themes/current').notificationPopupInherited,true);
+  assert.equal(get('/api/themes/current').notificationPopup,true);
+});
+
+test('the popup, archive and full inbox use one searchable, paged list',()=>{
+  const {act,read}=practice(), path='/api/notifications';
+  const list=query=>read(path+'?paged=true&'+query);
+  const count=()=>read(path+'/unread-count').unreadCount;
+  const page=list('limit=5');
+  assert.equal(page.items.length,5);
+  assert.equal(list('limit=30&before='+encodeURIComponent(page.nextCursor)).items.length,2);
+  assert.equal(list('search=LYRA').items[0].id,8);
+  assert.equal(list('search=talos').items[0].id,7);
+  assert.equal(list('search=fleet').items.length,7);
+  assert.equal(count(),4);
+  assert.ok(act(path+'/8/archive').data);
+  assert.equal(count(),3);
+  assert.equal(list('archived=true').items.length,2);
+  assert.equal(list('search=lyra&archived=true').items[0].isRead,true);
+  assert.equal(list('limit=30').items.length,6);
+  assert.ok(act(path+'/8/restore').data);
+  assert.equal(list('limit=5').items[0].id,8);
+  assert.equal(act(path+'/7/read').data.alreadyRead,false);
+  assert.equal(act(path+'/7/read').data.alreadyRead,true);
+  assert.ok(act(path+'/6/delete').data);
+  assert.ok(act(path+'/6/read').error);
+  assert.equal(read(path+'?limit=20&unreadOnly=true').length,1);
+  assert.equal(act(path+'/read-all').data.updated,1);
+  assert.equal(count(),0);
+  assert.equal(list('unreadOnly=true').items.length,0);
+  assert.equal(practice().read(path+'/unread-count').unreadCount,4);
+});
 
 test('building orders pay once, then on activation, and restore the correct price on cancellation', () => {
   const {act,advance,planet,get,item} = practice();

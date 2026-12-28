@@ -461,6 +461,7 @@ async fn a_theme_is_free_or_owned() {
                "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatDockWidth":0,"chatDockHeight":0,"chatUnread":true,
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,"showShopNotice":true,
                "keyboardNavigation":false,"keyboardNavigationAllowed":true,"keyboardInherited":true,
+               "notificationPopup":true,"notificationPopupAllowed":true,"notificationPopupInherited":true,
                "keyboardDefaults":shortcuts,"keyboardKeys":shortcuts,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true})
     );
@@ -880,6 +881,54 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
             assert_eq!(badge().await, None);
         }
     }
+}
+
+#[tokio::test]
+async fn notification_popup_follows_live_policy_until_overridden_or_reset() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Pilot", "player").await;
+    let second = sign_in(&db, "Observer", "player").await;
+    let database = db.database();
+    let check = |look: &Value, value: bool, allowed: bool, inherited: bool| {
+        assert_eq!(look["notificationPopup"], value);
+        assert_eq!(look["notificationPopupAllowed"], allowed);
+        assert_eq!(look["notificationPopupInherited"], inherited);
+    };
+    check(&get(&app, &player, CURRENT).await, true, true, true);
+    let (status, chosen) = put(&app, &player, CHOICE, json!({"notificationPopup":false})).await;
+    assert_eq!(status, 200, "{chosen}");
+    check(&chosen, false, true, false);
+    let (_, other) = put(&app, &player, CHOICE, json!({"themeKey":"polar"})).await;
+    check(&other, false, true, false);
+    for bad in [json!("false"), json!(1), json!({})] {
+        assert_eq!(
+            put(&app, &player, CHOICE, json!({"notificationPopup":bad}))
+                .await
+                .0,
+            400
+        );
+    }
+    let scope = database.universe_settings(1).await.unwrap();
+    for key in [
+        "navigation.notification_popup_enabled",
+        "navigation.notification_popup_default",
+    ] {
+        assert!(scope.iter().any(|entry| entry.key == key));
+        database
+            .set_setting(key, "false", player.id, None)
+            .await
+            .unwrap();
+    }
+    check(&get(&app, &second, CHOICE).await, false, false, true);
+    let (_, saved) = put(&app, &player, CHOICE, json!({"notificationPopup":true})).await;
+    check(&saved, true, false, false);
+    let (_, reset) = put(&app, &player, CHOICE, json!({"notificationPopup":null})).await;
+    check(&reset, false, false, true);
+    assert_eq!(reset["themeKey"], "polar");
+    db.client().await.execute("UPDATE universes SET game_settings=game_settings ||
+        jsonb_build_object('navigation.notification_popup_enabled','true','navigation.notification_popup_default','true') WHERE id=1",&[]).await.unwrap();
+    check(&get(&app, &player, CURRENT).await, true, true, true);
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ function make(files, wanted, helpers) {
 }
 
 test('notification presets preserve external delivery and priority, and reflect overrides', async () => {
-  const button = (value) => ({ value, addEventListener(event, handler) { this[event] = handler; } });
+  const button = (value) => ({ value, hasAttribute: () => false, addEventListener(event, handler) { this[event] = handler; } });
   const picker = button('default');
   const apply = button();
   const status = {};
@@ -29,7 +29,7 @@ test('notification presets preserve external delivery and priority, and reflect 
   const { currentNotificationPreset, loadChannels } = make(['profile'], 'currentNotificationPreset, loadChannels', {
     $: (s) => s === '#notice-preset' ? picker : s === '[data-apply-preset]' ? apply : status,
     $$: (s) => s === 'input, select' ? [picker] : [],
-    pretty: String, dataTable: () => '', finish() {}, loading() {}, notify() {}, withButtonLock: (_, fn) => fn(),
+    captureApi: async () => ({ ok: false }), pretty: String, dataTable: () => '', finish() {}, loading() {}, notify() {}, withButtonLock: (_, fn) => fn(),
     api: async (url, opts) => {
       if (!opts) return rows;
       requests.push([url, opts]);

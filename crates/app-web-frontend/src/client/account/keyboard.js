@@ -11,9 +11,15 @@
       const used = places.map(name => keys[name]).filter(Boolean);
       return new Set(used).size === used.length;
     }
-    let bindings = new Map(), revision = 0;
+    // The bell shares this preference refresh even when no shortcuts are bound.
+    let bindings = new Map(), revision = 0, popup = false;
     function apply(look) {
       revision++;
+      const showPopup = !signedOut && !meta('staff-view') && look?.notificationPopupAllowed === true && look.notificationPopup === true;
+      if (popup !== showPopup) {
+        popup = showPopup;
+        document.dispatchEvent(new CustomEvent('notificationpopupchange'));
+      }
       bindings.clear();
       const keys = look?.keyboardKeys;
       const enabled = !signedOut && !meta('staff-view') && look?.keyboardNavigationAllowed === true &&
@@ -56,7 +62,7 @@
       document.addEventListener('keydown', press);
       document.addEventListener('lookchange', read);
       document.addEventListener('visibilitychange', read);
-      const timer = window.setInterval(() => { if (bindings.size) read(); }, 60000);
+      const timer = window.setInterval(read, 60000);
       const stop = realtime.on(event => { if (event.type === 'resync') read(); });
       signedOutHandlers.add(() => {
         stop();
@@ -151,5 +157,5 @@
         save({ keyboardKeys: keys });
       });
     }
-    return { start, settings };
+    return { start, settings, apply, notificationPopup: () => popup };
   })();
