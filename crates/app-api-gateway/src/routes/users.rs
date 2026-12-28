@@ -20,6 +20,7 @@ use crate::response::{bad_request, not_found, success};
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/users/leaderboard", ActorPolicy::Player),
     rule!("GET", "/api/users/me", ActorPolicy::Player),
+    rule!("POST", "/api/users/me/interaction", ActorPolicy::Player),
     rule!("POST", "/api/users/me/quick-start", ActorPolicy::Player),
     rule!("PUT", "/api/users/me/bio", ActorPolicy::Player),
     rule!(
@@ -38,6 +39,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
 pub fn router() -> Router {
     Router::new()
         .route("/api/users/me", get(me_handler))
+        .route("/api/users/me/interaction", post(interaction))
         .route("/api/users/me/quick-start", post(finish_guide))
         .route("/api/users/me/bio", put(bio_handler))
         .route(
@@ -46,6 +48,24 @@ pub fn router() -> Router {
         )
         .route("/api/users/leaderboard", get(leaderboard_handler))
         .route("/api/users/:user_id/profile", get(profile_handler))
+}
+
+async fn interaction(
+    AuthUser(actor): AuthUser,
+    Extension(claims): Extension<platform_auth::Claims>,
+    Extension(db): Extension<Option<Database>>,
+) -> Response {
+    let (Some(db), Some(sid), Ok(user)) = (db, claims.sid.as_deref(), actor.user_id.parse::<i32>())
+    else {
+        return bad_request("Game session required");
+    };
+    if super::staff_view::is_view(&claims) || claims.purpose != "access" {
+        return bad_request("Game session required");
+    }
+    match db.record_player_input(user, sid).await {
+        Ok(()) => success(json!({})),
+        Err(error) => unavailable("account", &error).into_response(),
+    }
 }
 
 async fn finish_guide(
@@ -96,6 +116,7 @@ async fn me_handler(
         "universeId": account.universe_id,
         "badgeVisibility": account.badge_visibility,
         "combatStyles": account.combat_styles,
+        "visualStyles": account.visual_styles,
         "username": account.username,
         "avatar": account.avatar,
         "email": email,
@@ -118,6 +139,7 @@ async fn me_handler(
         "universeId": account.universe_id,
         "badgeVisibility": account.badge_visibility,
         "combatStyles": account.combat_styles,
+        "visualStyles": account.visual_styles,
         "username": account.username,
         "avatar": account.avatar,
         "email": email,

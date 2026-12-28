@@ -489,7 +489,7 @@
   "commerce.cosmetic.matrix_badge.name": "Distintivo Risveglio di Matrix",
   "commerce.cosmetic.matrix_badge.about": "Il bagliore verde di questo distintivo segna il risveglio in Matrix. Puoi usarlo sul profilo insieme a qualsiasi immagine o tema della tua collezione.",
   "commerce.cosmetic.neon_fleet_trail.name": "Scia al neon",
-  "commerce.cosmetic.neon_fleet_trail.about": "Una scia di neon disegna la rotta della flotta in questo modello. Sceglilo per personalizzare le navi senza modificare la velocità o il consumo di carburante.",
+  "commerce.cosmetic.neon_fleet_trail.about": "Equipaggia questo aspetto per vedere una scia viola e ciano sulle rotte di andata e ritorno in Flotta e Panoramica. Segue il volo senza cambiare velocità o consumo.",
   "commerce.cosmetic.matrix_cruiser.name": "Incrociatore Sentinella Matrix",
   "commerce.cosmetic.matrix_cruiser.about": "Una pioggia di codice verde ricopre lo scafo dell’incrociatore Sentinella. Se usi già il modello della corazzata, questo aspetto per le navi lo sostituirà.",
   "commerce.cosmetic.matrix_battleship.name": "Corazzata Digitale Matrix",

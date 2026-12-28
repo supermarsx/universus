@@ -91,6 +91,46 @@ async fn the_own_account_is_the_stored_one() {
 }
 
 #[tokio::test]
+async fn passive_refresh_does_not_count_as_player_input() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let sql = db.client().await;
+    sql.execute(
+        "UPDATE auth_sessions SET last_used_at=now()-INTERVAL '10 minutes'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let seen = async |id: i32| {
+        sql.query_one(
+            "SELECT last_interaction_at IS NOT NULL, last_used_at > now()-INTERVAL '1 minute'
+            FROM auth_sessions WHERE user_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+    };
+    read(&app, "/api/users/me", &ada).await;
+    read(&app, "/api/universe-feed/unread", &ada).await;
+    let idle = seen(ada.id).await;
+    assert!(!idle.get::<_, bool>(0));
+    assert!(idle.get::<_, bool>(1));
+    let (status, reply) = call(
+        &app,
+        "POST",
+        "/api/users/me/interaction",
+        &ada,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(seen(ada.id).await.get::<_, bool>(0));
+    assert!(!seen(ben.id).await.get::<_, bool>(0));
+}
+
+#[tokio::test]
 async fn quick_start_is_per_account_and_respects_the_universe_policy() {
     let db = TestDatabase::create().await;
     let app = router(&db);

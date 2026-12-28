@@ -81,7 +81,7 @@ async fn combat_styles_are_owned_and_equipped_independently() {
     assert_eq!(enhanced(&app, &owner, "purchases", buy).await.0, 200);
     sql.execute("INSERT INTO player_cosmetics(user_id,cosmetic_code,kind,source)
                  SELECT $1,code,kind,'promotion' FROM cosmetics WHERE
-                   code IN ('fleet-green','defense-pink','defense-green','dome-pink','dome-green','neon-fleet-trail')",
+                   code IN ('fleet-green','defense-pink','defense-green','dome-pink','dome-green','neon-fleet-trail','solar-foundry')",
                  &[&owner.id]).await.unwrap();
     assert_eq!(
         enhanced(&app, &owner, wear, json!({"cosmetic":"neon-fleet-trail"}))
@@ -89,6 +89,17 @@ async fn combat_styles_are_owned_and_equipped_independently() {
             .0,
         200
     );
+    assert_eq!(
+        enhanced(&app, &owner, wear, json!({"cosmetic":"solar-foundry"}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        get(&app, &owner, me).await["visualStyles"],
+        json!({"ship_skin":"neon-fleet-trail","building_skin":"solar-foundry"})
+    );
+    assert_eq!(get(&app, &other, me).await["visualStyles"], json!({}));
     for color in ["pink", "green"] {
         let mut worn = json!({});
         for (prefix, kind, price, level) in [

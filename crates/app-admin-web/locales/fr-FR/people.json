@@ -265,7 +265,7 @@
   "people.offline": "Hors ligne",
   "people.last_seen": "Dernière activité",
   "people.unseen": "Aucune activité enregistrée",
-  "people.online_hint": "En ligne indique une session valide active au cours des cinq dernières minutes.",
+  "people.online_hint": "En ligne indique une connexion ou une action du joueur dans une session valide depuis moins de cinq minutes. Les actualisations automatiques ne comptent pas.",
   "people.last_login": "Dernière connexion",
   "people.sessions": "Sessions",
   "people.sessions.none": "Aucune session.",

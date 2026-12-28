@@ -275,8 +275,21 @@
       ['defense_beam', ['defenseBeam', 'defense']],
       ['dome_shield', ['domeShield', 'dome']]
     ]);
+    const skinSlots = new Map([
+      ['ship_skin', ['shipSkin', ['neon-fleet-trail', 'matrix-cruiser', 'matrix-battleship', 'signal-hull']]],
+      ['building_skin', ['buildingSkin', ['solar-foundry', 'signal-facade']]],
+      ['decoration', ['decoration', ['matrix-decoration', 'signal-beacon']]]
+    ]);
     const changedSlots = new Set();
     function setCombatStyle(kind, style) {
+      const skin = skinSlots.get(kind);
+      if (skin) {
+        changedSlots.add(kind);
+        const [attribute, codes] = skin;
+        if (codes.includes(style)) document.documentElement.dataset[attribute] = style;
+        else delete document.documentElement.dataset[attribute];
+        return;
+      }
       const slot = combatSlots.get(kind);
       if (!slot) return;
       changedSlots.add(kind);
@@ -296,20 +309,42 @@
 
     let refreshTimer = 0;
 
+    // Send no idle heartbeat. Socket messages, animation frames, a tab
+    // becoming visible and requests for fresh queue state are not input.
+    function watchPlayerInput() {
+      if (meta('staff-view')) return;
+      const events = ['pointerdown', 'keydown', 'wheel', 'click', 'pointermove'];
+      let next = 0;
+      function input(event) {
+        if (!event.isTrusted || event.repeat || document.hidden || signedOut) return;
+        if (event.type === 'pointermove' && !event.movementX && !event.movementY) return;
+        const now = performance.now();
+        if (now < next) return;
+        next = now + 30000;
+        // Don't invalidate cached gameplay answers or lock the current form.
+        ask('/api/users/me/interaction', { method: 'POST', body: '{}' }).catch(() => {});
+      }
+      for (const name of events) document.addEventListener(name, input, { capture: true, passive: true });
+      signedOutHandlers.add(() => {
+        for (const name of events) document.removeEventListener(name, input, true);
+      });
+    }
+
     function start() {
       bar = $('#resource-bar');
       $$('[data-popover]').forEach((button) => wirePopover(button));
       $('#menu-button')?.addEventListener('click', () => openDialog($('#menu-dialog')));
       $('#logout-button')?.addEventListener('click', logOut);
       if (!bar) return;
+      watchPlayerInput();
       // answers.read shares the preloaded or in-flight identity with the
       // current page. This is intentionally outside resource refresh().
       const revision = avatarRevision;
       captureApi('/api/users/me').then(answer => {
         if (answer.ok && typeof quickStart !== 'undefined') quickStart.configure(answer.value?.quickStart);
         if (answer.ok && answer.value?.avatar && revision === avatarRevision) setAvatar(answer.value.avatar);
-        if (answer.ok && answer.value?.combatStyles) {
-          for (const [kind, style] of Object.entries(answer.value.combatStyles)) {
+        if (answer.ok && answer.value) {
+          for (const [kind, style] of Object.entries({ ...answer.value.combatStyles, ...answer.value.visualStyles })) {
             if (!changedSlots.has(kind)) setCombatStyle(kind, style);
           }
         }

@@ -254,7 +254,7 @@
   "people.offline": "Offline",
   "people.last_seen": "Zuletzt aktiv",
   "people.unseen": "Keine Aktivität erfasst",
-  "people.online_hint": "Online bedeutet, dass eine gültige Sitzung in den letzten fünf Minuten aktiv war.",
+  "people.online_hint": "Online bedeutet eine gültige Sitzung mit Anmeldung oder Eingabe in den letzten fünf Minuten. Automatische Aktualisierungen zählen nicht.",
   "people.last_login": "Letzte Anmeldung",
   "people.sessions": "Sitzungen",
   "people.sessions.none": "Keine Sitzungen.",

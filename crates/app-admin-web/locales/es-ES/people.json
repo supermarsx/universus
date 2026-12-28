@@ -265,7 +265,7 @@
   "people.offline": "Sin conexión",
   "people.last_seen": "Última actividad",
   "people.unseen": "Sin actividad registrada",
-  "people.online_hint": "En línea indica una sesión válida con actividad en los últimos cinco minutos.",
+  "people.online_hint": "En línea indica una sesión válida con inicio de sesión o interacción en los últimos cinco minutos. Las actualizaciones automáticas no cuentan.",
   "people.last_login": "Último inicio de sesión",
   "people.sessions": "Sesiones",
   "people.sessions.none": "Sin sesiones.",

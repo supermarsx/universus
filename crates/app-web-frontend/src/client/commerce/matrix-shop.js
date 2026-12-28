@@ -55,7 +55,7 @@
     await send('/api/shop-enhanced/my-cosmetics/wear', { cosmetic: item.code });
     if (item.kind === 'avatar') shell.setAvatar(item.code);
     if (item.kind === 'theme') refreshLook();
-    if (LIGHT_EFFECTS.has(item.kind)) shell.setCombatStyle(item.kind, item.code);
+    if (LIGHT_EFFECTS.has(item.kind) || ['ship_skin', 'building_skin', 'decoration'].includes(item.kind)) shell.setCombatStyle(item.kind, item.code);
     return t('commerce.wear.done');
   }
 
@@ -65,7 +65,7 @@
       await send('/api/shop-enhanced/my-cosmetics/take-off', { kind: dataset.off });
       if (dataset.off === 'avatar') shell.setAvatar(null);
       if (dataset.off === 'theme') refreshLook();
-      if (LIGHT_EFFECTS.has(dataset.off)) shell.setCombatStyle(dataset.off, null);
+      if (LIGHT_EFFECTS.has(dataset.off) || ['ship_skin', 'building_skin', 'decoration'].includes(dataset.off)) shell.setCombatStyle(dataset.off, null);
       return t('commerce.wear.taken_off');
     }, reload);
   }
@@ -146,8 +146,8 @@
       symbol, thing: '', portrait: shopArt(item.code, 'cosmetic'), title: cosmeticName(item), about: cosmeticAbout(item),
       key: item.code, locked: isLocked, badge: rarityChip(item.rarity),
       body: `<div class="shop-specs"><div class="shop-traits"><p class="cosmetic-kind">${icon(symbol)}${escapeHtml(cosmeticKind(item.kind))}${target}</p>
-        ${stock}${requirement}</div>${deal}${item.owned || soldOut ? '' : price}</div>`,
-      action: item.owned && (item.kind === 'avatar' || LIGHT_EFFECTS.has(item.kind)) ? wearControl({ ...item, worn: item.code === wornCode })
+        ${stock}${requirement}</div>${item.code === 'neon-fleet-trail' ? '<progress class="neon-preview" aria-hidden="true" value="74" max="100"></progress>' : ''}${deal}${item.owned || soldOut ? '' : price}</div>`,
+      action: item.owned && (['avatar', 'ship_skin', 'building_skin', 'decoration'].includes(item.kind) || LIGHT_EFFECTS.has(item.kind)) ? wearControl({ ...item, worn: item.code === wornCode })
         : item.owned ? statusChip(t('commerce.owned'), 'good') : price && !soldOut && !isLocked ? `<button type="button" data-cosmetic="${escapeHtml(item.code)}" aria-label="${escapeHtml(t('commerce.get_named', { name: cosmeticName(item) }))}">${escapeHtml(t('commerce.get'))}</button>` : ''
     });
   }
@@ -302,13 +302,31 @@
     }));
   }
 
+  function skinPreview(code) {
+    const targets = new Map([
+      ['solar-foundry', ['building-skin', 'metal_mine']],
+      ['signal-facade', ['building-skin', 'metal_mine']],
+      ['neon-fleet-trail', ['ship-skin', 'cruiser']],
+      ['matrix-cruiser', ['ship-skin', 'cruiser']],
+      ['matrix-battleship', ['ship-skin', 'battleship']],
+      ['signal-hull', ['ship-skin', 'cruiser']],
+      ['matrix-decoration', ['decoration', 'terraformer']],
+      ['signal-beacon', ['decoration', 'terraformer']]
+    ]);
+    const target = targets.get(code);
+    if (!target || typeof art === 'undefined') return '';
+    const [slot, key] = target;
+    const portrait = art.html(key, { size: 320, lazy: false, catalogue: true });
+    return portrait ? `<div class="skin-preview" data-${slot}="${code}" aria-hidden="true">${portrait}</div>` : '';
+  }
+
   function openCosmetic(item, balance, keys, reload) {
     const regular = numeric(item.sale?.price ?? item.price);
     const price = regular;
     let quote;
     formDialog({
       title: t('commerce.purchase.title', { name: cosmeticName(item) }), submit: t('commerce.purchase.pay', { price: darkMatterText(price) }),
-      fields: `<div class="shop-preview">${shopArt(item.code, 'cosmetic')}<p>${escapeHtml(cosmeticAbout(item))}</p></div><dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd data-balance>${darkMatter(balance)}</dd></div></dl><div class="rename-form">${fieldHtml({ fieldId: 'cosmetic-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
+      fields: `<div class="shop-preview">${shopArt(item.code, 'cosmetic')}<p>${escapeHtml(cosmeticAbout(item))}</p></div>${skinPreview(item.code)}<dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd data-balance>${darkMatter(balance)}</dd></div></dl><div class="rename-form">${fieldHtml({ fieldId: 'cosmetic-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
       opened: form => { quote = wirePurchasePrice(form, item, regular, numeric(balance), true); },
       task: async (fields, form) => {
         const price = quote.current();

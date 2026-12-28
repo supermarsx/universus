@@ -289,6 +289,7 @@
     const available = () => order?.isConnected && !order.matches(':disabled, [aria-disabled="true"]');
     dialog.insertAdjacentHTML('beforeend', `<div class="shop-overview">${portrait}<div>
       <div class="shop-traits">${badges}</div>${about ? `<p>${escapeHtml(about)}</p>` : ''}</div></div>
+      ${typeof skinPreview === 'function' ? skinPreview(source.dataset?.card) : ''}
       ${specs.outerHTML}${available() ? `<button type="button" data-shop-continue>${escapeHtml(order.textContent)}</button>` : ''}`);
     // Reuse the live purchase handler, including its confirmation and balance
     // checks. If the catalogue changed, close without ordering an obsolete offer.

@@ -6,7 +6,7 @@ const source = readFileSync(new URL('../../src/client/shell.js', import.meta.url
 const noop = () => {};
 const projection = { energy: { net: 8, supply: 10 } };
 
-async function refresh(planet, avatar, combatStyles, beforeIdentity, mail) {
+async function refresh(planet, avatar, combatStyles, beforeIdentity, mail, visualStyles) {
   const calls = [];
   let resource;
   const node = {
@@ -33,7 +33,7 @@ async function refresh(planet, avatar, combatStyles, beforeIdentity, mail) {
     captureApi: async path => {
       calls.push(path);
       if (path === '/api/messages/unread-count') return { ok: true, value: { unreadCount: mail.count } };
-      if (path === '/api/users/me') return { ok: true, value: { avatar, combatStyles } };
+      if (path === '/api/users/me') return { ok: true, value: { avatar, combatStyles, visualStyles } };
       return { ok: true, value: { count: 0, darkMatter: 427 } };
     }
   };
@@ -97,4 +97,13 @@ test('unread mail reaches both menus on boot, live delivery, and reading the inb
   mail.count = 0;
   await shell.messageCounts();
   assert(links.every(link => link.badge.hidden));
+});
+
+test('skin slots persist through identity reload without overriding a newer choice', async () => {
+  const { shell, styles } = await refresh({id: 8}, null, {fleet_beam:'fleet-pink'},
+    shell => shell.setCombatStyle('decoration', null), null,
+    {building_skin:'solar-foundry', ship_skin:'neon-fleet-trail', decoration:'matrix-decoration'});
+  assert.deepEqual(styles, {fleetBeam:'pink', buildingSkin:'solar-foundry', shipSkin:'neon-fleet-trail'});
+  shell.setCombatStyle('ship_skin', null);
+  assert.deepEqual(styles, {fleetBeam:'pink', buildingSkin:'solar-foundry'});
 });

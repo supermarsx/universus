@@ -73,7 +73,7 @@
   }
 
   function playerPresence(row, detail = false) {
-    if (typeof row.online !== 'boolean') return '';
+    if (row.isBot || typeof row.online !== 'boolean') return '';
     const when = row.lastSeenAtUnix == null ? say('people.unseen') : time(row.lastSeenAtUnix);
     const label = t(row.online ? 'people.online' : 'people.offline');
     const hint = t('people.last_seen') + ' · ' + (row.lastSeenAtUnix == null ? t('people.unseen') : formatDateTime(row.lastSeenAtUnix * 1000));

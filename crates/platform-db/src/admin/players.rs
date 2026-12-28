@@ -198,10 +198,10 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
          FROM page JOIN users u ON u.id = page.id
          {page_join}
          LEFT JOIN LATERAL (
-            SELECT MAX(last_used_at) AS last_seen,
+            SELECT MAX(COALESCE(last_interaction_at, created_at)) AS last_seen,
                    COALESCE(BOOL_OR(revoked_at IS NULL AND expires_at > now()
                        AND auth_epoch_at_issue = u.auth_epoch AND universe_id = u.universe_id
-                       AND last_used_at > now() - make_interval(secs => {online_seconds})
+                       AND COALESCE(last_interaction_at, created_at) > now() - make_interval(secs => {online_seconds})
                        AND valid_season_session(u, season_owner_id, season_owner_epoch)), FALSE) AS online
             FROM auth_sessions WHERE user_id = u.id
          ) presence ON TRUE

@@ -489,7 +489,7 @@
   "commerce.cosmetic.matrix_badge.name": "Insigne de l’éveil Matrix",
   "commerce.cosmetic.matrix_badge.about": "L’éclat vert de cet insigne marque le moment de l’éveil dans la Matrix. Vous pouvez l’associer sur votre profil à une image ou à un thème de votre collection.",
   "commerce.cosmetic.neon_fleet_trail.name": "Sillage néon",
-  "commerce.cosmetic.neon_fleet_trail.about": "Un ruban de lumière néon dessine le sillage de la flotte dans ce modèle. Choisissez cette apparence de vaisseau sans modifier la vitesse ni la consommation de carburant.",
+  "commerce.cosmetic.neon_fleet_trail.about": "Équipez cet aspect pour voir un sillage violet et cyan sur les trajets aller et retour dans Flotte et Vue générale. Il suit la progression du vol sans modifier la vitesse ni la consommation.",
   "commerce.cosmetic.matrix_cruiser.name": "Croiseur Sentinelle Matrix",
   "commerce.cosmetic.matrix_cruiser.about": "Une pluie de code vert recouvre la coque du croiseur Sentinelle. Si vous utilisez déjà l’apparence du cuirassé, celle du croiseur la remplace.",
   "commerce.cosmetic.matrix_battleship.name": "Cuirassé numérique Matrix",

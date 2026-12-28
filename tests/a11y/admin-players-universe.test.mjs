@@ -76,3 +76,14 @@ test('universe narrows search, counts and subsequent pages, preserving staff tar
   assert.equal(await page.js('document.querySelector("[data-missing]").textContent'), 'east');
   assert.doesNotMatch(await page.js('document.querySelector("[data-range]").textContent'), /52/);
 });
+
+test('bot rows have no human presence indicator even with a session', () => {
+  const src = read('src/client/people/players.js');
+  const presence = Function('t', 'say', 'tipWord', 'tipCard', 'statusChip',
+    src.slice(src.indexOf('function playerPresence'), src.indexOf('function playerColumns')) + 'return playerPresence;'
+  )(String, String, String, String, String);
+  for (const online of [true, false]) {
+    assert.equal(presence({isBot:true, online}), '');
+    assert.match(presence({isBot:false, online}), online ? /people.online/ : /people.offline/);
+  }
+});

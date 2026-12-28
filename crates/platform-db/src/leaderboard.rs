@@ -146,6 +146,7 @@ pub struct OwnAccountRow {
     pub can_review_chat: bool,
     pub badge_visibility: String,
     pub combat_styles: serde_json::Value,
+    pub visual_styles: serde_json::Value,
     pub id: i32,
     pub universe_id: i64,
     pub username: String,
@@ -534,6 +535,9 @@ impl Database {
                     COALESCE((SELECT jsonb_object_agg(kind, cosmetic_code)
                               FROM player_cosmetics WHERE user_id = account.id AND worn
                                 AND kind IN ('fleet_beam','defense_beam','dome_shield')), '{}'::jsonb) AS combat_styles,
+                    COALESCE((SELECT jsonb_object_agg(kind, cosmetic_code)
+                              FROM player_cosmetics WHERE user_id = account.id AND worn
+                                AND kind IN ('ship_skin','building_skin','decoration')), '{}'::jsonb) AS visual_styles,
                     (SELECT cosmetic_code FROM player_cosmetics
                      WHERE user_id = account.id AND kind = 'avatar' AND worn) AS avatar,
                         COALESCE(account.dark_matter, 0)::BIGINT AS dark_matter,
@@ -554,6 +558,7 @@ impl Database {
                 can_review_chat: platform_auth::Permission::ContentModerate.granted_by(&held),
                 badge_visibility: row.get("badge_visibility"),
                 combat_styles: row.get("combat_styles"),
+                visual_styles: row.get("visual_styles"),
                 id: row.get("id"),
                 universe_id: row.get("universe_id"),
                 username: row.get("username"),

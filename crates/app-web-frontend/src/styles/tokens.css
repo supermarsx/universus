@@ -10,6 +10,9 @@
 }
 
 :root {
+  --trail-spectrum: linear-gradient(90deg, #5529aa 0%, #993fff 32%, #1885ff 66%, #4af8ff 94%, #fff 100%);
+  --trail-glow: #23caff99;
+  --trail-flare: #44eaffce;
   /* The small alpha tile sits under the label and repeats at native size. */
   --button-finish: url(static:button-grain.webp);
   --pirate-ground: #101217;

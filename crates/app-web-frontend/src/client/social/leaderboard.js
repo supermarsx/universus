@@ -6,9 +6,11 @@
   /** Places won or lost since the last daily count. */
   function rankChange(entry) {
     const change = entry.previousRank ? numeric(entry.previousRank) - numeric(entry.rank) : 0;
-    if (!entry.previousRank) return `<span class="idle">${escapeHtml(t('social.rank.new'))}</span>`;
-    if (!change) return `<span class="idle">${escapeHtml(t('social.rank.same'))}</span>`;
-    return `<span class="${change > 0 ? 'positive' : 'negative'}">${escapeHtml(t(change > 0 ? 'social.rank.up' : 'social.rank.down', { count: Math.abs(change) }))}</span>`;
+    const label = !entry.previousRank ? t('social.rank.new') : !change ? t('social.rank.same')
+      : t(change > 0 ? 'social.rank.up' : 'social.rank.down', { count: Math.abs(change) });
+    const text = !entry.previousRank ? '—' : (change > 0 ? '+' : '') + String(change);
+    const tone = !change ? 'idle' : change > 0 ? 'positive' : 'negative';
+    return `<span class="${tone}" aria-hidden="true">${text}</span><span class="sr-only">${escapeHtml(label)}</span>`;
   }
 
   function rankColumns(board) {

@@ -95,6 +95,11 @@
         const total = Math.max(numeric(node.dataset.total), remaining, 1);
         node.textContent = remaining ? formatDuration(remaining) : t('shell.queue.finishing');
         $('.orbit .done', node.closest('.queue-item') || node)?.setAttribute('stroke-dasharray', `${(1 - remaining / total) * 100} 100`);
+        const flight = node.dataset.total && node.closest('.movement[data-fleet]');
+        if (flight) {
+          const progress = $('.movement-route progress', flight);
+          if (progress) progress.value = 100 * (1 - remaining / total);
+        }
         if (!remaining && !ended) { ended = true; onEnd(); }
       });
     };

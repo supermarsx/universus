@@ -254,7 +254,7 @@
   "people.offline": "Offline",
   "people.last_seen": "Last seen",
   "people.unseen": "No activity recorded",
-  "people.online_hint": "Online means a valid session was active in the last five minutes.",
+  "people.online_hint": "Online means a valid session with a sign-in or player input in the last five minutes. Background refreshes do not count.",
   "people.last_login": "Last login",
   "people.sessions": "Sessions",
   "people.sessions.none": "No sessions.",

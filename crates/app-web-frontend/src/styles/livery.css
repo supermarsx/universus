@@ -1,0 +1,98 @@
+/* A decoded portrait has one optional cosmetic layer. The layer can't
+   intercept clicks or alter the size of the picture. */
+.skin-preview > .art {
+  width: min(100%, 20rem); margin: .75rem auto;
+  border-radius: var(--radius); overflow: hidden; isolation: isolate;
+}
+.skin-preview > .art > img { width: 100%; height: auto; }
+[data-livery] {
+  --inlay: var(--fx-arc-2);
+  position: absolute; inset: 0; overflow: hidden; border-radius: inherit;
+  pointer-events: none; user-select: none; direction: ltr; container-type: size;
+  mix-blend-mode: screen;
+}
+:not([data-effects-ready]) > [data-livery] { display: none; }
+[data-livery] > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; }
+[data-livery] path { stroke: var(--inlay); stroke-linejoin: round; }
+[data-livery] path:first-child { stroke-width: 2; filter: blur(1.45px); opacity: .8; }
+[data-livery] path + path { stroke-width: .54; stroke-dasharray: 17 1 4 1 2 1; }
+[data-livery^="signal-"] { background: radial-gradient(ellipse 42% 34% at var(--light-at, center), color-mix(in srgb, var(--inlay) 19%, transparent), transparent); }
+[data-livery="signal-facade"] { --inlay: var(--fx-arc-4); }
+[data-livery="solar-foundry"] {
+  --inlay: var(--fx-core-5);
+  background: radial-gradient(ellipse 3.5% 2.5% at var(--light-at), var(--inlay), transparent),
+    radial-gradient(ellipse 24% 18% at var(--light-at), var(--fx-fire-10), transparent 82%),
+    radial-gradient(ellipse 54% 37% at var(--forge), color-mix(in srgb, var(--fx-fire-6) 58%, transparent), transparent);
+}
+[data-art="metal_mine"] { --forge: 27% 44%; }
+[data-art="crystal_mine"] { --forge: 57% 47%; }
+[data-art="deuterium_synthesizer"] { --forge: 45% 60%; }
+.art[data-effects-ready]:has(> [data-livery="solar-foundry"]) > img { filter: sepia(.49) saturate(1.48) contrast(1.09); }
+.art[data-effects-ready]:has(> [data-livery^="matrix-"]:not(.livery-monument)) > img { filter: saturate(.5) brightness(.93) contrast(1.13); }
+[data-livery="matrix-cruiser"] {
+  clip-path: polygon(2% 63%, 6% 57%, 55% 37%, 68% 34%, 71% 21%, 79% 19%, 82% 29%, 93% 32%, 96% 38%, 78% 50%, 32% 61%, 16% 64%, 7% 65%);
+}
+[data-livery="matrix-battleship"] {
+  clip-path: polygon(3% 70%, 9% 59%, 23% 53%, 29% 42%, 42% 39%, 45% 30%, 59% 28%, 73% 10%, 83% 19%, 97% 33%, 96% 47%, 86% 60%, 7% 86%);
+}
+[data-livery^="matrix-"] {
+  --inlay: var(--fx-plasma-green);
+  background: linear-gradient(164deg, transparent 22%, color-mix(in srgb, var(--fx-beam-green) 21%, transparent) 55%, transparent 76%);
+}
+.livery-rain {
+  position: absolute; inset: 0; overflow: hidden; display: flex; justify-content: space-evenly;
+  mask-image: linear-gradient(transparent, black 30% 68%, transparent);
+}
+.livery-rain > span {
+  writing-mode: vertical-rl; text-orientation: upright; flex: none; white-space: nowrap;
+  font: bold 3.2cqw/1 monospace; color: var(--inlay); text-shadow: 0 0 .45em currentColor;
+  mask-image: linear-gradient(transparent, black 32%, transparent 50%, black 79%, transparent);
+  opacity: .8; height: max-content; transform: translateY(-30%);
+}
+.livery-rain span:nth-child(3n) { color: var(--fx-arc-4); opacity: .5; }
+.livery-rain span:nth-child(2n) { --rain-time: 7.3s; opacity: .63; }
+.livery-rain span:nth-child(5n) { --rain-time: 11s; }
+[data-livery="neon-fleet-trail"] {
+  --exhaust: var(--light-at, 94% 35%);
+  background: radial-gradient(ellipse 7% 5% at var(--exhaust), white, var(--fx-arc-2) 28%, transparent),
+    radial-gradient(ellipse 34% 1.65% at var(--exhaust), white 4%, var(--fx-plasma-1) 33%, transparent),
+    radial-gradient(ellipse 38% 11% at var(--exhaust), var(--fx-plasma-1), transparent 78%);
+}
+[data-art="battleship"] [data-livery] { --exhaust: 98% 38%; }
+[data-art="colony_ship"] [data-livery] { --exhaust: 96% 33%; }
+[data-art="espionage_probe"] [data-livery] { --exhaust: 80% 47%; }
+[data-art="deathstar"] [data-livery] { --exhaust: 93% 54%; }
+
+/* A holographic obelisk, grounded in an elliptic projection ring on the
+   planet. The two sides catch different intensities of the same emission. */
+.livery-monument {
+  inset: auto auto 24% 62%; width: 8%; height: 38%; background: none;
+  overflow: visible; border-radius: 0; mix-blend-mode: normal;
+  filter: drop-shadow(0 0 4px var(--inlay));
+}
+.skin-preview .livery-monument { inset: auto auto 17% 55%; width: 27%; height: 67%; }
+.livery-monument::before, .livery-monument::after { content: ""; position: absolute; }
+.livery-monument::before {
+  inset: 0 0 7%;
+  clip-path: polygon(50% 0, 62% 13%, 70% 95%, 50% 100%, 30% 95%, 38% 13%);
+  background: linear-gradient(90deg, var(--inlay) 28%, var(--pirate-ground) 38%, var(--pirate-ground) 49%, var(--inlay) 50%, color-mix(in srgb, var(--inlay) 26%, var(--pirate-ground)) 53%, var(--inlay) 75%);
+}
+.livery-monument::after {
+  inset: 84% 3% 1%; border-radius: 50%; border: 1px solid var(--inlay);
+  background: radial-gradient(ellipse, white, var(--inlay) 9%, transparent 40% 55%, var(--inlay) 60%, transparent 66%);
+}
+.livery-monument .livery-rain { inset: 10% 33% 7%; }
+.livery-monument .livery-rain span { font-size: 7cqw; }
+[data-livery="signal-beacon"]::before {
+  clip-path: polygon(50% 0, 69% 24%, 53% 38%, 53% 82%, 64% 100%, 36% 100%, 47% 82%, 47% 38%, 31% 24%);
+  background: radial-gradient(circle at 50% 24%, white, var(--inlay) 5%, var(--pirate-ground) 10%, transparent 16%),
+    linear-gradient(90deg, var(--pirate-ground), var(--inlay) 49%, var(--pirate-ground) 50%, var(--inlay) 75%);
+}
+:root[data-motion="full"] [data-livery] path + path { animation: livery-current 6s linear infinite; }
+:root[data-motion="full"] [data-livery="solar-foundry"],
+:root[data-motion="full"] [data-livery="neon-fleet-trail"],
+:root[data-motion="full"] :is(.skin-preview, .homeworld.is-moving) .livery-monument::after { animation: livery-ember 4.7s ease-in-out infinite alternate; }
+:root[data-motion="full"] :is(.art, .homeworld.is-moving) .livery-rain span { animation: livery-code var(--rain-time, 9.1s) linear infinite; }
+@keyframes livery-current { to { stroke-dashoffset: -26; } }
+@keyframes livery-ember { from { opacity: .64; } to { opacity: .94; } }
+@keyframes livery-code { from { transform: translateY(-50%); } to { transform: translateY(0); } }

@@ -334,6 +334,19 @@ td .storage-line { min-width: 6.5rem; }
 .movement-text .status-chip { vertical-align: 1px; margin-inline-start: var(--space-1); }
 .movement-route { display: grid; grid-template-columns: auto minmax(2rem, 1fr) auto; align-items: center; gap: var(--space-2); font-size: var(--text-s); }
 .movement-route progress { height: 2px; }
+.neon-preview { margin-block: .6rem; }
+:is(:root[data-ship-skin="neon-fleet-trail"] .movement-route .flight-progress, .neon-preview) {
+  --wake: var(--trail-spectrum);
+  height: 4px;
+  filter: drop-shadow(0 0 3px var(--trail-glow));
+}
+:is(.flight-progress, .neon-preview)::-webkit-progress-value { background: var(--wake, var(--tone, var(--sun))); }
+:is(.flight-progress, .neon-preview)::-moz-progress-bar { background: var(--wake, var(--tone, var(--sun))); }
+:root[data-motion="full"] .neon-preview,
+:root[data-motion="full"][data-ship-skin="neon-fleet-trail"] .movement-route .flight-progress {
+  animation: neon-wake 3.6s ease-in-out infinite alternate;
+}
+@keyframes neon-wake { to { filter: drop-shadow(0 0 5px var(--trail-flare)) brightness(1.16); } }
 .movement.is-back .movement-route progress { scale: -1 1; }
 .route-end { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
 .route-end .icon { width: 1rem; height: 1rem; color: var(--muted); }

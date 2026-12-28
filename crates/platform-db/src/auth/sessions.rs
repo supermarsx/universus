@@ -367,6 +367,21 @@ impl Database {
         Ok(issue)
     }
 
+    /// Record only the current authenticated game session. Normal session
+    /// validation and token rotation continue to maintain last_used_at.
+    pub async fn record_player_input(&self, user: i32, sid: &str) -> DbResult<()> {
+        self.pool.get().await.map_err(|e| e.to_string())?.execute(
+            "UPDATE auth_sessions AS s SET last_interaction_at = statement_timestamp()
+             FROM users AS u WHERE s.session_id=$1 AND s.user_id=$2 AND u.id=s.user_id
+               AND s.auth_epoch_at_issue=u.auth_epoch AND s.universe_id=u.universe_id
+               AND NOT s.staff_site AND NOT u.is_bot AND s.revoked_at IS NULL
+               AND s.expires_at > now() AND valid_season_session(u, s.season_owner_id, s.season_owner_epoch)
+               AND (s.last_interaction_at IS NULL OR s.last_interaction_at < now() - INTERVAL '15 seconds')",
+            &[&sid, &user],
+        ).await.map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Whether a session is live and its account unrestricted. Request guards
     /// use [`platform_auth::authenticate_session`], which can tell a
     /// restricted account from an ended session.

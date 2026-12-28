@@ -221,7 +221,7 @@
   "people.offline": "Offline",
   "people.last_seen": "Ultima attività",
   "people.unseen": "Nessuna attività registrata",
-  "people.online_hint": "Online indica una sessione valida con attività negli ultimi cinque minuti.",
+  "people.online_hint": "Online indica una sessione valida con accesso o interazione negli ultimi cinque minuti. Gli aggiornamenti automatici non contano.",
   "people.last_login": "Ultimo accesso",
   "people.sessions": "Sessioni",
   "people.sessions.none": "Nessuna sessione.",

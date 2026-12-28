@@ -953,16 +953,35 @@ async fn player_pages_keep_personal_sort_private_and_use_an_id_tie_breaker() {
         assert!(rows[0]["lastSeenAtUnix"].is_null());
     }
     let boss = site.staff("Boss", "superadmin").await;
-    site.sign_in(a).await;
+    let player = site.sign_in(a).await;
     let route = format!("GET /api/admin/users/{a}");
     for expected in [true, false] {
         let (status, body) = site.call(&route, &boss, None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["data"]["online"], expected, "{body}");
         assert!(body["data"]["lastSeenAtUnix"].is_number());
+        if !expected {
+            site.database
+                .record_player_input(a, &player.session)
+                .await
+                .unwrap();
+            let (_, active) = site.call(&route, &boss, None).await;
+            assert_eq!(active["data"]["online"], true);
+            assert!(
+                active["data"]["lastSeenAtUnix"].as_i64() > body["data"]["lastSeenAtUnix"].as_i64()
+            );
+            break;
+        }
         site.sql
             .execute(
-                "UPDATE auth_sessions SET last_used_at=now()-interval '6 minutes' WHERE user_id=$1",
+                "UPDATE users SET last_login=now()-interval '6 minutes' WHERE id=$1",
+                &[&a],
+            )
+            .await
+            .unwrap();
+        site.sql
+            .execute(
+                "UPDATE auth_sessions SET created_at=now()-interval '6 minutes', last_used_at=now() WHERE user_id=$1",
                 &[&a],
             )
             .await

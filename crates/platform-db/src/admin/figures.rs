@@ -9,7 +9,7 @@ use platform_auth::Permission;
 
 use crate::{Database, StaffAccess, StaffError, StaffScope};
 
-/// Somebody is online whose session was used in the last five minutes.
+/// Online means a session started or received player input in the last five minutes.
 pub const ONLINE_SECONDS: i64 = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,10 +150,10 @@ impl Database {
                     (SELECT COUNT(DISTINCT user_id) FROM auth_sessions
                      JOIN members ON members.id = user_id
                      WHERE revoked_at IS NULL AND expires_at > now()
-                       AND last_used_at > now() - make_interval(secs => $2)) AS online,
+                       AND COALESCE(last_interaction_at, auth_sessions.created_at) > now() - make_interval(secs => $2)) AS online,
                     (SELECT COUNT(DISTINCT user_id) FROM auth_sessions
                      JOIN members ON members.id = user_id
-                     WHERE last_used_at > now() - INTERVAL '1 day') AS active_today,
+                     WHERE COALESCE(last_interaction_at, auth_sessions.created_at) > now() - INTERVAL '1 day') AS active_today,
                     (SELECT COUNT(*) FROM members
                      WHERE created_at > now() - INTERVAL '1 day') AS registered_today,
                     (SELECT COUNT(*) FROM members WHERE is_banned) AS banned,
