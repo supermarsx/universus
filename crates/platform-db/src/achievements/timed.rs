@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 // A shared eligibility query keeps discovery and direct claims in sync.
 // Never return a recipient list or staff identity to a player.
-const ELIGIBLE: &str = "
+pub(crate) const ELIGIBLE: &str = "
     FROM timed_player_events e
     JOIN users p ON p.universe_id=e.universe_id
     JOIN universes u ON p.universe_id=u.id

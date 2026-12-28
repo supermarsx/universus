@@ -3,6 +3,7 @@
 mod access;
 pub use access::*;
 mod characters;
+mod feed;
 mod landing;
 mod merge;
 

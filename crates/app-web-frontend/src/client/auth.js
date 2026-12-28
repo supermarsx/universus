@@ -581,7 +581,7 @@
   // become labels or content, even during a rolling upgrade.
   function registrationRules(item) {
     const rules = item.rules || {};
-    const label = key => t(`public.rules.${key}`);
+    const label = key => key === 'created' ? t('public.intro.created') : t(`public.rules.${key}`);
     const number = new Intl.NumberFormat(language, { maximumFractionDigits: 6 });
     const row = (key, value) => `<div><dt>${escapeHtml(label(key))}</dt><dd>${escapeHtml(value)}</dd></div>`;
     function amount(key, value, unit) {
@@ -681,8 +681,9 @@
       row('players', number.format(item.playerCount)),
       row('speed', amount('speed', item.speed, 'x')),
       Number.isFinite(item.fleetFactor) && row('local_fleet', amount('local_fleet', item.fleetFactor, 'x')),
-      row('conditions', conditions || label('open')),
+      row('conditions', item.registrationOpen === false ? t('public.intro.closed') : conditions || label('open')),
       item.launchAt && row('launch', formatDateTime(item.launchAt * 1000)),
+      item.launchAt == null && item.createdAt && row('created', formatDateTime(item.createdAt * 1000)),
       item.paidBoosts && row('payments', t(`shell.boosts_${item.paidBoosts}`))
     ].filter(Boolean);
     let group;

@@ -37,6 +37,7 @@ pub const COUNTED_PAGES: &[&str] = &[
     "shop",
     "matrix-shop",
     "notifications",
+    "announcements",
     "alliance",
     "alliance-find",
     "alliance-treasury",

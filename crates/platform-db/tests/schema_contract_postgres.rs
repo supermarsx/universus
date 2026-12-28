@@ -646,6 +646,11 @@ async fn arc_006_every_statement_prepares_against_the_migrated_schema() {
         for literal in literals {
             let mut sql = one_line(&literal.text);
             if literal.is_template {
+                if file == "universes/feed.rs" && sql.contains("{ELIGIBLE}") {
+                    sql = sql
+                        .replace("{ELIGIBLE}", &constant("achievements/timed.rs", "ELIGIBLE"))
+                        .replace("{lock}", "FOR UPDATE OF account");
+                }
                 if file == "achievements.rs" && sql.contains("{population}") {
                     let active = constant("leaderboard.rs", "ACTIVE_PLAYER");
                     let human = constant("leaderboard.rs", "HUMAN_PLAYER");

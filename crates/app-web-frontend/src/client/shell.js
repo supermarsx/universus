@@ -337,6 +337,7 @@
       realtime.onState(drawLink);
       $('#link-state').addEventListener('click', realtime.retryNow);
       realtime.on(refresh);
+      if (typeof watchAnnouncements === 'function' && !meta('staff-view')) watchAnnouncements();
       const hasMail = !meta('staff-view') && $$('a.nav-link[href="/messages"]').length;
       const syncMail = () => {
         if (hasMail && !$('#content [data-view="messages"]')) messageCounts();

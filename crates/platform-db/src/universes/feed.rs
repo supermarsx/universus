@@ -1,0 +1,162 @@
+//! Public notices visible to the signed-in player. Never expose a staff audit
+//! record or targeted event recipient list.
+use super::{Database, DbResult, UniverseActor};
+use crate::achievements::timed::ELIGIBLE;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+
+impl Database {
+    /// An acknowledgement covers only IDs the client actually saw. Intersect
+    /// with the current feed to drop obsolete entries and reject invented IDs.
+    pub async fn universe_feed(
+        &self,
+        actor: UniverseActor,
+        acknowledge: Option<&[String]>,
+        include_messages: bool,
+    ) -> DbResult<Option<Value>> {
+        let mut db = self.pool.get().await.map_err(|e| e.to_string())?;
+        let tx = db.transaction().await.map_err(|e| e.to_string())?;
+        let lock = if acknowledge.is_some() {
+            "FOR UPDATE OF account"
+        } else {
+            ""
+        };
+        let row = tx
+            .query_opt(
+                &format!(
+                    "SELECT account.universe_feed_seen, w.id, w.announcement_history,
+                    w.signup_announcement, w.maintenance_notice, w.landing_notice,
+                    unix_seconds(w.landing_until) AS deadline,
+                    unix_seconds(w.maintenance_started_at) AS maintenance_start,
+                    (SELECT jsonb_agg(visible ORDER BY visible.starts DESC,visible.id DESC) FROM (
+                        SELECT e.id, e.title, e.message, unix_seconds(e.starts_at) AS starts,
+                               unix_seconds(e.ends_at) AS ends
+                        {ELIGIBLE} AND e.universe_id=$2 AND e.starts_at<=statement_timestamp()
+                        ORDER BY e.starts_at DESC,e.id DESC LIMIT 100
+                    ) visible) AS events
+             FROM users account JOIN universes w ON w.id=account.universe_id
+             WHERE account.id=$1 AND w.id=$2 AND account.privacy_erased_at IS NULL
+             {lock}"
+                ),
+                &[&actor.user_id, &actor.universe_id],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let universe: i64 = row.get("id");
+        let mut items = Vec::new();
+        let mut add = |kind: &str,
+                       title: &Value,
+                       message: &Value,
+                       start: &Value,
+                       end: &Value,
+                       version: &Value| {
+            if !message.as_str().is_some_and(|s| !s.trim().is_empty())
+                && !message.as_object().is_some_and(|m| {
+                    m.values()
+                        .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                })
+            {
+                return;
+            }
+            let key = json!([universe, kind, title, message, start, end, version]);
+            let id = format!("{:x}", Sha256::digest(key.to_string().as_bytes()));
+            items.push(json!({"id":id,"kind":kind,"title":title,"message":message,
+                              "startsAt":start,"endsAt":end}));
+        };
+        let null = Value::Null;
+        for notice in row
+            .get::<_, Value>("announcement_history")
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            add(
+                "announcement",
+                &null,
+                &notice["message"],
+                &notice["startsAt"],
+                &null,
+                &notice["version"],
+            );
+        }
+        let events: Option<Value> = row.get("events");
+        for event in events
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            add(
+                "event",
+                &event["title"],
+                &event["message"],
+                &event["starts"],
+                &event["ends"],
+                &event["id"],
+            );
+        }
+        if let Some(deadline) = row.get::<_, Option<i64>>("deadline") {
+            add(
+                "merge",
+                &null,
+                &row.get::<_, Option<Value>>("landing_notice")
+                    .unwrap_or_default(),
+                &null,
+                &json!(deadline),
+                &null,
+            );
+        }
+        if let Some(message) = row.get::<_, Option<Value>>("maintenance_notice") {
+            add(
+                "maintenance",
+                &null,
+                &message,
+                &json!(row.get::<_, Option<i64>>("maintenance_start")),
+                &null,
+                &null,
+            );
+        }
+        add(
+            "signup",
+            &null,
+            &json!(row.get::<_, String>("signup_announcement")),
+            &null,
+            &null,
+            &null,
+        );
+        items.sort_by_key(|item| std::cmp::Reverse(item["startsAt"].as_i64()));
+        let prior: Vec<String> = row.get("universe_feed_seen");
+        let seen: BTreeSet<_> = prior
+            .iter()
+            .chain(acknowledge.unwrap_or_default())
+            .map(String::as_str)
+            .collect();
+        let mut retained = Vec::new();
+        for item in &mut items {
+            let id = item["id"].as_str().expect("feed id");
+            let read = seen.contains(id);
+            if read {
+                retained.push(id.to_owned());
+            }
+            item["unread"] = json!(!read);
+        }
+        if acknowledge.is_some() && retained != prior {
+            tx.execute(
+                "UPDATE users SET universe_feed_seen=$2 WHERE id=$1",
+                &[&actor.user_id, &retained],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        let mut data = json!({"unread":items.len()-retained.len()});
+        if include_messages {
+            data["announcements"] = Value::Array(items);
+        }
+        Ok(Some(data))
+    }
+}

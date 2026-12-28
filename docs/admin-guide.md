@@ -10,6 +10,12 @@ Start with **Monitor only** when adding a comma-separated list of scanner identi
 
 When enforcement is active, matching requests receive a 404. By default three matches from the same public address in 90 seconds trigger a ten-minute block. If the web process sees only a private proxy address, matching requests are still rejected but that address is never quarantined. Review the trusted proxy settings if repeated matches never produce a block. Changing scanner rules clears temporary blocks when the web process picks up the new settings, normally within 30 seconds.
 
+## Universe announcements
+
+Open **Universes**, choose a universe and edit its announcement. Each publication appears in **Announcements** on the player sidebar. That page also has a **Rules** tab for the current universe. Players can mark individual items or all displayed items read. Read status stays with the account across devices.
+
+The feed keeps the latest 100 public announcements, including previous wording after an edit. Clearing the announcement retracts the entire bulletin history. Only publish information intended for every player in that universe. Active event messages are restricted to eligible recipients. Maintenance, merge and signup notices appear while configured.
+
 ## Rewards and seasonal dates
 
 In **Gameplay**, choose the daily check-in amount and the extra season bonus. Players claim on **Achievements** once per UTC date. Set extra dates as a comma-separated list such as `2027-01-01,2027-02-14`. A date inside a season earns the bonus once. Check universe overrides before changing the server default.
@@ -98,6 +104,8 @@ Keep at least **two Superadmins** so another person can review grants. The sole-
 **Bot permissions.** Limit a single bot in Players or select several in Bots. Each permission limits the selected personality. Attackers and balanced bots scout public targets with probes and require their own report from the last 30 minutes revealing both ships and defenses. They weigh fuel, cargo and risk before launching. Defense includes evacuation. Trade, recycling, colonization and expeditions can each be disabled.
 
 Alliance management, joining and shopping start off. Bots can accept invitations, apply to visibly bot-led recruiting alliances and manage applications as founders. Shopping requires a positive daily budget and allows one officer or booster per rolling 24 hours, funded by expedition finds after debits. Purchase restrictions still apply. Bots cannot make payments or send gifts.
+
+**Daily rewards and profiles.** In Bots, enable daily check-ins, earned badges or avatars separately on one bot or a selection. All three are off initially. Daily check-ins follow the universe amount and bonus calendar. Bots can show their three most recent earned badges without collecting achievement payouts. Disabling badge collection also removes the bot’s badges during achievement processing. Avatars come from the bot’s inventory. Staff can grant an eligible unlimited avatar using the regular reviewed grant process. These options never authorize real-money payments.
 
 **Trading styles.** Choose Trader and enable trading for a frequent market participant. Traders compare public listings with local storage, production and the cost of their next planned upgrade. They discount competing asks down to the reference rate, offer smaller lots in busy markets and clear more stock near capacity. Miners favor crystal, defensive bots favor metal, and expedition and attack fleets favor fuel. Trading still requires available cargo ships and a fleet slot. A planet facing an incoming attack suspends trades.
 

@@ -2257,7 +2257,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("resource_distribution_patterns", NOT_IN_USE)
         .codes(&["pattern_name", "pattern_type", "resource_type", "configuration"]),
     table("universes", "Universes.")
-        .codes(&["name", "state", "announcement", "maintenance_notice", "landing_notice", "signup_announcement", "game_settings"]),
+        .codes(&["name", "state", "announcement", "announcement_history", "maintenance_notice", "landing_notice", "signup_announcement", "game_settings"]),
     table("universe_invitations", "Limited invitations for joining a universe. No recipient is recorded.")
         .codes(&["token_hash", "max_uses", "uses", "revoked"]),
     table("universe_changes", "Changes of a universe by staff.")
@@ -2371,7 +2371,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .people(&["id", "season_owner_id"])
         .personal(&[
             "username", "bio", "profile_flag", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
-            "helpbot_requests",
+            "helpbot_requests", "universe_feed_seen",
             "country_code", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
         ])
@@ -2385,7 +2385,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                 'referralSource', referral_source, 'accountStatus', account_status,
                 'emailVerified', email_verified, 'emailVerifiedAt', email_verified_at,
                 'emailLoginEnabled', email_login_enabled,
-                'helpbotRequestsUnix', helpbot_requests,
+                'helpbotRequestsUnix', helpbot_requests, 'universeFeedSeen', universe_feed_seen,
                 'phoneVerified', phone_verified, 'phoneVerifiedAt', phone_verified_at,
                 'verificationDueAt', verification_due_at,
                 'verificationWarnedAt', verification_warned_at,

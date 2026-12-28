@@ -1025,3 +1025,33 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
 }
 .premium-examples + .premium-context { margin-top: .25rem; }
 [data-shop-example]:empty { display: none; }
+
+/* Public notices for the signed-in universe. */
+[data-view="announcements"] { min-width: 0; overflow-wrap: anywhere; }
+.feed-heading, .feed-tools, .feed-item header, .feed-item footer {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .55rem .85rem;
+}
+.feed-heading, .feed-tools { justify-content: space-between; margin-block-end: 1rem; }
+.feed-heading h2 { font-size: var(--text-xl); }
+.feed-heading button { display: inline-flex; gap: .5rem; align-items: center; }
+.feed-tools, .feed-item footer { color: var(--muted); font-size: var(--text-s); }
+.feed-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; }
+.feed-list .feed-item { margin: 0; border-inline-start: .2rem solid var(--line); }
+.feed-list .feed-item.is-unread {
+  border-inline-start-color: var(--sun);
+  background: linear-gradient(110deg, var(--glow), transparent 16rem), var(--surface);
+}
+.feed-item header .icon { color: var(--ice); }
+.feed-item h3 { font-size: var(--text-l); flex: 1 1 12rem; }
+.feed-item footer:not(:empty) { padding-block-start: .75rem; border-block-start: 1px solid var(--line); }
+.feed-item footer:has(:only-child:is(button)) { justify-content: end; }
+.feed-item footer button { margin-inline-start: auto; }
+.feed-copy { white-space: pre-wrap; line-height: 1.65; margin-block: .9rem; }
+.feed-rules .signup-rules { padding: 0; background: none; border: 0; }
+.feed-rules .signup-rules summary { min-height: 2.75rem; }
+.feed-rules .signup-rules .field-hint { max-width: none; }
+.feed-rules .signup-rules dl div { padding-block: .55rem; font-size: var(--text-m); }
+@media (min-width: 70rem) {
+  .feed-rules dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+  .feed-rules .signup-rules dl div:nth-child(2) { border-block-start: 0; }
+}

@@ -26,7 +26,12 @@ use crate::response::{
     bad_request, conflict, not_found, service_unavailable, success, unauthorized, Rejection,
 };
 
+mod feed;
+
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/universe-feed", ActorPolicy::Player),
+    rule!("GET", "/api/universe-feed/unread", ActorPolicy::Player),
+    rule!("POST", "/api/universe-feed/read", ActorPolicy::Player),
     rule!("GET", "/api/season-pass", ActorPolicy::Player),
     rule!("POST", "/api/season-pass", ActorPolicy::Player),
     rule!("GET", "/api/universe", ActorPolicy::Public),
@@ -78,6 +83,9 @@ pub fn router() -> Router {
                 .post(purchase_pass)
                 .route_layer(axum::middleware::from_fn(super::shop::purchase_session)),
         )
+        .route("/api/universe-feed", get(feed::list))
+        .route("/api/universe-feed/unread", get(feed::unread))
+        .route("/api/universe-feed/read", post(feed::read))
         .route("/api/universe", get(list_universes_handler))
         .route("/api/universe/create", post(create_handler))
         .route("/api/universe/:id", get(detail_handler))
@@ -985,11 +993,15 @@ mod tests {
     /// The routes as a superadmin reaches them behind the middleware, who
     /// confirmed the password `proof_age` seconds ago.
     fn as_superadmin(database: &Database, proof_age: i64) -> Router {
+        as_actor(database, proof_age, 7)
+    }
+
+    fn as_actor(database: &Database, proof_age: i64, user: i32) -> Router {
         let now = 1_900_000_000;
         let claims = platform_auth::Claims {
             iss: String::new(),
             aud: Vec::new(),
-            sub: "7".to_string(),
+            sub: user.to_string(),
             username: "Root".to_string(),
             email: None,
             role: "superadmin".to_string(),
@@ -1040,6 +1052,78 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn universe_feed_tracks_only_seen_publications_and_scoped_events() {
+        let db = TestDatabase::create().await;
+        let database = db.database();
+        register(&database, "Ada").await;
+        register(&database, "Rio").await;
+        let sql = db.client().await;
+        let ids = sql
+            .query(
+                "SELECT id FROM users WHERE username IN ('Ada','Rio') ORDER BY username",
+                &[],
+            )
+            .await
+            .unwrap();
+        let ada: i32 = ids[0].get(0);
+        let rio: i32 = ids[1].get(0);
+        let app = as_actor(&database, 30, ada);
+        let path = "/api/universe-feed";
+        let read = "/api/universe-feed/read";
+        let count = "/api/universe-feed/unread";
+        let notice = "/api/universe/1/announcement";
+        let (status, reply) = send(&app, "PATCH", notice, json!({"text":{"en-US":"First"}})).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        let (status, first) = send(&app, "GET", path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        let info = &first["data"];
+        assert_eq!(info["unread"], 1);
+        assert!(info["universe"]["rules"].is_object());
+        assert_eq!(info["universe"]["id"], 1);
+        assert!(info["universe"].get("seed").is_none());
+        let seen = &info["announcements"][0]["id"];
+        let (status, _) = send(&app, "PATCH", notice, json!({"text":{"en-US":"Second"}})).await;
+        assert_eq!(status, StatusCode::OK);
+        for _ in 0..2 {
+            let (status, result) = send(&app, "POST", read, json!({"ids":[seen, seen]})).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(result["data"], json!({"unread":1}));
+        }
+        let (_, other) = send(&as_actor(&database, 30, rio), "GET", count, Value::Null).await;
+        assert_eq!(other["data"]["unread"], 2);
+        let (_, feed) = send(&app, "GET", path, Value::Null).await;
+        assert_eq!(
+            feed["data"]["announcements"][1]["message"]["en-US"],
+            "First"
+        );
+        assert_eq!(feed["data"]["announcements"][1]["unread"], false);
+        assert_eq!(feed["data"]["announcements"][0]["unread"], true);
+        let (status, _) = send(&app, "POST", read, json!({"ids":[seen],"universeId":2})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = send(&app, "PATCH", notice, json!({"text":{}})).await;
+        assert_eq!(status, StatusCode::OK);
+        sql.execute("INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids)
+                     VALUES (1,'For Ada','Visible',now(),now()+interval '1 hour',0,ARRAY[$1::int]),
+                            (1,'For Rio','Private',now(),now()+interval '1 hour',0,ARRAY[$2::int]),
+                            (1,'Future','Later',now()+interval '1 day',now()+interval '2 days',0,'{}')",
+                    &[&ada,&rio]).await.unwrap();
+        let (_, result) = send(&app, "GET", path, Value::Null).await;
+        let live = result["data"]["announcements"].as_array().unwrap();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0]["message"], "Visible");
+        assert!(live[0].get("playerIds").is_none());
+        let mismatch = UniverseActor {
+            user_id: ada,
+            universe_id: Some(2),
+        };
+        assert!(database
+            .universe_feed(mismatch, None, true)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]

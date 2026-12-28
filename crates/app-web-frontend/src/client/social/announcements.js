@@ -1,0 +1,173 @@
+// --- Announcements and the current universe's published rules ---------------
+  const universeFeedPath = '/api/universe-feed';
+  let feedRevision = 0;
+
+  function announcementBadge(unread) {
+    const count = numeric(unread);
+    for (const link of $$('a.nav-link[href="/announcements"]')) {
+      let badge = $('.nav-unread', link);
+      if (!count) { badge?.remove(); continue; }
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'nav-unread';
+        link.append(badge);
+      }
+      badge.innerHTML = `<span aria-hidden="true">${count > 99 ? '99+' : formatNumber(count)}</span><span class="sr-only"> ${escapeHtml(t('social.notices.group_unread', { count }))}</span>`;
+    }
+  }
+
+  // Fetch only a count away from the feed. A late count must not undo a read.
+  function watchAnnouncements() {
+    if (!$('a.nav-link[href="/announcements"]')) return;
+    let timer;
+    async function sync() {
+      if (document.hidden || signedOut) return;
+      const root = $('[data-view="announcements"]');
+      if (root) return root._refreshFeed?.();
+      const request = ++feedRevision;
+      const result = await captureApi(universeFeedPath + '/unread', { fresh: true });
+      if (request === feedRevision && result.ok) announcementBadge(result.value.unread);
+    }
+    const stop = realtime.on(event => {
+      if (event.type !== 'resync' && !/^(universe|notification|event)\./.test(event.data?.eventType || '')) return;
+      if (!timer) timer = setTimeout(() => { timer = null; sync(); }, 600);
+    });
+    document.addEventListener('visibilitychange', sync);
+    const interval = setInterval(sync, 45000);
+    signedOutHandlers.add(() => {
+      ++feedRevision;
+      clearTimeout(timer);
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', sync);
+      stop();
+    });
+    sync();
+  }
+
+  function announcementMessage(value) {
+    if (typeof value === 'string') return value;
+    return localText(value) || Object.values(value || {}).find(text => typeof text === 'string' && text.trim()) || '';
+  }
+
+  function announcementCard(item, writable) {
+    const kind = ({
+      signup: t('social.feed.signup'), merge: t('social.notice_type.universe_merged'),
+      maintenance: t('social.feed.maintenance'), event: t('social.feed.event')
+    })[item.kind] || t('social.feed.announcement');
+    const title = announcementMessage(item.title) || kind;
+    const mark = item.unread && writable
+      ? `<button type="button" class="secondary compact-button" data-feed-read="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('social.notices.read_named', { title }))}">${escapeHtml(t('social.notices.read'))}</button>` : '';
+    return `<article class="panel feed-item${item.unread ? ' is-unread' : ''}" data-entry="${escapeHtml(item.id)}" tabindex="-1">
+      <header>${icon(item.kind === 'event' ? 'star' : 'info')}<h3 dir="auto">${escapeHtml(title)}</h3>
+        ${item.unread ? statusChip(t('social.messages.unread'), 'good') : ''}</header>
+      <p class="feed-copy" dir="auto">${escapeHtml(announcementMessage(item.message))}</p>
+      <footer>${title !== kind ? `<span>${escapeHtml(kind)}</span>` : ''}
+        ${item.startsAt != null ? moment(item.startsAt) : ''}
+        ${item.endsAt != null ? `<span>${escapeHtml(t('social.feed.until'))} ${moment(item.endsAt)}</span>` : ''}
+        ${mark}</footer></article>`;
+  }
+
+  async function loadAnnouncements(root) {
+    ++feedRevision;
+    const writable = !meta('staff-view');
+    const tabs = [['feed', t('page.announcements')], ['rules', t('public.rules.title')]];
+    const chosen = wantedTab(root, tabs);
+    root.innerHTML = `${tabStrip(t('page.announcements'), tabs, chosen)}
+      <div class="feed-heading"><h2 dir="auto"></h2>
+        <button type="button" class="secondary compact-button" data-feed-refresh>${icon('refresh')}${escapeHtml(t('shell.view.refresh'))}</button></div>
+      <div data-feed-problem></div>
+      ${tabPanel('feed', chosen, `<div class="feed-tools"><span role="status" data-feed-count></span>
+        <button type="button" class="secondary compact-button" data-feed-all hidden>${escapeHtml(t('social.notices.read_all'))}</button></div>
+        <div class="feed-list"></div>`)}
+      ${tabPanel('rules', chosen, '<div class="panel feed-rules"></div>')}`;
+    keepTab(root);
+    const list = $('.feed-list', root), rules = $('.feed-rules', root);
+    const all = $('[data-feed-all]', root), problem = $('[data-feed-problem]', root);
+    const refresh = $('[data-feed-refresh]', root);
+    let stopped = false, writing = false, revision = 0, records = [], lastFeed, lastRules;
+    const active = () => !stopped && root.isConnected && !signedOut;
+
+    function display(feed) {
+      const { universe, unread, announcements } = feed;
+      if (writable) announcementBadge(unread);
+      $('.feed-heading h2', root).textContent = universe.name;
+      $('[data-feed-count]', root).textContent = t('social.notices.group_unread', { count: unread });
+      const rulesKey = JSON.stringify(universe);
+      if (rulesKey !== lastRules) {
+        const open = $$('details', rules).filter(node => node.open).map(node => $('summary', node).textContent);
+        const focus = $$('summary', rules).indexOf(document.activeElement);
+        rules.innerHTML = `<details class="signup-rules" open>${registrationRules(universe)}</details>`;
+        for (const node of $$('details details', rules)) node.open = open.includes($('summary', node).textContent);
+        $$('summary', rules)[focus]?.focus({ preventScroll: true });
+        lastRules = rulesKey;
+      }
+      const signature = JSON.stringify(announcements);
+      if (lastFeed === signature) return;
+      const focus = document.activeElement?.closest('[data-entry]')?.dataset.entry;
+      const onAll = document.activeElement === all;
+      lastFeed = signature;
+      records = announcements;
+      all.hidden = !writable || !records.some(item => item.unread);
+      list.innerHTML = records.map(item => announcementCard(item, writable)).join('')
+        || `<p class="panel" role="status">${escapeHtml(t('social.feed.empty'))}</p>`;
+      if (focus) {
+        const article = $$('[data-entry]', list).find(node => node.dataset.entry === focus);
+        (article?.querySelector('button') || article || refresh).focus({ preventScroll: true });
+      } else if (onAll && all.hidden) refresh.focus({ preventScroll: true });
+    }
+
+    async function update() {
+      if (!active() || writing) return;
+      const request = ++revision;
+      list.setAttribute('aria-busy', 'true');
+      try {
+        const data = await api(universeFeedPath, { fresh: true });
+        if (active() && request === revision) {
+          problem.replaceChildren();
+          display(data);
+        }
+      } catch (error) {
+        if (!active() || request !== revision) return;
+        if ([401, 403, 410].includes(error.status)) {
+          list.replaceChildren(); rules.replaceChildren(); records = []; all.hidden = true;
+          lastRules = lastFeed = undefined;
+          $('.feed-heading h2', root).textContent = '';
+          $('[data-feed-count]', root).textContent = '';
+          announcementBadge(0);
+        }
+        failure(problem, error, update);
+      } finally {
+        if (active() && request === revision) {
+          list.setAttribute('aria-busy', 'false');
+          finish(root);
+        }
+      }
+    }
+
+    async function mark(button, one) {
+      if (!writable || writing || !active()) return;
+      const ids = records.filter(item => item.unread && (one === undefined || one === item.id)).map(item => item.id);
+      if (!ids.length) return;
+      writing = true;
+      ++revision;
+      await withButtonLock(button, async () => {
+        try {
+          // A new announcement during confirmation stays unread.
+          for (let start = 0; start < ids.length && active(); start += 250) {
+            const answer = await send(universeFeedPath + '/read', { ids: ids.slice(start, start + 250) });
+            if (active()) announcementBadge(answer.unread);
+          }
+        } catch (error) { if (active()) tellRefusal(error, 'announcements'); }
+        finally { writing = false; await update(); }
+      });
+    }
+    all.addEventListener('click', () => mark(all));
+    list.addEventListener('click', event => {
+      const button = event.target.closest('[data-feed-read]');
+      if (button) mark(button, button.dataset.feedRead);
+    });
+    refresh.addEventListener('click', () => withButtonLock(refresh, update));
+    root._refreshFeed = update;
+    whenLeft(root, () => { stopped = true; delete root._refreshFeed; });
+    await update();
+  }

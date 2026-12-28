@@ -24,6 +24,7 @@
   registerView('shop', loadShop, { live: true, refresh: () => { if (!query().get('order')) reloadView(); } });
   registerView('matrix-shop', loadMatrixShop, LIVE);
   registerView('notifications', loadNotifications);
+  registerView('announcements', loadAnnouncements);
   registerView('alliance', loadAlliance, LIVE);
   registerView('alliance-find', loadAllianceSearch, LIVE);
   registerView('alliance-treasury', loadTreasury, LIVE);
