@@ -90,6 +90,7 @@ impl Yard {
                     difficulty,
                     active_from_hour: 0,
                     active_hours: 24,
+                    capabilities: None,
                     actions_per_hour: 6,
                     show_badge: true,
                 },

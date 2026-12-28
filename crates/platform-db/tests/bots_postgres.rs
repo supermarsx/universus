@@ -160,6 +160,40 @@ async fn many_workers_at_once_give_each_bot_one_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn consecutive_interruptions_credit_only_the_turn_that_built() {
+    let yard = Yard::create().await;
+    let bot = yard.bots(1, Some("miner"), 5).await[0];
+    let account = bot.to_string();
+    let home = yard.home(bot).await;
+    let build = plan("build", json!({"building": "metal_mine"}));
+    for n in 1..=2 {
+        let turn = claim(&yard.database).await;
+        assert!(yard.database.plan_bot_turn(&turn, &build).await.unwrap());
+        if n == 2 {
+            let context = yard
+                .database
+                .gameplay_order_context(&account, &home.planet_id.to_string())
+                .await
+                .unwrap()
+                .unwrap();
+            let order =
+                quotes::building_quote(&account, &context, game_economy::Building::MetalMine)
+                    .unwrap();
+            yard.database.gameplay_enqueue_building(&order).await.unwrap();
+        }
+        kill(turn);
+        yard.run("UPDATE bot_turns SET created_at = now() - INTERVAL '2 minutes'")
+            .await;
+    }
+    claim(&yard.database).await.finish(None).await.unwrap();
+    assert_eq!(
+        yard.text("SELECT string_agg(state, ',' ORDER BY turn) FROM bot_turns")
+            .await,
+        "lost,done"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_killed_worker_is_replaced_without_doing_anything_twice() {
     let yard = Yard::create().await;
     let bot = yard.bots(1, Some("miner"), 5).await[0];
@@ -727,6 +761,7 @@ async fn bot_names_preserve_positions_and_only_change_owned_planets() {
         difficulty: 4,
         active_from_hour: 0,
         active_hours: 24,
+        capabilities: None,
         actions_per_hour: 3,
         show_badge: true,
     };
@@ -827,6 +862,7 @@ async fn staff_make_change_and_remove_bots() {
         difficulty,
         active_from_hour: 8,
         active_hours: 10,
+        capabilities: None,
         actions_per_hour: 4,
         show_badge: true,
     };
@@ -1119,6 +1155,7 @@ async fn bots_survive_a_merge_of_universes() {
                 difficulty: 5,
                 active_from_hour: 0,
                 active_hours: 24,
+                capabilities: None,
                 actions_per_hour: 6,
                 show_badge: true,
             },

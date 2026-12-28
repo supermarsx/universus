@@ -46,6 +46,10 @@ test('a player sheet edits bot and colony names with the same scoped editor as t
   assert.equal(patch.path, '/api/admin/bots/8');
   assert.equal(patch.method, 'PATCH');
   assert.equal(patch.body.username, 'Luna');
+  assert.equal(patch.body.capabilities.spy, true);
+  assert.equal(patch.body.capabilities.shop, false);
+  assert.equal(patch.body.capabilities.daily_shop_budget, 0);
+  assert.equal(edit.request({ ...edit.values, attack:false }).body.capabilities.attack, false);
   assert.deepEqual(patch.body.planetNames, [{ id: 17, name: 'Apollo' }]);
   assert.equal(actions.pause().request().path, '/api/admin/bots/8/pause');
   assert.equal(actions.remove().danger, true);

@@ -6,6 +6,8 @@
 //! every change to the audit log.
 
 pub mod play;
+mod shopping;
+mod society;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};

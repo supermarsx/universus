@@ -6,11 +6,14 @@ use game_economy::{Building, Requirement, Technology, Unit, UnitClass};
 use serde_json::{json, Value};
 
 use crate::world::{
-    amounts, dice, worth, Amounts, Personality, Place, Planet, Profile, Report, Target, World,
-    WORTH,
+    amounts, dice, worth, Amounts, Capabilities, Personality, Place, Planet, Profile, Report,
+    Target, World, WORTH,
 };
 
-const REPORT_USABLE_SECONDS: i64 = 6 * 3_600;
+// Orders are planned only from the bot's own observations. Even a complete
+// scan becomes unreliable as fleets return or defences finish.
+const REPORT_USABLE_SECONDS: i64 = 30 * 60;
+const RESCAN_SECONDS: i64 = 5 * 60;
 /// A bot waits this long for the best order before it takes a lesser one.
 const PATIENCE_HOURS: f64 = 3.0;
 const SMALLEST_TRADE: i64 = 2_000;
@@ -172,7 +175,17 @@ fn because(why: &'static str, action: Action) -> Decision {
 
 /// The one order of this turn. The same arguments always give the same order.
 pub fn decide(world: &World, profile: &Profile, turn: i64) -> Decision {
+    decide_with_capabilities(world, profile, turn, &Capabilities::default())
+}
+
+pub fn decide_with_capabilities(
+    world: &World,
+    profile: &Profile,
+    turn: i64,
+    caps: &Capabilities,
+) -> Decision {
     let mind = Mind {
+        caps,
         world,
         profile,
         turn,
@@ -183,6 +196,15 @@ pub fn decide(world: &World, profile: &Profile, turn: i64) -> Decision {
     // Weak players do not see every chance.
     if mind.dice(10) % 100 < u32::from(10 - profile.difficulty.clamp(1, 10)) * 4 {
         return because("hesitates", Action::Rest);
+    }
+    // A scouting report may expire before the next turn. Evaluate it while
+    // fresh, keeping the same home defence and flight slot safeguards.
+    if let Some(raid) = mind
+        .launch_home()
+        .and_then(|home| mind.raid(home))
+        .filter(|decision| mind.allowed(&decision.action))
+    {
+        return raid;
     }
     // Fleets first on some turns only: a planet that never grows raids nobody.
     let fleets_first = mind.dice(11) % 100 < mind.fleet_share();
@@ -199,6 +221,7 @@ pub fn decide(world: &World, profile: &Profile, turn: i64) -> Decision {
 }
 
 struct Mind<'a> {
+    caps: &'a Capabilities,
     world: &'a World,
     profile: &'a Profile,
     turn: i64,
@@ -251,21 +274,29 @@ impl Mind<'_> {
     /// Ships and goods leave a planet that is about to be attacked, if there
     /// is another one. Without one, `develop` spends what would be looted.
     fn save_from_attack(&self) -> Option<Decision> {
+        if !self.caps.defend || self.world.free_fleet_slots < 1 {
+            return None;
+        }
         let refuge = |from: &Planet| {
             self.world
                 .planets
                 .iter()
-                .find(|planet| planet.id != from.id && planet.attack_in.is_none())
+                .filter(|planet| {
+                    planet.id != from.id
+                        && planet.attack_in.is_none()
+                        && !self
+                            .world
+                            .avoid
+                            .contains(&launch_key("deploy", planet.place))
+                })
+                .min_by_key(|planet| (distance_key(from.place, planet.place), planet.id))
         };
         self.world
             .planets
             .iter()
             .filter(|planet| planet.attack_in.is_some())
-            .find_map(|planet| {
+            .filter_map(|planet| {
                 let refuge = refuge(planet)?;
-                if self.world.free_fleet_slots < 1 {
-                    return None;
-                }
                 let ships = mobile(&planet.units);
                 if ships.is_empty() {
                     return None;
@@ -291,19 +322,27 @@ impl Mind<'_> {
                     hold_seconds: 0,
                     expected: 0,
                 };
-                self.allowed(&action)
-                    .then(|| because("saves_from_attack", action))
+                self.allowed(&action).then(|| {
+                    (
+                        planet.attack_in,
+                        planet.id,
+                        because("saves_from_attack", action),
+                    )
+                })
             })
+            .min_by_key(|(arrival, id, _)| (*arrival, *id))
+            .map(|(_, _, decision)| decision)
     }
 
     // --- Economy ----------------------------------------------------------
 
     fn develop(&self) -> Option<Decision> {
-        let threatened = self
-            .world
-            .planets
-            .iter()
-            .any(|planet| planet.attack_in.is_some());
+        let threatened = self.caps.defend
+            && self
+                .world
+                .planets
+                .iter()
+                .any(|planet| planet.attack_in.is_some());
         let mut wishes = Vec::new();
         for (index, planet) in self.world.planets.iter().enumerate() {
             self.wishes_for(planet, index == 0, &mut wishes);
@@ -499,9 +538,12 @@ impl Mind<'_> {
             (Unit::Excavator, mines >= 12),
             (
                 Unit::Surveyor,
-                mines >= 18 && sends_expeditions(personality),
+                mines >= 18 && self.caps.expedition && sends_expeditions(personality),
             ),
-            (Unit::Salvager, mines >= 24 && personality.raids()),
+            (
+                Unit::Salvager,
+                mines >= 24 && personality.raids() && (self.caps.recycle || self.caps.attack),
+            ),
         ] {
             if pursue {
                 for requirement in unit.spec().requirements {
@@ -584,7 +626,7 @@ impl Mind<'_> {
         if planet.building.contains(&Building::Shipyard) || planet.producing.len() >= 3 {
             return;
         }
-        let threatened = planet.attack_in.is_some();
+        let threatened = self.caps.defend && planet.attack_in.is_some();
         let full = (0..3).any(|kind| planet.stock[kind] * 10 >= planet.capacity[kind] * 9);
         // Part of the stock that one order may take.
         let share = match (threatened, full) {
@@ -650,13 +692,15 @@ impl Mind<'_> {
                 3.0,
                 "needs_cargo_ships",
             );
-            if personality.raids() || personality == Personality::Explorer {
+            if self.caps.spy && personality.raids() {
                 order(
                     Unit::EspionageProbe,
                     mines / 3 - held(Unit::EspionageProbe),
                     3.0,
                     "needs_probes",
                 );
+            }
+            if self.caps.recycle && (personality.raids() || personality == Personality::Explorer) {
                 order(
                     Unit::Recycler,
                     mines / 8 - held(Unit::Recycler),
@@ -666,7 +710,10 @@ impl Mind<'_> {
             }
             // The expedition bonus applies once per fleet. Count ships on
             // missions as well as those already waiting in the yard.
-            if sends_expeditions(personality) && self.world.free_expedition_slots > 0 {
+            if self.caps.expedition
+                && sends_expeditions(personality)
+                && self.world.free_expedition_slots > 0
+            {
                 let exploring = self
                     .world
                     .fleets
@@ -676,10 +723,10 @@ impl Mind<'_> {
                 let wanted = self.world.free_expedition_slots + exploring - held(Unit::Surveyor);
                 order(Unit::Surveyor, wanted, 5.0, "prepares");
             }
-            if personality.raids() {
+            if (self.caps.attack || self.caps.recycle) && personality.raids() {
                 order(Unit::Salvager, 1 - held(Unit::Salvager), 5.0, "arms");
             }
-            if self.world.free_colony_slots > 0 {
+            if self.caps.colonize && self.world.free_colony_slots > 0 {
                 order(
                     Unit::ColonyShip,
                     1 - held(Unit::ColonyShip),
@@ -721,10 +768,11 @@ impl Mind<'_> {
                 return;
             }
             let of_class = || {
-                Unit::ALL
-                    .iter()
-                    .copied()
-                    .filter(move |unit| fights_well(*unit) && unit.class() == class)
+                Unit::ALL.iter().copied().filter(move |unit| {
+                    fights_well(*unit)
+                        && unit.class() == class
+                        && (*unit != Unit::Surveyor || self.caps.expedition)
+                })
             };
             let have: i64 = of_class()
                 .map(|unit| worth(&amounts(&unit.spec().cost)).saturating_mul(held(unit)))
@@ -765,15 +813,20 @@ impl Mind<'_> {
             let weight = if threatened { 20.0 } else { 2.5 };
             order(unit, wanted, weight * missing, why);
         };
-        arm(UnitClass::Defence, defence_hours, "defends");
-        arm(UnitClass::Ship, fleet_hours, "arms");
+        if self.caps.defend {
+            arm(UnitClass::Defence, defence_hours, "defends");
+        }
+        if self.caps.attack {
+            arm(UnitClass::Ship, fleet_hours, "arms");
+        }
     }
 
     // --- Fleets -------------------------------------------------------------
 
-    fn fly(&self) -> Option<Decision> {
+    fn launch_home(&self) -> Option<&Planet> {
         // One slot is kept for saving the fleet.
-        let spare = self.world.free_fleet_slots > 1
+        let spare = (!self.caps.defend && self.world.free_fleet_slots > 0)
+            || self.world.free_fleet_slots > 1
             || (self.world.free_fleet_slots == 1 && self.world.planets.len() == 1);
         if !spare {
             return None;
@@ -782,11 +835,15 @@ impl Mind<'_> {
         if home.attack_in.is_some() {
             return None;
         }
+        Some(home)
+    }
+
+    fn fly(&self) -> Option<Decision> {
+        let home = self.launch_home()?;
         self.colonise(home)
-            .or_else(|| self.raid(home))
             .or_else(|| self.harvest(home))
-            .or_else(|| self.explore(home))
             .or_else(|| self.spy(home))
+            .or_else(|| self.explore(home))
             .filter(|decision| self.allowed(&decision.action))
     }
 
@@ -812,6 +869,9 @@ impl Mind<'_> {
     }
 
     fn colonise(&self, home: &Planet) -> Option<Decision> {
+        if !self.caps.colonize {
+            return None;
+        }
         let colonising = |fleet: &crate::Fleet| fleet.mission == "colonize";
         if self.world.free_colony_slots < 1
             || home.count(Unit::ColonyShip) < 1
@@ -833,20 +893,40 @@ impl Mind<'_> {
     }
 
     fn spy(&self, home: &Planet) -> Option<Decision> {
+        if !self.caps.spy {
+            return None;
+        }
         let probes = home.count(Unit::EspionageProbe);
         if !self.profile.personality.raids() || probes < 1 || power(&warships(&home.units)) <= 0.0 {
             return None;
         }
-        let target = self.free_target(
-            "espionage",
-            self.world.targets.iter().filter(|target| {
-                target
-                    .report
-                    .as_ref()
-                    .is_none_or(|report| report.age_seconds > REPORT_USABLE_SECONDS)
-            }),
-            |target| target.place,
-        )?;
+        // Retry partial intelligence after a short cooldown, without
+        // continuously probing the same well-protected player.
+        let target = self
+            .world
+            .targets
+            .iter()
+            .filter(|target| {
+                !self.is_flying("attack", target.place)
+                    && !self.is_flying("espionage", target.place)
+                    && !self
+                        .world
+                        .avoid
+                        .contains(&launch_key("espionage", target.place))
+                    && target.report.as_ref().is_none_or(|report| {
+                        !(0..=REPORT_USABLE_SECONDS).contains(&report.age_seconds)
+                            || (report.age_seconds >= RESCAN_SECONDS
+                                && report_power(report).is_none())
+                    })
+            })
+            .min_by_key(|target| {
+                (
+                    target.report.is_some(),
+                    std::cmp::Reverse(target.report.as_ref().map(|report| report.age_seconds)),
+                    distance_key(home.place, target.place),
+                    target.place,
+                )
+            })?;
         // More, if the last ones did not see all.
         let blind = target
             .report
@@ -867,6 +947,9 @@ impl Mind<'_> {
     }
 
     fn raid(&self, home: &Planet) -> Option<Decision> {
+        if !self.caps.attack {
+            return None;
+        }
         if !self.profile.personality.raids() {
             return None;
         }
@@ -877,16 +960,17 @@ impl Mind<'_> {
         }
         // Careful players want a clearer advantage. A better player judges
         // more exactly and dares more.
-        let mut ratio = 2.6 - f64::from(self.profile.difficulty) * 0.1;
+        let mut ratio = 2.6 - f64::from(self.profile.difficulty.clamp(1, 10)) * 0.1;
         if self.profile.personality == Personality::Balanced {
             ratio += 0.5;
         }
-        let (target, ships, loot) = self
+        let (target, ships, loot, _) = self
             .world
             .targets
             .iter()
             .filter(|target| {
                 !self.is_flying("attack", target.place)
+                    && !self.is_flying("espionage", target.place)
                     && !self
                         .world
                         .avoid
@@ -895,25 +979,70 @@ impl Mind<'_> {
             .filter_map(|target| {
                 let report = usable_report(target)?;
                 let defenders = report_power(report)?;
-                if strength < defenders * ratio {
+                // Older reports warrant a larger margin for returning fleets.
+                let age = report.age_seconds as f64 / REPORT_USABLE_SECONDS as f64;
+                let minimum = (defenders * (ratio + age)).max(1.0);
+                if strength < minimum {
                     return None;
                 }
-                let mut ships = fighters.clone();
-                // An attacker takes half of what lies there, at most.
-                let prize: i64 = report.stock.iter().map(|amount| amount / 2).sum();
+                let prize = report
+                    .stock
+                    .iter()
+                    .fold(0_i64, |sum, amount| sum.saturating_add(amount / 2));
+                // Leave surplus escorts at home. If carriers are scarce, the
+                // escorts still need room for the part of the prize they carry.
+                let cargo =
+                    [Unit::LargeCargo, Unit::SmallCargo]
+                        .into_iter()
+                        .fold(0_i64, |sum, unit| {
+                            sum.saturating_add(unit.spec().cargo.saturating_mul(home.count(unit)))
+                        });
+                let hold = (prize - cargo).max(0);
+                let fraction = (minimum / strength)
+                    .max(hold as f64 / capacity(&fighters).max(1) as f64)
+                    .min(1.0);
+                let mut ships: BTreeMap<_, _> = fighters
+                    .iter()
+                    .map(|(&unit, &count)| {
+                        (
+                            unit,
+                            ((count as f64 * fraction).ceil() as i64).clamp(1, count),
+                        )
+                    })
+                    .collect();
+                if power(&ships) < minimum {
+                    return None;
+                }
                 for carrier in [Unit::LargeCargo, Unit::SmallCargo] {
                     let missing = prize - capacity(&ships);
                     let each = carrier.spec().cargo;
-                    let sent = ((missing + each - 1) / each).clamp(0, home.count(carrier));
+                    if missing <= 0 {
+                        break;
+                    }
+                    let sent = (1 + (missing - 1) / each).min(home.count(carrier));
                     if sent > 0 {
                         ships.insert(carrier, sent);
                     }
                 }
                 let carried = capacity(&ships).min(prize) as f64 / prize.max(1) as f64;
                 let loot = (worth(&report.stock) as f64 / 2.0 * carried) as i64;
-                (loot >= SMALLEST_LOOT).then_some((target, ships, loot))
+                // Compare prospective loot against exposure, not against
+                // invisible defender levels. Actual fuel is checked at launch.
+                let exposure = defenders / power(&ships).max(1.0);
+                let value: f64 = ships
+                    .iter()
+                    .map(|(unit, count)| worth(&amounts(&unit.spec().cost)) as f64 * *count as f64)
+                    .sum();
+                let risk = value * exposure.powi(2) * 0.08;
+                let net = loot as f64 * (1.0 - 0.25 * age) - risk;
+                (net >= SMALLEST_LOOT as f64).then_some((target, ships, loot, net as i64))
             })
-            .max_by_key(|(target, _, loot)| (*loot, std::cmp::Reverse(target.place)))?;
+            .max_by_key(|(target, _, _, net)| {
+                (
+                    *net,
+                    std::cmp::Reverse((distance_key(home.place, target.place), target.place)),
+                )
+            })?;
         let mut action = launch(home, "attack", "planet", target.place, ships);
         if let Action::Launch { expected, .. } = &mut action {
             *expected = loot;
@@ -922,7 +1051,29 @@ impl Mind<'_> {
     }
 
     fn harvest(&self, home: &Planet) -> Option<Decision> {
-        let (place, amount) = self.free_target("harvest", self.world.debris.iter(), |one| one.0)?;
+        if !self.caps.recycle {
+            return None;
+        }
+        let space = [Unit::Recycler, Unit::Salvager]
+            .into_iter()
+            .fold(0_i64, |sum, unit| {
+                sum.saturating_add(unit.spec().cargo.saturating_mul(home.count(unit)))
+            });
+        let (place, amount) = self
+            .world
+            .debris
+            .iter()
+            .filter(|(place, amount)| {
+                *amount > 0
+                    && !self.is_flying("harvest", *place)
+                    && !self.world.avoid.contains(&launch_key("harvest", *place))
+            })
+            .max_by_key(|(place, amount)| {
+                (
+                    (*amount).min(space),
+                    std::cmp::Reverse((distance_key(home.place, *place), *place)),
+                )
+            })?;
         // Use the larger recycler holds first. Commit warships only for
         // debris that would be left behind. The server preview prices fuel.
         let mut remaining = *amount;
@@ -949,6 +1100,9 @@ impl Mind<'_> {
     }
 
     fn explore(&self, home: &Planet) -> Option<Decision> {
+        if !self.caps.expedition {
+            return None;
+        }
         let personality = self.profile.personality;
         let wants = sends_expeditions(personality)
             && (personality == Personality::Explorer || self.dice(12).is_multiple_of(4));
@@ -984,6 +1138,9 @@ impl Mind<'_> {
     /// Turns what lies idle into what is short, never below its worth, so that
     /// nobody gets rich on a bot.
     fn trade(&self) -> Option<Decision> {
+        if !self.caps.trade {
+            return None;
+        }
         let home = self.world.planets.first()?;
         let trader = self.profile.personality == Personality::Trader;
         if home.attack_in.is_some()
@@ -1043,6 +1200,16 @@ impl Mind<'_> {
         self.allowed(&action)
             .then(|| because("offers_a_trade", action))
     }
+}
+
+// Prefer closer destinations within each visible coordinate tier. Only the
+// server can price a route with its universe-specific distances and engines.
+fn distance_key(from: Place, to: Place) -> (u32, u32, u32) {
+    (
+        from.galaxy.abs_diff(to.galaxy),
+        from.system.abs_diff(to.system),
+        from.position.abs_diff(to.position),
+    )
 }
 
 fn launch(
@@ -1188,17 +1355,24 @@ fn power(units: &BTreeMap<Unit, i64>) -> f64 {
 }
 
 fn usable_report(target: &Target) -> Option<&Report> {
-    target
-        .report
-        .as_ref()
-        .filter(|report| report.age_seconds <= REPORT_USABLE_SECONDS)
+    target.report.as_ref().filter(|report| {
+        (0..=REPORT_USABLE_SECONDS).contains(&report.age_seconds)
+            && report.stock.iter().all(|amount| *amount >= 0)
+    })
 }
 
 /// `None` if the probes did not see everything that fights.
 fn report_power(report: &Report) -> Option<f64> {
     let mut all = report.ships.clone()?;
+    if all.values().any(|count| *count < 0) {
+        return None;
+    }
     for (unit, count) in report.defences.as_ref()? {
-        *all.entry(*unit).or_insert(0) += count;
+        if *count < 0 {
+            return None;
+        }
+        let total = all.entry(*unit).or_insert(0);
+        *total = total.checked_add(*count)?;
     }
     Some(power(&all))
 }

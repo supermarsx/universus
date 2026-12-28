@@ -130,6 +130,7 @@ async fn list(
                 "activeFromHour": bot.active_from_hour,
                 "activeHours": bot.active_hours,
                 "actionsPerHour": bot.actions_per_hour,
+                "capabilities": bot.capabilities,
                 "state": bot.state,
                 "score": bot.score,
                 "planets": bot.planets,
@@ -230,6 +231,7 @@ struct CreateBody {
     active_hours: i16,
     #[serde(default = "usual_pace")]
     actions_per_hour: i16,
+    capabilities: Option<Value>,
     show_badge: Option<bool>,
 }
 
@@ -243,6 +245,7 @@ async fn create(
             universe_id: body.universe_id,
             count: body.count,
             settings: NewBots {
+                capabilities: body.capabilities,
                 show_badge: body.show_badge.unwrap_or(true),
                 usernames: body.usernames,
                 exact_usernames: body.exact_usernames,
@@ -277,6 +280,7 @@ struct ConfigureBody {
     active_from_hour: Option<i16>,
     active_hours: Option<i16>,
     actions_per_hour: Option<i16>,
+    capabilities: Option<Value>,
     show_badge: Option<bool>,
 }
 
@@ -300,6 +304,7 @@ async fn configure(
                         .into_iter()
                         .map(|p| (p.id, p.name))
                         .collect(),
+                    capabilities: body.capabilities,
                     show_badge: body.show_badge,
                     personality: body.personality,
                     difficulty: body.difficulty,

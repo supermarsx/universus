@@ -109,7 +109,7 @@ These are readings of the user's words, not the user's words. They are reported 
 | D20 | Daily dump plus point-in-time restore, drilled | BKP-001, BKP-002 |
 | D21 | Each trade side uses its own cargo ships; trade fleets cannot be attacked or recalled | MKT-004, MKT-005 |
 | D22 | A refund after spending gives a negative balance that blocks spending, not play | PAY-011 |
-| D23 | Bots are marked and left out of rankings | BOT-004 |
+| D23 | Bot marks are configurable and rankings exclude bots by default | BOT-004 |
 | D24 | Purchases are not offered through MCP | MCP-012 |
 
 ### 3.4 Still open

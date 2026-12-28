@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adapter_provider_bot::{
-    decide, worth, Action, Amounts, Decision, Fleet, MarketOffer, Offer, Place, Planet, Report,
-    Target, World,
+    decide_with_capabilities, worth, Action, Amounts, Decision, Fleet, MarketOffer, Offer, Place,
+    Planet, Report, Target, World,
 };
 use game_economy::{Building, Location, Technology, Unit};
 use platform_db::{
@@ -131,16 +131,47 @@ async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, Strin
     let Some(mut view) = look(database, turn).await? else {
         return Ok(Outcome::Rested);
     };
+    // Never let an optional errand preempt an incoming-attack response.
+    // Spread the checks across accounts, while keeping one order per turn.
+    let slot = (turn.turn + i64::from(turn.user_id)).rem_euclid(6);
+    if !view
+        .world
+        .planets
+        .iter()
+        .any(|planet| planet.attack_in.is_some())
+    {
+        if slot == 0 && (turn.capabilities.alliance_create || turn.capabilities.alliance_join) {
+            if let Some(choice) = crate::society::consider(database, turn).await? {
+                return errand(database, turn, choice.plan(), choice.act(database, turn)).await;
+            }
+        }
+        if slot == 3 && turn.capabilities.shop && turn.capabilities.daily_shop_budget > 0 {
+            if let Some(choice) = crate::shopping::consider(database, turn).await? {
+                return errand(database, turn, choice.plan(), choice.act(database, turn)).await;
+            }
+        }
+    }
     let decision = choose(database, turn, &mut view.world).await?;
     if decision.action == Action::Rest {
         return Ok(Outcome::Rested);
     }
-    let plan = BotPlan {
+    let mut plan = BotPlan {
         kind: decision.action.kind(),
         key: decision.action.key(),
         action: decision.action.facts(),
         why: decision.why,
     };
+    if let Action::Launch {
+        mission: "attack",
+        target,
+        ..
+    } = &decision.action
+    {
+        let Some(report) = view.scouts.get(target) else {
+            return Ok(Outcome::Rested);
+        };
+        plan.action["reportId"] = serde_json::json!(report);
+    }
     if !database.plan_bot_turn(turn, &plan).await? {
         // Paused since the turn began.
         return Ok(Outcome::Rested);
@@ -159,6 +190,26 @@ async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, Strin
     }
 }
 
+async fn errand(
+    database: &Database,
+    turn: &BotTurn,
+    plan: BotPlan,
+    order: impl std::future::Future<Output = Result<(), String>>,
+) -> Result<Outcome, String> {
+    if !database.plan_bot_turn(turn, &plan).await? {
+        return Ok(Outcome::Rested);
+    }
+    let result = order.await;
+    database
+        .close_bot_turn(turn, result.as_ref().err().map(String::as_str))
+        .await?;
+    Ok(if result.is_ok() {
+        Outcome::Acted
+    } else {
+        Outcome::Refused
+    })
+}
+
 /// Decides, and looks at a flight as the launch page does before it is ordered.
 /// One that the game would refuse, or that is not worth its fuel, is struck out
 /// and the bot decides again.
@@ -168,7 +219,8 @@ pub async fn choose(
     world: &mut World,
 ) -> Result<Decision, String> {
     for _ in 0..FLIGHTS_TRIED {
-        let decision = decide(world, &turn.profile, turn.turn);
+        let decision =
+            decide_with_capabilities(world, &turn.profile, turn.turn, &turn.capabilities);
         let Some(input) = flight(turn, &decision.action) else {
             return Ok(decision);
         };
@@ -204,7 +256,7 @@ pub async fn choose(
     world.free_fleet_slots = 0;
     world.free_expedition_slots = 0;
     world.free_colony_slots = 0;
-    let decision = decide(world, &turn.profile, turn.turn);
+    let decision = decide_with_capabilities(world, &turn.profile, turn.turn, &turn.capabilities);
     Ok(match decision.action {
         Action::Launch { .. } => Decision {
             action: Action::Rest,
@@ -218,6 +270,7 @@ pub async fn choose(
 
 pub struct View {
     pub world: World,
+    scouts: BTreeMap<Place, i32>,
     contexts: BTreeMap<i32, GameplayOrderContext>,
     research: Option<GameplayOrderContext>,
 }
@@ -378,7 +431,8 @@ pub async fn look(database: &Database, turn: &BotTurn) -> Result<Option<View>, S
     if world.planets.is_empty() {
         return Ok(None);
     }
-    if turn.profile.personality.raids() {
+    let mut scouts = BTreeMap::new();
+    if turn.profile.personality.raids() && (turn.capabilities.attack || turn.capabilities.spy) {
         let reports = database
             .espionage_reports_for_user(&account, turn.universe_id, None, 50)
             .await?;
@@ -394,10 +448,14 @@ pub async fn look(database: &Database, turn: &BotTurn) -> Result<Option<View>, S
                 report: reports
                     .iter()
                     .find(|report| {
-                        report.target_kind == "planet"
+                        Some(report.id) == target.report_id
+                            && report.target_kind == "planet"
                             && (report.galaxy, report.system, report.position) == target.place
                     })
-                    .map(|report| read_report(report, now)),
+                    .map(|report| {
+                        scouts.insert(place(target.place), report.id);
+                        read_report(report, now)
+                    }),
             })
             .collect();
     }
@@ -432,6 +490,7 @@ pub async fn look(database: &Database, turn: &BotTurn) -> Result<Option<View>, S
         .map_err(|error| error.to_string())?
         .len() as i64;
     Ok(Some(View {
+        scouts,
         world,
         contexts,
         research: laboratory,
@@ -450,12 +509,14 @@ fn offer<T>(item: T, quote: GameplayQueueInput) -> Option<Offer<T>> {
 
 fn read_report(report: &EspionageReportRow, now: i64) -> Report {
     let counts = |seen: &Option<serde_json::Value>| {
-        seen.as_ref()?.as_object().map(|seen| {
-            seen.iter()
-                .filter_map(|(key, count)| Some((Unit::parse(key).ok()?, count.as_i64()?)))
-                .filter(|(_, count)| *count > 0)
-                .collect::<BTreeMap<_, _>>()
-        })
+        let mut units = BTreeMap::new();
+        for (key, value) in seen.as_ref()?.as_object()? {
+            let count = value.as_i64().filter(|n| *n >= 0)?;
+            if count > 0 {
+                units.insert(Unit::parse(key).ok()?, count);
+            }
+        }
+        Some(units)
     };
     Report {
         age_seconds: (now - report.created_at_unix).max(0),

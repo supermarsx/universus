@@ -502,6 +502,31 @@ async fn prepare_launch(
     }
     if let Some(target) = &target {
         ensure_bot_limits(transaction, account.user_id, target.owner_id, mission_type).await?;
+        // A colony may have changed hands between scouting and dispatch.
+        // Validate the precise report chosen by the worker under the launch locks.
+        if mission_type == FleetMissionType::Attack
+            && input
+                .command_id
+                .starts_with(&format!("bot-{}-", account.user_id))
+        {
+            let allowed: bool = transaction.query_one(
+                "SELECT NOT EXISTS (SELECT 1 FROM bots WHERE user_id = $1) OR EXISTS (
+                    SELECT 1 FROM bot_turns t JOIN bots b USING (user_id)
+                    JOIN espionage_reports r ON r.spy_id = t.user_id AND r.id = (t.action->>'reportId')::INTEGER
+                    WHERE t.user_id = $1 AND t.state = 'planned' AND t.action->>'mission' = 'attack'
+                      AND 'bot-' || t.user_id || '-' || t.turn = $2
+                      AND b.state = 'active' AND COALESCE((b.capabilities->>'attack')::BOOLEAN, TRUE)
+                      AND r.target_owner_id = $3 AND r.universe_id = $4 AND r.target_kind = 'planet'
+                      AND (r.target_galaxy, r.target_system, r.target_position) = ($5, $6, $7)
+                      AND r.created_at BETWEEN clock_timestamp() - INTERVAL '30 minutes' AND clock_timestamp()
+                      AND jsonb_typeof(r.ships) = 'object' AND jsonb_typeof(r.defenses) = 'object')",
+                &[&account.user_id, &input.command_id, &target.owner_id, &account.universe_id,
+                  &input.target_galaxy, &input.target_system, &input.target_position],
+            ).await.map_err(map_fleet_db_error)?.get(0);
+            if !allowed {
+                return Err(FleetWriteError::TargetProtected);
+            }
+        }
     }
     ensure_destroy_pause(transaction, account.user_id, mission_type, target.as_ref()).await?;
     ensure_source_inventory(&source, &input.ships)?;

@@ -584,3 +584,41 @@ async fn the_mark_is_where_names_are() {
     assert_eq!(listings.len(), 1);
     assert_eq!(listings[0].seller_name, Some(owner));
 }
+
+#[tokio::test]
+async fn scouts_only_use_their_own_current_reports_about_the_current_owner() {
+    let yard = Yard::create().await;
+    let bot = yard.bots(1, Some("aggressive"), 10).await[0];
+    let victim = yard.person("Neighbour").await.id;
+    let other = yard.person("Other").await.id;
+    yard.run(&format!("UPDATE planets SET galaxy=1,system=1,position=4 WHERE user_id={bot};
+                      UPDATE planets SET galaxy=1,system=1,position=6,metal=900000 WHERE user_id={victim};")).await;
+    let turn = yard.database.claim_bot_turn().await.unwrap().unwrap();
+    let intel = async || {
+        look(&yard.database, &turn)
+            .await
+            .unwrap()
+            .unwrap()
+            .world
+            .targets
+            .into_iter()
+            .find(|t| t.place.galaxy == 1 && t.place.system == 1 && t.place.position == 6)
+            .unwrap()
+            .report
+    };
+    assert!(intel().await.is_none());
+    let insert = |spy: i32, owner: i32, age: i32| {
+        format!(
+        "INSERT INTO espionage_reports (universe_id,spy_id,target_owner_id,target_kind,
+         target_galaxy,target_system,target_position,detail_level,probes_sent,counter_espionage_chance,
+         resources,ships,defenses,created_at) VALUES (1,{spy},{owner},'planet',1,1,6,'defense',3,0,
+         '{{\"metal\":13000}}','{{}}','{{}}',now()-interval '{age} minutes')")
+    };
+    yard.run(&insert(other, victim, 1)).await;
+    yard.run(&insert(bot, other, 1)).await;
+    yard.run(&insert(bot, victim, 31)).await;
+    assert!(intel().await.is_none());
+    yard.run(&insert(bot, victim, 2)).await;
+    assert_eq!(intel().await.unwrap().stock[0], 13000);
+    turn.finish(None).await.unwrap();
+}

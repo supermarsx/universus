@@ -1104,12 +1104,30 @@
 
   const PERSONALITIES = ['aggressive', 'defensive', 'trader', 'explorer', 'miner', 'balanced'];
   const personalityOptions = () => PERSONALITIES.map((name) => [name, t(`configuration.bots.personality.${name}`)]);
+  const botDefaults = {
+    colonize: true, attack: true, expedition: true, defend: true, spy: true, recycle: true, trade: true,
+    alliance_create: false, alliance_join: false, shop: false, daily_shop_budget: 0
+  };
+  function botPayload(values) {
+    const body = { ...values }, capabilities = {};
+    for (const key of Object.keys(botDefaults)) {
+      if (body[key] != null) capabilities[key] = body[key];
+      delete body[key];
+    }
+    if (Object.keys(capabilities).length) body.capabilities = capabilities;
+    return body;
+  }
   const botFields = () => [
     { name: 'showBadge', label: t('configuration.bots.badge'), type: 'check' },
     { name: 'difficulty', label: t('configuration.bots.difficulty'), type: 'whole', min: 1, max: 10, hint: t('configuration.bots.difficulty_hint') },
     { name: 'activeFromHour', label: t('configuration.bots.from_hour'), type: 'whole', min: 0, max: 23, hint: t('configuration.bots.from_hour_hint') },
     { name: 'activeHours', label: t('configuration.bots.hours'), type: 'whole', min: 1, max: 24 },
-    { name: 'actionsPerHour', label: t('configuration.bots.pace'), type: 'whole', min: 1, max: 30, hint: t('configuration.bots.pace_hint') }
+    { name: 'actionsPerHour', label: t('configuration.bots.pace'), type: 'whole', min: 1, max: 30, hint: t('configuration.bots.pace_hint') },
+    ...Object.keys(botDefaults).map(name => ({
+      name, label: t(`configuration.bots.allow_${name}`),
+      ...(name === 'daily_shop_budget' ? { type: 'whole', min: 0, max: 1000000, hint: t('configuration.bots.allow_shop_hint') }
+        : { type: 'check', hint: name === 'attack' ? t('configuration.bots.allow_hint') : undefined })
+    }))
   ];
   const BOT_TONES = { active: 'good', paused: 'warn', removing: 'danger', removed: '' };
 
@@ -1458,7 +1476,7 @@
     if (!values) return;
     const included = fields.filter(field => values[field.name] != null);
     const changes = Object.fromEntries(included.map(({ name }) => [name, values[name]]));
-    const describe = row => included.map(field => `${field.label}: ${showValue(field, row[field.name])}`).join(', ');
+    const describe = row => included.map(field => `${field.label}: ${showValue(field, row.capabilities?.[field.name] ?? row[field.name])}`).join(', ');
     return { title, bots, action, changes, describe: bot => [describe(bot), describe(changes)] };
   }
 
@@ -1472,14 +1490,14 @@
         const revision = await readRevision(shard);
         const { bots: [now] } = await staffApi(`/api/admin/bots?limit=1&after=${bot.id - 1}`, { headers: shard });
         if (!now || now.id !== bot.id || now.universeId !== bot.universeId || now.state !== bot.state ||
-            now.username !== bot.username || Object.keys(plan.changes).some(key => now[key] !== bot[key])) {
+            now.username !== bot.username || Object.keys(plan.changes).some(key => (now.capabilities?.[key] ?? now[key]) !== (bot.capabilities?.[key] ?? bot[key]))) {
           throw new Error(t('configuration.conflict.title'));
         }
         const editing = plan.action === 'edit';
         const result = await staffApi(`/api/admin/bots/${bot.id}${editing ? '' : '/' + plan.action}`, {
           method: editing ? 'PATCH' : 'POST',
           headers: { ...shard, 'X-Universus-Seen-Revision': revision },
-          body: jsonBody({ ...plan.changes, reason, commandId: crypto.randomUUID() })
+          body: jsonBody({ ...botPayload(plan.changes), reason, commandId: crypto.randomUUID() })
         });
         if (result.waiting) throw new Error(t('shell.grant_waiting'));
         selected.delete(botKey(bot));
@@ -1586,9 +1604,9 @@
             { name: 'names', label: t('configuration.bots.names'), type: 'botPairs', hint: t('configuration.bots.names_hint') }
           ],
           wire: planBots,
-          values: { count: 5, showBadge: true, names: [], staggerHours: 0, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
+          values: { ...botDefaults, count: 5, showBadge: true, names: [], staggerHours: 0, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
           wrong: ({ code }) => ['username', 'usernames', 'username_taken', 'planet_names'].includes(code) ? 'names' : code,
-          request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...botCreation(values) } })
+          request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...botPayload(botCreation(values)) } })
         }, t('configuration.bots.created')),
         pause: pause(true),
         resume: pause(false),
@@ -1681,7 +1699,7 @@
   });
 
   function botRowActions(find, seen, reload, both = reload) {
-    const pick = (bot) => ({ ...botEditNames(bot), showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
+    const pick = (bot) => ({ ...botDefaults, ...bot.capabilities, ...botEditNames(bot), showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
     const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
       title: `${title}: ${find(id).username}`, command: true, seen, shard: botHeaders(find(id)), reload: both, confirm: title,
       rows: [[t('configuration.bots.state'), t(`configuration.bots.state.${find(id).state}`), t(`configuration.bots.state.${to}`)]],
@@ -1696,7 +1714,7 @@
           fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields(), ...botNameFields(bot)],
           wire: planBots, values: pick(bot),
           wrong: ({ code }) => code === 'username_taken' || code === 'usernames' ? 'username' : code,
-          request: (values) => ({ path: `/api/admin/bots/${bot.id}`, method: 'PATCH', body: botConfiguration(values, bot) }),
+          request: (values) => ({ path: `/api/admin/bots/${bot.id}`, method: 'PATCH', body: botPayload(botConfiguration(values, bot)) }),
           current: async () => {
             const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${bot.id - 1}`, { headers: botHeaders(bot) });
             if (now[0]?.id !== bot.id || now[0].universeId !== bot.universeId || !manageableBot(now[0]) || (bot.worlds || []).some(world => !now[0].worlds?.some(item => item.id === world.id))) {

@@ -9,5 +9,5 @@
 mod decide;
 mod world;
 
-pub use decide::{decide, Action, Decision};
+pub use decide::{decide, decide_with_capabilities, Action, Decision};
 pub use world::*;

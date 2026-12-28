@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use adapter_provider_bot::{Personality, Profile, Schedule};
+use adapter_provider_bot::{Capabilities, Personality, Profile, Schedule};
 use deadpool_postgres::Object;
 use game_fleet::FleetMissionType;
 use serde_json::Value;
@@ -184,6 +184,7 @@ pub struct BotTurn {
     pub user_id: i32,
     pub universe_id: i64,
     pub profile: Profile,
+    pub capabilities: Capabilities,
     pub schedule: Schedule,
     /// Number of this turn.
     pub turn: i64,
@@ -283,6 +284,7 @@ impl Database {
             lock: Some(connection),
             user_id: 0,
             universe_id: 0,
+            capabilities: Capabilities::default(),
             profile: Profile {
                 personality: Personality::Balanced,
                 difficulty: 1,
@@ -303,7 +305,7 @@ impl Database {
                 &format!(
                     "SELECT bot.user_id, account.universe_id, bot.personality,
                             bot.difficulty, bot.seed, bot.active_from_hour, bot.active_hours,
-                            bot.actions_per_hour, bot.turns, bot.state,
+                            bot.actions_per_hour, bot.turns, bot.state, bot.capabilities,
                             FLOOR(EXTRACT(EPOCH FROM
                                 (now() AT TIME ZONE 'UTC')::TIME))::BIGINT AS second_of_day
                      FROM bots AS bot
@@ -341,6 +343,7 @@ impl Database {
             .get(0);
         let personality: String = row.get("personality");
         let small = |name: &str| row.get::<_, i16>(name).unsigned_abs();
+        held.capabilities = row.get::<_, Json<Capabilities>>("capabilities").0;
         held.profile = Profile {
             personality: Personality::parse(&personality)
                 .ok_or_else(|| format!("unknown personality {personality}"))?,
@@ -378,7 +381,8 @@ impl Database {
                      FROM bots AS bot
                      JOIN users AS account ON account.id = bot.user_id
                      JOIN universes AS universe ON universe.id = account.universe_id
-                     WHERE bot.user_id = $1 AND bot.state = 'active' AND {MAY_PLAY}"
+                     WHERE bot.user_id = $1 AND bot.state = 'active' AND {MAY_PLAY}
+                       AND $7::JSONB @> bot.capabilities"
                 ),
                 &[
                     &turn.user_id,
@@ -387,6 +391,7 @@ impl Database {
                     &plan.key,
                     &Json(&plan.action),
                     &plan.why,
+                    &Json(&turn.capabilities),
                 ],
             )
             .await
@@ -448,8 +453,13 @@ impl Database {
 async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
     let open = connection
         .query(
-            "SELECT turn, kind, action, before_id FROM bot_turns
-             WHERE user_id = $1 AND state = 'planned'",
+            // The previous recovery can roll back while a later order commits
+            // on its own connection. Never credit that order to both turns.
+            "SELECT t.turn, t.kind, t.action, t.before_id,
+                    (SELECT later.before_id FROM bot_turns AS later
+                     WHERE later.user_id = t.user_id AND later.kind = t.kind
+                       AND later.turn > t.turn ORDER BY later.turn LIMIT 1) AS through_id
+             FROM bot_turns AS t WHERE t.user_id = $1 AND t.state = 'planned'",
             &[&user_id],
         )
         .await
@@ -459,17 +469,22 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
         let kind: String = row.get("kind");
         let action: Value = row.get("action");
         let before: i64 = row.get("before_id");
+        let through = row.get::<_, Option<i64>>("through_id").unwrap_or(i64::MAX);
         let command = format!("bot-{user_id}-{turn}");
         let item = |name: &str| action[name].as_str().unwrap_or_default().to_string();
-        let found = match kind.as_str() {
+        let found = if kind.starts_with("alliance_") {
+            crate::bot_society::recover(connection, user_id, &kind, &action).await?
+        } else {
+            match kind.as_str() {
             "build" => {
                 connection
                     .query_opt(
                         "SELECT 1 FROM construction_queue AS entry
                          JOIN planets ON planets.id = entry.planet_id
-                         WHERE planets.user_id = $1 AND entry.id > $2::BIGINT AND building_type = $3
+                         WHERE planets.user_id = $1 AND entry.id > $2::BIGINT AND entry.id <= $4::BIGINT
+                           AND building_type = $3
                          LIMIT 1",
-                        &[&user_id, &before, &item("building")],
+                        &[&user_id, &before, &item("building"), &through],
                     )
                     .await
             }
@@ -477,8 +492,9 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
                 connection
                     .query_opt(
                         "SELECT 1 FROM research_queue
-                         WHERE user_id = $1 AND id > $2::BIGINT AND research_type = $3 LIMIT 1",
-                        &[&user_id, &before, &item("research")],
+                         WHERE user_id = $1 AND id > $2::BIGINT AND id <= $4::BIGINT
+                           AND research_type = $3 LIMIT 1",
+                        &[&user_id, &before, &item("research"), &through],
                     )
                     .await
             }
@@ -487,9 +503,10 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
                     .query_opt(
                         "SELECT 1 FROM shipyard_queue AS entry
                          JOIN planets ON planets.id = entry.planet_id
-                         WHERE planets.user_id = $1 AND entry.id > $2::BIGINT AND unit_type = $3
+                         WHERE planets.user_id = $1 AND entry.id > $2::BIGINT AND entry.id <= $4::BIGINT
+                           AND unit_type = $3
                          LIMIT 1",
-                        &[&user_id, &before, &item("unit")],
+                        &[&user_id, &before, &item("unit"), &through],
                     )
                     .await
             }
@@ -497,6 +514,8 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
                 connection
                     .query_opt(
                         "SELECT 1 FROM fleets WHERE user_id = $1 AND command_id = $2
+                         UNION ALL
+                         SELECT 1 FROM premium_purchases WHERE user_id = $1 AND command_id = $2 || '-shop'
                          UNION ALL
                          SELECT 1 FROM market_listings
                          WHERE (seller_id = $1 AND command_id = $2)
@@ -508,7 +527,8 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
             }
         }
         .map_err(text)?
-        .is_some();
+        .is_some()
+        };
         connection
             .execute(
                 "UPDATE bot_turns
@@ -526,6 +546,7 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotTargetRow {
+    pub report_id: Option<i32>,
     pub planet_id: i32,
     pub place: (i32, i32, i32),
 }
@@ -706,7 +727,14 @@ impl Database {
             // As `is_score_protected` judges at the launch.
             around.targets = transaction
                 .query(
-                    "SELECT planet.galaxy, planet.system, planet.position, planet.id
+                    "SELECT planet.galaxy, planet.system, planet.position, planet.id,
+                            (SELECT r.id FROM espionage_reports r
+                             WHERE r.spy_id = $6 AND r.target_owner_id = owner.id
+                               AND r.universe_id = $1 AND r.target_kind = 'planet'
+                               AND (r.target_galaxy,r.target_system,r.target_position) =
+                                   (planet.galaxy,planet.system,planet.position)
+                               AND r.created_at BETWEEN now() - INTERVAL '30 minutes' AND now()
+                             ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS report_id
                      FROM planets AS planet
                      JOIN users AS owner ON owner.id = planet.user_id
                      LEFT JOIN player_scores AS score ON score.user_id = owner.id
@@ -744,6 +772,7 @@ impl Database {
                 .map_err(text)?
                 .iter()
                 .map(|row| BotTargetRow {
+                    report_id: row.get("report_id"),
                     planet_id: row.get(3),
                     place: place(row),
                 })
@@ -832,6 +861,7 @@ impl Database {
         if under_way || !self.fleet_ids_under_way(turn.user_id).await?.is_empty() {
             return Ok(false);
         }
+        self.retire_bot_society(turn.user_id).await?;
         let asked = self
             .create_privacy_request(PrivacyRequestCreateInput {
                 universe_id: turn.universe_id,
@@ -891,6 +921,7 @@ pub struct BotRow {
     pub active_from_hour: i16,
     pub active_hours: i16,
     pub actions_per_hour: i16,
+    pub capabilities: Capabilities,
     pub state: String,
     pub score: i64,
     pub planets: i64,
@@ -973,6 +1004,7 @@ impl Database {
                             active_from_hour: row.get("active_from_hour"),
                             active_hours: row.get("active_hours"),
                             actions_per_hour: row.get("actions_per_hour"),
+                            capabilities: row.get::<_, Json<Capabilities>>("capabilities").0,
                             state: row.get("state"),
                             score: row.get("score"),
                             planets: worlds.len() as i64,

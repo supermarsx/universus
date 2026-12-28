@@ -4,6 +4,43 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use game_economy::{Building, Cost, Technology, Unit};
 
+/// Administrative limits on what a bot may do. Old configurations retain
+/// ordinary play. Spending and alliance participation require explicit opt-in
+/// and are handled outside this single economic or fleet order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "snake_case")]
+pub struct Capabilities {
+    pub colonize: bool,
+    pub attack: bool,
+    pub expedition: bool,
+    pub defend: bool,
+    pub spy: bool,
+    pub recycle: bool,
+    pub trade: bool,
+    pub shop: bool,
+    pub alliance_create: bool,
+    pub alliance_join: bool,
+    pub daily_shop_budget: i64,
+}
+
+impl Default for Capabilities {
+    fn default() -> Self {
+        Self {
+            colonize: true,
+            attack: true,
+            expedition: true,
+            defend: true,
+            spy: true,
+            recycle: true,
+            trade: true,
+            shop: false,
+            alliance_create: false,
+            alliance_join: false,
+            daily_shop_budget: 0,
+        }
+    }
+}
+
 /// Metal, crystal and deuterium.
 pub type Amounts = [i64; 3];
 

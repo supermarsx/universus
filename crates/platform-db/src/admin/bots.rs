@@ -58,6 +58,7 @@ pub struct NewBots {
     pub active_from_hour: i16,
     pub active_hours: i16,
     pub actions_per_hour: i16,
+    pub capabilities: Option<Value>,
     pub show_badge: bool,
 }
 
@@ -70,6 +71,7 @@ pub struct BotChange {
     pub active_from_hour: Option<i16>,
     pub active_hours: Option<i16>,
     pub actions_per_hour: Option<i16>,
+    pub capabilities: Option<Value>,
     pub show_badge: Option<bool>,
 }
 
@@ -117,6 +119,25 @@ fn check(value: Option<i16>, least: i16, most: i16, name: &'static str) -> Resul
 }
 
 fn validate(change: &BotChange) -> Result<(), StaffError> {
+    if let Some(value) = &change.capabilities {
+        let keys = value
+            .as_object()
+            .ok_or(StaffError::Invalid("capabilities"))?;
+        let defaults = json!(adapter_provider_bot::Capabilities::default());
+        if keys.is_empty()
+            || keys.iter().any(|(key, value)| {
+                if key == "daily_shop_budget" {
+                    !value
+                        .as_i64()
+                        .is_some_and(|budget| (0..=1_000_000).contains(&budget))
+                } else {
+                    !defaults[key].is_boolean() || !value.is_boolean()
+                }
+            })
+        {
+            return Err(StaffError::Invalid("capabilities"));
+        }
+    }
     check_personality(&change.personality)?;
     check(change.difficulty, 1, 10, "difficulty")?;
     check(change.active_from_hour, 0, 23, "active_from_hour")?;
@@ -353,6 +374,7 @@ pub(super) async fn create(
         active_from_hour: Some(settings.active_from_hour),
         active_hours: Some(settings.active_hours),
         actions_per_hour: Some(settings.actions_per_hour),
+        capabilities: settings.capabilities.clone(),
         show_badge: Some(settings.show_badge),
         ..BotChange::default()
     })?;
@@ -420,8 +442,8 @@ pub(super) async fn create(
             .execute(
                 "INSERT INTO bots
                     (user_id, personality, difficulty, seed, active_from_hour, active_hours,
-                     actions_per_hour, created_by, next_turn_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+                     actions_per_hour, created_by, capabilities, next_turn_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::jsonb, '{}'),
                          now() + random() * INTERVAL '30 seconds')",
                 &[
                     &user_id,
@@ -432,6 +454,7 @@ pub(super) async fn create(
                     &settings.active_hours,
                     &settings.actions_per_hour,
                     &work.staff_id,
+                    &settings.capabilities,
                 ],
             )
             .await?;
@@ -471,7 +494,7 @@ fn bot_name_error(error: tokio_postgres::Error) -> StaffError {
 
 const FACTS: &str = "jsonb_build_object(
     'personality', personality, 'difficulty', difficulty, 'activeFromHour', active_from_hour,
-    'activeHours', active_hours, 'actionsPerHour', actions_per_hour,
+    'activeHours', active_hours, 'actionsPerHour', actions_per_hour, 'capabilities', capabilities,
     'username', (SELECT username FROM users WHERE id = bots.user_id),
     'showBadge', (SELECT show_bot_badge FROM users WHERE id = bots.user_id))";
 
@@ -593,6 +616,7 @@ pub(super) async fn configure(
                      active_from_hour = COALESCE($4, active_from_hour),
                      active_hours = COALESCE($5, active_hours),
                      actions_per_hour = COALESCE($6, actions_per_hour),
+                     capabilities = capabilities || COALESCE($7::jsonb, '{{}}'),
                      next_turn_at = LEAST(next_turn_at, now() + INTERVAL '1 minute')
                  WHERE user_id = $1 RETURNING {FACTS}"
             ),
@@ -603,6 +627,7 @@ pub(super) async fn configure(
                 &change.active_from_hour,
                 &change.active_hours,
                 &change.actions_per_hour,
+                &change.capabilities,
             ],
         )
         .await?

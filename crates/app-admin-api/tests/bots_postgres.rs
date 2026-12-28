@@ -113,7 +113,8 @@ fn command(mut body: Value) -> Option<Value> {
 async fn staff_run_the_bots_over_http() {
     let site = Site::open().await;
     let chief = site.sign_in("Chief", Some("superadmin")).await;
-    let create = json!({"universeId": 1, "count": 3, "personality": "miner", "difficulty": 7});
+    let create = json!({"universeId": 1, "count": 3, "personality": "miner", "difficulty": 7,
+        "capabilities":{"attack":false,"expedition":true}});
 
     for (name, role) in [("Player", None), ("Mod", Some("mod"))] {
         let token = site.sign_in(name, role).await;
@@ -193,12 +194,24 @@ async fn staff_run_the_bots_over_http() {
         .ask(
             &format!("PATCH /api/admin/bots/{id}"),
             &chief,
-            command(json!({"personality": "trader", "showBadge": false, "activeFromHour": 6, "activeHours": 12})),
+            command(json!({"personality": "trader", "showBadge": false, "activeFromHour": 6, "activeHours": 12, "capabilities":{"spy":false,"daily_shop_budget":250}})),
         )
         .await;
     assert_eq!(status, 200, "{answer}");
     for (route, body) in [
         (format!("PATCH /api/admin/bots/{id}"), json!({})),
+        (
+            format!("PATCH /api/admin/bots/{id}"),
+            json!({"capabilities":{"spy":1}}),
+        ),
+        (
+            format!("PATCH /api/admin/bots/{id}"),
+            json!({"capabilities":{"daily_shop_budget":-1}}),
+        ),
+        (
+            format!("PATCH /api/admin/bots/{id}"),
+            json!({"capabilities":{"omniscient":true}}),
+        ),
         (
             format!("PATCH /api/admin/bots/{id}"),
             json!({"difficulty": 0}),
@@ -224,6 +237,11 @@ async fn staff_run_the_bots_over_http() {
     println!("{all:#}");
     let changed = &all["bots"][0];
     assert_eq!(changed["showBadge"], false);
+    assert_eq!(changed["capabilities"]["daily_shop_budget"], 250);
+    assert_eq!(changed["capabilities"]["shop"], false);
+    assert_eq!(changed["capabilities"]["spy"], false);
+    assert_eq!(changed["capabilities"]["attack"], false);
+    assert_eq!(all["bots"][1]["capabilities"]["spy"], true);
     assert!(!changed["username"].as_str().unwrap().ends_with(" [BOT]"));
     assert_eq!(all["bots"][1]["showBadge"], true);
     assert_eq!(

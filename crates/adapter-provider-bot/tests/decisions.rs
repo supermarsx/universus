@@ -646,3 +646,289 @@ fn mature_raiders_develop_the_yard_and_research_to_build_a_reaper() {
         );
     }
 }
+
+#[test]
+fn old_bot_settings_keep_normal_play_and_do_not_authorize_spending() {
+    let defaults = Capabilities::default();
+    assert_eq!(
+        serde_json::from_str::<Capabilities>("{}").unwrap(),
+        defaults
+    );
+    assert!(
+        defaults.colonize
+            && defaults.attack
+            && defaults.expedition
+            && defaults.defend
+            && defaults.spy
+            && defaults.recycle
+            && defaults.trade
+    );
+    assert!(!defaults.shop && !defaults.alliance_join && !defaults.alliance_create);
+    assert_eq!(defaults.daily_shop_budget, 0);
+    let custom: Capabilities =
+        serde_json::from_str(r#"{"attack":false,"daily_shop_budget":42}"#).unwrap();
+    assert_eq!(
+        custom,
+        Capabilities {
+            attack: false,
+            daily_shop_budget: 42,
+            ..defaults
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(custom).unwrap()["daily_shop_budget"],
+        42
+    );
+    let world = grown();
+    let bot = profile(Personality::Balanced);
+    for turn in 0..20 {
+        assert_eq!(
+            decide(&world, &bot, turn),
+            decide_with_capabilities(&world, &bot, turn, &defaults)
+        );
+    }
+}
+
+// Remove competing construction to make every allowed mission observable.
+fn fleet_world() -> World {
+    let mut world = grown();
+    let home = &mut world.planets[0];
+    home.buildings.clear();
+    home.shipyard.clear();
+    home.research.clear();
+    home.units = [
+        (Unit::SmallCargo, 50),
+        (Unit::Cruiser, 50),
+        (Unit::ColonyShip, 1),
+        (Unit::Recycler, 1),
+        (Unit::EspionageProbe, 25),
+    ]
+    .into();
+    world
+}
+
+#[test]
+fn independent_switches_gate_missions_without_blocking_eligible_alternatives() {
+    let mut world = fleet_world();
+    let me = profile(Personality::Aggressive);
+    world.targets = vec![target(2, Some(report([50_000; 3], &[]))), target(3, None)];
+    world.empty_places.push(Place {
+        position: 4,
+        ..HOME
+    });
+    world.free_colony_slots = 1;
+    world.debris.push((
+        Place {
+            position: 5,
+            ..HOME
+        },
+        12_000,
+    ));
+    let mut caps = Capabilities::default();
+    let next = |caps: &Capabilities| decide_with_capabilities(&world, &me, 1, caps).why;
+    assert_eq!(next(&caps), "founds_a_colony");
+    caps.colonize = false;
+    assert_eq!(next(&caps), "raids");
+    caps.attack = false;
+    assert_eq!(next(&caps), "collects_debris");
+    caps.recycle = false;
+    assert_eq!(next(&caps), "spies");
+    caps.spy = false;
+    assert_eq!(next(&caps), "nothing_affordable");
+    let explorer = profile(Personality::Explorer);
+    assert_eq!(
+        decide_with_capabilities(&world, &explorer, 1, &caps).why,
+        "explores"
+    );
+    caps.expedition = false;
+    assert_eq!(
+        decide_with_capabilities(&world, &explorer, 1, &caps).action,
+        Action::Rest
+    );
+    world.planets[0].stock = [800_000, 300_000, 10_000];
+    let trader = profile(Personality::Trader);
+    assert!((0..40).any(
+        |turn| decide_with_capabilities(&world, &trader, turn, &caps).why == "offers_a_trade"
+    ));
+    world.market.push(MarketOffer {
+        id: 7,
+        gives: 2,
+        gives_amount: 10_000,
+        wants: 0,
+        wants_amount: 30_000,
+    });
+    assert!((0..40).any(
+        |turn| decide_with_capabilities(&world, &trader, turn, &caps).why == "accepts_a_trade"
+    ));
+    caps.trade = false;
+    for turn in 0..40 {
+        assert_eq!(
+            decide_with_capabilities(&world, &trader, turn, &caps).action,
+            Action::Rest
+        );
+    }
+}
+
+#[test]
+fn incomplete_old_or_future_scans_never_authorize_raids_and_get_rechecked() {
+    let mut world = fleet_world();
+    let me = profile(Personality::Aggressive);
+    for age in [-1, 1801, 300] {
+        let mut scan = report([100_000; 3], &[]);
+        scan.age_seconds = age;
+        if age == 300 {
+            scan.ships = None;
+        }
+        world.targets = vec![target(3, Some(scan))];
+        let decision = decide(&world, &me, 1);
+        assert!(matches!(
+            decision.action,
+            Action::Launch {
+                mission: "espionage",
+                ..
+            }
+        ));
+        let caps = Capabilities {
+            spy: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_with_capabilities(&world, &me, 1, &caps).action,
+            Action::Rest
+        );
+    }
+    world.targets = vec![
+        target(3, Some(report([100_000; 3], &[(Unit::RocketLauncher, 5)]))),
+        target(4, Some(report([100_000; 3], &[]))),
+    ];
+    let Action::Launch {
+        mission: "attack",
+        target,
+        ships,
+        ..
+    } = decide(&world, &me, 1).action
+    else {
+        panic!("expected a raid")
+    };
+    assert_eq!(target.position, 4);
+    assert!(ships[&Unit::Cruiser] < world.planets[0].count(Unit::Cruiser));
+}
+
+#[test]
+fn defence_saves_the_most_urgent_fleet_to_the_closest_available_refuge() {
+    let mut world = fleet_world();
+    for (id, position, incoming) in [(2, 8, Some(60)), (3, 15, None), (4, 9, None)] {
+        let mut colony = world.planets[0].clone();
+        colony.id = id;
+        colony.place.position = position;
+        colony.attack_in = incoming;
+        world.planets.push(colony);
+    }
+    world.planets[0].attack_in = Some(900);
+    let me = profile(Personality::Miner);
+    assert!(matches!(
+        decide(&world, &me, 0).action,
+        Action::Launch {
+            mission: "deploy",
+            planet_id: 2,
+            target: Place { position: 9, .. },
+            ..
+        }
+    ));
+    world.avoid.insert("launch:deploy:1:10:9".into());
+    assert!(matches!(
+        decide(&world, &me, 0).action,
+        Action::Launch {
+            mission: "deploy",
+            planet_id: 2,
+            target: Place { position: 15, .. },
+            ..
+        }
+    ));
+    let caps = Capabilities {
+        defend: false,
+        ..Default::default()
+    };
+    assert_eq!(
+        decide_with_capabilities(&world, &me, 0, &caps).action,
+        Action::Rest
+    );
+    let mut yard = grown();
+    let home = &mut yard.planets[0];
+    home.attack_in = Some(120);
+    home.buildings.clear();
+    home.research.clear();
+    home.shipyard
+        .retain(|offer| offer.item == Unit::RocketLauncher);
+    assert_eq!(decide(&yard, &me, 0).why, "defends");
+    assert_eq!(
+        decide_with_capabilities(&yard, &me, 0, &caps).action,
+        Action::Rest
+    );
+}
+
+#[test]
+fn enabling_caps_never_turns_a_peaceful_profile_hostile() {
+    let mut world = fleet_world();
+    world.targets = vec![target(3, None), target(2, Some(report([80_000; 3], &[])))];
+    for personality in [
+        Personality::Defensive,
+        Personality::Miner,
+        Personality::Trader,
+        Personality::Explorer,
+    ] {
+        for turn in 0..16 {
+            let action = decide_with_capabilities(
+                &world,
+                &profile(personality),
+                turn,
+                &Capabilities::default(),
+            )
+            .action;
+            assert!(!matches!(
+                action,
+                Action::Launch {
+                    mission: "espionage" | "attack",
+                    ..
+                }
+            ));
+        }
+    }
+}
+
+#[test]
+fn harvesting_compares_only_the_amount_that_fits_and_breaks_ties_by_distance() {
+    let mut world = fleet_world();
+    world.debris = vec![
+        (
+            Place {
+                position: 6,
+                ..HOME
+            },
+            5_000,
+        ),
+        (
+            Place {
+                position: 1,
+                ..HOME
+            },
+            100_000,
+        ),
+        (
+            Place {
+                position: 9,
+                ..HOME
+            },
+            20_000,
+        ),
+    ];
+    let decision = decide(&world, &profile(Personality::Aggressive), 1);
+    assert!(matches!(
+        decision.action,
+        Action::Launch {
+            mission: "harvest",
+            target: Place { position: 9, .. },
+            ..
+        }
+    ));
+}
