@@ -38,19 +38,26 @@ async fn staff_badge_in_chat_follows_the_channel_on_send_retry_and_read() {
     let channels = ok(&app, "GET", "/api/chat/channels", &staff, None).await;
     let lines = format!("/api/chat/channels/{}/lines", channels[0]["id"]);
     let command = line("hello", "Welcome");
-    for place in ["global", "help"] {
+    for (index, (place, style, expected)) in [
+        ("global", "role", Some("mod")),
+        ("global", "group", Some("moderator")),
+        ("global", "staff", Some("staff")),
+        ("help", "role", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         ok(
             &app,
             "PUT",
             preferences,
             &staff,
-            Some(json!({"showStaffBadge":true,"staffBadgePlaces":[place]})),
+            Some(json!({"showStaffBadge":true,"staffBadgePlaces":[place],"staffBadgeStyle":style})),
         )
         .await;
         let sent = ok(&app, "POST", &lines, &staff, command.clone()).await;
-        assert_eq!(sent["alreadySent"], place == "help");
+        assert_eq!(sent["alreadySent"], index != 0);
         let history = ok(&app, "GET", &lines, &reader, None).await;
-        let expected = (place == "global").then_some("moderator");
         assert_eq!(sent["line"]["staffBadge"].as_str(), expected);
         assert_eq!(history["lines"][0]["staffBadge"].as_str(), expected);
     }

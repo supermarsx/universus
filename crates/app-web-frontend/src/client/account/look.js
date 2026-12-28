@@ -162,6 +162,14 @@
     return { themeMode: mode, themeKey: available ? paired : key };
   }
 
+  function badgePreview(look, style) {
+    const group = look.eligibleStaffBadge;
+    if (group !== 'admin' && group !== 'moderator') return '';
+    if (style === 'staff') return chatBadge('staff');
+    if (style === 'group') return chatBadge(group);
+    return chatBadge(look.eligibleStaffRole) || chatBadge(group);
+  }
+
   function staffBadgeSettings(look) {
     const role = look.eligibleStaffBadge;
     if (role !== 'admin' && role !== 'moderator') return '';
@@ -171,14 +179,41 @@
       label: t(key), checked: selected.has(place), data: { 'badge-place': place }
     });
     const label = role === 'admin' ? t('account.look.badge_admin') : t('account.look.badge_mod');
-    const preview = role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator');
-    return `<fieldset data-staff-badge><legend>${escapeHtml(t('account.look.badge_places'))} <span class="chat-role role-${role}">${escapeHtml(preview)}</span></legend>
+    const style = look.staffBadgeStyle || 'role';
+    const options = ['role', 'group', 'staff'].map(key =>
+      `<option value="${key}"${style === key ? ' selected' : ''}>${escapeHtml(t('account.look.badge_style.' + key))}</option>`);
+    return `<fieldset data-staff-badge><legend>${escapeHtml(t('account.look.badge_places'))}</legend>
+      <div class="field"><label for="look-badge-style">${escapeHtml(t('account.look.badge_style'))}</label>
+        <select id="look-badge-style" aria-describedby="badge-preview">${options.join('')}</select>
+        <span class="field-hint" id="badge-preview" aria-live="polite" aria-atomic="true">${escapeHtml(t('account.look.badge_preview'))} <span data-badge-preview>${badgePreview(look, style)}</span></span>
+      </div>
       ${switchRow({ label, detail: t('account.look.badge_hint'), checked: look.showStaffBadge, data: { flag: 'showStaffBadge' } })}
       <fieldset><legend>${escapeHtml(t('page.chat'))}</legend>
         <div class="button-row">${chats.map(place => toggle(place, 'social.chat.channel_' + place)).join('')}</div>
       </fieldset>
       <div class="button-row">${toggle('profile', 'page.players')}${toggle('leaderboard', 'page.leaderboard')}${toggle('messages', 'page.messages')}</div>
     </fieldset>`;
+  }
+
+  function wireBadgeStyle(select, preview, current, saveLook) {
+    const paint = style => { preview.innerHTML = badgePreview(current(), style); };
+    select.addEventListener('change', async () => {
+      const previous = current().staffBadgeStyle || 'role';
+      if (select.value === previous) return;
+      select.disabled = true;
+      paint(select.value);
+      try {
+        await saveLook({ staffBadgeStyle: select.value });
+        select.value = current().staffBadgeStyle || 'role';
+        notify({ tone: 'good', id: 'account', text: t('account.saved') });
+      } catch (error) {
+        select.value = previous;
+        notify({ tone: 'danger', id: 'account', text: error.message });
+      } finally {
+        paint(select.value);
+        select.disabled = false;
+      }
+    });
   }
 
   function wireStaffBadge(root, saveLook) {
@@ -270,7 +305,7 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
+      if (!['dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
@@ -281,6 +316,8 @@
     wireMotionHint(root, (answer) => { look = answer; $('#look-motion', root).value = look.motion; });
     $$('[data-flag]', root).forEach((input) => onSwitch(input, (on) => saveLook({ [input.dataset.flag]: on })));
     wireStaffBadge(root, saveLook);
+    const badgeStyle = $('#look-badge-style', root);
+    if (badgeStyle) wireBadgeStyle(badgeStyle, $('[data-badge-preview]', root), () => look, saveLook);
     const resetFlags = (selector, group, change) => {
       const reset = $(selector, root);
       reset.addEventListener('click', () => withButtonLock(reset, async () => {

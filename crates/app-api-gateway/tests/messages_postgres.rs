@@ -59,12 +59,30 @@ async fn dm_badge_follows_the_sender_current_role_and_message_opt_in() {
     ).await.unwrap();
     assert_eq!(
         ok(&app, "GET", &path, &ben, None).await["staffBadge"],
-        "admin"
+        "superadmin"
     );
     let inbox = ok(&app, "GET", "/api/messages", &ben, None).await;
-    assert_eq!(inbox[0]["staffBadge"], "admin");
+    assert_eq!(inbox[0]["staffBadge"], "superadmin");
     let outbox = ok(&app, "GET", "/api/messages?box=outbox", &anna, None).await;
-    assert_eq!(outbox[0]["staffBadge"], "admin");
+    assert_eq!(outbox[0]["staffBadge"], "superadmin");
+    for (style, badge) in [
+        ("group", "admin"),
+        ("staff", "staff"),
+        ("role", "superadmin"),
+    ] {
+        ok(
+            &app,
+            "PUT",
+            "/api/themes/user/preferences",
+            &anna,
+            Some(json!({"staffBadgeStyle":style})),
+        )
+        .await;
+        assert_eq!(
+            ok(&app, "GET", &path, &ben, None).await["staffBadge"],
+            badge
+        );
+    }
     let mut forgery = letter("k2", "Anna").unwrap();
     forgery["staffBadge"] = json!("admin");
     ok(&app, "POST", SEND, &ben, Some(forgery)).await;

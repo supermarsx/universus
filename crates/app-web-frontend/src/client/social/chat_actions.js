@@ -16,9 +16,30 @@
 
   const chatClock = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
+  // One allowlist for chat, private messages, profiles, rankings and the settings preview.
+  const staffLabels = {
+    superadmin: () => t('social.chat.superadmin'),
+    super_game_master: () => t('social.chat.super_game_master'),
+    game_master: () => t('social.chat.game_master'),
+    super_mod: () => t('social.chat.super_mod'),
+    mod: () => t('social.chat.mod'),
+    staff: () => t('social.chat.staff'),
+    admin: () => t('social.chat.admin'),
+    moderator: () => t('social.chat.moderator')
+  };
+
+  function chatBadgeCode(value) {
+    return typeof value === 'string' && Object.hasOwn(staffLabels, value) ? value : '';
+  }
+
+  function chatBadgeName(value) {
+    const code = chatBadgeCode(value);
+    return code ? staffLabels[code]() : '';
+  }
+
   function chatBadge(badge) {
-    if (!['admin', 'moderator'].includes(badge)) return '';
-    return `<span class="chat-role role-${badge}">${escapeHtml(badge === 'admin' ? t('social.chat.admin') : t('social.chat.moderator'))}</span>`;
+    const label = chatBadgeName(badge);
+    return label ? `<span class="chat-role role-${badge}">${escapeHtml(label)}</span>` : '';
   }
 
   function chatBody(line, me, channel) {
@@ -95,7 +116,7 @@
       </div>`;
     }
     const quote = line.replyToId ? `<button type="button" class="chat-quote" dir="auto" data-quote="${numeric(line.replyToId)}" disabled>${escapeHtml(t('social.chat.earlier'))}</button>` : '';
-    const role = ['admin', 'moderator'].includes(line.staffBadge) ? line.staffBadge : '';
+    const role = chatBadgeCode(line.staffBadge);
     const portrait = line.avatar ? shopArt(line.avatar, 'cosmetic')
       : escapeHtml(Array.from(name.trim())[0]?.toUpperCase() || '');
     const sent = unixOf(line.sentAt);
@@ -104,7 +125,7 @@
     const stamp = today ? chatClock.format(date) : shortOf(line.sentAt);
     return `<li class="chat-line${mine ? ' is-mine' : ''}" tabindex="-1" data-line="${escapeHtml(line.id)}" data-author="${escapeHtml(line.authorId ?? '')}" data-handle="${escapeHtml(name)}" data-role="${role}" data-avatar="${escapeHtml(line.avatar || '')}" data-sent="${sent}" data-day="${date.toDateString()}"${quote ? ' data-has-reply' : ''}>
       <span class="chat-initial" aria-hidden="true">${portrait}</span>
-      <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${role ? escapeHtml(role === 'admin' ? t('social.chat.admin') : t('social.chat.moderator')) : ''}</span><small${today && !line.editedAt ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time>${line.editedAt ? chatEditMarker() : ''}</small></div>
+      <div class="chat-meta"><span class="chat-identity">${chatAuthor(line.authorId, line.author)}${chatBadge(role)}</span><span class="sr-only continued-author">${escapeHtml(name)} ${escapeHtml(chatBadgeName(role))}</span><small${today && !line.editedAt ? '' : ' class="chat-dated"'}><time datetime="${date.toISOString()}"${tipText(shortOf(line.sentAt))}>${escapeHtml(stamp)}</time>${line.editedAt ? chatEditMarker() : ''}</small></div>
       <span class="line-tools">${tools.join('')}</span>${more}
       ${quote}<p dir="auto" data-chat-body>${chatBody(line, me, channel)}</p>${global ? `<div class="chat-reactions">${chatReactionHtml(line)}</div>` : ''}</li>`;
   }

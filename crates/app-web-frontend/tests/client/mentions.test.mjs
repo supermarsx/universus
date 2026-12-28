@@ -49,10 +49,35 @@ test('mention cards and player boards show only server-approved localized roles'
     const player = {name: 'Raven', id: 2, rank: 1};
     assert.doesNotMatch(render(player), /chat-role/);
     assert.doesNotMatch(render({...player, staffBadge:'<img>'}), /chat-role|<img>/);
-    for (const role of ['admin', 'moderator']) {
+    for (const role of ['superadmin', 'super_game_master', 'game_master', 'super_mod', 'mod', 'admin', 'moderator', 'staff']) {
       const result = render({...player, staffBadge:role});
       assert.ok(result.includes('role-' + role));
       assert.ok(result.includes('social.chat.' + role));
+    }
+  }
+});
+
+test('chat role codes have localized text in visible and continued messages, never arbitrary class names', () => {
+  const script = readFileSync(new URL('../../src/client/social/chat_actions.js', import.meta.url), 'utf8');
+  for (const locale of ['en-US','de-DE','es-ES','pt-PT','it-IT','fr-FR']) {
+    const labels = JSON.parse(readFileSync(new URL('../../locales/' + locale + '/social.json', import.meta.url)));
+    const args = {
+      document: { documentElement: { lang: locale } }, t: key => labels[key], escapeHtml, tipText: () => '',
+      serverNow: () => 1000000, unixOf: Number, icon: String, shortOf: String, chatAuthor: () => 'Raven', chatText: String
+    };
+    const { chatBadge, chatLine } = new Function(...Object.keys(args), script + '\nreturn { chatBadge, chatLine };')(...Object.values(args));
+    const line = staffBadge => chatLine({ id: 2, author: 'Raven', authorId: 7, sentAt: 990, text: 'Ready', staffBadge }, {id: 4}, {kind: 'help'});
+    for (const role of ['superadmin','super_game_master','game_master','super_mod','mod','admin','moderator','staff']) {
+      const expected = labels['social.chat.' + role];
+      assert.ok(expected, locale + ' ' + role);
+      const html = line(role);
+      assert.ok(html.includes(`data-role="${role}"`));
+      assert.ok(html.includes(`class="chat-role role-${role}">${escapeHtml(expected)}</span>`));
+      assert.ok(html.includes(`continued-author">Raven ${escapeHtml(expected)}</span>`));
+    }
+    for (const bogus of ['constructor','__proto__',['admin'],null,42,'unknown','mod" onclick="bad']) {
+      assert.equal(chatBadge(bogus), '');
+      assert.doesNotMatch(line(bogus), /chat-role|onclick=/);
     }
   }
 });

@@ -42,6 +42,7 @@
     look('silo_notice', '[data-flag="showSiloNotice"]');
     add('appearance', 'shop', 'commerce.shop_notice', '[data-flag="showShopNotice"]');
     look('dm', '#look-dm', 'account.look.messages', 'dms', 'direct messages');
+    look('badge_style', '#look-badge-style', 'account.look.badge_style.role', 'account.look.badge_style.group', 'account.look.badge_style.staff');
     look('badge_places', '[data-flag="showStaffBadge"]', 'account.look.badge_mod', 'account.look.badge_admin');
     look('chat_show', '[data-flag="floatingChat"]', 'account.look.chat');
     look('chat_side', '#look-chat_side', 'account.look.chat');

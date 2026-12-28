@@ -644,7 +644,7 @@ async fn staff_badges_follow_the_public_profile_and_leaderboard_choices_independ
              ON CONFLICT (user_id) DO UPDATE SET show_staff_badge=TRUE, staff_badge_places=EXCLUDED.staff_badge_places",
             staff.id
         )).await;
-        let badge = json!("admin");
+        let badge = json!("superadmin");
         let on_profile = (place == "profile").then_some(&badge);
         let on_board = (place == "leaderboard").then_some(&badge);
         assert_eq!(

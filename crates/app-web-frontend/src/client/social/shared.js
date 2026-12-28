@@ -84,7 +84,7 @@
     return `<div class="bio-toolbar" role="group" aria-label="${escapeHtml(t('social.community.format'))}">
       <div>${tool('b', 'social.community.bold', '<strong>B</strong>')}${tool('i', 'social.community.italic', '<em>I</em>')}${tool('u', 'social.community.underline', '<u>U</u>')}${tool('s', 'social.community.strike', '<s>S</s>')}</div>
       <div>${tool('h', 'social.community.heading', 'H')}${tool('center', 'social.community.center', '≡')}${tool('quote', 'social.community.quote', '❝')}${tool('code', 'social.community.code', '&lt;/&gt;')}</div>
-      <div>${tool('ul', 'social.community.bullets', '• ≡')}${tool('ol', 'social.community.numbers', '1 ≡')}${tool('hr', 'social.community.divider', '─')}${tool('clear', 'social.community.clear', 'Tₓ')}</div>
+      <div>${tool('ul', 'social.community.bullets', '• ≡')}${tool('ol', 'social.community.numbers', '1 ≡')}${tool('hr', 'social.community.divider', '─')}${tool('clear', 'social.community.clear', 'T×')}</div>
     </div>`;
   }
 

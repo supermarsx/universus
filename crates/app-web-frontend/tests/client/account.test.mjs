@@ -10,7 +10,8 @@ const read = (name) => readFileSync(new URL(`../../src/client/account/${name}.js
 const failWith = (code, message = code) => Object.assign(new Error(message), { code });
 
 function make(files, wanted, helpers) {
-  const all = { registerView() {}, meta: () => '', floatingChat: { apply() {} }, t: (key) => key, texts: {}, escapeHtml: String, numeric: Number, jsonBody: (value) => value, ...helpers };
+  const chatBadge = code => code ? `<span class="chat-role role-${code}">social.chat.${code}</span>` : '';
+  const all = { chatBadge, registerView() {}, meta: () => '', floatingChat: { apply() {} }, t: (key) => key, texts: {}, escapeHtml: String, numeric: Number, jsonBody: (value) => value, ...helpers };
   return new Function(...Object.keys(all), `${files.map(read).join('')}\nreturn { ${wanted} };`)(...Object.values(all));
 }
 
@@ -303,6 +304,46 @@ test('private messages stay configurable without floating chat and only eligible
   assert.doesNotMatch(settings('moderator'), /data-flag="showStaffBadge" checked/);
   staffView = true;
   assert.equal(settings('admin'), '');
+});
+
+test('the badge style preview follows the exact eligible role unless a more general label is selected', () => {
+  const { staffBadgeSettings } = make(['fields', 'look'], 'staffBadgeSettings');
+  for (const role of ['superadmin', 'super_game_master', 'game_master', 'super_mod', 'mod']) {
+    const group = role.endsWith('mod') ? 'moderator' : 'admin';
+    const render = staffBadgeStyle => staffBadgeSettings({ eligibleStaffBadge: group, eligibleStaffRole: role, staffBadgeStyle });
+    assert.match(render(), /value="role" selected/);
+    assert.ok(render().includes('role-' + role + '"'));
+    assert.ok(render('group').includes('role-' + group + '"'));
+    assert.match(render('staff'), /role-staff"/);
+    assert.doesNotMatch(render('staff'), /data-flag="showStaffBadge" checked/);
+  }
+  assert.equal(staffBadgeSettings({eligibleStaffRole:'superadmin',staffBadgeStyle:'staff'}), '');
+});
+
+test('badge style immediately previews, saves only its field and restores both label and choice on failure', async () => {
+  const { wireBadgeStyle } = make(['fields', 'look'], 'wireBadgeStyle', { notify() {} });
+  const select = { value:'role', addEventListener(type, cb) { this[type] = cb; } };
+  const preview = {};
+  const look = { eligibleStaffRole:'super_game_master', eligibleStaffBadge:'admin' };
+  const changes = [];
+  wireBadgeStyle(select, preview, () => look, async change => {
+    changes.push(change);
+    if (changes.length > 1) throw new Error('offline');
+    Object.assign(look, change);
+  });
+  select.value = 'staff';
+  const save = select.change();
+  assert.match(preview.innerHTML, /role-staff/);
+  assert.equal(select.disabled, true);
+  await save;
+  select.value = 'group';
+  const failed = select.change();
+  assert.match(preview.innerHTML, /role-admin/);
+  await failed;
+  assert.equal(select.disabled, false);
+  assert.equal(select.value, 'staff');
+  assert.match(preview.innerHTML, /role-staff/);
+  assert.deepEqual(changes, [{ staffBadgeStyle:'staff' }, { staffBadgeStyle:'group' }]);
 });
 
 test('staff badge places default to four chat rooms and preserve an explicit empty selection', () => {

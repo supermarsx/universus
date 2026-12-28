@@ -118,6 +118,8 @@ pub struct PlayerLook {
     pub dm_privacy: String,
     pub show_staff_badge: bool,
     pub staff_badge_places: Vec<String>,
+    pub staff_badge_style: String,
+    pub eligible_staff_role: Option<String>,
     pub eligible_staff_badge: Option<String>,
     pub queue_forecasts: bool,
     pub compare_forecasts: bool,
@@ -159,6 +161,7 @@ pub struct LookChange {
     pub chat_auto_scroll: Option<bool>,
     pub dm_privacy: Option<String>,
     pub show_staff_badge: Option<bool>,
+    pub staff_badge_style: Option<String>,
     pub staff_badge_places: Option<Vec<String>>,
     pub queue_forecasts: Option<bool>,
     pub compare_forecasts: Option<bool>,
@@ -197,6 +200,8 @@ fn read(row: Option<Row>) -> PlayerLook {
             staff_badge_places: ["global", "trade", "help", "alliance"]
                 .map(String::from)
                 .to_vec(),
+            staff_badge_style: "role".into(),
+            eligible_staff_role: None,
             eligible_staff_badge: None,
             queue_forecasts: true,
             compare_forecasts: true,
@@ -267,6 +272,8 @@ fn read(row: Option<Row>) -> PlayerLook {
         dm_privacy: row.get("dm_privacy"),
         show_staff_badge: row.get("show_staff_badge"),
         staff_badge_places: row.get("staff_badge_places"),
+        staff_badge_style: row.get("staff_badge_style"),
+        eligible_staff_role: row.get("eligible_role"),
         eligible_staff_badge: row.get("eligible_badge"),
         queue_forecasts: row.get("queue_forecasts"),
         compare_forecasts: row.get("compare_forecasts"),
@@ -354,6 +361,8 @@ impl Database {
                         COALESCE(look.dm_privacy, 'everyone') AS dm_privacy,
                         COALESCE(look.show_staff_badge, FALSE) AS show_staff_badge,
                         COALESCE(look.staff_badge_places, ARRAY['global','trade','help','alliance']) AS staff_badge_places,
+                        COALESCE(look.staff_badge_style, 'role') AS staff_badge_style,
+                        eligible_staff_role(users.id) AS eligible_role,
                         eligible_staff_badge(users.id) AS eligible_badge,
                         COALESCE(look.queue_forecasts,
                             (scope.game_settings ->> 'buildings.queue_forecasts') = 'true',
@@ -476,7 +485,15 @@ impl Database {
                 return Err(PremiumShopError::Invalid("look"));
             }
         }
-        if (change.show_staff_badge == Some(true) || change.staff_badge_places.is_some())
+        if !matches!(
+            change.staff_badge_style.as_deref(),
+            None | Some("role" | "group" | "staff")
+        ) {
+            return Err(PremiumShopError::Invalid("look"));
+        }
+        if (change.show_staff_badge == Some(true)
+            || change.staff_badge_places.is_some()
+            || change.staff_badge_style.is_some())
             && !transaction
                 .query_one("SELECT eligible_staff_badge($1) IS NOT NULL", &[&user_id])
                 .await?
@@ -527,7 +544,7 @@ impl Database {
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
                      queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
-                     chat_dock_width, chat_dock_height, staff_badge_places)
+                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style)
                  VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
@@ -540,7 +557,8 @@ impl Database {
                          $17 OR COALESCE($22::BOOLEAN, TRUE),
                          COALESCE($23::BOOLEAN, FALSE), COALESCE($24::JSONB, '{}'::JSONB),
                          COALESCE($25::SMALLINT, 0), COALESCE($26::SMALLINT, 0),
-                         COALESCE($27::TEXT[], ARRAY['global','trade','help','alliance']))
+                         COALESCE($27::TEXT[], ARRAY['global','trade','help','alliance']),
+                         COALESCE($28::TEXT, 'role'))
                  ON CONFLICT (user_id) DO UPDATE SET
                     chat_dock_width = COALESCE($25, theme_preferences.chat_dock_width),
                     chat_dock_height = COALESCE($26, theme_preferences.chat_dock_height),
@@ -563,6 +581,7 @@ impl Database {
                     chat_auto_scroll = COALESCE($10::BOOLEAN, theme_preferences.chat_auto_scroll),
                     dm_privacy = COALESCE($14, theme_preferences.dm_privacy),
                     show_staff_badge = COALESCE($15, theme_preferences.show_staff_badge),
+                    staff_badge_style = COALESCE($28, theme_preferences.staff_badge_style),
                     staff_badge_places = COALESCE($27, theme_preferences.staff_badge_places),
                     show_shop_notice = $17 OR COALESCE($22, theme_preferences.show_shop_notice),
                     show_silo_notice = $17 OR COALESCE($19, theme_preferences.show_silo_notice),
@@ -598,6 +617,7 @@ impl Database {
                     &change.chat_dock_width,
                     &change.chat_dock_height,
                     &change.staff_badge_places,
+                    &change.staff_badge_style,
                 ],
             )
             .await?;

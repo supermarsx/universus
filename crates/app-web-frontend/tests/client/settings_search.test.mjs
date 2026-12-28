@@ -24,6 +24,9 @@ for (const language of readdirSync(new URL('../../locales/', import.meta.url)).f
     assert.equal(settingsMatches(rows, 'autoscroll')[0].key, 'chat_scroll');
     assert.equal(settingsMatches(rows, '2FA')[0].path, '/account/2fa');
     assert.equal(settingsMatches(rows, t('account.notify.type.under_attack'))[0].key, 'notice-under_attack');
+    assert.equal(settingsMatches(rows, t('account.look.badge_style'))[0].selector, '#look-badge-style');
+    for (const style of ['role', 'group', 'staff']) t('account.look.badge_style.' + style);
+    t('account.look.badge_preview');
     const words = t('account.language.title').normalize('NFD').replace(/\p{M}/gu, '').toUpperCase();
     assert.equal(settingsMatches(rows, words)[0].selector, '#language');
     assert.equal(settingsMatches(rows, t('account.look.daytime.night')).some(row => row.key === 'daytime'), true);

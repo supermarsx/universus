@@ -688,11 +688,17 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
     let look = get(&app, &actor, CHOICE).await;
     assert_eq!(look["dmPrivacy"], "everyone");
     assert_eq!(look["showStaffBadge"], false);
+    assert_eq!(look["staffBadgeStyle"], "role");
     assert!(look["eligibleStaffBadge"].is_null());
+    assert!(look["eligibleStaffRole"].is_null());
     for invalid in [
         json!({"dmPrivacy":"staff"}),
         json!({"showStaffBadge":true}),
         json!({"eligibleStaffBadge":"admin"}),
+        json!({"eligibleStaffRole":"superadmin"}),
+        json!({"staffBadgeStyle":"staff"}),
+        json!({"staffBadgeStyle":"group"}),
+        json!({"staffBadgeStyle":"role"}),
         json!({"staffBadgePlaces":["global"]}),
     ] {
         assert_eq!(put(&app, &actor, CHOICE, invalid).await.0, 400);
@@ -700,6 +706,9 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
     let client = db.client().await;
     for (name, role, label) in [
         ("ModOne", "mod", "moderator"),
+        ("ModTwo", "super_mod", "moderator"),
+        ("LyraPrime", "game_master", "admin"),
+        ("SeniorMaster", "super_game_master", "admin"),
         ("AdminOne", "superadmin", "admin"),
     ] {
         let staff = sign_in(&db, name, role).await;
@@ -711,6 +720,10 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
                 .get::<_, Option<String>>(0)
         };
         assert_eq!(badge().await, None);
+        let defaults = get(&app, &staff, CHOICE).await;
+        assert_eq!(defaults["eligibleStaffRole"], role);
+        assert_eq!(defaults["eligibleStaffBadge"], label);
+        assert_eq!(defaults["staffBadgeStyle"], "role");
         let (status, chosen) = put(
             &app,
             &staff,
@@ -720,10 +733,29 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
         .await;
         assert_eq!(status, 200, "{chosen}");
         assert_eq!(chosen["eligibleStaffBadge"], label);
-        assert_eq!(badge().await.as_deref(), Some(label));
+        assert_eq!(chosen["eligibleStaffRole"], role);
+        assert_eq!(chosen["staffBadgeStyle"], "role");
+        assert_eq!(badge().await.as_deref(), Some(role));
+        for invalid in [
+            json!({"staffBadgeStyle":"superadmin"}),
+            json!({"staffBadgeStyle":"moderator"}),
+            json!({"staffBadgeStyle":"<b>admin</b>"}),
+            json!({"eligibleStaffRole":"superadmin"}),
+        ] {
+            assert_eq!(put(&app, &staff, CHOICE, invalid).await.0, 400);
+        }
+        for (style, expected) in [("group", label), ("staff", "staff"), ("role", role)] {
+            let (status, saved) = put(&app, &staff, CHOICE, json!({"staffBadgeStyle":style})).await;
+            assert_eq!(status, 200, "{saved}");
+            assert_eq!(saved["staffBadgeStyle"], style);
+            assert_eq!(saved["eligibleStaffBadge"], label);
+            assert_eq!(saved["eligibleStaffRole"], role);
+            assert_eq!(badge().await.as_deref(), Some(expected));
+        }
         let (_, updated) = put(&app, &staff, CHOICE, json!({"chatUnread":true})).await;
         assert_eq!(updated["dmPrivacy"], "nobody");
         assert_eq!(updated["showStaffBadge"], true);
+        assert_eq!(updated["staffBadgeStyle"], "role");
         assert_eq!(
             updated["staffBadgePlaces"],
             json!(["global", "trade", "help", "alliance"])
@@ -761,13 +793,22 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
                 .get(0);
             assert_eq!(
                 shown.as_deref(),
-                matches!(place, "help" | "profile").then_some(label)
+                matches!(place, "help" | "profile").then_some(role)
             );
         }
         assert_eq!(badge().await, None);
-        put(&app, &staff, CHOICE, json!({"showStaffBadge":false})).await;
+        let (status, off) = put(&app, &staff, CHOICE, json!({"showStaffBadge":false})).await;
+        assert_eq!(status, 200, "{off}");
+        assert_eq!(off["showStaffBadge"], false);
+        assert_eq!(off["staffBadgePlaces"], json!(["help", "profile"]));
+        assert!(client
+            .query_one("SELECT visible_staff_badge($1,'help'::text)", &[&staff.id])
+            .await
+            .unwrap()
+            .get::<_, Option<String>>(0)
+            .is_none());
         assert_eq!(badge().await, None);
-        if role == "mod" {
+        if role == "super_mod" {
             put(
                 &app,
                 &staff,
@@ -775,7 +816,14 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
                 json!({"showStaffBadge":true,"staffBadgePlaces":["global","trade","help","alliance"]}),
             )
             .await;
-            assert_eq!(badge().await.as_deref(), Some(label));
+            assert_eq!(badge().await.as_deref(), Some(role));
+            db.grant_staff_role(staff.id, "mod").await;
+            assert_eq!(badge().await.as_deref(), Some("super_mod"));
+            client.execute(
+                "DELETE FROM staff_role_grants WHERE user_id = $1 AND role_id = (SELECT id FROM roles WHERE name = 'super_mod')",
+                &[&staff.id],
+            ).await.unwrap();
+            assert_eq!(badge().await.as_deref(), Some("mod"));
             client
                 .execute(
                     "DELETE FROM staff_role_grants WHERE user_id = $1",
