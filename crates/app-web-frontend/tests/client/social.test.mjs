@@ -184,8 +184,17 @@ test('the mark of a computer player becomes a chip, and names stay text', () => 
   assert.match(markBots('Attack by Zed [BOT] and <b>'), /Attack by Zed <span class="bot-chip".*<\/span> and &lt;b>$/);
 });
 
-const checkout = () => functions(['commerce/shared.js', 'commerce/checkout.js'], ['orderState', 'orderStatus', 'packList', 'countries', 'money'], {
+const checkout = () => functions(['commerce/shared.js', 'commerce/checkout.js'], ['orderState', 'orderStatus', 'orderSupport', 'packList', 'countries', 'money'], {
   statusChip: String, orderCard: ({ title, body }) => `${title}${body}`, isMoment: () => false
+});
+
+test('sales support opens the right subject without losing the order or the withdrawal shortcut', () => {
+  const { orderSupport } = checkout();
+  for (const [status, credited, subject] of [['failed', false, 'payment_error'], ['paid', false, 'missing_delivery'], ['paid', true, 'other']]) {
+    const links = orderSupport({ id: 21, status, credited });
+    assert.ok(links.includes('category=sales&amp;subject=' + subject + '&amp;order=21'));
+    assert.ok(links.includes('category=withdrawal&amp;order=21'));
+  }
 });
 
 test('a payment counts as done only when it is credited', () => {

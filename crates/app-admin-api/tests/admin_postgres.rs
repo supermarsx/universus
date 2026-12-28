@@ -3816,6 +3816,11 @@ async fn support_cases_have_private_receipts_and_audited_replies() {
             json!({"category":"withdrawal","fullName":"Alex","confirmationEmail":"pilot@example.test"}),
         ),
         (&customer, json!({"category":"unknown"})),
+        (&customer, json!({"category":"sales","subject":"access"})),
+        (
+            &customer,
+            json!({"category":"refund","subject":"payment_error"}),
+        ),
     ] {
         assert_eq!(
             Site::request(&site.game, send, &who.token, Some(body))
@@ -3830,6 +3835,7 @@ async fn support_cases_have_private_receipts_and_audited_replies() {
     let case = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"].clone();
     assert_eq!(case["details"], declaration["details"]);
     assert_eq!(case["acknowledgedAt"], case["submittedAt"]);
+    assert_eq!(case["subject"], "withdrawal");
     assert_eq!(
         case["dueAt"].as_i64().unwrap() - case["submittedAt"].as_i64().unwrap(),
         14 * 86400
@@ -3853,7 +3859,9 @@ async fn support_cases_have_private_receipts_and_audited_replies() {
         site.call(&format!("GET {inbox}"), &helper, None).await.0,
         403
     );
-    assert_eq!(site.read(&inbox, &boss).await["cases"][0]["id"], id);
+    let listed = site.read(&inbox, &boss).await;
+    assert_eq!(listed["cases"][0]["id"], id);
+    assert_eq!(listed["cases"][0]["subject"], "withdrawal");
     let path = format!("POST /api/admin/support/cases/{id}");
     let update = json!({"universeId":universe,"status":"resolved","response":"Your declaration is on file."});
     assert_eq!(
@@ -3911,7 +3919,75 @@ async fn support_cases_have_private_receipts_and_audited_replies() {
         assert_eq!(status, 200);
         let case = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"].clone();
         assert_eq!(case["dueAt"].is_null(), kind == "other");
+        let subject = if matches!(kind, "privacy" | "other") {
+            "other"
+        } else {
+            kind
+        };
+        assert_eq!(case["subject"], subject);
     }
+    let mut ids = std::collections::BTreeSet::new();
+    for (category, subject) in [
+        ("sales", "payment_error"),
+        ("sales", "duplicate_charge"),
+        ("privacy", "access"),
+        ("abuse", "spam"),
+        ("other", "technical"),
+    ] {
+        let body = json!({"category":category,"subject":subject});
+        let (status, _, bytes) =
+            Site::request(&site.game, send, &customer.token, Some(body.clone())).await;
+        assert_eq!(status, 200, "{category} {subject}");
+        let case = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"].clone();
+        assert_eq!(case["subject"], subject);
+        assert!(ids.insert(case["id"].as_i64().unwrap()));
+        if category == "sales" {
+            assert_eq!(
+                case["dueAt"].as_i64().unwrap() - case["submittedAt"].as_i64().unwrap(),
+                14 * 86400
+            );
+            let (_, _, bytes) = Site::request(&site.game, send, &customer.token, Some(body)).await;
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"],
+                case
+            );
+        }
+    }
+    let error = site
+        .sql
+        .execute(
+            "UPDATE support_cases SET subject='harassment' WHERE id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.as_db_error().unwrap().constraint(),
+        Some("support_cases_subject_check")
+    );
+    // The previous release writes no subject column on a rollback.
+    let legacy = site.sql.query("INSERT INTO support_cases (user_id,universe_id,category,contract,full_name,confirmation_email)
+        SELECT $1,$2,kind,'Original contract','Alex Pilot','pilot@example.test'
+        FROM unnest(ARRAY['withdrawal','refund','nonconformity','privacy','other']) AS kind RETURNING category,subject",
+        &[&other.id,&universe]).await.unwrap();
+    assert_eq!(legacy.len(), 5);
+    for row in legacy {
+        let category: &str = row.get(0);
+        assert_eq!(
+            row.get::<_, &str>(1),
+            if category == "privacy" {
+                "other"
+            } else {
+                category
+            }
+        );
+    }
+    let error = site.sql.execute("INSERT INTO support_cases (user_id,universe_id,category,subject) VALUES ($1,$2,'refund','other')",
+        &[&other.id,&universe]).await.unwrap_err();
+    assert_eq!(
+        error.as_db_error().unwrap().constraint(),
+        Some("support_cases_subject_check")
+    );
     // Changing the account address revokes the existing session. Do this last.
     if let Ok(evidence) = platform_db::CommunicationEvidenceKey::from_env() {
         use platform_db::{

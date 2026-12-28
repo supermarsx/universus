@@ -4,7 +4,19 @@
   const supportClosed = state => state === 'resolved' || state === 'declined';
   const supportState = state => wordFor('configuration.support.state', state);
   const supportKind = category => wordFor('configuration.support.kind', category);
-  const supportTitle = row => `#${row.id} · ${supportKind(row.category)} · ${row.username}`;
+  const LEGACY_SALES = ['withdrawal', 'refund', 'nonconformity'];
+  const SUPPORT_TOPICS = {
+    sales: [...LEGACY_SALES, 'payment_error', 'duplicate_charge', 'missing_delivery', 'unauthorized_charge', 'other'],
+    privacy: ['access', 'correction', 'erasure', 'portability', 'restriction', 'objection', 'consent', 'other'],
+    abuse: ['harassment', 'cheating', 'impersonation', 'phishing', 'spam', 'inappropriate_content', 'other'],
+    other: ['account', 'technical', 'gameplay', 'other']
+  };
+  const supportGroup = row => LEGACY_SALES.includes(row.category) ? 'sales' : row.category;
+  const supportSubject = row => LEGACY_SALES.includes(row.category) ? row.category : row.subject || 'other';
+  const supportTopic = row => [...new Set([supportGroup(row), supportSubject(row)])].map(supportKind).join(' · ');
+  const supportTitle = row => `#${row.id} · ${supportTopic(row)} · ${row.username}`;
+  const supportOptions = keys => `<option value="">${escapeHtml(t('configuration.all'))}</option>` +
+    keys.map(key => `<option value="${key}">${escapeHtml(supportKind(key))}</option>`).join('');
 
   function supportEditor(row, seen, reload) {
     let status;
@@ -50,7 +62,7 @@
 
   function supportDetails(row) {
     const text = value => `<bdi class="long-text">${escapeHtml(value || '–')}</bdi>`;
-    return `<details class="long-text"><summary>#${row.id} · ${escapeHtml(supportKind(row.category))}</summary>
+    return `<details class="long-text"><summary>#${row.id} · ${escapeHtml(supportTopic(row))}</summary>
       ${facts([
         [t('configuration.name'), text(row.fullName)],
         [t('admin.field.email'), text(row.confirmationEmail)],
@@ -63,43 +75,53 @@
     </details>`;
   }
 
-  function supportList(target, universe, state) {
+  function supportList(target, universe, state, filters = {}) {
     if (!can('privacy:manage')) return;
     const universeId = Number(universe.id);
     const headers = universeOf({ universeId });
     const query = new URLSearchParams({ universeId });
     if (state) query.set('status', state);
     const read = async () => {
+      filters.render = null;
       const result = await staffApi(`/api/admin/support/cases?${query}`, { headers });
       if (result.cases.some(row => row.universeId !== universeId || !Number.isSafeInteger(row.id))) {
         throw new Error(t('configuration.settings.unavailable'));
       }
       return result.cases;
     };
-    return loadPanel(target, read, (rows, seen, reload) => {
-      const title = `${t('configuration.support.title')} · ${universe.name}`;
-      target.innerHTML = section(title, dataTable({
-        caption: title, rows, empty: t('configuration.support.empty'), columns: [
-          { label: t('privacy.request'), html: supportDetails },
-          { label: t('configuration.payments.player'), html: row => buyer(row) + supportOrder(row) },
-          { label: t('configuration.payments.state'), html: row => statusChip(supportState(row.status),
-            ({ open: 'warn', reviewing: 'info', resolved: 'good', declined: '' })[row.status]) },
-          { label: t('privacy.asked'), html: row => escapeHtml(when(row.submittedAt)) +
-            (row.category === 'withdrawal' && !supportClosed(row.status)
-              ? '<small>' + escapeHtml(row.emailQueued ? t('configuration.support.queued') : t('configuration.support.manual')) + '</small>'
-              : '') },
-          { label: t('privacy.due'), html: supportDeadline },
-          { label: t('configuration.actions'), html: row => actButton('reply', row.id, t('configuration.support.edit'), supportTitle(row)) }
-        ]
-      }), { text: t('configuration.support.note'), action: actButton('refresh', universeId, t('configuration.refresh')) });
-      wireActions(target, {
-        refresh: reload,
-        reply: id => {
-          const row = rows.find(item => String(item.id) === id);
-          if (!row || !can('privacy:manage')) return;
-          return changeSomething(supportEditor(row, seen, reload));
-        }
-      });
+    return loadPanel(target, read, (cases, seen, refresh) => {
+      const reload = () => {
+        filters.render = null;
+        return refresh();
+      };
+      filters.render = () => {
+        const rows = cases.filter(row => (!filters.category || supportGroup(row) === filters.category)
+          && (!filters.subject || supportSubject(row) === filters.subject));
+        const title = `${t('configuration.support.title')} · ${universe.name}`;
+        target.innerHTML = section(title, dataTable({
+          caption: title, rows, empty: t('configuration.support.empty'), columns: [
+            { label: t('privacy.request'), html: supportDetails },
+            { label: t('configuration.payments.player'), html: row => buyer(row) + supportOrder(row) },
+            { label: t('configuration.payments.state'), html: row => statusChip(supportState(row.status),
+              ({ open: 'warn', reviewing: 'info', resolved: 'good', declined: '' })[row.status]) },
+            { label: t('privacy.asked'), html: row => escapeHtml(when(row.submittedAt)) +
+              (row.category === 'withdrawal' && !supportClosed(row.status)
+                ? '<small>' + escapeHtml(row.emailQueued ? t('configuration.support.queued') : t('configuration.support.manual')) + '</small>'
+                : '') },
+            { label: t('privacy.due'), html: supportDeadline },
+            { label: t('configuration.actions'), html: row => actButton('reply', row.id, t('configuration.support.edit'), supportTitle(row)) }
+          ]
+        }), { text: t('configuration.support.note'), action: actButton('refresh', universeId, t('configuration.refresh')) });
+        wireActions(target, {
+          refresh: reload,
+          reply: id => {
+            const row = rows.find(item => String(item.id) === id);
+            if (!row || !can('privacy:manage')) return;
+            return changeSomething(supportEditor(row, seen, reload));
+          }
+        });
+      };
+      filters.render();
     }, headers);
   }
 
@@ -109,13 +131,37 @@
       panel.innerHTML = `<div class="toolbar"><label for="support-state">${escapeHtml(t('configuration.payments.state'))}
         <select id="support-state"><option value="">${escapeHtml(t('configuration.all'))}</option>
         ${SUPPORT_STATES.map(key => `<option value="${key}">${escapeHtml(supportState(key))}</option>`).join('')}</select>
-        </label></div><div data-cases></div>`;
+        </label>
+        <label for="support-category">${escapeHtml(t('configuration.support.category'))}
+          <select id="support-category">${supportOptions(Object.keys(SUPPORT_TOPICS))}</select></label>
+        <label for="support-subject">${escapeHtml(t('configuration.support.subject'))}
+          <select id="support-subject" disabled>${supportOptions([])}</select></label>
+        </div><div data-cases></div>`;
       const filter = $('#support-state', panel);
+      const category = $('#support-category', panel);
+      const subject = $('#support-subject', panel);
+      let filters;
+      const apply = () => {
+        filters.category = category.value;
+        filters.subject = subject.value;
+        if (filters.render) {
+          filters.render();
+          finish(filters.target);
+        }
+      };
+      category.addEventListener('change', () => {
+        subject.innerHTML = supportOptions(SUPPORT_TOPICS[category.value] || []);
+        subject.disabled = !category.value;
+        subject.value = '';
+        apply();
+      });
+      subject.addEventListener('change', apply);
       const show = () => {
         // A late response from another scope must never populate this table.
         const target = document.createElement('div');
         $('[data-cases]', panel).replaceChildren(target);
-        return supportList(target, universe, filter.value);
+        filters = { target, category: category.value, subject: subject.value };
+        return supportList(target, universe, filter.value, filters);
       };
       filter.addEventListener('change', show);
       return show();

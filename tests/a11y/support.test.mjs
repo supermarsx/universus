@@ -15,8 +15,13 @@ test('withdrawal review is explicit and the saved receipt includes the submitted
   await tab.js(`(async () => {
     const $ = (key,r=document) => r.querySelector(key);
     const t = (name,data) => (${JSON.stringify(labels)}[name] || name).replace('{id}',data?.id);
-    const meta=()=>'', momentOf=String, query=()=>new URLSearchParams('category=withdrawal&order=28');
-    const api=async()=>({cases:[]}), saveFile=blob=>window.download=blob.text();
+    const meta=()=>'', momentOf=String, query=()=>new URLSearchParams(window.search);
+    window.search='category=withdrawal&order=28';
+    const style=document.createElement('style');
+    style.textContent=${JSON.stringify(read('src/styles/components.css'))};
+    document.head.append(style);
+    ${client('picker')}
+    const api=async()=>({cases:[{id:2,category:'refund',status:'resolved',submittedAt:1767225600}]}), saveFile=blob=>window.download=blob.text();
     window.items=[];
     const send=async(path,data)=>{
       items.push([path,data]);
@@ -28,6 +33,7 @@ test('withdrawal review is explicit and the saved receipt includes the submitted
     ${client('social/support')}
     await loadSupport(document.body);
     window.find=$;
+    window.reopen=async value=>{window.search=value;await loadSupport(document.body);return [$('[name=category]').value,$('[name=subject]').value]};
     const fields=$('form').elements;
     fields.fullName.value='Test <em>player</em>';
     fields.confirmationEmail.value='test@example.com';
@@ -46,16 +52,43 @@ test('withdrawal review is explicit and the saved receipt includes the submitted
   await tab.until('!!find("details[open] [data-receipt]")');
   assert.match(await tab.js('find("[role=status]").textContent'), /queued for email/);
   assert.deepEqual(await tab.js('items'), [['/api/support/cases', {
-    category:'withdrawal', orderId:28, details:'Ship skin', fullName:'Test <em>player</em>', confirmationEmail:'test@example.com', contract:'Contract 123'
+    category:'withdrawal', subject:'withdrawal', orderId:28, details:'Ship skin', fullName:'Test <em>player</em>', confirmationEmail:'test@example.com', contract:'Contract 123'
   }]]);
   assert.equal(await tab.js('!!find("details b, details em")'), false);
   const receipt = await tab.js('(find("[data-receipt]").click(),download)');
-  for (const value of ['#12', '2026-01-01T00:00:00.000Z', '#28', 'test@example.com', 'Test <em>player</em>', 'Contract 123', 'Ship skin']) {
+  for (const value of ['#12', '2026-01-01T00:00:00.000Z', 'Sales · Contract withdrawal', '#28', 'test@example.com', 'Test <em>player</em>', 'Contract 123', 'Ship skin']) {
     assert.ok(receipt.includes(value), value);
   }
-  await tab.js('find("[value=privacy]").click()');
+  assert.match(await tab.js('find("details:last-child summary").textContent'), /Sales · Request a refund/);
+  const pick = async (field, label) => {
+    await tab.click('select[name=' + field + ']');
+    const selector = await tab.js(`[...document.querySelectorAll('.field-menu [role=option]')].find(row=>row.textContent===${JSON.stringify(label)})?.id`);
+    assert.ok(selector, label);
+    await tab.click('#' + selector);
+  };
+  await pick('category', 'Privacy (GDPR)');
+  assert.equal(await tab.js('find("[name=subject]").value'), 'other');
+  assert.equal(await tab.js('!!find("[name=subject] [value=withdrawal]")'), false);
+  await pick('subject', 'Access my data');
   await tab.js('find("textarea").value="Copy"');
   await tab.js('find("[type=submit]").click()');
-  assert.deepEqual(await tab.js('items[1][1]'), {category:'privacy',details:'Copy'});
+  assert.deepEqual(await tab.js('items[1][1]'), {category:'privacy',subject:'access',details:'Copy'});
+  assert.match(await tab.js('find("summary").textContent'), /Privacy .*Access my data/);
+  assert.match(await tab.js('(find("[data-receipt]").click(),download)'), /Access my data/);
+  assert.deepEqual(await tab.js('reopen("order=28")'), ['sales', 'other']);
+  assert.deepEqual(await tab.js('reopen("category=sales&subject=payment_error&order=28")'), ['sales', 'payment_error']);
+  await tab.click('[type=submit]');
+  assert.deepEqual(await tab.js('items[2][1]'), {category:'sales',subject:'payment_error',orderId:28});
+  assert.deepEqual(await tab.js('reopen("category=abuse&subject=withdrawal")'), ['abuse', 'other']);
+  await pick('subject','Phishing');
+  await tab.click('[type=submit]');
+  assert.deepEqual(await tab.js('items[3][1]'), {category:'abuse',subject:'phishing'});
+  assert.deepEqual(await tab.js('reopen("category=other&subject=technical")'), ['other','technical']);
+  await tab.click('[data-withdrawal]');
+  assert.equal(await tab.js('document.activeElement.name'), 'contract');
+  assert.equal(await tab.js('find("[name=contract]").required'), true);
+  assert.deepEqual(await tab.js('reopen("category=nonconformity&order=28")'), ['sales','nonconformity']);
+  await tab.click('[type=submit]');
+  assert.deepEqual(await tab.js('items[4][1]'), {category:'nonconformity',subject:'nonconformity',orderId:28});
   assert.deepEqual(tab.errors, []);
 });

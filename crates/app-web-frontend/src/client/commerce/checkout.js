@@ -171,7 +171,9 @@
   }
 
   function orderSupport(order) {
-    return `<a href="/support?order=${id(order.id)}">${escapeHtml(t('page.support'))}</a>
+    const state = orderState(order);
+    const subject = state === 'failed' ? 'payment_error' : state === 'paid_waiting' ? 'missing_delivery' : 'other';
+    return `<a href="/support?category=sales&amp;subject=${subject}&amp;order=${id(order.id)}">${escapeHtml(t('page.support'))}</a>
       <a href="/support?category=withdrawal&amp;order=${id(order.id)}">${escapeHtml(t('social.support.withdrawal'))}</a>`;
   }
 

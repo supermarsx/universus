@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SupportInput {
     pub category: String,
+    pub subject: Option<String>,
     pub order_id: Option<i64>,
     pub contract: Option<String>,
     pub details: Option<String>,
@@ -29,12 +30,54 @@ fn field(text: Option<&str>, max: usize, multiline: bool) -> Result<&str, StaffE
     Ok(value)
 }
 
+fn case_subject<'a>(category: &'a str, requested: Option<&'a str>) -> Result<&'a str, StaffError> {
+    let subject = requested.unwrap_or(match category {
+        "withdrawal" | "refund" | "nonconformity" => category,
+        _ => "other",
+    });
+    let valid = match category {
+        "withdrawal" | "refund" | "nonconformity" => subject == category,
+        "sales" => matches!(
+            subject,
+            "payment_error"
+                | "duplicate_charge"
+                | "missing_delivery"
+                | "unauthorized_charge"
+                | "other"
+        ),
+        "privacy" => matches!(
+            subject,
+            "access"
+                | "correction"
+                | "erasure"
+                | "portability"
+                | "restriction"
+                | "objection"
+                | "consent"
+                | "other"
+        ),
+        "abuse" => matches!(
+            subject,
+            "harassment"
+                | "cheating"
+                | "impersonation"
+                | "phishing"
+                | "spam"
+                | "inappropriate_content"
+                | "other"
+        ),
+        "other" => matches!(subject, "account" | "technical" | "gameplay" | "other"),
+        _ => false,
+    };
+    valid.then_some(subject).ok_or(StaffError::Invalid("input"))
+}
+
 fn valid_status(status: &str) -> bool {
     matches!(status, "open" | "reviewing" | "resolved" | "declined")
 }
 
 const CASE: &str = "jsonb_build_object(
-    'id', c.id, 'category', c.category, 'orderId', c.order_id,
+    'id', c.id, 'category', c.category, 'subject', c.subject, 'orderId', c.order_id,
     'contract', c.contract, 'details', c.details, 'fullName', c.full_name,
     'confirmationEmail', c.confirmation_email, 'emailQueued', c.email_queued, 'status', c.status, 'response', c.response,
     'submittedAt', unix_seconds(c.submitted_at), 'updatedAt', unix_seconds(c.updated_at),
@@ -50,10 +93,8 @@ impl Database {
         let details = field(input.details.as_deref(), 2000, true)?;
         let full_name = field(input.full_name.as_deref(), 150, false)?;
         let email = field(input.confirmation_email.as_deref(), 254, false)?;
-        if !matches!(
-            input.category.as_str(),
-            "withdrawal" | "refund" | "privacy" | "nonconformity" | "other"
-        ) || (input.category == "withdrawal"
+        let subject = case_subject(&input.category, input.subject.as_deref())?;
+        if (input.category == "withdrawal"
             && (full_name.is_empty()
                 || email.is_empty()
                 || (contract.is_empty() && input.order_id.is_none())))
@@ -94,11 +135,12 @@ impl Database {
             &details,
             &full_name,
             &email,
+            &subject,
         ];
         // Serialize double taps and immediate retries on the account lock.
         if let Some(row) = tx.query_opt(&format!("SELECT {CASE} FROM support_cases c WHERE user_id=$1 AND universe_id=$2
             AND category=$3 AND order_id IS NOT DISTINCT FROM $4 AND contract=$5 AND details=$6 AND full_name=$7
-            AND confirmation_email=$8 AND submitted_at > now()-interval '1 minute' ORDER BY id DESC LIMIT 1"), values).await? {
+            AND confirmation_email=$8 AND subject=$9 AND submitted_at > now()-interval '1 minute' ORDER BY id DESC LIMIT 1"), values).await? {
             return Ok(row.get(0));
         }
         if tx.query_one("SELECT count(*) >= 12 FROM support_cases WHERE user_id=$1 AND submitted_at > now()-interval '1 hour'", &[&user]).await?.get::<_,bool>(0) {
@@ -108,9 +150,9 @@ impl Database {
         let mut values = values.to_vec();
         values.push(&queued);
         let receipt:Value = tx.query_one(&format!("INSERT INTO support_cases AS c
-            (user_id,universe_id,category,order_id,contract,details,full_name,confirmation_email,email_queued,due_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $3='privacy' THEN (now() AT TIME ZONE 'UTC' + interval '1 month') AT TIME ZONE 'UTC'
-                WHEN $3 IN ('withdrawal','refund','nonconformity') THEN now()+interval '336 hours' END) RETURNING {CASE}"),&values).await?.get(0);
+            (user_id,universe_id,category,order_id,contract,details,full_name,confirmation_email,subject,email_queued,due_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $3='privacy' THEN (now() AT TIME ZONE 'UTC' + interval '1 month') AT TIME ZONE 'UTC'
+                WHEN $3 IN ('withdrawal','refund','nonconformity','sales') THEN now()+interval '336 hours' END) RETURNING {CASE}"),&values).await?.get(0);
         if let Some(key) = receipt_key {
             let id = receipt["id"].as_i64().ok_or(StaffError::NotFound)?;
             let actor = key.evidence_hmac("communication.actor", "service:support");

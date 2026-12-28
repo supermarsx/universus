@@ -12,9 +12,12 @@ const sample = { id: 33, username: '<player>', universeId: 7, userId: 95, orderI
 
 function fixture(permissions = ['privacy:manage'], cases = [sample]) {
   const calls = [];
+  let mount;
   const env = {
     can: code => permissions.includes(code), apiPrefix: '/ops', t: key => key, clock: { now: () => 202000 },
-    wordFor: (prefix, value) => prefix + '.' + value, registerView: () => {}, statusChip: String,
+    wordFor: (prefix, value) => prefix + '.' + value, registerView: (_, view) => { mount = view; },
+    perUniverse: (panel, render) => render(panel, { id: 7 }), finish: () => {},
+    document: { createElement: () => ({}) }, $: (key, panel) => panel[key], statusChip: String,
     formatDateTime: String, escapeHtml: value => String(value).replaceAll('<', '&lt;').replaceAll('&', '&amp;'),
     actButton: String, section: (heading, html) => heading + html,
     dataTable: ({ rows, columns }) => rows.flatMap(row => columns.map(c => (c.html || c.value)(row))).join(' '),
@@ -23,8 +26,8 @@ function fixture(permissions = ['privacy:manage'], cases = [sample]) {
     wireActions: (target, actions) => { target.actions = actions; }, changeSomething: options => options
   };
   const lines = (common + '\n' + commerce).split('\n').filter(line => /^  const (universeOf|buyer|when|facts) =/.test(line));
-  const setup = new Function(...Object.keys(env), lines.join('\n') + '\n' + source + '\nreturn { supportOrder, supportDeadline, supportList };');
-  return { ...setup(...Object.values(env)), calls };
+  const setup = new Function(...Object.keys(env), lines.join('\n') + '\n' + source + '\nreturn { supportOrder, supportDeadline, supportList, SUPPORT_TOPICS };');
+  return { ...setup(...Object.values(env)), calls, mount };
 }
 
 test('support requires privacy management, validates scope and never links unauthorized payments', async () => {
@@ -67,7 +70,11 @@ test('closing a case requires a visible answer and only requests a scoped suppor
 test('support copy is available in all admin languages', () => {
   for (const tag of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
     const texts = JSON.parse(read('locales/' + tag + '/configuration.json'));
-    for (const key of 'title note empty contract acknowledged updated answer required edit save state.open state.reviewing state.resolved state.declined kind.withdrawal kind.refund kind.nonconformity kind.privacy kind.other'.split(' ')) {
+    const topics = fixture().SUPPORT_TOPICS;
+    for (const key of [...Object.keys(topics), ...Object.values(topics).flat()]) {
+      assert.ok(texts['configuration.support.kind.' + key], tag + ' ' + key);
+    }
+    for (const key of 'category subject title note empty contract acknowledged updated answer required edit save state.open state.reviewing state.resolved state.declined kind.withdrawal kind.refund kind.nonconformity kind.privacy kind.other'.split(' ')) {
       assert.ok(texts['configuration.support.' + key], tag + ' ' + key);
     }
   }
@@ -80,4 +87,47 @@ test('staff distinguish queued receipts from withdrawals needing manual confirma
     await view.supportList(target, { id: 7 }, 'open');
     assert.ok(target.innerHTML.includes(emailQueued ? 'configuration.support.queued' : 'configuration.support.manual'));
   }
+});
+
+test('support topic filters follow the selected category locally, retain scope and include legacy sales', async () => {
+  const cases = ['withdrawal', 'refund', 'nonconformity', 'sales', 'privacy', 'abuse', 'other']
+    .map((category, i) => ({ ...sample, id: i + 1, category, subject: [null, 'refund', null, 'payment_error', 'access', 'spam', 'account'][i] }));
+  const view = fixture(['privacy:manage'], cases);
+  const control = () => ({ value: '', addEventListener(event, fn) { this[event] = fn; } });
+  const state = control(), category = control(), subject = control();
+  let target;
+  const panel = { '#support-state': state, '#support-category': category, '#support-subject': subject,
+    '[data-cases]': { replaceChildren(node) { target = node; } } };
+  await view.mount(panel);
+  const visible = () => [...target.innerHTML.matchAll(/<summary>#(\d+)/g)].map(match => Number(match[1]));
+  assert.match(panel.innerHTML, /id="support-subject" disabled/);
+  category.value = 'sales';
+  category.change();
+  assert.equal(subject.disabled, false);
+  assert.match(subject.innerHTML, /payment_error/);
+  assert.doesNotMatch(subject.innerHTML, /spam/);
+  assert.deepEqual(visible(), [1, 2, 3, 4]);
+  assert.match(target.actions.reply('2').title, /kind.sales.*kind.refund/);
+  subject.value = 'payment_error';
+  subject.change();
+  assert.deepEqual(visible(), [4]);
+  assert.equal(target.actions.reply('2'), undefined);
+  for (const [group, topic, id] of [['privacy', 'access', 5], ['abuse', 'spam', 6], ['other', 'account', 7]]) {
+    category.value = group;
+    category.change();
+    assert.equal(subject.value, '');
+    assert.ok(subject.innerHTML.includes('value="' + topic + '"'));
+    subject.value = topic;
+    subject.change();
+    assert.deepEqual(visible(), [id]);
+  }
+  assert.equal(view.calls.length, 2);
+  state.value = 'open';
+  await state.change();
+  assert.equal(view.calls[3].path, '/api/admin/support/cases?universeId=7&status=open');
+  assert.deepEqual(visible(), [7]);
+  category.value = '';
+  category.change();
+  assert.equal(subject.disabled, true);
+  assert.deepEqual(visible(), [1, 2, 3, 4, 5, 6, 7]);
 });

@@ -1060,15 +1060,13 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   min-width: 0;
 }
-.support-types { padding: 0; border: 0; margin: 0; }
-.support-types legend { margin-bottom: .65rem; font-weight: 700; }
-.stacked-form .support-types label {
-  grid-template-columns: auto 1fr; gap: .6rem; align-items: center;
-  border: 1px solid var(--line); background: var(--tint);
-  color: var(--text); border-radius: var(--radius); padding: .8rem; cursor: pointer;
-}
-.support-types label:first-of-type { color: var(--sun-bright); font-weight: 700; }
-.support-types label:has(:checked) { background: var(--glow); border-color: var(--sun); }
+.support-panel .button-row { justify-content: space-between; gap: .75rem; }
+.support-panel h2 { font-size: 1.15rem; margin: 0; }
+.support-panel [data-withdrawal] { white-space: normal; max-width: 100%; }
+.support-types { align-items: end; gap: .85rem; }
+.support-types select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.support-types label { grid-template-columns: minmax(0, 1fr); font-weight: 600; }
+.support-types option { font-weight: 400; }
 .support-commerce { display: grid; gap: .8rem; }
 .support-panel :is(input, label, textarea, form) { min-width: 0; }
 .support-panel nav, .support-history details { border-top: 1px solid var(--line); padding-block: .8rem; }

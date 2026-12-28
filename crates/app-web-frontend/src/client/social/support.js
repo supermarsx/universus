@@ -7,17 +7,65 @@
     ].join('\n');
   }
 
+  const supportSalesActions = ['withdrawal', 'refund', 'nonconformity'];
+  const supportSubjects = {
+    sales: [...supportSalesActions, 'payment_error', 'duplicate_charge', 'missing_delivery', 'unauthorized_charge', 'other'],
+    privacy: ['access', 'correction', 'erasure', 'portability', 'restriction', 'objection', 'consent', 'other'],
+    abuse: ['harassment', 'cheating', 'impersonation', 'phishing', 'spam', 'inappropriate_content', 'other'],
+    other: ['account', 'technical', 'gameplay', 'other']
+  };
+
   function supportTypes() {
     return {
-      withdrawal: t('social.support.withdrawal'), refund: t('social.support.refund'),
-      nonconformity: t('social.support.nonconformity'), privacy: t('social.support.privacy'),
-      other: t('social.support.other')
+      sales: t('social.support.sales'), privacy: t('social.support.gdpr'),
+      abuse: t('social.support.abuse'), other: t('social.support.miscellaneous')
     };
+  }
+
+  function supportSubjectLabels() {
+    return {
+      withdrawal: t('social.support.withdraw'), refund: t('social.support.refund'),
+      nonconformity: t('social.support.nonconformity'), other: t('social.support.other'),
+      payment_error: t('social.support.payment_error'),
+      duplicate_charge: t('social.support.duplicate_charge'),
+      missing_delivery: t('social.support.missing_delivery'),
+      unauthorized_charge: t('social.support.unauthorized_charge'),
+      access: t('social.support.access'),
+      correction: t('social.support.correction'),
+      erasure: t('social.support.erasure'),
+      portability: t('social.support.portability'),
+      restriction: t('social.support.restriction'),
+      objection: t('social.support.objection'),
+      consent: t('social.support.consent'),
+      harassment: t('social.support.harassment'),
+      cheating: t('social.support.cheating'),
+      impersonation: t('social.support.impersonation'),
+      phishing: t('social.support.phishing'),
+      spam: t('social.support.spam'),
+      inappropriate_content: t('social.support.inappropriate_content'),
+      account: t('social.support.account'),
+      technical: t('social.support.technical'),
+      gameplay: t('social.support.gameplay')
+    };
+  }
+
+  // Older sales cases and links use the action itself as the category.
+  function supportChoice(category, subject, fallback = 'other') {
+    if (supportSalesActions.includes(category)) return { group: 'sales', subject: category };
+    const group = Object.hasOwn(supportSubjects, category) ? category : fallback;
+    return { group, subject: supportSubjects[group].includes(subject) ? subject : 'other' };
+  }
+
+  function supportTitle(item) {
+    const { group, subject } = supportChoice(item.category, item.subject);
+    const label = supportTypes()[group];
+    return !item.subject && group === item.category ? label : `${label} · ${supportSubjectLabels()[subject]}`;
   }
 
   function supportSummary(item) {
     return [
-      item.category === 'withdrawal' ? t('social.support.statement') : supportTypes()[item.category],
+      supportTitle(item),
+      item.category === 'withdrawal' && t('social.support.statement'),
       item.fullName && `${t('social.support.name')} — ${item.fullName}`,
       item.confirmationEmail && `${t('social.support.email')} — ${item.confirmationEmail}`,
       item.orderId && `${t('commerce.order.number')} — #${item.orderId}`,
@@ -42,8 +90,12 @@
     const e = escapeHtml;
     root.innerHTML = `<section class="panel support-panel">
       <form method="post" class="stacked-form" autocomplete="off">
-        <fieldset class="support-types"><legend>${e(t('social.support.topic'))}</legend>
-        ${Object.entries(types).map(([key, label]) => `<label><input type="radio" name="category" value="${key}"><span>${e(label)}</span></label>`).join('')}</fieldset>
+        <div class="button-row"><h2>${e(t('social.support.topic'))}</h2>
+          <button type="button" data-withdrawal>${e(t('social.support.withdrawal'))}</button></div>
+        <div class="support-types">
+          <label>${e(t('social.support.category'))}<select name="category">${Object.entries(types).map(([key, label]) => `<option value="${key}">${e(label)}</option>`).join('')}</select></label>
+          <label>${e(t('social.support.subject'))}<select name="subject"></select></label>
+        </div>
         <div class="support-commerce">
           ${order ? `<p><a href="/shop?order=${order}">${e(t('commerce.order.number'))} #${order}</a></p>` : ''}
           <label>${e(t('social.support.contract'))}<input name="contract" maxlength="240" type="text"></label>
@@ -59,7 +111,7 @@
         <div><button type="submit"></button></div>
         <p role="status" tabindex="-1"></p>
       </form>
-      <nav class="button-row" aria-label="${e(types.privacy)}"><a href="/account/privacy#privacy-export">${e(t('account.privacy.export'))}</a>
+      <nav class="button-row" aria-label="${e(t('social.support.privacy'))}"><a href="/account/privacy#privacy-export">${e(t('account.privacy.export'))}</a>
         <a href="/account/privacy#privacy-erasure">${e(t('account.privacy.erase'))}</a></nav>
     </section>
     <section class="panel support-history">
@@ -74,9 +126,13 @@
     const refresh = $('[data-refresh-cases]', root);
     let records = [], revision = 0;
     function selectTopic() {
-      const kind = fields.category.value;
-      const withdrawal = kind === 'withdrawal';
-      const purchase = withdrawal || kind === 'refund' || kind === 'nonconformity';
+      const purchase = fields.category.value === 'sales';
+      const withdrawal = purchase && fields.subject.value === 'withdrawal';
+      const hint = fields.category.value === 'abuse' ? t('social.support.abuse_tip')
+        : fields.category.value === 'privacy' ? t('social.support.privacy_tip')
+        : withdrawal ? t('social.support.withdraw_tip')
+        : purchase && !order ? t('social.support.sales_tip') : '';
+      $('#case-tip', form).textContent = [hint, t('social.support.tip')].filter(Boolean).join(' ');
       $('.support-commerce', form).hidden = !purchase;
       $('.support-contact', form).hidden = !withdrawal;
       fields.fullName.disabled = fields.confirmationEmail.disabled = !withdrawal;
@@ -85,16 +141,28 @@
       fields.contract.required = withdrawal && !order;
       submit.textContent = withdrawal ? t('social.support.review') : t('social.messages.send');
     }
-    fields.category.value = Object.hasOwn(types, params.get('category')) ? params.get('category') : order ? 'refund' : 'other';
-    selectTopic();
-    form.addEventListener('change', selectTopic);
+    function choose({ group, subject }) {
+      fields.category.value = group;
+      const labels = supportSubjectLabels();
+      fields.subject.replaceChildren(...supportSubjects[group].map(key => new Option(labels[key], key)));
+      fields.subject.value = subject;
+      selectTopic();
+    }
+    choose(supportChoice(params.get('category'), params.get('subject'), order ? 'sales' : 'other'));
+    fields.category.addEventListener('change', () => choose(supportChoice(fields.category.value)));
+    fields.subject.addEventListener('change', selectTopic);
+    $('[data-withdrawal]', form).addEventListener('click', () => {
+      choose(supportChoice('withdrawal'));
+      feedback.textContent = '';
+      (order ? fields.fullName : fields.contract).focus();
+    });
     form.addEventListener('input', ({ target }) => {
       target.setCustomValidity('');
       feedback.textContent = '';
     });
     function draw(recent = null) {
       list.innerHTML = records.map((item, index) => `<details${item.id === recent ? ' open' : ''}>
-        <summary>#${e(item.id)} · ${e(types[item.category])} <span class="status-chip">${e(status[item.status])}</span> ${momentOf(item.submittedAt)}</summary>
+        <summary>#${e(item.id)} · ${e(supportTitle(item))} <span class="status-chip">${e(status[item.status])}</span> ${momentOf(item.submittedAt)}</summary>
         <p class="support-copy">${e(supportSummary(item))}</p>
         ${item.dueAt && ['open', 'reviewing'].includes(item.status) ? `<p>${e(t('social.support.due'))} ${momentOf(item.dueAt)}</p>` : ''}
         ${item.response ? `<h3>${e(t('social.support.response'))} · ${momentOf(item.updatedAt)}</h3><p class="support-copy">${e(item.response)}</p>` : ''}
@@ -124,7 +192,10 @@
     form.addEventListener('submit', event => {
       event.preventDefault();
       withButtonLock(submit, async () => {
-        const body = { category: fields.category.value };
+        const choice = supportChoice(fields.category.value, fields.subject.value);
+        const { group, subject } = choice;
+        const category = group === 'sales' && supportSalesActions.includes(subject) ? subject : group;
+        const body = { category, subject };
         for (const field of [fields.fullName, fields.confirmationEmail, fields.contract, fields.details]) {
           if (field.disabled) continue;
           if (!field.value.trim() && field.required) {
@@ -147,8 +218,7 @@
           records = [result.case, ...records.filter(item => item.id !== result.case.id)];
           draw(result.case.id);
           form.reset();
-          fields.category.value = body.category;
-          selectTopic();
+          choose(choice);
           feedback.textContent = t('social.support.received', { id: result.case.id });
           if (body.category === 'withdrawal') {
             feedback.textContent += ' ' + (result.case.emailQueued ? t('social.support.queued') : t('social.support.not_queued'));

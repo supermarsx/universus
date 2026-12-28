@@ -2,6 +2,19 @@
 
 Players open **Support** from the sidebar or choose a purchase in Shop history. Staff open **Player support** in Admin and select the correct universe. Access requires `privacy:manage`. Payment review and refund execution have separate permissions. Keep staff permissions narrow and use test providers during setup.
 
+## Routing a request
+
+Select a category first, then a subject. Each category has an **Other** option. The general category covers requests outside sales, data protection and abuse. Filter by universe, status, category and subject in the staff inbox. A filter only changes the list you see.
+
+| Category | Typical subjects | What to check first |
+| --- | --- | --- |
+| Sales | Refund, withdrawal, faulty content, payment error, duplicate or unrecognised charge, missing delivery | Start with the order and provider history. Preserve the time of any withdrawal notice even if it arrived under a different subject. |
+| Privacy and GDPR | Access, correction, erasure, portability, restriction, objection, consent | Check the account, identity and request date. A support ticket alone does not perform the requested account action. |
+| Abuse | Harassment, cheating, impersonation, phishing, spam, inappropriate content | Record the affected universe, player or message reference and approximate time. Use the moderation process and keep reporter details private. |
+| Other | Account help, technical issues, gameplay and general enquiries | Ask for the minimum information needed to reproduce the issue. |
+
+Review the text of every request. A player may select an unexpected category or submit a request that covers several rights. Apply deadlines from the original contact and involve the appropriate team.
+
 ## Before selling
 
 - Publish the seller’s legal identity, geographical address, working contact channels, tax-inclusive prices, delivery terms, complaint process, applicable dispute resolution channels, privacy notice and returns policy. Put a working contact on receipts and provide a route for people who cannot sign in. Check both the built-in policy and any configured external policy on mobile.

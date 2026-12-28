@@ -1499,7 +1499,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("supportCases", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()
-        .codes(&["category", "status"]),
+        .codes(&["category", "subject", "status"]),
     table("player_relationships", "Player friendship requests, friendships and declarations of war.")
         .people(&["user_id", "other_id"])
         .rows("relationships", "user_id = $1 OR other_id = $1", &["user_public", "other_public"])

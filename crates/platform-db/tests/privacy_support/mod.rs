@@ -197,6 +197,7 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("communication_control_events", "action", "'verified'"),
     ("communication_control_events", "category", "NULL"),
     ("support_cases", "category", "'other'"),
+    ("support_cases", "subject", "'other'"),
     (
         "communication_outbox",
         "payload_identity",
