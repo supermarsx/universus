@@ -844,6 +844,20 @@ test('season notices show the localized cosmetic, paid amount and duplicate stat
   assert.doesNotMatch(duplicate, /Dark Matter/);
 });
 
+test('overview links to the daily reward without claiming it', () => {
+  const { checkInShortcut } = functions(['commerce/shared.js','social/players.js'], ['checkInShortcut']);
+  const state = { enabled: true, amount: 25, claimed: false };
+  assert.equal(checkInShortcut({enabled:false}), '');
+  const open = checkInShortcut(state);
+  assert.ok(open.includes('href="/achievements?check-in=1"'));
+  assert.match(open, /Claim reward/);
+  assert.match(open, /25/);
+  assert.doesNotMatch(open, /data-claim-day/);
+  const closed = checkInShortcut({...state, claimed:true});
+  assert.match(closed, /Claimed today/);
+  assert.doesNotMatch(closed, /Claim reward/);
+});
+
 test('daily check-in previews, bonus and redeemed state keep one explicit claim action', () => {
   const { checkInPanel } = functions(['commerce/shared.js','social/players.js'], ['checkInPanel'], { statusChip: String });
   const state = { enabled: true, day: '2026-12-27', amount: 10, bonus: 5, claimed: false };

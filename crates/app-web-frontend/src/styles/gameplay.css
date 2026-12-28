@@ -9,6 +9,15 @@
 
 /* Parts of a page. */
 .play-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem); gap: var(--gap); align-items: start; margin-block-start: var(--gap); }
+.daily-link {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .8rem;
+  padding: .65rem var(--pad); background: var(--deck); color: inherit;
+  border: 1px solid var(--edge); border-radius: var(--radius); text-decoration: none;
+}
+.daily-link:hover, .daily-link:focus-visible { border-color: var(--sun); text-decoration: none; }
+.daily-link .daily-state { margin-inline-start: auto; display: inline-flex; align-items: center; gap: .35rem; font-size: var(--text-s); color: var(--sun); }
+.daily-link.is-claimed .daily-state { color: var(--good); }
+.daily-link .turn-on { display: inline-flex; color: var(--muted); }
 .play-main, .play-side { display: grid; gap: var(--gap); min-width: 0; }
 .play-main > .panel, .play-side > .panel, .play-top > .panel { margin: 0; }
 .play-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 22rem); gap: var(--gap); align-items: stretch; }

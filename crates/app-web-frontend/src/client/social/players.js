@@ -255,6 +255,16 @@
     }
   }
 
+  function checkInShortcut(status) {
+    if (!status.enabled) return '';
+    const action = status.claimed ? icon('check') + escapeHtml(t('social.check_in.done'))
+      : escapeHtml(t('social.check_in.claim'));
+    return `<a href="/achievements?check-in=1" class="daily-link${status.claimed ? ' is-claimed' : ''}">
+      <strong>${escapeHtml(t('commerce.ledger_kind.daily_check_in'))}</strong>
+      ${darkMatter(status.amount)}
+      <span class="daily-state">${action}<span class="turn-on">${icon('chevron')}</span></span></a>`;
+  }
+
   function checkInPanel(status) {
     if (!status.enabled) return '';
     const bonus = !status.claimed && status.bonus > 0
@@ -270,6 +280,8 @@
   function showCheckIn(root) {
     const target = $('[data-check-in]', root);
     if (!target || meta('staff-view')) return;
+    const compact = target.hasAttribute('data-daily-shortcut');
+    const jump = !compact && query().get('check-in') === '1';
     const endpoint = '/api/achievements/check-in';
     let timer;
     let revision = 0;
@@ -278,20 +290,34 @@
       try {
         const status = day ? await send(endpoint, { day }) : await api(endpoint, { fresh: true });
         if (mine !== revision || !target.isConnected) return;
-        target.innerHTML = checkInPanel(status);
+        target.innerHTML = compact ? checkInShortcut(status) : checkInPanel(status);
+        target.hidden = !status.enabled;
         const button = $('[data-claim-day]', target);
         if (button) button.addEventListener('click', () => withButtonLock(button, () => update(status.day)));
+        if (jump && status.enabled && !root.dataset.dailyOpened) {
+          root.dataset.dailyOpened = 'true';
+          target.scrollIntoView({ block: 'nearest' });
+          (button || target).focus({ preventScroll: true });
+        }
         if (day && status.claimed) shell.refresh();
         if (day) (button || target).focus({ preventScroll: true });
         clearTimeout(timer);
         timer = setTimeout(() => update(), 86401000 - serverNow() % 86400000);
       } catch (error) {
         if (mine !== revision || !target.isConnected) return;
+        if (compact) {
+          target.hidden = true;
+          timer = setTimeout(() => update(), 60000);
+          return;
+        }
+        target.hidden = false;
         if (day) tellRefusal(error);
         else failure(target, error, () => update());
       }
     }
-    whenLeft(root, () => { revision++; clearTimeout(timer); });
+    root._stopDaily?.();
+    const stop = root._stopDaily = () => { revision++; clearTimeout(timer); };
+    whenLeft(root, stop);
     update();
   }
 

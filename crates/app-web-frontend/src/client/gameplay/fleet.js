@@ -237,7 +237,7 @@
           if (kept.nodeValue !== next.nodeValue) kept.nodeValue = next.nodeValue;
           continue;
         }
-        if (kept.matches('[data-homeworld], [data-player-events], #rename-planet-form, [data-pending="true"]')) continue;
+        if (kept.matches('[data-homeworld], [data-player-events], [data-daily-shortcut], #rename-planet-form, [data-pending="true"]')) continue;
         if (kept.isEqualNode(next)) continue;
         for (const attr of [...kept.attributes]) {
           if (!next.hasAttribute(attr.name) && attr.name !== 'open') kept.removeAttribute(attr.name);
