@@ -277,6 +277,13 @@ html:has(body.app.admin) { scroll-padding-block-end: calc(var(--admin-bottom, 3r
 .bot-plan:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .9rem; align-items: start; }
 .bot-plan > :not(.field) { grid-column: 1 / -1; }
 .bot-plan .field { min-width: 0; }
+.bot-plan .field-group { min-inline-size: 0; }
+.bot-pair:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .65rem; padding-block: .6rem; border-top: 1px solid var(--line); }
+.bot-name-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .375rem; }
+.bot-name-entry input { min-width: 0; }
+.bot-name-entry button { min-width: 2.75rem; min-height: 2.75rem; padding: .375rem; }
+.bot-name-entry svg, .bot-choices svg { flex: none; vertical-align: middle; }
+.bot-choices svg { margin-inline-end: .375rem; }
 .bot-choices { display: flex; flex-wrap: wrap; gap: .35rem; }
 .bot-choices button { flex: 1; min-height: 2rem; padding: .3rem .5rem; }
 .bot-choices [aria-pressed=true] { border-color: var(--good); background: color-mix(in srgb, var(--good) 14%, var(--surface)); }

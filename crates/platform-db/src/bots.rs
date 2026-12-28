@@ -894,6 +894,7 @@ pub struct BotRow {
     pub state: String,
     pub score: i64,
     pub planets: i64,
+    pub worlds: Vec<Value>,
     pub turns: i64,
     pub next_turn_at_unix: i64,
     pub last_turn_at_unix: Option<i64>,
@@ -942,7 +943,10 @@ impl Database {
             .query(
                 "SELECT bot.*, account.username, account.show_bot_badge, account.universe_id,
                         COALESCE(score.total_score, 0)::BIGINT AS score,
-                        (SELECT COUNT(*) FROM planets WHERE user_id = bot.user_id) AS planets,
+                        ARRAY(SELECT jsonb_build_object('id', p.id, 'name', p.name,
+                                  'galaxy', p.galaxy, 'system', p.system, 'position', p.position)
+                              FROM planets p WHERE p.user_id = bot.user_id
+                              ORDER BY p.id) AS worlds,
                         EXTRACT(EPOCH FROM bot.next_turn_at)::BIGINT AS next_turn_at_unix,
                         EXTRACT(EPOCH FROM bot.last_turn_at)::BIGINT AS last_turn_at_unix
                  FROM bots AS bot
@@ -957,24 +961,28 @@ impl Database {
             .await
             .map(|rows| {
                 rows.iter()
-                    .map(|row| BotRow {
-                        user_id: row.get("user_id"),
-                        username: row.get("username"),
-                        show_badge: row.get("show_bot_badge"),
-                        universe_id: row.get("universe_id"),
-                        personality: row.get("personality"),
-                        difficulty: row.get("difficulty"),
-                        active_from_hour: row.get("active_from_hour"),
-                        active_hours: row.get("active_hours"),
-                        actions_per_hour: row.get("actions_per_hour"),
-                        state: row.get("state"),
-                        score: row.get("score"),
-                        planets: row.get("planets"),
-                        turns: row.get("turns"),
-                        next_turn_at_unix: row.get("next_turn_at_unix"),
-                        last_turn_at_unix: row.get("last_turn_at_unix"),
-                        failures: row.get("failures"),
-                        last_error: row.get("last_error"),
+                    .map(|row| {
+                        let worlds: Vec<Value> = row.get("worlds");
+                        BotRow {
+                            user_id: row.get("user_id"),
+                            username: row.get("username"),
+                            show_badge: row.get("show_bot_badge"),
+                            universe_id: row.get("universe_id"),
+                            personality: row.get("personality"),
+                            difficulty: row.get("difficulty"),
+                            active_from_hour: row.get("active_from_hour"),
+                            active_hours: row.get("active_hours"),
+                            actions_per_hour: row.get("actions_per_hour"),
+                            state: row.get("state"),
+                            score: row.get("score"),
+                            planets: worlds.len() as i64,
+                            worlds,
+                            turns: row.get("turns"),
+                            next_turn_at_unix: row.get("next_turn_at_unix"),
+                            last_turn_at_unix: row.get("last_turn_at_unix"),
+                            failures: row.get("failures"),
+                            last_error: row.get("last_error"),
+                        }
                     })
                     .collect()
             })

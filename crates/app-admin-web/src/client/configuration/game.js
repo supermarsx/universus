@@ -1126,8 +1126,8 @@
     return false;
   }
 
-  function generateBotNames(previous, count, suggested) {
-    const taken = new Set(previous.map(name => name.toLowerCase()));
+  function generateBotNames(previous, count, suggested, excluded = []) {
+    const taken = new Set([...excluded, ...previous.map(name => name.toLowerCase())]);
     const next = new Set();
     const pick = pool => pool[Math.floor(Math.random() * pool.length)];
     function draw() {
@@ -1183,12 +1183,9 @@
       <div class="bot-clock" aria-hidden="true">${'<i></i>'.repeat(24)}</div>
       <div class="bot-ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
     </div>`);
-    const names = input('usernames');
-    let suggested = new Set();
-    if (names) {
-      names.insertAdjacentHTML('afterend', `<div class="bot-choices"><button type="button" class="secondary" data-fill-names>${label('fill_names')}</button><button type="button" class="secondary" data-generate-names>${label('generate_names')}</button></div><p class="field-hint">${label('generate_hint')}</p>`);
-      $('.bot-window', form).insertAdjacentHTML('beforeend', `<details><summary>${label('preview')}</summary><ol data-bot-preview></ol></details>`);
-    }
+    const renderNames = wireBotNames(form);
+    const names = $('[data-bot-pairs]', form);
+    if (names) $('.bot-window', form).insertAdjacentHTML('beforeend', `<details><summary>${label('preview')}</summary><ol data-bot-preview></ol></details>`);
     const hour = n => String(n % 24).padStart(2, '0') + ':00';
     const render = () => {
       const count = input('count')?.valueAsNumber ?? 1;
@@ -1198,17 +1195,11 @@
       const step = input('staggerHours')?.valueAsNumber ?? 0;
       const starts = Array.from({ length: valid ? Math.min(50, count) : 0 }, (_, i) => (start + i * step) % 24);
       if (names) {
-        const list = botNames(names.value);
-        const canFill = Number.isInteger(count) && count > list.length && count <= 50;
-        const canReroll = list.some(name => suggested.has(name));
-        const generate = $('[data-generate-names]', form);
-        generate.textContent = canReroll ? t('configuration.bots.reroll_names') : t('configuration.bots.generate_names');
-        generate.disabled = !(canFill || canReroll && count === list.length && count <= 50);
-        $('[data-fill-names]', form).disabled = !canFill;
+        const list = renderNames(count);
         $('[data-bot-preview]', form).replaceChildren(...starts.map((from, i) => {
           const item = document.createElement('li');
           const window = hours === 24 ? '00:00 - 24:00' : hour(from) + ' - ' + hour(from + hours);
-          item.textContent = (list[i] || t('configuration.bots.auto_name')) + (input('showBadge').checked ? '\u2026 [BOT]  ' : '\u2026  ') + window + ' UTC';
+          item.textContent = (list[i] || t('configuration.bots.auto_name')) + (input('showBadge').checked ? ' [BOT]  ' : '  ') + window + ' UTC';
           return item;
         }));
       }
@@ -1222,22 +1213,145 @@
     };
     form.addEventListener('click', event => {
       const { preset, size } = event.target.dataset;
-      if (event.target.hasAttribute('data-generate-names')) {
-        const batch = generateBotNames(botNames(names.value), input('count').valueAsNumber, suggested);
-        suggested = batch.suggested;
-        names.value = batch.result.join('\n');
-      } else if (event.target.hasAttribute('data-fill-names')) {
-        const previous = botNames(names.value);
-        const filled = completeBotNames(previous, input('count').valueAsNumber);
-        for (const name of filled.slice(previous.length)) suggested.add(name);
-        names.value = filled.join('\n');
-      } else if (size) input('count').value = size;
+      if (size) input('count').value = size;
       else if (preset) settings.forEach((key, i) => { input(key).value = presets[preset][i]; });
       else return;
       form.dispatchEvent(new Event('input'));
     });
     form.addEventListener('input', render);
     render();
+  }
+
+
+  const botNameText = key => t('configuration.bots.' + key);
+  const botAuto = () => botNameText('auto_name');
+  const botWorldKey = world => 'planet_' + world.id;
+  const botPlainName = bot => bot.username.replace(/ \[BOT\]$/, '');
+  const validBotWorld = name => Array.from(name).length <= 32 && !/\p{Cc}/u.test(name);
+  const validBotUser = name => !name || (/^[a-zA-Z0-9_-]{3,32}$/.test(name) && !reservedBotName(name));
+
+  function botPairProblem(rows) {
+    const names = rows.map(row => row.username).filter(Boolean);
+    if (!names.every(validBotUser) || new Set(names.map(s => s.toLowerCase())).size !== names.length) return botNameText('names_error');
+    return rows.some(row => !validBotWorld(row.planetName)) ? botNameText('world_error') : '';
+  }
+  function botCreation({ names, ...settings }) {
+    return { ...settings, exactUsernames: true, usernames: names.map(row => row.username), planetNames: names.map(row => row.planetName) };
+  }
+
+  function botEditNames(bot) {
+    return { username: botPlainName(bot), ...Object.fromEntries((bot.worlds || []).map(world => [botWorldKey(world), world.name])) };
+  }
+  function botNameFields(bot) {
+    const optional = { optional: true, none: botAuto(), placeholder: botAuto() };
+    return [
+      { ...optional, name: 'username', label: botNameText('username'), max: 32, hint: botNameText('edit_hint'),
+        check: value => value === botPlainName(bot) || validBotUser(value) ? '' : botNameText('names_error') },
+      ...(bot.worlds || []).map(world => ({ ...optional, name: botWorldKey(world), max: 64,
+        label: botNameText('world') + ' [' + [world.galaxy, world.system, world.position].join(':') + ']',
+        check: value => validBotWorld(value) ? '' : botNameText('world_error') }))
+    ];
+  }
+  function botConfiguration(values, bot) {
+    const { username, ...settings } = values;
+    if ((username ?? '') !== botPlainName(bot)) settings.username = username ?? '';
+    const changed = [];
+    for (const world of bot.worlds || []) {
+      const field = botWorldKey(world);
+      if (Object.hasOwn(settings, field) && (settings[field] ?? '') !== world.name) changed.push({ id: world.id, name: settings[field] ?? '' });
+      delete settings[field];
+    }
+    if (changed.length) settings.planetNames = changed;
+    return settings;
+  }
+
+  const botDie = '<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="2" y="2" width="20" height="20" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7" cy="7" r="1.7"/><circle cx="7" cy="17" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="17" cy="7" r="1.7"/><circle cx="17" cy="17" r="1.7"/></svg>';
+  function botRollButton(id, label) {
+    const title = escapeHtml(botNameText('randomize') + ' · ' + label);
+    return `<button type="button" class="secondary" data-bot-roll="${id}" title="${title}" aria-label="${title}">${botDie}</button>`;
+  }
+  function botPair(index) {
+    const field = (kind, max) => {
+      const id = 'bot-' + kind + '-' + index;
+      const label = botNameText(kind) + ' ' + (index + 1);
+      return `<div class="field"><label for="${id}">${escapeHtml(label)}</label><div class="bot-name-entry">
+        <input id="${id}" data-bot-name="${kind}" autocomplete="off" spellcheck="false" maxlength="${max}" placeholder="${escapeHtml(botAuto())}">
+        ${botRollButton(id, label)}</div></div>`;
+    };
+    return `<div class="bot-pair">${field('username', 32)}${field('homeworld', 64)}</div>`;
+  }
+  FIELD_TYPES.botPairs = {
+    group: true,
+    input: () => `<div class="bot-choices"><button type="button" class="secondary" data-fill-names>${escapeHtml(botNameText('fill_names'))}</button>
+      <button type="button" class="secondary" data-generate-names>${botDie}<span></span></button></div>
+      <p class="field-hint">${escapeHtml(botNameText('generate_hint'))}</p><div data-bot-pairs></div>`,
+    read: (_, node) => $$('.bot-pair:not([hidden])', node).map(row => ({
+      username: $('[data-bot-name="username"]', row).value.trim(),
+      planetName: $('[data-bot-name="homeworld"]', row).value.trim()
+    })),
+    problem: (_, node, rows) => botPairProblem(rows),
+    show: (_, rows) => rows.map(({ username, planetName }, i) => (i + 1) + '. ' + (username || botAuto()) + ' / ' + (planetName || botAuto())).join(' · ')
+  };
+  function randomBotWorld(excluded) {
+    const stems = 'vega orion vesta aster nova luna lyra mira nora cobalt sol elara ember ardent helios iris terra cassini zephyr opal'.split(' ');
+    const suffixes = 'prime reach haven vale bay point rise arc minor'.split(' ');
+    const cap = name => name[0].toUpperCase() + name.slice(1);
+    const pool = stems.flatMap(stem => suffixes.map(suffix => cap(stem) + ' ' + cap(suffix))).filter(name => !excluded.has(name.toLowerCase()));
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  function botRoll(fields, shouldChange) {
+    const excluded = new Set(fields.map(field => field.value.trim().toLowerCase()));
+    for (const field of fields) {
+      if (!shouldChange(field)) continue;
+      const name = field.dataset.botName === 'username'
+        ? generateBotNames([], 1, new Set(), excluded).result[0] : randomBotWorld(excluded);
+      if (!name) continue;
+      field.value = name;
+      field.dataset.suggestion = name;
+      excluded.add(name.toLowerCase());
+    }
+  }
+
+  function wireBotNames(form) {
+    const pairs = $('[data-bot-pairs]', form);
+    const username = form.elements.namedItem('username');
+    if (!pairs && !username) return () => [];
+    if (username) {
+      for (const field of $$('input[name="username"], input[name^="planet_"]', form)) {
+        const label = field.labels[0].textContent;
+        const wrap = document.createElement('div');
+        wrap.className = 'bot-name-entry';
+        field.before(wrap);
+        wrap.append(field);
+        field.dataset.botName = field === username ? 'username' : 'world';
+        wrap.insertAdjacentHTML('beforeend', botRollButton(field.id, label));
+      }
+      username.closest('.field').insertAdjacentHTML('beforebegin', `<div class="bot-choices"><button type="button" class="secondary" data-roll-all>${botDie}${escapeHtml(botNameText('roll_all'))}</button></div>`);
+    }
+    const fields = () => $$('[data-bot-name]', form).filter(field => !field.closest('.bot-pair[hidden]'));
+    form.addEventListener('input', event => { if (event.target.matches?.('[data-bot-name]')) delete event.target.dataset.suggestion; });
+    form.addEventListener('click', event => {
+      const button = event.target.closest('[data-bot-roll], [data-roll-all], [data-fill-names], [data-generate-names]');
+      if (!button) return;
+      const specific = button.dataset.botRoll;
+      botRoll(fields(), field => specific ? field.id === specific : button.hasAttribute('data-roll-all') || !field.value.trim()
+        || button.hasAttribute('data-generate-names') && field.dataset.suggestion === field.value);
+      form.dispatchEvent(new Event('input'));
+    });
+    return count => {
+      if (!pairs) return [username.value.trim()];
+      const amount = Number.isInteger(count) && count > 0 && count <= 50 ? count : 0;
+      while (pairs.children.length < amount) pairs.insertAdjacentHTML('beforeend', botPair(pairs.children.length));
+      Array.from(pairs.children).forEach((row, i) => { row.hidden = i >= amount; });
+      const visible = fields();
+      const empty = visible.some(field => !field.value.trim());
+      const reroll = visible.some(field => field.dataset.suggestion === field.value);
+      const generate = $('[data-generate-names]', form);
+      $('span', generate).textContent = botNameText(reroll ? 'reroll_names' : 'generate_names');
+      generate.disabled = !empty && !reroll;
+      $('[data-fill-names]', form).disabled = !empty;
+      return visible.filter(field => field.dataset.botName === 'username').map(field => field.value.trim());
+    };
   }
 
   // Account ids are local to a shard. Keep the same identity for selection and row actions.
@@ -1438,12 +1552,12 @@
             { name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions(), optional: true, none: t('configuration.bots.mixed') },
             ...botFields(),
             { name: 'staggerHours', label: t('configuration.bots.stagger'), type: 'whole', min: 0, max: 23, hint: t('configuration.bots.stagger_hint') },
-            { name: 'usernames', label: t('configuration.bots.names'), type: 'lines', optional: true, hint: t('configuration.bots.names_hint'),
-              check: () => botNamesValid(botNames($('#edit-usernames').value), $('#edit-count').valueAsNumber) ? '' : t('configuration.bots.names_error') }
+            { name: 'names', label: t('configuration.bots.names'), type: 'botPairs', hint: t('configuration.bots.names_hint') }
           ],
           wire: planBots,
-          values: { count: 5, showBadge: true, usernames: [], staggerHours: 0, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
-          request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...values } })
+          values: { count: 5, showBadge: true, names: [], staggerHours: 0, personality: null, difficulty: 5, activeFromHour: 0, activeHours: 24, actionsPerHour: 6 },
+          wrong: ({ code }) => ['username', 'usernames', 'username_taken', 'planet_names'].includes(code) ? 'names' : code,
+          request: (values) => ({ path: '/api/admin/bots', body: { universeId: Number(id), ...botCreation(values) } })
         }, t('configuration.bots.created')),
         pause: pause(true),
         resume: pause(false),
@@ -1515,7 +1629,7 @@
         $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; bots(); }));
         const clearSelection = botSelection(list, found, selected);
         const find = (id) => found.find((bot) => botKey(bot) === id);
-        const pick = (bot) => ({ showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
+        const pick = (bot) => ({ ...botEditNames(bot), showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
         const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
           title: `${title}: ${find(id).username}`, command: true, seen, shard: shardOf(find(id)), reload: both, confirm: title,
           rows: [[t('configuration.bots.state'), t(`configuration.bots.state.${find(id).state}`), t(`configuration.bots.state.${to}`)]],
@@ -1533,16 +1647,24 @@
             if (bot?.canViewGame) return openPlayerView(bot);
           },
           turns: (id) => showBotTurns(find(id)),
-          edit: (id) => changeSomething({
-            title: `${t('configuration.change')}: ${find(id).username}`, command: true, seen, reload, shard: shardOf(find(id)),
-            fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields()],
-            wire: planBots, values: pick(find(id)),
-            request: (values) => ({ path: `/api/admin/bots/${find(id).id}`, method: 'PATCH', body: values }),
-            current: async () => {
-              const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${find(id).id - 1}`, { headers: shardOf(find(id)) });
-              return pick(now[0]);
-            }
-          }),
+          edit: (id) => {
+            let bot = find(id);
+            return changeSomething({
+              title: `${t('configuration.change')}: ${bot.username}`, command: true, seen, reload, shard: shardOf(bot),
+              fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields(), ...botNameFields(bot)],
+              wire: planBots, values: pick(bot),
+              wrong: ({ code }) => code === 'username_taken' || code === 'usernames' ? 'username' : code,
+              request: (values) => ({ path: `/api/admin/bots/${bot.id}`, method: 'PATCH', body: botConfiguration(values, bot) }),
+              current: async () => {
+                const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${bot.id - 1}`, { headers: shardOf(bot) });
+                if (now[0]?.id !== bot.id || !manageableBot(now[0]) || (bot.worlds || []).some(world => !now[0].worlds?.some(item => item.id === world.id))) {
+                  throw new Error(t('shell.error.not_found'));
+                }
+                bot = now[0];
+                return pick(bot);
+              }
+            });
+          },
           pause: stateChange('pause', t('configuration.bots.pause_one'), 'paused'),
           resume: stateChange('resume', t('configuration.bots.resume_one'), 'active'),
           remove: stateChange('remove', t('configuration.bots.remove'), 'removing', { danger: true, text: t('configuration.bots.remove_text') })

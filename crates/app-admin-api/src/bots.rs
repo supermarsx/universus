@@ -133,6 +133,7 @@ async fn list(
                 "state": bot.state,
                 "score": bot.score,
                 "planets": bot.planets,
+                "worlds": bot.worlds,
                 "turns": bot.turns,
                 "nextTurnAt": bot.next_turn_at_unix,
                 "lastTurnAt": bot.last_turn_at_unix,
@@ -213,6 +214,10 @@ struct CreateBody {
     #[serde(default)]
     usernames: Vec<String>,
     #[serde(default)]
+    exact_usernames: bool,
+    #[serde(default)]
+    planet_names: Vec<String>,
+    #[serde(default)]
     stagger_hours: i16,
     universe_id: i64,
     count: i32,
@@ -240,6 +245,8 @@ async fn create(
             settings: NewBots {
                 show_badge: body.show_badge.unwrap_or(true),
                 usernames: body.usernames,
+                exact_usernames: body.exact_usernames,
+                planet_names: body.planet_names,
                 stagger_hours: body.stagger_hours,
                 personality: body.personality,
                 difficulty: body.difficulty,
@@ -254,7 +261,17 @@ async fn create(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PlanetName {
+    id: i32,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ConfigureBody {
+    username: Option<String>,
+    #[serde(default)]
+    planet_names: Vec<PlanetName>,
     personality: Option<String>,
     difficulty: Option<i16>,
     active_from_hour: Option<i16>,
@@ -277,6 +294,12 @@ async fn configure(
             Ok(StaffChange::ConfigureBot {
                 user_id,
                 change: BotChange {
+                    username: body.username,
+                    planet_names: body
+                        .planet_names
+                        .into_iter()
+                        .map(|p| (p.id, p.name))
+                        .collect(),
                     show_badge: body.show_badge,
                     personality: body.personality,
                     difficulty: body.difficulty,

@@ -339,3 +339,136 @@ async fn staff_run_the_bots_over_http() {
         4
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bot_names_and_worlds_preserve_creation_order_and_scope_changes_to_one_owner() {
+    let site = Site::open().await;
+    let chief = site.sign_in("Chief", Some("superadmin")).await;
+    let create = command(json!({
+        "universeId": 1, "count": 3, "personality": "miner", "difficulty": 7,
+        "exactUsernames": true, "usernames": ["OrbitMint13", "", "Injector444"],
+        "planetNames": ["Mint Harbor", "", "Red Vale"]
+    }));
+    let (status, made) = site
+        .ask("POST /api/admin/bots", &chief, create.clone())
+        .await;
+    assert_eq!(status, 200, "{made}");
+    let created = made["data"]["bots"].as_array().unwrap();
+    assert_eq!(created.len(), 3);
+    assert_eq!(created[0]["username"], "OrbitMint13 [BOT]");
+    assert_eq!(created[2]["username"], "Injector444 [BOT]");
+    let random = created[1]["username"]
+        .as_str()
+        .unwrap()
+        .strip_suffix(" [BOT]")
+        .unwrap();
+    assert!(!random.trim().is_empty());
+    assert_eq!(
+        site.ask("POST /api/admin/bots", &chief, create).await,
+        (200, made.clone())
+    );
+
+    let list = async || {
+        let (status, answer) = site
+            .ask("GET /api/admin/bots?universeId=1", &chief, None)
+            .await;
+        assert_eq!(status, 200, "{answer}");
+        let rows = answer["data"]["bots"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        // Compare in creation order regardless of the listing order.
+        created
+            .iter()
+            .map(|bot| {
+                rows.iter()
+                    .find(|row| row["id"] == bot["id"])
+                    .unwrap()
+                    .clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let initial = list().await;
+    for (row, bot) in initial.iter().zip(created) {
+        assert_eq!(row["username"], bot["username"]);
+        assert_eq!(row["planets"], 1);
+        assert_eq!(row["worlds"].as_array().unwrap().len(), 1);
+        let world = &row["worlds"][0];
+        assert!(!world["name"].as_str().unwrap().trim().is_empty());
+        for key in ["id", "galaxy", "system", "position"] {
+            assert!(world[key].as_i64().unwrap() > 0, "{key}: {world}");
+        }
+    }
+    let home = &initial[0]["worlds"][0];
+    assert_eq!(home["name"], "Mint Harbor");
+    assert_eq!(initial[2]["worlds"][0]["name"], "Red Vale");
+    let user_id = initial[0]["id"].as_i64().unwrap();
+    let route = format!("PATCH /api/admin/bots/{user_id}");
+    site.db.client().await.batch_execute(&format!(
+        "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+         SELECT {user_id}, 1, 'Second Port', 1, 1, slot FROM generate_series(1,15) AS slot
+         WHERE NOT EXISTS (SELECT 1 FROM planets WHERE universe_id=1 AND galaxy=1 AND system=1 AND position=slot)
+         LIMIT 1"
+    )).await.unwrap();
+    let before = list().await;
+    assert_eq!(before[0]["planets"], 2);
+    let worlds = before[0]["worlds"].as_array().unwrap();
+    assert_eq!(worlds.len(), 2);
+    let colony = worlds
+        .iter()
+        .find(|world| world["name"] == "Second Port")
+        .unwrap();
+    // A forged planet ID must not leave the preceding changes partly applied.
+    let bad = command(json!({"username":"NeverSaved", "planetNames":[
+        {"id":home["id"], "name":"Lost Port"},
+        {"id":initial[2]["worlds"][0]["id"], "name":"Wrong Owner"}
+    ]}));
+    let (status, answer) = site.ask(&route, &chief, bad).await;
+    assert_eq!(status, 404, "{answer}");
+    let duplicate = command(json!({"username":"Injector444"}));
+    let (status, answer) = site.ask(&route, &chief, duplicate).await;
+    assert_eq!(status, 409, "{answer}");
+    let unchanged = list().await;
+    for (old, new) in before.iter().zip(&unchanged) {
+        assert_eq!(new["username"], old["username"]);
+        assert_eq!(new["worlds"], old["worlds"]);
+    }
+    let patch = async |body: Value| {
+        let (status, answer) = site.ask(&route, &chief, command(body)).await;
+        assert_eq!(status, 200, "{answer}");
+        list().await
+    };
+    let named = patch(json!({"planetNames":[{"id":colony["id"], "name":"Gold Shore"}]})).await;
+    let mut renamed = colony.clone();
+    renamed["name"] = json!("Gold Shore");
+    let changed = named[0]["worlds"].as_array().unwrap();
+    assert!(changed.contains(&renamed) && changed.contains(home));
+    assert_eq!(named[0]["username"], initial[0]["username"]);
+    let hidden = patch(json!({"username":"VegaDrive77","showBadge":false})).await;
+    assert_eq!(hidden[0]["username"], "VegaDrive77");
+    assert_eq!(hidden[0]["worlds"], named[0]["worlds"]);
+    let reroll = command(json!({"username":"","planetNames":[{"id":home["id"], "name":""}]}));
+    let (status, answer) = site.ask(&route, &chief, reroll.clone()).await;
+    assert_eq!(status, 200, "{answer}");
+    let rolled = list().await;
+    let handle = rolled[0]["username"].as_str().unwrap();
+    assert!(!handle.trim().is_empty() && !handle.ends_with(" [BOT]"));
+    assert_ne!(handle, "VegaDrive77");
+    assert_eq!(rolled[0]["difficulty"], 7);
+    assert_eq!(rolled[0]["personality"], "miner");
+    assert_eq!(rolled[0]["planets"], 2);
+    let final_worlds = rolled[0]["worlds"].as_array().unwrap();
+    assert!(final_worlds.contains(&renamed));
+    let random_home = final_worlds
+        .iter()
+        .find(|world| world["id"] == home["id"])
+        .unwrap();
+    assert!(!random_home["name"].as_str().unwrap().trim().is_empty());
+    assert_ne!(random_home["name"], home["name"]);
+    assert_eq!(site.ask(&route, &chief, reroll).await, (200, answer));
+    let replayed = list().await;
+    assert_eq!(replayed[0]["username"], rolled[0]["username"]);
+    assert_eq!(replayed[0]["worlds"], rolled[0]["worlds"]);
+    for i in [1, 2] {
+        assert_eq!(replayed[i]["username"], initial[i]["username"]);
+        assert_eq!(replayed[i]["worlds"], initial[i]["worlds"]);
+    }
+}

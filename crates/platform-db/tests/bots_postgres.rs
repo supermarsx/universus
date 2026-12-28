@@ -715,10 +715,113 @@ async fn sole_admin_can_request_and_explicitly_approve_bot_removal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn bot_names_preserve_positions_and_only_change_owned_planets() {
+    let yard = Yard::create().await;
+    let other = yard.person("Visitor").await;
+    let settings = NewBots {
+        usernames: vec!["Nova-7".into(), String::new(), "Sky_9".into()],
+        exact_usernames: true,
+        planet_names: vec!["Aurora".into(), String::new(), "Soleil".into()],
+        stagger_hours: 0,
+        personality: None,
+        difficulty: 4,
+        active_from_hour: 0,
+        active_hours: 24,
+        actions_per_hour: 3,
+        show_badge: true,
+    };
+    let made = yard
+        .change(StaffChange::CreateBots {
+            universe_id: 1,
+            count: 4,
+            settings: settings.clone(),
+        })
+        .await
+        .unwrap();
+    let rows = made["bots"].as_array().unwrap();
+    assert_eq!(rows[0]["username"], "Nova-7 [BOT]");
+    assert_eq!(rows[2]["username"], "Sky_9 [BOT]");
+    assert_eq!(rows[0]["planetName"], "Aurora");
+    assert_eq!(rows[2]["planetName"], "Soleil");
+    for row in [&rows[1], &rows[3]] {
+        assert!(row["username"].as_str().unwrap().ends_with(" [BOT]"));
+        assert!(!row["planetName"].as_str().unwrap().is_empty());
+    }
+    let user_id = rows[0]["id"].as_i64().unwrap() as i32;
+    let home = yard
+        .number(&format!(
+            "SELECT id::bigint FROM planets WHERE user_id={user_id}"
+        ))
+        .await as i32;
+    let configure = |username: &str, planet, name: &str| StaffChange::ConfigureBot {
+        user_id,
+        change: BotChange {
+            username: Some(username.to_owned()),
+            planet_names: vec![(planet, name.to_owned())],
+            show_badge: Some(false),
+            ..BotChange::default()
+        },
+    };
+    assert!(matches!(
+        yard.change(configure("Luna", other.planet_id, "Wrong"))
+            .await,
+        Err(StaffError::NotFound)
+    ));
+    assert!(matches!(
+        yard.change(configure("sky_9", home, "Wrong")).await,
+        Err(StaffError::Conflict("username_taken"))
+    ));
+    assert!(matches!(
+        yard.change(configure("SuperAdmin", home, "Wrong")).await,
+        Err(StaffError::Invalid("username"))
+    ));
+    assert!(matches!(
+        yard.change(configure("Luna", home, "https://example.test"))
+            .await,
+        Err(StaffError::Invalid("planet_names"))
+    ));
+    assert_eq!(
+        yard.text(&format!("SELECT username FROM users WHERE id={user_id}"))
+            .await,
+        "Nova-7 [BOT]"
+    );
+    assert_eq!(
+        yard.text(&format!("SELECT name FROM planets WHERE id={home}"))
+            .await,
+        "Aurora"
+    );
+    let changed = yard
+        .change(configure("Luna", home, "  Lune  "))
+        .await
+        .unwrap();
+    assert_eq!(changed["username"], "Luna");
+    assert_eq!(changed["planetNames"], json!([{"id":home,"name":"Lune"}]));
+    let random = yard.change(configure("", home, "")).await.unwrap();
+    assert_ne!(random["username"], "Luna");
+    assert_ne!(random["planetNames"][0]["name"], "Lune");
+    assert!(matches!(
+        yard.change(StaffChange::CreateBots {
+            universe_id: 1,
+            count: 1,
+            settings: NewBots {
+                usernames: vec!["visitor".into()],
+                planet_names: vec![],
+                ..settings
+            }
+        })
+        .await,
+        Err(StaffError::Conflict("username_taken"))
+    ));
+    assert_eq!(yard.number("SELECT count(*) FROM bots").await, 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn staff_make_change_and_remove_bots() {
     let yard = Yard::create().await;
     let settings = |personality: Option<&str>, difficulty| NewBots {
         usernames: vec![],
+        exact_usernames: false,
+        planet_names: vec![],
         stagger_hours: 0,
         personality: personality.map(str::to_string),
         difficulty,
@@ -1009,6 +1112,8 @@ async fn bots_survive_a_merge_of_universes() {
             count: 5,
             settings: NewBots {
                 usernames: vec![],
+                exact_usernames: false,
+                planet_names: vec![],
                 stagger_hours: 0,
                 personality: None,
                 difficulty: 5,

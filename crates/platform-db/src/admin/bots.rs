@@ -47,6 +47,8 @@ pub enum BotScope {
 pub struct NewBots {
     /// Optional handle stems, in creation order.
     pub usernames: Vec<String>,
+    pub exact_usernames: bool,
+    pub planet_names: Vec<String>,
     /// Offset between consecutive start times, modulo 24.
     pub stagger_hours: i16,
     /// `None` spreads them over all personalities.
@@ -61,6 +63,8 @@ pub struct NewBots {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BotChange {
+    pub username: Option<String>,
+    pub planet_names: Vec<(i32, String)>,
     pub personality: Option<String>,
     pub difficulty: Option<i16>,
     pub active_from_hour: Option<i16>,
@@ -228,6 +232,77 @@ fn handle(name: &str) -> bool {
         && !crate::reserved_player_name(name)
 }
 
+// Exact names follow the player registration alphabet. The badge is always
+// supplied by the server, never by the operator's input.
+fn player_name(name: &str) -> bool {
+    (3..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        && !crate::reserved_player_name(name)
+}
+
+fn planet_name(name: &str) -> Result<&str, StaffError> {
+    let name = name.trim();
+    if name.chars().count() > 32
+        || name.chars().any(char::is_control)
+        || game_messaging::check_player_text(name).is_err()
+    {
+        return Err(StaffError::Invalid("planet_names"));
+    }
+    Ok(name)
+}
+
+/// Reserve both forms so a hidden badge cannot disguise a duplicate. The
+/// unique index remains authoritative if another player signs up concurrently.
+async fn choose_name(
+    work: &Work<'_>,
+    user_id: i32,
+    universe_id: i64,
+    stem: &str,
+    exact: bool,
+    show: bool,
+) -> Result<String, StaffError> {
+    for _ in 0..16 {
+        let bare = if exact {
+            stem.to_owned()
+        } else {
+            let number: i64 = work
+                .transaction
+                .query_one("SELECT nextval('bot_number_seq')", &[])
+                .await?
+                .get(0);
+            let mut generated = bot_username(stem, universe_id, number);
+            generated.truncate(generated.len() - BOT_MARK.len());
+            if crate::reserved_player_name(&generated) {
+                continue;
+            }
+            generated
+        };
+        let marked = format!("{bare}{BOT_MARK}");
+        let reserved: bool = work.transaction.query_one(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended('bot-name:' || lower($1::text), 0))",
+            &[&bare],
+        ).await?.get(0);
+        if !reserved {
+            if exact {
+                return Err(StaffError::Busy("bot name is being changed".into()));
+            }
+            continue;
+        }
+        if work.transaction.query_opt(
+            "SELECT 1 FROM users WHERE id <> $1 AND lower(btrim(username)) IN (lower($2),lower($3)) LIMIT 1",
+            &[&user_id,&bare,&marked],
+        ).await?.is_none() {
+            return Ok(if show { marked } else { bare });
+        }
+        if exact {
+            break;
+        }
+    }
+    Err(StaffError::Conflict("username_taken"))
+}
+
 /// Makes ordinary accounts, through the function that signs up people, and
 /// marks them. Nobody knows a password for them, because there is none.
 pub(super) async fn create(
@@ -240,14 +315,37 @@ pub(super) async fn create(
         return Err(StaffError::Invalid("count"));
     }
     check(Some(settings.stagger_hours), 0, 23, "stagger_hours")?;
-    let mut seen = std::collections::HashSet::new();
-    if settings.usernames.len() > count as usize
-        || settings
-            .usernames
-            .iter()
-            .any(|name| !handle(name) || !seen.insert(name.to_ascii_lowercase()))
-    {
+    if settings.usernames.len() > count as usize {
         return Err(StaffError::Invalid("usernames"));
+    }
+    if settings.planet_names.len() > count as usize {
+        return Err(StaffError::Invalid("planet_names"));
+    }
+    let homes = settings
+        .planet_names
+        .iter()
+        .map(|name| planet_name(name))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut seen = std::collections::HashSet::new();
+    let mut custom = Vec::new();
+    for name in &settings.usernames {
+        let name = if settings.exact_usernames {
+            name.trim()
+        } else {
+            name.as_str()
+        };
+        if settings.exact_usernames && name.is_empty() {
+            continue;
+        }
+        let valid = if settings.exact_usernames {
+            player_name(name)
+        } else {
+            handle(name)
+        };
+        if !valid || !seen.insert(name.to_ascii_lowercase()) {
+            return Err(StaffError::Invalid("usernames"));
+        }
+        custom.push(name.to_owned());
     }
     validate(&BotChange {
         personality: settings.personality.clone(),
@@ -256,9 +354,10 @@ pub(super) async fn create(
         active_hours: Some(settings.active_hours),
         actions_per_hour: Some(settings.actions_per_hour),
         show_badge: Some(settings.show_badge),
+        ..BotChange::default()
     })?;
-    let handles = automatic_handles(&mut rand::thread_rng(), &settings.usernames, count as usize);
-    let mut stems = handles.iter().map(String::as_str);
+    let handles = automatic_handles(&mut rand::thread_rng(), &custom, count as usize);
+    let mut generated = handles.iter().skip(custom.len()).map(String::as_str);
     let mut created = Vec::new();
     let first = rand::thread_rng().gen_range(0..Personality::ALL.len());
     for index in first..first + count.unsigned_abs() as usize {
@@ -290,21 +389,23 @@ pub(super) async fn create(
             .map_err(|_| StaffError::Database("invalid created account id".to_string()))?;
         let offset = index - first;
         let start = (settings.active_from_hour + settings.stagger_hours * offset as i16) % 24;
-        let stem = stems.next().ok_or(StaffError::Invalid("usernames"))?;
-        // Keep both the shard-independent universe and local sequence in
-        // every handle, even when two simultaneous batches use the same list.
-        let number: i64 = work
-            .transaction
-            .query_one("SELECT nextval('bot_number_seq')", &[])
-            .await?
-            .get(0);
-        let mut name = bot_username(stem, universe_id, number);
-        if !settings.show_badge {
-            name.truncate(name.len() - BOT_MARK.len());
-        }
-        if crate::reserved_player_name(name.trim_end_matches(BOT_MARK)) {
-            return Err(StaffError::Invalid("usernames"));
-        }
+        let supplied = settings
+            .usernames
+            .get(offset)
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty());
+        let stem = supplied
+            .or_else(|| generated.next())
+            .ok_or(StaffError::Invalid("usernames"))?;
+        let name = choose_name(
+            work,
+            user_id,
+            universe_id,
+            stem,
+            settings.exact_usernames && supplied.is_some(),
+            settings.show_badge,
+        )
+        .await?;
         work.transaction.execute(
             "UPDATE users SET username = $2, is_bot = TRUE, show_bot_badge = $3, email_verified = TRUE WHERE id = $1",
             &[&user_id, &name, &settings.show_badge],
@@ -334,7 +435,25 @@ pub(super) async fn create(
                 ],
             )
             .await?;
-        created.push(json!({"id": user_id, "username": name, "personality": personality, "activeFromHour": start}));
+        // Registration already gave every new account a random home.
+        let home = homes.get(offset).copied().unwrap_or_default();
+        let home = if home.is_empty() {
+            work.transaction
+                .query_one(
+                    "SELECT name FROM planets WHERE user_id=$1 AND universe_id=$2",
+                    &[&user_id, &universe_id],
+                )
+                .await?
+        } else {
+            work.transaction
+                .query_one(
+                    "UPDATE planets SET name=$3 WHERE user_id=$1 AND universe_id=$2 RETURNING name",
+                    &[&user_id, &universe_id, &home],
+                )
+                .await?
+        }
+        .get::<_, String>(0);
+        created.push(json!({"id": user_id, "username": name, "planetName":home, "personality": personality, "activeFromHour": start}));
     }
     Ok(Done::new(
         Value::Null,
@@ -353,6 +472,7 @@ fn bot_name_error(error: tokio_postgres::Error) -> StaffError {
 const FACTS: &str = "jsonb_build_object(
     'personality', personality, 'difficulty', difficulty, 'activeFromHour', active_from_hour,
     'activeHours', active_hours, 'actionsPerHour', actions_per_hour,
+    'username', (SELECT username FROM users WHERE id = bots.user_id),
     'showBadge', (SELECT show_bot_badge FROM users WHERE id = bots.user_id))";
 
 pub(super) async fn configure(
@@ -364,7 +484,7 @@ pub(super) async fn configure(
         return Err(StaffError::Invalid("input"));
     }
     validate(change)?;
-    let before: Value = work
+    let mut before: Value = work
         .transaction
         .query_opt(
             &format!(
@@ -376,20 +496,94 @@ pub(super) async fn configure(
         .await?
         .ok_or(StaffError::NotFound)?
         .get(0);
-    if let Some(show) = change.show_badge {
+    let account = work
+        .transaction
+        .query_opt(
+            "SELECT universe_id,username,show_bot_badge FROM users
+         WHERE id=$1 AND is_bot AND privacy_erased_at IS NULL FOR NO KEY UPDATE",
+            &[&user_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    let universe_id: i64 = account.get("universe_id");
+    let old_name: &str = account.get("username");
+    let shown: bool = account.get("show_bot_badge");
+    let show = change.show_badge.unwrap_or(shown);
+    if change.username.is_some() || shown != show {
+        let (stem, exact) = match change.username.as_deref().map(str::trim) {
+            None => (
+                old_name
+                    .strip_suffix(BOT_MARK)
+                    .unwrap_or(old_name)
+                    .to_owned(),
+                true,
+            ),
+            Some("") => (
+                automatic_handles(&mut rand::thread_rng(), &[], 1)
+                    .pop()
+                    .ok_or(StaffError::Invalid("username"))?,
+                false,
+            ),
+            Some(name) if player_name(name) => (name.to_owned(), true),
+            Some(_) => return Err(StaffError::Invalid("username")),
+        };
+        let name = choose_name(work, user_id, universe_id, &stem, exact, show).await?;
         work.transaction
             .execute(
-                "UPDATE users SET username = CASE WHEN $2 THEN username || ' [BOT]'
-                                         ELSE left(username, -6) END,
-                              show_bot_badge = $2
-             WHERE id = $1 AND is_bot AND show_bot_badge <> $2",
-                &[&user_id, &show],
+                "UPDATE users SET username=$2, show_bot_badge=$3 WHERE id=$1 AND is_bot",
+                &[&user_id, &name, &show],
             )
             .await
             .map_err(bot_name_error)?;
     }
+    let mut renamed = Vec::new();
+    if !change.planet_names.is_empty() {
+        let planets = work.transaction.query(
+            "SELECT id,name FROM planets WHERE user_id=$1 AND universe_id=$2 ORDER BY id FOR NO KEY UPDATE",
+            &[&user_id,&universe_id],
+        ).await?;
+        let mut owned: Vec<String> = planets.iter().map(|row| row.get("name")).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut original = Vec::new();
+        for (id, name) in &change.planet_names {
+            if !seen.insert(*id) {
+                return Err(StaffError::Invalid("planet_names"));
+            }
+            let row = planets
+                .iter()
+                .find(|row| row.get::<_, i32>("id") == *id)
+                .ok_or(StaffError::NotFound)?;
+            original.push(json!({"id":id, "name":row.get::<_,String>("name")}));
+            let name = planet_name(name)?;
+            if !name.is_empty() {
+                owned.push(name.to_owned());
+            }
+        }
+        for (id, input) in &change.planet_names {
+            let name = if input.trim().is_empty() {
+                let name = crate::gameplay::planet_names::default_planet_name(&owned);
+                owned.push(name.clone());
+                name
+            } else {
+                input.trim().to_owned()
+            };
+            if work
+                .transaction
+                .execute(
+                    "UPDATE planets SET name=$4 WHERE id=$1 AND user_id=$2 AND universe_id=$3",
+                    &[id, &user_id, &universe_id, &name],
+                )
+                .await?
+                != 1
+            {
+                return Err(StaffError::NotFound);
+            }
+            renamed.push(json!({"id":id,"name":name}));
+        }
+        before["planetNames"] = json!(original);
+    }
     // A bot that would have slept looks at its new hours now.
-    let after: Value = work
+    let mut after: Value = work
         .transaction
         .query_one(
             &format!(
@@ -413,6 +607,9 @@ pub(super) async fn configure(
         )
         .await?
         .get(0);
+    if !renamed.is_empty() {
+        after["planetNames"] = json!(renamed);
+    }
     Ok(Done::new(before, after))
 }
 

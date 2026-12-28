@@ -126,7 +126,9 @@ Switching demolition off blocks new orders immediately. If it is still off when 
 
 **Answer a privacy request.** Privacy. Each request has a date under "Answer by"; begin with those marked "Overdue", then the nearest date. Erasure needs a second person. A legal hold stops erasure and deletion, needs a reason, and should end some day.
 
-**Name new bots.** Open Bots, choose the universe and set the batch size. Enter nicknames or use the suggested names. Each nickname starts with a letter and uses 3 to 16 letters, digits or underscores. Use a different nickname for each bot in the batch. The server appends a short unique ending and the visible [BOT] label. Existing bots keep their names.
+**Name new bots.** Open Bots, choose the universe and set the batch size. Each row pairs a username with the bot’s home planet. Enter the names you want, use the dice to try suggestions or leave individual fields empty for the server to choose. The server keeps an exact username as entered and adds the visible [BOT] label only when enabled. Usernames must be unique, with 3 to 32 ASCII letters, numbers, underscores or hyphens. Staff titles are reserved.
+
+**Rename a bot or colony.** Open the bot’s settings. Match each world by its coordinates. Edit a single name or generate suggestions for several, then review the changes before saving. Planet names can contain up to 32 characters. Other colonies keep their names unless you change them.
 
 **View a bot’s game.** A Superadmin or Super Game Master with the right to view players in that universe can open the view from an active or paused bot’s row. Give a reason and confirm your identity. The audited view is read-only and expires after 15 minutes. To see the actions a bot chose and why, open its turn history.
 

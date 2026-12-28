@@ -83,6 +83,8 @@ impl Yard {
                 count,
                 settings: NewBots {
                     usernames: vec![],
+                    exact_usernames: false,
+                    planet_names: vec![],
                     stagger_hours: 0,
                     personality: personality.map(str::to_string),
                     difficulty,
