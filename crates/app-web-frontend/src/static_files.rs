@@ -202,6 +202,7 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "art/defences-night-960.webp" => "defences-night-960.webp",
         "art/defences-night-1920.webp" => "defences-night-1920.webp",
         "art/button-grain.webp" => "button-grain.webp",
+        "art/brushed-metal.webp" => "brushed-metal.webp",
         "art/sky-surface.webp" => "sky-surface.webp",
         "art/sky-band.webp" => "sky-band.webp",
         "art/sky-moon.webp" => "sky-moon.webp",

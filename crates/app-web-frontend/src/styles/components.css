@@ -9,7 +9,7 @@
   min-height: 2.5rem;
   padding: .45rem 1rem;
   background-color: var(--sun);
-  background-image: var(--button-finish);
+  background-image: var(--lit), var(--button-finish);
   color: var(--on-sun);
   border: 1px solid transparent;
   border-radius: var(--radius);
@@ -239,7 +239,7 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 .notice.danger {
   --tone: var(--danger);
   color: var(--text);
-  background: linear-gradient(110deg, var(--danger-tint), transparent 75%), var(--deck);
+  background: color-mix(in srgb, var(--deck) 94%, var(--danger)) var(--lit);
   border-inline-start-width: .4rem;
   padding-block: 1rem;
   font-size: 1rem;
@@ -350,7 +350,7 @@ tr.is-own { background: var(--tint); box-shadow: inset 2px 0 var(--sun); }
 .tab:focus-visible { outline-offset: -2px; }
 
 /* Dialogs. */
-dialog { box-shadow: 0 0 5rem -1rem var(--glow), 0 1.5rem 4rem var(--shade); margin: auto; width: min(30rem, 100% - 2rem); max-height: calc(100dvh - 2rem); padding: 1.25rem; background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-top-color: var(--sun); border-radius: var(--radius); }
+dialog { box-shadow: 0 0 5rem -1rem var(--glow), 0 1.5rem 4rem var(--shade); margin: auto; width: min(30rem, 100% - 2rem); max-height: calc(100dvh - 2rem); padding: 1.25rem; background: var(--surface) var(--lit); color: var(--text); border: 1px solid var(--line-strong); border-top-color: var(--sun); border-radius: var(--radius); }
 dialog::backdrop { background: var(--shade); }
 .returns-policy { max-width: 68ch; line-height: 1.65; overflow-wrap: anywhere; }
 .returns-policy h2 { margin-block: 1.25rem .25rem; font-size: 1.05rem; line-height: 1.35; }
@@ -389,7 +389,7 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .empty-state:not(.compact) { flex-direction: column; }
 .empty-state:not(.compact)::before { width: 3rem; height: 3rem; }
 .empty-state:has(> :only-child)::before { margin-block-end: var(--space-1); }
-.error-state { flex-direction: column; gap: var(--space-2); padding-block: var(--space-5); color: var(--danger); background: linear-gradient(var(--danger-tint), transparent) var(--surface); border: 1px solid var(--line); border-block-start-color: var(--danger); border-radius: var(--radius); }
+.error-state { flex-direction: column; gap: var(--space-2); padding-block: var(--space-5); color: var(--danger); background: color-mix(in srgb, var(--surface) 94%, var(--danger)) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--danger); border-radius: var(--radius); }
 .service-outage .icon { width: 2rem; height: 2rem; }
 .service-outage strong { font-size: 1.15rem; }
 .service-outage span { max-inline-size: 48ch; }

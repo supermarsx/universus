@@ -356,7 +356,7 @@ impl Theme {
 
     fn tokens(&self) -> String {
         let scheme = if self.light() {
-            "color-scheme:light;--shade:#10122555;--lit:none;--good:#005430;--warn:#654000;--danger:#8e1622;--metal:#36364c;--crystal:#064575;--deuterium:#005145;--energy:#633c00;--dark-matter:#552078;--good-tint:#00634015;--warn-tint:#93540018;--danger-tint:#ad112419;"
+            "color-scheme:light;--shade:#10122555;--good:#005430;--warn:#654000;--danger:#8e1622;--metal:#36364c;--crystal:#064575;--deuterium:#005145;--energy:#633c00;--dark-matter:#552078;--good-tint:#00634015;--warn-tint:#93540018;--danger-tint:#ad112419;"
         } else {
             ""
         };

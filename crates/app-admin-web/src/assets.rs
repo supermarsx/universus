@@ -32,6 +32,7 @@ static FILES: LazyLock<Vec<(Cow<'static, str>, PackedFile)>> = LazyLock::new(|| 
             Cow::Borrowed(&include_bytes!("../../app-web-frontend/src/client/sky.js")[..]),
         ),
         ("button-grain.webp", shared!("art/button-grain.webp")),
+        ("brushed-metal.webp", shared!("art/brushed-metal.webp")),
         ("sky-surface.webp", shared!("art/sky-surface.webp")),
         ("sky-band.webp", shared!("art/sky-band.webp")),
         ("sky-moon.webp", shared!("art/sky-moon.webp")),

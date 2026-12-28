@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::{AccessLevel, RouteEntry};
 use crate::i18n::{Language, Locale};
-use crate::layout::{back_button, brand, escape, footer, install_line, Document};
+use crate::layout::{back_button, brand, escape, footer, icon, install_line, Document};
 use crate::static_files::url;
 use crate::AppState;
 
@@ -178,7 +178,7 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
   {FEEDBACK}
 </form>
 {PROVIDERS}
-<a class="button secondary wide auth-switch" href="/register">{{{{public.login.register}}}}</a>"#
+<a class="auth-switch create-link" href="/register">{{{{public.login.register}}}}</a>"#
     )
 }
 
@@ -251,6 +251,7 @@ pub(crate) async fn register_page(
     let body = [
         lead.to_string(),
         form.to_string(),
+        r#"<div class="auth-form register-identity">"#.to_string(),
         field(
             "username",
             "public.field.username",
@@ -269,7 +270,7 @@ pub(crate) async fn register_page(
             new_password_fields()
         },
         // Shown by the script when there is a choice.
-        r#"<div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>
+        r#"</div><div class="auth-form register-world"><div class="field" data-universe hidden><label for="universe">{{public.register.universe}}</label><select id="universe" name="universe" aria-describedby="universe-hint"></select><p class="field-hint" id="universe-hint">{{public.register.universe_hint}}</p></div>
 <details class="signup-rules" data-world-rules hidden></details>
 <p class="callout" data-signup-announcement dir="auto" aria-live="polite" hidden></p>
 <p class="callout" data-approval aria-live="polite" hidden></p>
@@ -277,7 +278,7 @@ pub(crate) async fn register_page(
 <div class="field" hidden><label for="invitation">{{public.register.invite}}</label><input id="invitation" name="invitation" autocomplete="off" spellcheck="false" autocapitalize="off" disabled></div>"#.to_string(),
         terms_fields(),
         format!(
-            r#"<button type="submit" class="wide" disabled data-held>{{{{public.register.submit}}}}</button>{FEEDBACK}</form>{providers}
+            r#"<button type="submit" class="wide" disabled data-held>{{{{public.register.submit}}}}</button>{FEEDBACK}</div></form>{providers}
 <p class="auth-switch">{{{{public.register.have_account}}}} <a href="/login">{{{{public.register.login}}}}</a></p>"#,
             providers = if provider { "" } else { PROVIDERS },
         ),
@@ -803,6 +804,16 @@ pub(crate) fn render_public_page(
 </main>"#,
         crate::i18n::page_key(path)
     );
+    let body = if matches!(path, "/login" | "/register" | "/oauth/register") {
+        let symbol = if path == "/login" { "lock" } else { "account" };
+        body.replacen(
+            "<h1>",
+            &format!("<h1 class=\"auth-title\">{}", icon(symbol)),
+            1,
+        )
+    } else {
+        body
+    };
     let body = if path == "/login" {
         format!(r#"<div class="login-pair">{body}{NEWEST_UNIVERSE}</div>"#)
     } else {

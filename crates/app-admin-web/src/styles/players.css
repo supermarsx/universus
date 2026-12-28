@@ -44,6 +44,13 @@
   .player-results .several { position: static; }
 }
 
+.player-ranking {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem;
+  margin-block-start: .75rem; border-block-start: 1px solid var(--line); padding-block-start: .75rem;
+}
+.player-ranking .field-hint { flex: 1 1 19rem; margin: 0; }
+.player-ranking button { max-width: 100%; white-space: normal; }
+
 .player-actions, .player-checks {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: .6rem; margin: 0;

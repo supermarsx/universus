@@ -69,6 +69,7 @@ mod tests {
         assert!(css.contains("url(/x/inter.woff2)"));
         assert!(css.contains("The Inter Project Authors"));
         assert!(css.contains("url(/x/button-grain.webp)"));
+        assert!(css.contains("url(/x/brushed-metal.webp)"));
         assert!(!css.contains("static:"));
         assert!(!css.contains("icons-core-") && !css.contains("icons-things-"));
     }

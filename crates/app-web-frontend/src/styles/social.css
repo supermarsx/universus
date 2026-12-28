@@ -1039,7 +1039,7 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
 .feed-list .feed-item { margin: 0; border-inline-start: .2rem solid var(--line); }
 .feed-list .feed-item.is-unread {
   border-inline-start-color: var(--sun);
-  background: linear-gradient(110deg, var(--glow), transparent 16rem), var(--surface);
+  background: color-mix(in srgb, var(--surface) 94%, var(--sun)) var(--lit);
 }
 .feed-item header .icon { color: var(--ice); }
 .feed-item h3 { font-size: var(--text-l); flex: 1 1 12rem; }

@@ -329,6 +329,8 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
         ("archivo-license.txt", "fonts/OFL.txt"),
         ("inter.woff2", "fonts/inter.woff2"),
         ("inter-license.txt", "fonts/inter-OFL.txt"),
+        ("button-grain.webp", "art/button-grain.webp"),
+        ("brushed-metal.webp", "art/brushed-metal.webp"),
         ("horizon.webp", "art/horizon.webp"),
         ("horizon-small.webp", "art/horizon-small.webp"),
         ("world-0.webp", "art/world-0.webp"),

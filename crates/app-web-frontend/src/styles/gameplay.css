@@ -99,7 +99,7 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: var(--space-3); }
 .order-card { display: grid; grid-template-columns: 3rem minmax(0, 1fr); grid-auto-rows: max-content; gap: .3rem var(--space-3); padding: var(--space-4); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); }
 .order-card > :not(.order-icon, .art) { grid-column: 2; }
-.order-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: radial-gradient(circle at 35% 20%, var(--hover), var(--deck)); box-shadow: inset 0 1px 0 var(--tone, var(--limb)); color: var(--tone, var(--sun)); }
+.order-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: color-mix(in srgb, var(--deck) 70%, var(--hover)) var(--lit); box-shadow: inset 0 1px 0 var(--tone, var(--limb)); color: var(--tone, var(--sun)); }
 .order-icon .icon { width: 1.75rem; height: 1.75rem; }
 .order-card > .order-icon { grid-row: 1 / 3; }
 /* Card portraits and layered scenes share the same reserved image area. */
@@ -135,7 +135,7 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
 .thing-window > .art { width: min(20rem, 100%); margin-inline: auto; }
 .thing-window > .art img { width: 100%; height: auto; }
 /* The small design is drawn at 128 pixels: that is how far it can grow. */
-.thing-design { display: grid; place-items: center; padding: var(--space-4); border-radius: var(--radius); background: radial-gradient(circle at 50% 35%, var(--hover), var(--deck)); color: var(--sun); }
+.thing-design { display: grid; place-items: center; padding: var(--space-4); border-radius: var(--radius); background: color-mix(in srgb, var(--deck) 70%, var(--hover)) var(--lit); color: var(--sun); }
 .thing-design > .icon { width: 8rem; height: 8rem; }
 @media (min-resolution: 1.01dppx) { .thing-design > .icon { width: 4rem; height: 4rem; } }
 @media not (forced-colors: active) { .thing-design > .icon.icon { background-image: var(--large); } }
@@ -503,7 +503,7 @@ td .storage-line { min-width: 6.5rem; }
 .report-row .order-icon .icon { width: 1.35rem; height: 1.35rem; }
 .report-text { display: grid; min-width: 0; }
 .report-list + button { margin-block-start: var(--space-3); }
-.battle-head { padding: var(--pad); margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start: 2px solid var(--tone, var(--sun)); border-radius: var(--radius); background: radial-gradient(ellipse at 50% -40%, var(--glow), transparent 70%), var(--surface); }
+.battle-head { padding: var(--pad); margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start: 2px solid var(--tone, var(--sun)); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 96%, var(--tone, var(--sun))) var(--lit); }
 .cargo-row + .field-check, .ship-grid + .cargo-row { margin-block-start: var(--space-3); }
 /* Side-by-side forces collapse to a single column in narrow game frames. */
 #simulated-fleets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
