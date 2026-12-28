@@ -412,6 +412,7 @@ With `deploy.sh`, the same goes into `.deploy.local/compose.yml`.
 | `SITE_URL` | none | Where players open the site |
 | `PROXY_NETWORK`, `PROXY_CONTAINER`, `SITE_ALIAS` | none | With `SITE=proxy`: the network of the proxy, its container, and the name of the site there |
 | `EXTRA_TRUSTED_PROXIES` | empty | Further proxies in front of that one |
+| `IMAGE_SOURCE` | build | Set to `ghcr` to pull [prebuilt Docker images](../ghcr.md) for this checkout |
 | `BUILD_JOBS` | half of the processors | Processors for the compiler. Another number compiles everything again |
 | `SERVICE_CPUS`, `DATABASE_CPUS`, `DATABASE_MEMORY` | `2`, `4`, `4g` | Most processors for each service and for the database, and its memory |
 | `MIN_FREE_GB` | `60` | A deploy does not begin with less free disk space |

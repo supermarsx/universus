@@ -1,0 +1,20 @@
+/* Only the static tour's controls and reduced menu differ from the live shell. */
+main { width:100%; min-width:0; }
+.deck-tools { margin-inline-start:auto; display:flex; gap:.85rem; align-items:center; white-space:nowrap; font-size:.875rem; }
+.staff-area { align-self:center; color:var(--muted); }
+.demo-bottom { position:fixed; z-index:21; inset:auto 0 0; min-height:3rem; padding:.45rem 1rem; display:flex;
+  align-items:center; justify-content:space-between; gap:1rem; background:var(--deck) var(--lit);
+  border-top:1px solid var(--line); font-size:.85rem; color:var(--muted); }
+.demo-bottom button { flex:none; }
+body.app { padding-bottom:4rem; }
+.admin main h1 { margin-block-end:1rem; }
+.admin [data-search] { width:min(100%,20rem); margin-block-end:1rem; }
+@media(max-width:47.9rem) {
+  .staff-area {display:none}
+  .tab-bar { position:fixed; inset:auto 0 0; display:block; }
+  .tab-bar ul { display:flex; }
+  .tab-bar li { min-width:0; flex:1; }
+  .tab-bar .nav-link { overflow-wrap:anywhere; text-align:center; }
+  .demo-bottom { position:static; }
+  body.app { padding-bottom:5rem; }
+}

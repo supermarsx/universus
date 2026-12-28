@@ -72,6 +72,11 @@ const PARTICULARS: &[(&str, bool, &str)] = &[
         "Further proxies in front of that one, with commas between them. May stay empty.",
     ),
     (
+        "IMAGE_SOURCE",
+        true,
+        "Docker images: build locally (default), or ghcr for this exact Git commit.",
+    ),
+    (
         "BUILD_JOBS",
         true,
         "Processors for the compiler. Another number compiles everything again.",
@@ -227,6 +232,9 @@ impl Particulars {
                         .all(|c| c.is_ascii_alphanumeric() || ":._-".contains(c))
                     && number(bits).is_some_and(|bits| bits <= 128)
             }),
+            "IMAGE_SOURCE" => {
+                value == "build" || (value == "ghcr" && matches!(self.get("ENGINE"), "" | "docker"))
+            }
             "BUILD_JOBS" => number(value).is_some_and(|jobs| jobs as usize <= processors),
             "SERVICE_CPUS" | "DATABASE_CPUS" => {
                 value.chars().all(|c| c.is_ascii_digit() || c == '.')
@@ -251,6 +259,7 @@ impl Particulars {
             "PROJECT" => "must be small letters, digits, - and _, such as game-test".into(),
             "SITE" => "must be proxy, ports or local".into(),
             "ENGINE" => "must be docker, podman or systemd".into(),
+            "IMAGE_SOURCE" => "must be build or, for Docker, ghcr".into(),
             "SITE_URL" => "must be https and a name in small letters without a path, such as https://play.example.com".into(),
             "PROXY_NETWORK" => "must be the network that the proxy shares with its apps, such as proxy".into(),
             "PROXY_CONTAINER" => "must be the name of the container of the proxy, such as proxy-1".into(),
@@ -577,6 +586,25 @@ mod tests {
         for (name, ..) in PARTICULARS {
             assert_eq!(again.get(name), found.get(name), "{name}");
         }
+    }
+
+    #[test]
+    fn prebuilt_images_are_an_explicit_docker_choice() {
+        let mut given = Particulars::parse(OLD).unwrap();
+        assert_eq!(given.or("IMAGE_SOURCE", "build"), "build");
+        given.set("IMAGE_SOURCE", "ghcr");
+        assert!(given.faults().is_empty());
+        assert_eq!(
+            Particulars::parse(&given.text())
+                .unwrap()
+                .get("IMAGE_SOURCE"),
+            "ghcr"
+        );
+        given.set("ENGINE", "podman");
+        assert!(given.wrong("IMAGE_SOURCE").is_some());
+        given.set("ENGINE", "docker");
+        given.set("IMAGE_SOURCE", "latest");
+        assert!(given.wrong("IMAGE_SOURCE").is_some());
     }
 
     #[test]

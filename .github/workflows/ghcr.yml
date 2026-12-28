@@ -1,0 +1,124 @@
+name: Publish Docker images
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep native builds for one revision together until its indexes are complete.
+concurrency:
+  group: ghcr-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  revision:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted)
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        shell: bash
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+            echo "release=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
+
+  native:
+    needs: revision
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    env:
+      ARCH: ${{ matrix.arch }}
+      COMMIT: ${{ needs.revision.outputs.commit }}
+    outputs:
+      amd64: ${{ steps.build.outputs.amd64 }}
+      arm64: ${{ steps.build.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.revision.outputs.commit }}
+          persist-credentials: false
+      - name: Check Compose and prepare the native build
+        shell: bash
+        run: |
+          python3 scripts/deploy/ghcr.py --repository "$GITHUB_REPOSITORY" --revision "$COMMIT" --arch "$ARCH" > "$RUNNER_TEMP/plan.json"
+          docker buildx create --use --driver docker-container
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - id: build
+        name: Build once per architecture and publish the native images
+        run: |
+          docker buildx bake -f "$RUNNER_TEMP/plan.json" --push --metadata-file "$RUNNER_TEMP/images.json"
+          jq -cer --arg arch "$ARCH" --slurpfile plan "$RUNNER_TEMP/plan.json" '
+            . as $build | $plan[0].target | with_entries(.value = $build[.key]) |
+            map_values(.["containerimage.digest"]) | select(length > 0 and all(.[]; test("^sha256:[0-9a-f]{64}$"))) |
+            "\($arch)=\(tojson)"' "$RUNNER_TEMP/images.json" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [revision, native]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      AMD64: ${{ needs.native.outputs.amd64 }}
+      ARM64: ${{ needs.native.outputs.arm64 }}
+      COMMIT: ${{ needs.revision.outputs.commit }}
+      RELEASE: ${{ needs.revision.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.revision.outputs.commit }}
+          persist-credentials: false
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish and check both platforms for every package
+        shell: bash
+        run: |
+          jq -ne --argjson x "$AMD64" --argjson y "$ARM64" \
+            '($x|keys) == ($y|keys) and ($x|has("local-env") and has("database") and has("app-web-frontend"))'
+          for name in $(jq -r 'keys[]' <<< "$AMD64"); do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}/$name"
+            x=$(jq -er --arg name "$name" '.[$name]' <<< "$AMD64")
+            y=$(jq -er --arg name "$name" '.[$name]' <<< "$ARM64")
+            tags=(-t "$image:sha-$COMMIT")
+            if [[ -n "$RELEASE" ]]; then tags+=(-t "$image:$RELEASE"); fi
+            docker buildx imagetools create "${tags[@]}" "$image@$x" "$image@$y"
+            docker buildx imagetools inspect --raw "$image:sha-$COMMIT" | \
+              jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | unique == ["amd64","arm64"]'
+          done
+      - name: Verify the locked Compose overlay without starting services
+        shell: bash
+        run: |
+          python3 scripts/deploy/ghcr.py --resolve --repository "$GITHUB_REPOSITORY"
+          docker compose --env-file .env.example --profile '*' -f docker-compose.yml \
+            -f .deploy.local/docker-compose.ghcr.yml config --no-env-resolution --format json \
+            | jq -e 'all(.services[]; has("build") | not)'

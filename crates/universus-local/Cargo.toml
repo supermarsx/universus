@@ -1,0 +1,13 @@
+[package]
+name = "universus-local"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Local single-player Universus server with JSON saves"
+
+[dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["net"] }
+game-economy = { path = "../game-economy" }
+serde.workspace = true
+serde_json = "1"

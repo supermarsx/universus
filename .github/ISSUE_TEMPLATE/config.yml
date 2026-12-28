@@ -4,8 +4,8 @@ contact_links:
     url: https://github.com/supermarsx/universus/security/advisories/new
     about: Share sensitive security information with the maintainers.
   - name: Game and operator support
-    url: https://github.com/supermarsx/universus/blob/main/SUPPORT.md
+    url: https://github.com/supermarsx/universus/blob/main/support.md
     about: Find the player guide, server setup and private support options.
   - name: Report a conduct concern
-    url: https://github.com/supermarsx/universus/blob/main/CODE_OF_CONDUCT.md#reporting-and-response
+    url: https://github.com/supermarsx/universus/blob/main/code_of_conduct.md#reporting-and-response
     about: Find private reporting channels for harassment and other misconduct.

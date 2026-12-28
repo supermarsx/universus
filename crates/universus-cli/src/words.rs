@@ -106,6 +106,7 @@ pub const GROUPS: &[(&str, &[Word])] = &[
                     with("--proxy-container", "NAME", "container of the proxy"),
                     with("--alias", "NAME", "name of the site on that network"),
                     with("--web-port", "PORT", "port on this machine, for ports and local"),
+                    with("--image-source", "SOURCE", "build (default) or ghcr for prebuilt Docker images of this commit"),
                     with("--build-jobs", "N", "processors for the compiler"),
                     with("--programs", "DIR", "with --engine systemd: where the built programs are"),
                 ],
@@ -115,7 +116,7 @@ pub const GROUPS: &[(&str, &[Word])] = &[
                 "deploy",
                 "",
                 "Install, or start the version that is checked out",
-                "Builds while the old version runs. Then the site closes, the database is stored and changed, and the site opens when everything is healthy. If another version than before does not become healthy, it goes back by itself, and the exit code is 8.",
+                "Builds or pulls images while the old version runs. Then the site closes, the database is stored and changed, and the site opens when everything is healthy. If another version than before does not become healthy, it goes back by itself, and the exit code is 8.",
                 &[
                     on("--renew-tokens", "also make new tokens for the workers"),
                     LEAVE_QUEUE,

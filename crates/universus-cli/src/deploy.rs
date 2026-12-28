@@ -447,7 +447,14 @@ impl Deploy<'_> {
         Ok(())
     }
 
+    fn prebuilt(&self) -> bool {
+        self.compose.particulars.get("IMAGE_SOURCE") == "ghcr"
+    }
+
     fn build_tools(&self) -> Result<()> {
+        if self.prebuilt() {
+            return crate::ghcr::pull(self.compose, [("local-env", self.tools_image())]);
+        }
         self.say(
             "Building the tools. The first time this compiles the game, which takes many minutes",
         );
@@ -500,10 +507,14 @@ impl Deploy<'_> {
         }
         self.build_tools()?;
         let database = c.database_image();
-        self.engine(
-            "building the database",
-            &["build", "-t", &database, "database"],
-        )?;
+        if self.prebuilt() {
+            crate::ghcr::pull(c, [("database", database.clone())])?;
+        } else {
+            self.engine(
+                "building the database",
+                &["build", "-t", &database, "database"],
+            )?;
+        }
         self.say("Making .env and secrets/");
         if self.dry() {
             return Ok(());
@@ -616,6 +627,18 @@ impl Deploy<'_> {
 
     fn build(&self, config: &Value) -> Result<()> {
         let c = self.compose;
+        if self.prebuilt() {
+            let images = c.images(config);
+            return crate::ghcr::pull(
+                c,
+                images.iter().map(|(name, image)| {
+                    (
+                        crate::ghcr::package(name, &config["services"][name]["build"]),
+                        image.clone(),
+                    )
+                }),
+            );
+        }
         self.say(format!("Building with {} processors", self.build_jobs()));
         if c.kind != Kind::Podman {
             return c.compose_act("building", &["build"]);
@@ -1088,9 +1111,11 @@ impl Deploy<'_> {
             }
         }
         if made_now && self.dry() {
-            c.runner
-                .screen
-                .say("   would then build, start and check every service");
+            c.runner.screen.say(if self.prebuilt() {
+                "   would then pull, start and check every service"
+            } else {
+                "   would then build, start and check every service"
+            });
             return Ok(json!({ "ok": true, "dryRun": true }));
         }
         c.check_config()?;

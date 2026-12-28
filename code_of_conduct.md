@@ -12,6 +12,6 @@ Harassment, discrimination, sexual attention without consent, threats, intimidat
 
 ## Reporting and response
 
-On GitHub, use **Report content** on the relevant post and choose the repository administrators when available. You can also [report abuse directly to GitHub](https://github.com/contact/report-abuse), especially if a maintainer is involved. Include a link, approximate time and brief description. Do not repeat sensitive material in a public issue. For incidents inside a game, use its report action or contact the operator. Report vulnerabilities through [Security](SECURITY.md).
+On GitHub, use **Report content** on the relevant post and choose the repository administrators when available. You can also [report abuse directly to GitHub](https://github.com/contact/report-abuse), especially if a maintainer is involved. Include a link, approximate time and brief description. Do not repeat sensitive material in a public issue. For incidents inside a game, use its report action or contact the operator. Report vulnerabilities through [Security](security.md).
 
 A maintainer involved in an incident should step aside. Reviewers should share details only with those who need them, protect reporters from retaliation and consider severity, impact and repeated behavior. They may request an edit, remove content, issue a warning, restrict participation temporarily or ban a participant. Where safe, explain the decision privately. A participant may ask an uninvolved maintainer to reconsider with additional context through the same private channel.

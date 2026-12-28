@@ -175,6 +175,9 @@ fn particulars_of(
     let door = the_one(all, DOOR)?;
     let local = door.setting("UNIVERSUS_ALLOW_INSECURE_LOCAL_HTTP_COOKIE") == "true";
     let mut given = Particulars::default();
+    if let Some(source) = call.value("--image-source") {
+        given.set("IMAGE_SOURCE", source);
+    }
     given.set("PROJECT", door.project());
     if kind == Kind::Podman || call.value("--engine").is_some() {
         given.set("ENGINE", kind.name());

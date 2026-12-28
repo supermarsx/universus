@@ -67,6 +67,9 @@ pub fn init(place: &Place, runner: &Runner, call: &Call) -> Result<Value> {
     let path = place.particulars();
     must_be_new(place)?;
     let mut given = Particulars::default();
+    if let Some(source) = call.value("--image-source") {
+        given.set("IMAGE_SOURCE", source);
+    }
     if let Some(engine) = call.value("--engine") {
         given.set("ENGINE", engine);
     }
@@ -180,13 +183,15 @@ pub fn init(place: &Place, runner: &Runner, call: &Call) -> Result<Value> {
         )?;
     }
     if given.get("ENGINE") != "systemd" {
-        ask(
-            &mut given,
-            "BUILD_JOBS",
-            "--build-jobs",
-            &format!("Processors for the compiler, of {processors}"),
-            processors.div_ceil(2).to_string(),
-        )?;
+        if given.get("IMAGE_SOURCE") != "ghcr" {
+            ask(
+                &mut given,
+                "BUILD_JOBS",
+                "--build-jobs",
+                &format!("Processors for the compiler, of {processors}"),
+                processors.div_ceil(2).to_string(),
+            )?;
+        }
         set_limits(&mut given, processors);
     }
     let faults = given.faults();

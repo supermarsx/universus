@@ -25,3 +25,6 @@ Thumbs.db
 
 # Build
 /target
+
+# Standalone colony saves
+universus-data/

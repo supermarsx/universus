@@ -1,6 +1,6 @@
-<!-- PICTURE: the icon and a wide picture of the game go here, above the name. -->
-
 # Universus
+
+[![CI](https://img.shields.io/github/actions/workflow/status/supermarsx/universus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/supermarsx/universus/actions/workflows/ci.yml) [![Demos](https://img.shields.io/github/actions/workflow/status/supermarsx/universus/pages.yml?branch=main&style=flat-square&label=Demos)](https://github.com/supermarsx/universus/actions/workflows/pages.yml) [![Binaries](https://img.shields.io/github/actions/workflow/status/supermarsx/universus/release.yml?branch=main&style=flat-square&label=Binaries)](https://github.com/supermarsx/universus/actions/workflows/release.yml) [![GHCR](https://img.shields.io/github/actions/workflow/status/supermarsx/universus/ghcr.yml?branch=main&style=flat-square&label=GHCR)](https://github.com/supermarsx/universus/actions/workflows/ghcr.yml) [![MIT license](https://img.shields.io/badge/license-MIT-438074?style=flat-square)](license.md)
 
 **A space strategy game for the browser. You start with one planet, in a universe that goes on while you are away.**
 
@@ -10,7 +10,11 @@ You play in a browser and install nothing. Whoever runs the game hosts it on the
 
 [Private servers](#private-servers) · [Try it](#try-it-on-your-machine) · [Run it on a server](#run-it-on-a-server) · [How it is built](#how-it-is-built) · [Change it](#change-it) · [All documents](docs/README.md)
 
-<!-- SCREENSHOTS: three or four from the final version go here: overview with the home world, galaxy map, battle report, admin site. Each with an alternative text. -->
+[**Player demo**](https://supermarsx.github.io/universus/) · [**Admin demo**](https://supermarsx.github.io/universus/admin/) · [Download binaries](https://github.com/supermarsx/universus/releases) · [Standalone setup](docs/standalone.md) · [Prebuilt Docker images](docs/ghcr.md)
+
+Explore both interfaces with fictional data. The demos require no account and make no changes to a live game.
+
+[![Universus gameplay showing a colony and its resources](docs/images/gameplay.webp)](https://supermarsx.github.io/universus/)
 
 ## Private servers
 
@@ -45,6 +49,8 @@ New and weaker players are protected from strong ones, and holidays can be taken
 - **Computer players** to fill a new universe, always marked as such.
 
 ## Try it on your machine
+
+For a solo colony saved to JSON, [run universus-local](docs/standalone.md) on Windows, Linux or macOS. The steps below install the multiplayer game.
 
 You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24.4 or later, and [Git](https://git-scm.com/downloads). The commands are the same in PowerShell on Windows and in a shell on Linux. The first build compiles everything and takes a while.
 
@@ -143,7 +149,7 @@ More in [Architecture](docs/architecture.md) and [Crates](specification/spec-rus
 
 ## Change it
 
-See the [contribution guide](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md) and [support options](SUPPORT.md). Use the [issue forms](https://github.com/supermarsx/universus/issues/new/choose) for public bugs and suggestions.
+See the [contribution guide](contributing.md), [code of conduct](code_of_conduct.md) and [support options](support.md). Use the [issue forms](https://github.com/supermarsx/universus/issues/new/choose) for public bugs and suggestions.
 
 You need Rust through [rustup](https://rustup.rs/), which installs the version that `rust-toolchain.toml` names, Node 24 for the scripts of the pages, and Docker for tests with a database.
 
@@ -168,7 +174,7 @@ node scripts/check-documents.mjs
 
 ## Security
 
-Read the [security policy](SECURITY.md) for reporting instructions and supported versions.
+Read the [security policy](security.md) for reporting instructions and supported versions.
 
 **Found a weakness?** Please do not open a public issue. [Report it privately on GitHub](https://github.com/supermarsx/universus/security/advisories/new), or use "Report a vulnerability" on the Security tab of the repository.
 

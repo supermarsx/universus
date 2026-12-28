@@ -1,6 +1,8 @@
 # Documents
 
-Choose what you are.
+[**Player demo**](https://supermarsx.github.io/universus/) · [**Admin demo**](https://supermarsx.github.io/universus/admin/) · [Download binaries](https://github.com/supermarsx/universus/releases) · [Standalone setup](standalone.md) · [Prebuilt Docker images](ghcr.md)
+
+Explore both interfaces with fictional data. The demos require no account and make no changes to a live game.
 
 ## Player
 

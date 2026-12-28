@@ -92,7 +92,7 @@ If a run was interrupted, `universus status` says so. `universus deploy` goes on
 
 | Command | What it does | Options |
 | --- | --- | --- |
-| `init` | Asks for the particulars and writes `.deploy.local/deploy.env` | `--adopt`, `--project`, `--site`, `--site-url`, `--proxy-network`, `--proxy-container`, `--alias`, `--web-port`, `--build-jobs`, `--programs` |
+| `init` | Asks for the particulars and writes `.deploy.local/deploy.env` | `--adopt`, `--project`, `--site`, `--site-url`, `--proxy-network`, `--proxy-container`, `--alias`, `--web-port`, [`--image-source`](../ghcr.md), `--build-jobs`, `--programs` |
 | `deploy` | Installs, or starts the version that is checked out | `--renew-tokens`; `--leave-queue-behind` only when a message tells you |
 | `update` | Gets the new version and installs it | `--to`, `--leave-queue-behind` |
 | `rollback` | Goes back to the version before | `--with-database`, `--version`, `--identity` |

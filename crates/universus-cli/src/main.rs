@@ -10,6 +10,7 @@ mod deploy;
 mod doctor;
 mod engine;
 mod failure;
+mod ghcr;
 mod git;
 mod installed;
 mod needs;
@@ -141,6 +142,9 @@ fn dispatch(call: &Call, screen: &Screen) -> Result<(Value, i32)> {
     let kind = engine::choose(call.value("--engine"), &particulars, |program| {
         runner.has(program)
     })?;
+    if kind != Kind::Docker && particulars.get("IMAGE_SOURCE") == "ghcr" {
+        return Err(crate::failure::usage("IMAGE_SOURCE=ghcr needs Docker"));
+    }
     if kind == Kind::Systemd {
         return with_systemd(
             &Systemd {

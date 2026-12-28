@@ -1,6 +1,6 @@
 # Contributing to Universus
 
-Read the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities through the [private security process](SECURITY.md). For routine bugs and proposals use the [issue forms](https://github.com/supermarsx/universus/issues/new/choose). Search existing reports first.
+Read the [code of conduct](code_of_conduct.md). Report vulnerabilities through the [private security process](security.md). For routine bugs and proposals use the [issue forms](https://github.com/supermarsx/universus/issues/new/choose). Search existing reports first.
 
 ## Local setup
 

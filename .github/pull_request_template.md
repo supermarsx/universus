@@ -1,4 +1,4 @@
-<!-- Report vulnerabilities privately through SECURITY.md. Remove secrets, real addresses, private admin paths and player data from all evidence. -->
+<!-- Report vulnerabilities privately through security.md. Remove secrets, real addresses, private admin paths and player data from all evidence. -->
 
 ## What changes and why
 
