@@ -9,7 +9,6 @@
   "forecast.queue_full": "Coda piena",
   "forecast.in_use": "Edificio in uso",
   "forecast.lab_busy": "Laboratorio occupato",
-  "forecast.quantity": "Inserisci la quantità",
   "forecast.demolition": "Demolizione in corso",
   "forecast.silo": "Spazio insufficiente nel silo",
   "forecast.missing": "Mancano: {amounts}.",

@@ -87,7 +87,7 @@ Keep at least **two Superadmins** so another person can review grants. The sole-
 
 ## Player support and moderation
 
-**Open a review from the game.** Keep an authenticated admin tab open in the same browser with the same account and universe. Use the player or public chat review shortcut in the game and confirm Open in the admin tab. Choose hidden, normal or highlighted shortcuts in Settings. Each review still requires the relevant permission.
+**Open a review from the game.** Keep an authenticated admin tab open in the same browser with the same account and universe. Use the player or public chat review shortcut in the game to open the matching view directly. If the admin tab has edits or an open dialog, select Open there when ready. Choose hidden, normal or highlighted shortcuts in Settings. Each review still requires the relevant permission.
 
 **Recover access.** In Players, open the personal details of a verified primary account. A local Superadmin can request a password reset email or require a password change at the next login. Both queue a link for delivery to the verified address. The email worker must be configured. Wait five minutes between requests. Clearing the requirement leaves existing reset requests intact. Requiring a change leaves current sessions open. Staff never receive a copy of the reset link.
 

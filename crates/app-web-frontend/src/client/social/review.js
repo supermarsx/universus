@@ -34,9 +34,27 @@
         if (!eligible(me, kind) || me.reviewTools.mode === 'off' || target === me.id
           || Number(reviewOwner) !== me.id || Number(reviewWorld) !== me.universeId) throw new Error();
         const channel = new BroadcastChannel('universus.review.' + me.universeId + '.' + me.id);
-        try { channel.postMessage({ kind, target, room }); }
-        finally { channel.close(); }
-        notify({ id: 'review', text: t('account.look.review_sent') });
+        try {
+          const requestId = crypto.randomUUID();
+          const result = await new Promise(resolve => {
+            let chosen;
+            const timer = setTimeout(() => resolve(chosen ? 'failed' : 'offline'), 5000);
+            channel.onmessage = ({ data }) => {
+              if (data?.requestId !== requestId || typeof data.tab !== 'string') return;
+              if (!chosen && data.status === 'ready') {
+                chosen = data.tab;
+                channel.postMessage({ requestId, tab: chosen, kind, target, room });
+              } else if (chosen === data.tab && ['opened', 'pending', 'failed'].includes(data.status)) {
+                clearTimeout(timer);
+                resolve(data.status);
+              }
+            };
+            channel.postMessage({ requestId, kind, target, room });
+          });
+          if (result === 'failed') throw new Error();
+          notify({ id: 'review', text: result === 'opened' ? t('account.look.review_sent')
+            : result === 'pending' ? t('account.look.review_pending') : t('account.look.review_offline') });
+        } finally { channel.close(); }
       } catch {
         notify({ id: 'review', tone: 'danger', text: t('account.look.review_unavailable') });
       }

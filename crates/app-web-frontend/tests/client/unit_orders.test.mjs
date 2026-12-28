@@ -45,7 +45,7 @@ test('empty, invalid and oversized orders remain blocked on every forecast and s
   const { unitLimits, tick, button, most, note, status, shortage } = controls();
   const limits = unitLimits(ship, 0);
   tick(limits, '');
-  assert.equal(status.textContent, 'Enter quantity');
+  assert.equal(status.hidden, true);
   for (const value of ['', '0', '-1', '1.5', '4', '999999999999999999']) {
     assert.equal(tick(limits, value), false);
     assert.equal(button.dataset.tip, note.textContent);

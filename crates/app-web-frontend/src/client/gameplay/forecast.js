@@ -286,7 +286,7 @@
     let status = $('[data-queue-busy]', card)?.dataset.orderLabel || blocked || '';
     if (units && blocked && !units.reason && !outlook.onVacation) {
       if (units.silo && Math.max(1, quantity) * units.silo.perUnit > units.silo.free) status = t('forecast.silo');
-      else if (!quantity) status = isShort ? '' : t('forecast.quantity');
+      else if (!quantity) status = '';
     }
     setText($('[data-order-block]', card), status);
     const deficit = $('[data-deficit]', line);

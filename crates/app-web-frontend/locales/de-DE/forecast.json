@@ -9,7 +9,6 @@
   "forecast.queue_full": "Warteschlange voll",
   "forecast.in_use": "Gebäude in Gebrauch",
   "forecast.lab_busy": "Labor belegt",
-  "forecast.quantity": "Menge eingeben",
   "forecast.demolition": "Abriss läuft",
   "forecast.silo": "Siloplatz fehlt",
   "forecast.missing": "Es fehlt: {amounts}.",

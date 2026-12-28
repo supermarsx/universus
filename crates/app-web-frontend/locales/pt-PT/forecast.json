@@ -9,7 +9,6 @@
   "forecast.queue_full": "Fila cheia",
   "forecast.in_use": "Edifício em uso",
   "forecast.lab_busy": "Laboratório ocupado",
-  "forecast.quantity": "Indica a quantidade",
   "forecast.demolition": "Demolição em curso",
   "forecast.silo": "Falta espaço no silo",
   "forecast.missing": "Em falta: {amounts}.",
