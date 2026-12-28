@@ -105,3 +105,44 @@ test('public card keeps login usable and rules readable on narrow and wide scree
     }
   }
 });
+
+test('signup rules follow the chosen world, scroll inside the dialog and leave the draft alone', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const p = await b.tab();
+  const openDialog = read('src/client/components.js').match(/function openDialog\(dialog\)[\s\S]*?\n  \}/)[0];
+  const trigger = read('src/pages/public.rs').match(/<button [^>]+data-world-rules[^>]*><\/button>/)[0];
+  const labels = JSON.parse(read('locales/en-US/public.json'));
+  for (const width of [320, 1280]) {
+    await p.size(width, 550);
+    await p.js(`(async () => {
+      document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+      document.body.innerHTML = '<form><input name="username" value="Raider"><div data-universe><select name="universe"></select></div>${trigger}<p data-signup-announcement></p><p data-approval></p><button type="submit">Join</button></form>';
+      const $ = (s,r=document) => r.querySelector(s), language='en-US', numeric=Number, formatDateTime=String;
+      const t = k => (${JSON.stringify(labels)})[k] || k, escapeHtml = s => String(s).replaceAll('<','&lt;');
+      const wireTerms=()=>{}, captureApi=async()=>({ok:true,value:[${JSON.stringify(world)},{...${JSON.stringify(world)},id:22,name:'Orion',description:'Star '.repeat(700)}]});
+      ${openDialog}
+      ${source.slice(source.indexOf('function registrationRules'),source.indexOf('function wireForgot'))}
+      wireRegister(document.forms[0]);
+      await Promise.resolve();
+      $('select').value='22'; $('select').dispatchEvent(new Event('change'));
+    })()`);
+    await p.click('[data-world-rules]');
+    assert.ok(await p.js(`document.querySelector('dialog:modal h2').textContent.includes('Orion')`));
+    assert.ok(await p.js(`(() => {
+      const area=document.querySelector('dialog .signup-rules');
+      area.querySelectorAll('summary').forEach(el=>el.click());
+      area.scrollTop=area.scrollHeight;
+      return area.scrollTop>0 && area.scrollWidth<=area.clientWidth+1 &&
+        document.querySelector('[data-close]').getBoundingClientRect().top>=0;
+    })()`));
+    await p.key('Escape');
+    assert.ok(await p.until('!document.querySelector("dialog") && document.activeElement.matches("[data-world-rules]")'));
+    assert.equal(await p.js('document.forms[0].elements.username.value'), 'Raider');
+    await p.js('document.querySelector("select").value="21", document.querySelector("select").dispatchEvent(new Event("change"))');
+    await p.click('[data-world-rules]');
+    assert.ok(await p.js('document.querySelector("dialog h2").textContent.includes("Andromeda")'));
+    await p.click('[data-close]');
+    assert.ok(await p.until('!document.querySelector("dialog")'));
+  }
+});

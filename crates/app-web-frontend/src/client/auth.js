@@ -579,7 +579,7 @@
 
   // Match the explicit public projection on /api/universe. Unknown keys never
   // become labels or content, even during a rolling upgrade.
-  function registrationRules(item, showDescription = true) {
+  function registrationRules(item, showDescription = true, embedded = false) {
     const rules = item.rules || {};
     const label = key => key === 'created' ? t('public.intro.created') : t(`public.rules.${key}`);
     const number = new Intl.NumberFormat(language, { maximumFractionDigits: 6 });
@@ -698,7 +698,8 @@
       if (typeof value !== 'boolean' && !Number.isFinite(value)) continue;
       group.rows.push(row(key, amount(key, value, unit)));
     }
-    return `<summary>${escapeHtml(label('title'))} · <bdi>${escapeHtml(item.name)}</bdi></summary>
+    const heading = embedded ? '' : `<summary>${escapeHtml(label('title'))} · <bdi>${escapeHtml(item.name)}</bdi></summary>`;
+    return `${heading}
       ${showDescription && item.description ? `<p class="world-description" dir="auto">${escapeHtml(item.description)}</p>` : ''}
       <dl>${entry.join('')}</dl><p class="field-hint">${escapeHtml(label('note'))}</p>
       ${groups.filter(section => section.rows.length).map(section => `<details><summary>${escapeHtml(section.title)}</summary><dl>${section.rows.join('')}</dl></details>`).join('')}`;
@@ -783,7 +784,20 @@
       if (!item) return;
       field.hidden = universe.options.length === 1 && item.showSelectorWhenSingle === false;
       const details = $('[data-world-rules]', form);
-      details.innerHTML = registrationRules(item);
+      const title = `${escapeHtml(t('public.rules.title'))} · <bdi>${escapeHtml(item.name)}</bdi>`;
+      details.innerHTML = title;
+      details.onclick = () => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'world-rules-dialog';
+        dialog.setAttribute('aria-labelledby', 'world-rules-title');
+        dialog.innerHTML = `<div class="dialog-heading">
+          <h2 id="world-rules-title">${title}</h2>
+          <button type="button" class="secondary" data-close autofocus>${escapeHtml(t('shell.close'))}</button>
+        </div><div class="signup-rules" tabindex="0" role="region" aria-labelledby="world-rules-title">${registrationRules(item, true, true)}</div>`;
+        document.body.append(dialog);
+        dialog.addEventListener('close', () => { dialog.remove(); details.focus({ preventScroll: true }); }, { once: true });
+        openDialog(dialog);
+      };
       details.hidden = false;
       const notice = $('[data-signup-announcement]', form);
       const season = item.season;

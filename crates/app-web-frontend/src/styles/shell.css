@@ -556,7 +556,6 @@ body { padding-block-end: var(--notice-room, 0px); }
 @media (min-width: 50rem) {
   #register-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem; }
   .register-world { padding-inline-start: 1.75rem; border-inline-start: 1px solid var(--line); }
-  .register-world .signup-rules[open] { max-block-size: 19rem; overflow: auto; }
 }
 
 .auth-page.is-leaving .newest-universe { visibility: hidden; }
@@ -631,6 +630,16 @@ body { padding-block-end: var(--notice-room, 0px); }
 .signup-rules {
   min-width: 0; border: 1px solid var(--edge); border-radius: var(--radius);
   background: var(--tint); padding-inline: .75rem; overflow-wrap: anywhere;
+}
+[data-world-rules] { overflow-wrap: anywhere; min-width: 0; white-space: normal; }
+dialog.world-rules-dialog { width: min(49rem, 100% - 1rem); padding: clamp(.75rem, 3vw, 1.25rem); }
+.world-rules-dialog[open] { display: flex; flex-direction: column; max-height: min(90dvh, 52rem); }
+.world-rules-dialog h2 { font-size: 1.1rem; overflow-wrap: anywhere; min-width: 0; }
+.world-rules-dialog .signup-rules { overflow: auto; overscroll-behavior: contain; padding-block: .6rem; }
+.world-rules-dialog .field-hint { max-width: none; }
+@media (min-width: 48rem) {
+  .world-rules-dialog dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+  .world-rules-dialog dl div:nth-child(2) { border-block-start: 0; }
 }
 .signup-rules summary { cursor: pointer; color: var(--ice); font-weight: 600; padding-block: .7rem; }
 .signup-rules > summary { color: var(--sun-bright); }

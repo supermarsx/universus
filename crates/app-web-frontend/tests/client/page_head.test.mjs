@@ -183,7 +183,7 @@ test('scenes respect the device, lighting and opt-outs and never read live data'
 });
 
 test('ranking and notification headers never fall back to colony figures', () => {
-  for (const name of ['leaderboard', 'notifications']) {
+  for (const name of ['leaderboard', 'notifications', 'support', 'announcements']) {
     const { pageHead, text, choose } = page(name, planet(1));
     assert.equal(text('.page-place') + text('.page-facts'), '');
     pageHead.fill({ facts: [['ranking', 'Place', '42']] });

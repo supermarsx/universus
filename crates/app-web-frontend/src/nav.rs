@@ -499,7 +499,6 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "/alliance/manage" => return "manage",
         "/alliance/find" => return "find",
         "/matrix-shop" => return "matrix-shop",
-        "/announcements" | "/support" => return "notifications",
         "/account/notifications" => return "settings-notifications",
         "/account/appearance" => return "settings-appearance",
         "/account/security" => return "settings-security",
@@ -512,7 +511,7 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "/account/settings" => return "settings",
         _ => {}
     }
-    const PICTURED: [&str; 17] = [
+    const PICTURED: [&str; 19] = [
         "buildings",
         "research",
         "shipyard",
@@ -525,6 +524,8 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "simulator",
         "vacation",
         "notifications",
+        "announcements",
+        "support",
         "alliance",
         "marketplace",
         "achievements",
@@ -709,6 +710,8 @@ mod tests {
         );
         assert_eq!(head_of("/fleet.html"), "fleet");
         assert_eq!(head_of("/vacation"), "vacation");
+        assert_eq!(head_of("/announcements"), "announcements");
+        assert_eq!(head_of("/support"), "support");
         assert_eq!(head_of("/alliance/wars"), "wars");
         assert_eq!(head_of("/matrix-shop"), "matrix-shop");
         assert_eq!(head_of("/account/2fa"), "settings-2fa");
