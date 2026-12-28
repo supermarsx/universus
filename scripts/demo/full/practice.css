@@ -1,0 +1,9 @@
+#practice-bar{display:flex;gap:.8rem;align-items:center;justify-content:center;flex-wrap:wrap;background:var(--deck);color:var(--muted);font-size:.8rem;padding:.4rem;border-bottom:1px solid var(--edge)}
+#practice-bar b{color:var(--sun)}
+#practice-bar button{min-height:1.75rem;padding:.15rem .55rem;font-size:inherit}
+body.app #practice-bar{margin-bottom:5rem}
+
+.admin .player-window{position:relative}
+body.app .deck-tools .practice-switch{display:inline-flex;font-size:.81rem;align-items:center;min-height:1.75rem;color:var(--sun);border:1px solid var(--edge);border-radius:var(--radius);padding:.15rem .5rem}
+#link-state[hidden]{display:none}
+@media(max-width:48rem){body.app .deck-tools .practice-switch{padding:.1rem .25rem;font-size:.72rem}}

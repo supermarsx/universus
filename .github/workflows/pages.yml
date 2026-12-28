@@ -20,14 +20,25 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Generate the fictional player and staff sites
-        run: node scripts/demo/build.mjs
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+      - name: Build the production interfaces and disposable services
+        run: cargo build --locked --bins
+      - name: Export player and staff pages from an isolated universe
+        env:
+          SCRIPT: demo/pages.mjs
+          STACK_ENV: AUTH_REGISTRATION_IP_ATTEMPT_LIMIT=1000
+          CHROME: /usr/bin/google-chrome
+        run: cargo run --locked -p app-admin-web --example admin-configuration
       - name: Verify the isolated static artifact in Chrome
-        run: CHROME="$(command -v google-chrome)" node --test scripts/demo/test.mjs
+        run: CHROME="$(command -v google-chrome)" node --test scripts/demo/full/*.test.mjs scripts/demo/full/test.mjs
+
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
         with:
-          path: dist/demo
+          path: dist/full
   publish:
     needs: preview
     if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch

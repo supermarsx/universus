@@ -2,9 +2,9 @@
 
 [**Player demo**](https://supermarsx.github.io/universus/) · [**Admin demo**](https://supermarsx.github.io/universus/admin/) · [Download binaries](https://github.com/supermarsx/universus/releases) · [Standalone setup](standalone.md) · [Prebuilt Docker images](ghcr.md)
 
-Play as Vela, ranked fourth in Aurora. Switch between eight colonies, queue upgrades, dispatch fleets and explore nearby systems. In the admin demo, open Vela’s record, review reports and support cases, adjust universe settings and inspect the staff activity log.
+Explore the game as Vela, a top-ranked player in Aurora. Switch between eight planets and two moons, queue upgrades, inspect fleets and try the combat simulator. The staff demo opens the administration dashboard for the same fictional universe. Search for Vela, investigate a report or try a warning and check the audit log.
 
-Both demos use fictional data. Orders and flights run on accelerated timers, and combat is simplified. Changes stay in the current tab and reset on reload. No login is required.
+Both demos use the game’s own interface with a snapshot of a disposable universe. Orders run on accelerated timers. Selected actions work in memory and reset on reload. Live multiplayer, payments and identity changes are unavailable.
 
 ## Player
 
