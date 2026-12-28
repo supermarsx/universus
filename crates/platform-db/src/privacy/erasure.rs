@@ -469,7 +469,7 @@ async fn erase_account(
                  phone_verified = FALSE, phone_verified_at = NULL,
                  last_login = NULL, last_login_at = NULL,
                  last_ip = NULL, last_login_ip = NULL,
-                 country_code = NULL, referral_source = NULL, language = NULL,
+                 preferred_currency = NULL, country_code = NULL, referral_source = NULL, language = NULL,
                  admin_notes = NULL, admin_flags = NULL,
                  risk_score = NULL, lifetime_value = NULL,
                  alliance_id = NULL,

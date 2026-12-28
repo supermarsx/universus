@@ -37,6 +37,8 @@ static WEBHOOKS: Counter = Counter::new(
     &["provider", "result"],
 );
 
+pub(crate) mod funding;
+
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!(
         "POST",
@@ -63,6 +65,10 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/payments/orders/:id/cancel",
         ActorPolicy::Player
     ),
+    rule!("GET", "/api/funding", ActorPolicy::Player),
+    rule!("PUT", "/api/funding/currency", ActorPolicy::Player),
+    rule!("POST", "/api/funding/checkout", ActorPolicy::Player),
+    rule!("POST", "/api/funding/portal", ActorPolicy::Player),
     // The gateways sign these.
     rule!(
         "POST",
@@ -79,6 +85,13 @@ pub fn router() -> Router {
         }
     }
     Router::new()
+        .route("/api/funding", get(funding::offer))
+        .route(
+            "/api/funding/currency",
+            axum::routing::put(funding::currency),
+        )
+        .route("/api/funding/checkout", post(funding::checkout))
+        .route("/api/funding/portal", post(funding::portal))
         .route("/api/payments/offer", get(offer_handler))
         .route("/api/payments/orders", get(orders_handler))
         .route("/api/payments/orders", post(create_order_handler))
@@ -236,7 +249,9 @@ async fn offer_handler(
         .payment_offer(&gateways(configured))
         .await
         .map_err(failed)?;
+    let (currency, inherited) = funding::suggestion(&database, id).await?;
     Ok(success(json!({
+        "preferredCurrency": currency, "currencyInherited":inherited,
         "supportsGifts": true,
         "giftCodeDays": gift_days,
         "packs": offer.packs.iter().map(|pack| json!({
@@ -463,9 +478,9 @@ async fn webhook_handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Handled {
-    let provider = provider
-        .parse::<Provider>()
-        .map_err(|_| not_found("Not found"))?;
+    if provider != "stripe-funding" && provider.parse::<Provider>().is_err() {
+        return Err(not_found("Not found").into());
+    }
     let databases: Vec<Database> = match accounts.several_shards() {
         Some(router) => router
             .shards()
@@ -478,6 +493,12 @@ async fn webhook_handler(
         .iter()
         .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
         .collect();
+    if provider == "stripe-funding" {
+        return funding::webhook(&databases, configured, &headers, &body).await;
+    }
+    let provider = provider
+        .parse::<Provider>()
+        .map_err(|_| not_found("Not found"))?;
     let received = receive_payment_webhook(
         &databases,
         &gateways(configured),

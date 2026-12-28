@@ -31,7 +31,7 @@ const PUBLIC: [(&str, &str); 17] = [
     ("/status", "Status of the game"),
 ];
 
-const SIGNED_IN: [(&str, &str); 53] = [
+const SIGNED_IN: [(&str, &str); 54] = [
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -80,6 +80,7 @@ const SIGNED_IN: [(&str, &str); 53] = [
     ("/account/password", "Password"),
     ("/account/privacy", "Privacy and data"),
     ("/support", "Support"),
+    ("/funding", "Server funding"),
     ("/announcements", "Announcements"),
     ("/account/notifications", "Notifications"),
     ("/account/appearance", "Appearance"),

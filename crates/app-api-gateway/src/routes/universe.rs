@@ -128,6 +128,7 @@ pub fn router() -> Router {
 /// arrives by the report of the provider.
 const ALWAYS_OPEN: &[&str] = &[
     "/api/auth/",
+    "/api/funding",
     "/api/communications/unsubscribe",
     "/api/mcp/tokens",
     "/api/privacy/",

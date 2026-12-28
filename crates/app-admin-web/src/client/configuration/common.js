@@ -56,6 +56,14 @@
    * the API takes, `null` for an empty optional one.
    */
   const FIELD_TYPES = {
+    fundingUtc: {
+      input: (field, value, attributes) => {
+        const utc = value ? new Date(Number(value) * 1000).toISOString().slice(0, 19) : '';
+        return `<input ${attributes} type="datetime-local" step="1" min="1970-01-01T00:00" max="9999-12-31T23:59:59" value="${utc}">`;
+      },
+      read: (field, input) => input.value ? String(Date.parse(input.value + 'Z') / 1000) : '',
+      show: (field, value) => new Date(Number(value) * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+    },
     text: {
       input: (field, value, attributes) => `<input ${attributes} maxlength="${field.max || 200}" value="${escapeHtml(value ?? '')}"${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ''} autocomplete="off">`,
       read: (field, input) => input.value.trim()

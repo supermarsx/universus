@@ -251,11 +251,23 @@ async fn refuse_unless_playable(request: &Request<Body>) -> Result<(), Rejection
     if path == "/api/users/me" {
         return Ok(());
     }
+    let canonical = extensions
+        .get::<MatchedPath>()
+        .map_or(path, |matched| matched.as_str());
+    crate::routes::payments::funding::check_access(
+        extensions,
+        database,
+        claims,
+        canonical,
+        request.method() == Method::GET,
+    )
+    .await?;
     check_universe_is_playable(database, &claims.role, claims.universe_id, path).await?;
     if claims.role == "player"
         && !matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS")
         && ![
             "/api/auth/",
+            "/api/funding",
             "/api/season-pass",
             "/api/privacy/",
             "/api/notifications",

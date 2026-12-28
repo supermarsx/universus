@@ -48,6 +48,9 @@ fn seasonal_route(method: &axum::http::Method, path: &str) -> bool {
             ))
             || (method == Method::POST && path == "/api/auth/logout");
     }
+    if path.starts_with("/api/funding") {
+        return method == Method::GET;
+    }
     if path.starts_with("/api/payments/") || path.starts_with("/api/privacy/") {
         return method == Method::GET
             && matches!(

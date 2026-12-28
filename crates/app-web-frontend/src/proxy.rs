@@ -51,6 +51,7 @@ const SIGNED_ROUTES: &[(Method, &str)] = &[
     (Method::POST, "api/webhooks/email"),
     (Method::POST, "api/webhooks/sms"),
     (Method::POST, "api/webhooks/payments/stripe"),
+    (Method::POST, "api/webhooks/payments/stripe-funding"),
     (Method::POST, "api/webhooks/payments/paypal"),
     (Method::POST, "api/webhooks/payments/adyen"),
     (Method::POST, "api/webhooks/payments/mollie"),

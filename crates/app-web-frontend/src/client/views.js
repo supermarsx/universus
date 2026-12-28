@@ -26,6 +26,7 @@
   registerView('notifications', loadNotifications);
   registerView('announcements', loadAnnouncements);
   registerView('support', loadSupport);
+  registerView('funding', funding.load);
   registerView('alliance', loadAlliance, LIVE);
   registerView('alliance-find', loadAllianceSearch, LIVE);
   registerView('alliance-treasury', loadTreasury, LIVE);
@@ -39,7 +40,7 @@
   // Only game view names, never URLs, search terms or player identifiers.
   // The server checks the current account preference before incrementing.
   startView.countPage = (page) => {
-    if (meta('staff-view') || ['account', 'privacy', 'player', 'support'].includes(page) || startView.countsDisabled) return;
+    if (meta('staff-view') || ['account', 'privacy', 'player', 'support', 'funding'].includes(page) || startView.countsDisabled) return;
     // Counting a visit must not clear the game cache or hold a submitted form.
     ask('/api/analytics/events', { method: 'POST', referrerPolicy: 'no-referrer', body: jsonBody({
       aggregateOnly: true, eventType: 'page_view', properties: { page }

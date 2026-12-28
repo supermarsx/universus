@@ -3,6 +3,8 @@
 //! Source: docs.stripe.com, API version 2026-12-16.endive, read 2026-12-22.
 
 use std::time::SystemTime;
+mod funding;
+pub use funding::{FundingHint, FundingState};
 
 use async_trait::async_trait;
 use hmac::{Hmac, Mac};

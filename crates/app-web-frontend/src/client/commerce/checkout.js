@@ -32,6 +32,14 @@
   function openCheckout(offer, pack, gift = false, returnItem = null) {
     const keys = orderKeys();
     const manyCurrencies = pack.prices.length > 1;
+    const preferred = pack.prices.some(price => price.currency === offer.preferredCurrency) ? offer.preferredCurrency : '';
+    const regional = (country) => ({
+      US: 'USD', GB: 'GBP', CA: 'CAD', AU: 'AUD', NZ: 'NZD', CH: 'CHF', LI: 'CHF', BR: 'BRL', SE: 'SEK',
+      NO: 'NOK', DK: 'DKK', PL: 'PLN', IN: 'INR', JP: 'JPY', MX: 'MXN', SG: 'SGD', ZA: 'ZAR', CZ: 'CZK'
+    }[country] || ('AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK'.split(' ').includes(country) ? 'EUR' : ''));
+    let region;
+    try { region = new Intl.Locale(navigator.language).region; } catch { /* No billing country inferred. */ }
+    const suggested = [preferred, regional(region), 'EUR'].find(code => pack.prices.some(price => price.currency === code)) || '';
     let found = null; // A code that was tried: { code, prices }.
     const seller = sellerLines(offer.seller);
     const consent = (name, text, link = '') => `<div class="field field-check"><input type="checkbox" id="buy-${name}" name="${name}" required aria-describedby="buy-${name}-error"><label for="buy-${name}">${escapeHtml(text)}${link}</label><p class="field-error" id="buy-${name}-error" hidden></p></div>`;
@@ -42,7 +50,7 @@
         ${offer.supportsGifts ? `${choiceHtml({ fieldId: 'buy-delivery', name: 'delivery', label: t('commerce.pack_gift.delivery'), value: gift ? 'player' : 'self', options: [['self', t('commerce.pack_gift.self')], ['player', t('commerce.pack_gift.player')], ['code', t('commerce.pack_gift.code')]] })}
         <div data-recipient hidden>${fieldHtml({ fieldId: 'buy-recipient', name: 'recipient', label: t('commerce.pack_gift.recipient'), max: 50, hint: t('commerce.pack_gift.player_warning'), more: 'disabled autocomplete="off" autocapitalize="off" spellcheck="false"' })}</div>
         <p data-code-note class="callout" hidden>${escapeHtml(t('commerce.pack_gift.code_warning'))}${offer.giftCodeDays ? ' ' + escapeHtml(t('commerce.pack_gift.validity', { days: offer.giftCodeDays })) : ''}</p>` : ''}
-        ${manyCurrencies ? choiceHtml({ fieldId: 'buy-currency', name: 'currency', label: t('commerce.checkout.currency'), empty: t('social.choose'), options: pack.prices.map((price) => [price.currency, `${price.currency} – ${money(price)}`]) }) : `<input type="hidden" name="currency" value="${escapeHtml(pack.prices[0].currency)}">`}
+        ${manyCurrencies ? choiceHtml({ fieldId: 'buy-currency', name: 'currency', value: suggested, label: t('commerce.checkout.currency'), empty: t('social.choose'), options: pack.prices.map((price) => [price.currency, `${price.currency} – ${money(price)}`]) }) : `<input type="hidden" name="currency" value="${escapeHtml(pack.prices[0].currency)}">`}
         ${choiceHtml({ fieldId: 'buy-provider', name: 'provider', label: t('commerce.checkout.provider'), empty: t('social.choose'), options: offer.providers.map((provider) => [provider.provider, provider.isTest ? t('commerce.checkout.provider_test', { name: providerName(provider.provider) }) : providerName(provider.provider)]) })}
         ${choiceHtml({ fieldId: 'buy-country', name: 'country', label: t('commerce.checkout.country'), empty: t('social.choose'), options: countries(offer.allowedCountries) })}
         <div class="rename-form">${fieldHtml({ fieldId: 'buy-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>
@@ -58,6 +66,18 @@
           const provider = offer.providers.find((item) => item.provider === fields.provider.value);
           if (provider) $('[data-test-mark]', form).innerHTML = provider.isTest ? testMark() : '';
         };
+        if (manyCurrencies && !preferred) {
+          let manual = false;
+          fields.currency.addEventListener('change', () => { manual = true; });
+          fields.country.addEventListener('change', () => {
+            const code = regional(fields.country.value);
+            if (!manual && pack.prices.some(price => price.currency === code)) {
+              fields.currency.value = code;
+              fields.currency.dispatchEvent(new Event('change', { bubbles: true }));
+              manual = false;
+            }
+          });
+        }
         const delivery = () => {
           const player = fields.delivery.value === 'player';
           $('[data-recipient]', form).hidden = fields.recipient.disabled = !player;

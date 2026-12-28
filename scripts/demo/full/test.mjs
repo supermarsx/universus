@@ -54,6 +54,10 @@ test('signed-in demo shells work below the Pages project path',async t=>{
       assert.equal(seen[0],to);
       assert.doesNotMatch(seen[2]||'',/This could not be loaded|Something went wrong/);
       console.log(to,seen[1],seen[2]?.split('\n')[0]);
+      if(role==='player' && to==='/funding'){
+        assert.ok(await p.until("!!document.querySelector('.funding-page')",3000));
+        assert.equal(await p.js("!!document.querySelector('.funding-page :is(form,[data-portal],a[href^=https]),[data-funding-menu]:not([hidden])')"),false);
+      }
       if(role==='player' && to==='/players'){
         assert.ok(await p.until("!!document.querySelector('.profile-views strong')",2500));
         for(const expected of ['public','private']){

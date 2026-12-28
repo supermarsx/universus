@@ -1235,7 +1235,7 @@ mod tests {
             let protected = path.starts_with("/account")
                 || path.contains("shop")
                 // A setting of the account, listed there.
-                || matches!(path, "/vacation" | "/support")
+                || matches!(path, "/vacation" | "/support" | "/funding")
                 || entry.access == crate::pages::AccessLevel::Public;
             assert_eq!(!html.contains("/look/game.css"), protected, "{path}");
             assert_eq!(!html.contains(r#"class="game-skin""#), protected, "{path}");

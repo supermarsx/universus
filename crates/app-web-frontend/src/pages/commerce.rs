@@ -4,6 +4,13 @@ use super::{AccessLevel, RouteEntry};
 
 pub(crate) const ROUTES: &[RouteEntry] = &[
     RouteEntry {
+        path: "/funding",
+        title: "Funding",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("shop"),
+        nav_order: 120,
+    },
+    RouteEntry {
         path: "/shop",
         title: "Shop",
         access: AccessLevel::Authenticated,
@@ -36,6 +43,7 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
 /// The scripts in `client/commerce` fill these pages.
 pub(crate) fn body_for(title: &str) -> Option<String> {
     match title {
+        "Funding" => Some(super::view("funding")),
         "Shop" => Some(super::view("shop")),
         "Matrix Shop" => Some(super::view("matrix-shop")),
         _ => None,

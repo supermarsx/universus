@@ -11,6 +11,9 @@ use game_fleet::{FleetPlanningConfig, MovementSettings};
 use game_moon::mechanics::MoonRules;
 use tokio_postgres::{error::SqlState, GenericClient, Row, Transaction};
 
+mod funding;
+pub(crate) use funding::load as load_funding_settings;
+pub use funding::{FundingLink, FundingSettings};
 mod universe;
 pub(crate) use universe::apply_universe_setting;
 
@@ -522,6 +525,8 @@ impl SettingRule {
                     | "legal.privacy_text"
                     | "legal.returns_text"
                     | "legal.footer_links"
+                    | "funding.links"
+                    | "funding.message"
             ),
             is_integer: row.get("is_integer"),
             min_milli: bound("min_value")?,
@@ -978,6 +983,17 @@ pub(crate) async fn apply_setting_change(
             continue;
         }
         change_one(transaction, row, &change, changed_by, reason).await?;
+    }
+    if rows
+        .iter()
+        .any(|row| row.get::<_, &str>("parameter_key").starts_with("funding."))
+    {
+        load_funding_settings(transaction)
+            .await
+            .map_err(|error| match error {
+                SettingsError::Invalid(message) => SettingChangeError::Invalid(message),
+                SettingsError::Database(message) => SettingChangeError::Database(message),
+            })?;
     }
     if consistent_before {
         match load_balance_settings(transaction).await {

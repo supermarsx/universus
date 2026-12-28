@@ -18,7 +18,7 @@
     const MOST = 150;
     const MOST_TEXT = 6e6;
     /** Sign-in, consents, access of assistants and payments are always asked for. */
-    const NEVER = /^\/api\/(auth|privacy|mcp|payments|support|account\/phone|alliance\/operations|reports\/espionage\/\d+)(\/|\?|$)/;
+    const NEVER = /^\/api\/(auth|privacy|mcp|payments|funding|support|account\/phone|alliance\/operations|reports\/espionage\/\d+)(\/|\?|$)/;
     /** These count from the moment of the answer. */
     const COUNTS_DOWN = /^etaSeconds$|InSeconds$/;
 

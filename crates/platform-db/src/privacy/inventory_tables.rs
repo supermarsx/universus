@@ -1588,6 +1588,12 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Kept("Financial delivery records follow the order. The code itself is never stored.")])
         .keep_with("payment_orders")
         .codes(&["mode"]),
+    table("funding_payments", "Hosted donations and monthly game membership.")
+        .people(&["user_id"])
+        .rows("fundingPayments", MINE, &["command_id","checkout_id","customer_id","last_event","revision"])
+        .erase(&[Erase::Kept("A financial record linked to the emptied account without names, email addresses or card details.")])
+        .months_if(Category::Financial, "COALESCE(checked_at,created_at)", "closed OR (subscription_id IS NULL AND expires_at <= now())")
+        .codes(&["reference","command_id","mode","kind","currency","checkout_id","customer_id","subscription_id","invoice_id","payment_id","last_event"]),
     table("payment_orders", "Orders of Dark Matter.")
         .people(&["user_id"])
         .staff(&["reviewed_by"])
@@ -2384,7 +2390,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .personal(&[
             "username", "bio", "profile_flag", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
             "helpbot_requests", "universe_feed_seen",
-            "country_code", "referral_source", "locked_reason", "deletion_reason",
+            "country_code", "preferred_currency", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
         ])
         .query(
@@ -2394,7 +2400,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                 'profileViews', profile_views, 'viewVisibility', profile_view_visibility, 'showRelationships', show_relationships,
                 'phoneNumber', phone_number, 'language', language, 'badgeVisibility', badge_visibility, 'createdAt', created_at,
                 'lastLogin', COALESCE(last_login_at, last_login), 'lastAddress',
-                COALESCE(last_login_ip, last_ip), 'countryCode', country_code,
+                COALESCE(last_login_ip, last_ip), 'countryCode', country_code, 'preferredCurrency', preferred_currency,
                 'referralSource', referral_source, 'accountStatus', account_status,
                 'emailVerified', email_verified, 'emailVerifiedAt', email_verified_at,
                 'emailLoginEnabled', email_login_enabled,

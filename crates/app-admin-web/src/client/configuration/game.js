@@ -6,7 +6,7 @@
     combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat', acs: 'game:config:combat',
     universe: 'game:config:universe',
     alliances: 'game:config:features', events: 'game:config:features', gameplay: 'game:config:features', leaderboards: 'game:config:features', moderation: 'game:config:features',
-    notifications: 'config:write', legal: 'config:write', inactivity: 'security:manage', scanner_guard: 'security:manage'
+    notifications: 'config:write', legal: 'config:write', funding: 'admin:manage', inactivity: 'security:manage', scanner_guard: 'security:manage'
   };
   const PROTECTIVE_SETTING = /^(gameplay[.])?(auth|security|login|captcha|bot_protection|anticheat)[._]/;
   const mayChangeCategory = (category) => can('game:config') && can(SETTING_RIGHTS[category] || 'game:config:write');
@@ -16,6 +16,11 @@
   const boostPolicies = ['none', 'officers', 'boosters', 'no_packs', 'all'];
   const boostPolicyLabel = (value) => boostPolicies.includes(value) ? t(`configuration.boosts.${value}`) : '–';
 
+  const fundingChoices = {
+    'funding.profile': ['standard', 'personal', 'nonprofit'],
+    'funding.membership_mode': ['off', 'optional', 'required']
+  };
+  const fundingDate = key => ['funding.starts_at', 'funding.ends_at'].includes(key);
   const settingValue = (setting, value) => {
     if (['chat.filter_action', 'chat.floating_position'].includes(setting?.key) && ['hide','refuse','report','left','right'].includes(value)) return t('configuration.settings.chat_' + value);
     if (setting?.key === 'gameplay.paid_boosts') return boostPolicyLabel(value);
@@ -24,6 +29,8 @@
     if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
     if (value === '') return t('configuration.none');
+    if (fundingDate(setting?.key)) return FIELD_TYPES.fundingUtc.show(null, value);
+    if (fundingChoices[setting?.key]?.includes(value)) return t('configuration.funding.' + value);
     if (setting?.dataType === 'number' && String(Number(value)).length <= 15) return new Intl.NumberFormat(language, { maximumFractionDigits: 12 }).format(value);
     return value;
   };
@@ -46,6 +53,21 @@
     const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
     if (['chat.filter_action', 'chat.floating_position'].includes(setting.key)) return { ...base, type: 'choice', hint,
       options: (setting.key === 'chat.filter_action' ? ['hide', 'refuse', 'report'] : ['left', 'right']).map(value => [value, settingValue(setting, value)]) };
+    if (fundingChoices[setting.key]) return { ...base, type: 'choice', hint,
+      options: fundingChoices[setting.key].map(value => [value, settingValue(setting, value)]) };
+    if (fundingDate(setting.key)) return { ...base, type: 'fundingUtc', optional: true, hint };
+    if (['funding.currencies','funding.price_rates'].includes(setting.key)) return {
+      ...base, type: 'text', max: 200, optional: setting.key === 'funding.price_rates', hint
+    };
+    if (setting.key === 'funding.title') return { ...base, type: 'text', max: 100, optional: true, hint };
+    if (setting.key === 'funding.message') return { ...base, type: 'area', max: 500, optional: true, hint };
+    if (setting.key === 'funding.links') return { ...base, type: 'area', max: 5000, rows: 6, optional: true, hint };
+    if (setting.key === 'funding.suggested_cents') return { ...base, type: 'text', max: 100, hint,
+      check: value => {
+        const parts = value.split(',').map(part => part.trim());
+        return parts.length <= 8 && parts.every(part => /^\d+$/.test(part) && Number(part) >= 100 && Number(part) <= 100000)
+          && new Set(parts.map(Number)).size === parts.length ? '' : setting.description;
+      } };
     if (setting.key === 'navigation.keyboard_keys') return { ...base, type: 'keyboard', hint, original: setting.value };
     if (setting.key === 'gameplay.paid_boosts') return { ...base, type: 'choice', hint,
       options: boostPolicies.map(value => [value, boostPolicyLabel(value)]) };
@@ -79,11 +101,16 @@
       throw new Error(t('configuration.settings.unavailable'));
     }
     for (const group of answer.categories || []) {
-      if (!['acs', 'account_age', 'inactivity', 'navigation'].includes(group.category)) continue;
+      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding'].includes(group.category)) continue;
       group.displayName = t(`configuration.settings.${group.category}`);
       group.description = t(`configuration.settings.${group.category}_hint`);
     }
     for (const setting of answer.settings) {
+      if (setting.category === 'funding') {
+        const label = 'configuration.' + setting.key;
+        setting.name = t(label);
+        setting.description = t(label + '_hint');
+      }
       if (['acs', 'account_age', 'inactivity', 'navigation'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
@@ -266,7 +293,7 @@
       ['growth', ['resources', 'economy', 'buildings', 'research']],
       ['conflict', ['ships', 'fleet', 'combat', 'defense', 'acs']],
       ['world', ['universe', 'gameplay', 'alliances', 'events', 'leaderboards']],
-      ['people', ['navigation', 'account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal']],
+      ['people', ['navigation', 'account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal', 'funding']],
       ['other', []]
     ];
     return groups.map(([name, keys]) => ({

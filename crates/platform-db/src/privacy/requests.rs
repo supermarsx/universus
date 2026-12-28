@@ -183,6 +183,26 @@ impl Database {
         if input.request_type == PrivacyRequestType::Restriction && already_restricted {
             return Err(PrivacyError::Conflict("a restriction is already active"));
         }
+        // Keep the portal reachable until automatic renewal is off. A
+        // scheduled cancellation is sufficient; do not wait for paid time to
+        // expire, and never make an old, unconfirmed checkout a permanent hold.
+        if input.request_type == PrivacyRequestType::Erasure
+            && transaction
+                .query_one(
+                    "SELECT EXISTS(SELECT FROM funding_payments
+             WHERE user_id=$1 AND kind<>'donation' AND NOT closed AND NOT cancelling
+             AND ((subscription_id IS NULL AND expires_at>now())
+               OR (subscription_id IS NOT NULL AND checked_at>now()-interval '35 days')))",
+                    &[&input.user_id],
+                )
+                .await
+                .map_err(database_error)?
+                .get::<_, bool>(0)
+        {
+            return Err(PrivacyError::Conflict(
+                "cancel recurring funding in the billing portal first",
+            ));
+        }
 
         let inserted = transaction
             .query_opt(

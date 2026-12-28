@@ -145,6 +145,7 @@ fleet_mission_ships SIUD
 fleet_movements_precise SIUD
 fleet_watchers SIUD
 fleets SIUD
+funding_payments SID
 galaxy_seeds SIUD
 game_events SIUD
 game_settings SIUD

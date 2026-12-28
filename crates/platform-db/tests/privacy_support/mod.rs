@@ -198,6 +198,11 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("communication_control_events", "category", "NULL"),
     ("support_cases", "category", "'other'"),
     ("support_cases", "subject", "'other'"),
+    ("funding_payments", "kind", "'donation'"),
+    ("funding_payments", "mode", "'test'"),
+    ("funding_payments", "currency", "'EUR'"),
+    ("funding_payments", "cents", "500"),
+    ("funding_payments", "closed", "TRUE"),
     (
         "communication_outbox",
         "payload_identity",

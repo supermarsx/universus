@@ -34,6 +34,7 @@ pub enum Off {
 #[derive(Debug, Clone)]
 pub struct Gateways {
     states: BTreeMap<Provider, Result<Arc<dyn PaymentGateway>, Off>>,
+    funding: Option<Arc<StripeGateway>>,
 }
 
 impl Gateways {
@@ -71,7 +72,22 @@ impl Gateways {
                 (provider, state)
             })
             .collect();
-        Self { states }
+        // The billing endpoint is independent of the consumable pack endpoint.
+        // Missing or malformed funding settings cannot turn pack sales on or off.
+        let settings = Settings {
+            read: &read,
+            environment,
+        };
+        let funding = settings
+            .funding()
+            .ok()
+            .filter(|g| g.mode() == Mode::Test || live_enabled)
+            .map(Arc::new);
+        Self { states, funding }
+    }
+
+    pub fn funding(&self) -> Option<&StripeGateway> {
+        self.funding.as_deref()
     }
 
     pub fn get(&self, provider: Provider) -> Result<&Arc<dyn PaymentGateway>, &Off> {
@@ -101,6 +117,25 @@ struct Settings<'a> {
 }
 
 impl Settings<'_> {
+    fn funding(&self) -> Result<StripeGateway, Off> {
+        let [key, secrets] = self.all(["STRIPE_SECRET_KEY", "STRIPE_FUNDING_WEBHOOK_SECRET"])?;
+        let secrets = one_or_two(&secrets)?;
+        if let Some(pack) = self.get("STRIPE_WEBHOOK_SECRETS")? {
+            if pack
+                .split(',')
+                .any(|s| secrets.iter().any(|key| key == s.trim()))
+            {
+                return Err(Off::Invalid("use a separate Stripe endpoint for funding"));
+            }
+        }
+        StripeGateway::new(
+            &Secret::new(key),
+            secrets.into_iter().map(Secret::new).collect(),
+            self.get("STRIPE_CHECKOUT_DOMAIN")?,
+            self.test_endpoint("STRIPE_TEST_BASE_URL")?,
+        )
+        .map_err(Off::Invalid)
+    }
     fn get(&self, name: &'static str) -> Result<Option<String>, Off> {
         (self.read)(name).map_err(|_| Off::Unreadable(name))
     }

@@ -58,11 +58,45 @@
       const [packs, list] = [$('#pack-offer', root), $('#order-list', root)];
       const [offer, orders] = await payments;
       packs.innerHTML = offer.ok ? packList(offer.value) : `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(offer.error)}</p></section>`;
+      if (offer.ok && offer.value.providers.length && offer.value.currencyInherited != null) {
+        const codes = [...new Set(offer.value.packs.flatMap(pack => pack.prices.map(price => price.currency)))];
+        if (codes.length > 1) {
+          const selected = offer.value.currencyInherited ? '' : offer.value.preferredCurrency;
+          packs.insertAdjacentHTML('afterbegin', choiceHtml({ fieldId: 'pack-currency', name: 'preference',
+            label: t('commerce.fund.currency'), value: selected, required: false, empty: t('commerce.fund.auto'),
+            options: codes.map(code => [code, code]) }));
+          const picker = $('#pack-currency', packs);
+          const initial = offer.value.currencyInherited ? offer.value.preferredCurrency : null;
+          let last = picker.value;
+          picker.addEventListener('change', async () => {
+            picker.disabled = true;
+            try {
+              await api('/api/funding/currency', { method: 'PUT', body: jsonBody({ currency: picker.value || null }) });
+              last = picker.value;
+              offer.value.preferredCurrency = last || initial;
+              offer.value.currencyInherited = !last;
+              notify({ id: 'currency', tone: 'good', text: t('account.saved') });
+            } catch (error) {
+              picker.value = last;
+              tellRefusal(error, 'currency');
+            } finally { picker.disabled = false; }
+          });
+        }
+      }
       if (shop.needsTwoFactor) $$('[data-pack]', packs).forEach(button => { button.disabled = true; });
       list.innerHTML = orders.ok ? orderTable(orders.value) : `<p class="plan-hint is-error">${escapeHtml(orders.error)}</p>`;
       [packs, list].forEach((part) => part.setAttribute('aria-busy', 'false'));
       $$('[data-pack]', packs).forEach((button) => button.addEventListener('click', () => openCheckout(offer.value, offer.value.packs.find((pack) => pack.code === button.dataset.pack), button.hasAttribute('data-gift-pack'))));
-    } catch (error) { failure(root, error, reload); }
+    } catch (error) {
+      // Order receipts stay accessible when the gameplay catalogue is locked.
+      if (error.code !== 'subscription_required') return failure(root, error, reload);
+      const orders = await captureApi('/api/payments/orders', { fresh: true });
+      if (!root.isConnected) return;
+      root.innerHTML = `<section class="panel"><p>${escapeHtml(t('commerce.fund.required'))} <a href="/funding">${escapeHtml(t('page.funding'))}</a></p>
+        ${panelHead(t('commerce.orders'))}${orders.ok ? orderTable(orders.value) : `<p>${escapeHtml(orders.error)}</p>`}
+        <a href="/support">${escapeHtml(t('page.support'))}</a></section>`;
+      finish(root);
+    }
   }
 
   // --- Things for Dark Matter ---

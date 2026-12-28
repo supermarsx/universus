@@ -58,11 +58,20 @@ async function build(role){
   const fixtures={};
   for(const [path,value] of Object.entries(responses)){
     const key=path.slice((prefix||'/game-api').length);
+    if(!admin && /^\/api\/funding(?:[/?]|$)/.test(key))continue;
     if(!key.startsWith('/api/')||key.startsWith('/api/auth/')&&admin||key==='/api/admin/session')continue;
     const json=JSON.stringify(value,(k,v)=>typeof v!=='boolean'&&/^(?:sessionId|token|accessToken|refreshToken|password|secret|sessionToken|apiKey|csrfToken|privateKey|totpSecret|recoveryCode)$/i.test(k)?null:v);
     scan(json);
     fixtures[key]=JSON.parse(clean(json));
   }
+  // Public practice must never contain a live donation link, portal or billing state,
+  // even when rebuilding from an older capture with funding enabled.
+  if(!admin)fixtures['/api/funding']={success:true,data:{
+    settings:{profile:'standard',title:'',message:'',links:[],membershipMode:'off',donationEnabled:false,
+      monthlyEnabled:false,allowCustom:false,top:false,bottom:false,overview:false},
+    now:0,memberActive:false,memberUntil:null,accessRequired:false,donationActive:false,
+    stripeAvailable:false,membershipPortal:false,donationPortal:false,prices:[],currency:null,currencyInherited:true
+  }};
   const documents=admin?screens:Object.fromEntries(Object.entries(screens).filter(([path])=>/^\/(help|terms|impressum|returns|privacy-policy)/.test(path)));
   const pack=JSON.stringify({fixtures,screens:documents,home:virtual||'/overview',admin,version});
   if(/eyJ[\w-]{10,}\.[\w-]{8,}\.[\w-]{15,}|BEGIN .*PRIVATE KEY|Bearer [\w.-]+|Str0ng-Commander-Password|localhost:\d+|127\.0\.0\.1:\d+/i.test(pack)||prefix&&pack.includes(prefix))throw Error('Unsafe fixture data');

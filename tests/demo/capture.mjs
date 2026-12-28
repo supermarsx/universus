@@ -69,7 +69,7 @@ async function capture(role) {
           const more=['settings/history','events?universeId=1','payments/reconciliation','grants','promotions','ads/counts','ads/consent','communications/sms','mcp/policy/versions','mcp/calls','anticheat/trials','permissions','sign-in-providers','users/4/gifts','settings?universeId=1','universes/1/registrations'];
           extra.push(...more.map(path=>'/api/admin/'+path),'/api/universe/1/merge');
         }else{
-          extra.push('/api/account/language','/api/player-blocks','/api/messages?box=sent&limit=30');
+          extra.push('/api/funding','/api/account/language','/api/player-blocks','/api/messages?box=sent&limit=30');
           extra.push('/api/themes/current','/api/themes/user/preferences',
             '/api/notifications?paged=true&limit=30','/api/notifications?paged=true&limit=30&archived=true');
           for(const board of ['players','alliances'])for(const kind of ['total','economy','military','research'])extra.push('/api/leaderboard/'+board+'?category='+kind+'&page=1');

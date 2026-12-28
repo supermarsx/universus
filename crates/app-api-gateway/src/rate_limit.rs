@@ -64,6 +64,9 @@ const DEFAULTS: &[(&str, u32)] = &[
 #[rustfmt::skip]
 const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     // The gateways are asked for a page each time.
+    (&Method::POST, "/api/funding/checkout", "checkout", 10, 60),
+    (&Method::POST, "/api/funding/portal", "funding-portal", 10, 60),
+    (&Method::PUT, "/api/funding/currency", "funding-currency", 20, 60),
     (&Method::POST, "/api/payments/orders", "checkout", 10, 60),
     (&Method::POST, "/api/payments/orders/:id/checkout", "checkout", 10, 60),
     (&Method::POST, "/api/payments/orders/:id/check", "payment-check", 30, 60),

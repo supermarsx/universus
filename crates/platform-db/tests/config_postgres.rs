@@ -22,6 +22,115 @@ async fn admin(database: &Database) -> i32 {
 }
 
 #[tokio::test]
+async fn funding_controls_are_explicit_and_validated() {
+    let site = TestDatabase::create().await;
+    let db = site.database();
+    let editor = admin(&db).await;
+    let initial = db.funding_settings().await.unwrap();
+    assert_eq!(initial.profile, "standard");
+    assert_eq!(initial.prices("EUR"), Some((vec![300, 500, 1000], 500)));
+    assert_eq!(initial.prices("USD"), None);
+    db.set_setting("funding.price_rates", "USD=1.105,GBP=0.85", editor, None)
+        .await
+        .unwrap();
+    db.set_setting("funding.currencies", "USD, GBP", editor, None)
+        .await
+        .unwrap();
+    let local = db.funding_settings().await.unwrap();
+    assert_eq!(local.prices("USD"), Some((vec![332, 553, 1105], 553)));
+    assert_eq!(local.prices("GBP"), Some((vec![255, 425, 850], 425)));
+    assert_eq!(local.prices("EUR"), initial.prices("EUR"));
+    for (key, value) in [
+        ("membership_cents", "100"),
+        ("suggested_cents", "100000"),
+        ("currencies", "CAD"),
+        ("currencies", "usd"),
+        ("price_rates", "EUR=1.5"),
+        ("price_rates", "USD=1,USD=2"),
+        ("price_rates", ""),
+    ] {
+        assert!(
+            matches!(
+                db.set_setting(&format!("funding.{key}"), value, editor, None)
+                    .await,
+                Err(SettingChangeError::Invalid(_))
+            ),
+            "{key}"
+        );
+    }
+    db.reset_setting_category("funding", editor, None)
+        .await
+        .unwrap();
+    assert_eq!(initial.membership_mode, "off");
+    assert_eq!(initial.suggested_cents, vec![300, 500, 1000]);
+    assert!(!initial.donation_enabled && !initial.allow_custom && !initial.monthly_enabled);
+    assert!(!initial.top && !initial.bottom && !initial.overview && initial.links.is_empty());
+    assert!(db
+        .universe_settings(1)
+        .await
+        .unwrap()
+        .iter()
+        .all(|s| s.category != "funding"));
+    assert!(db
+        .public_settings()
+        .await
+        .unwrap()
+        .iter()
+        .all(|s| s.category != "funding"));
+    for (key, value) in [
+        ("profile", "nonprofit"),
+        ("membership_mode", "optional"),
+        ("membership_cents", "100"),
+        ("suggested_cents", "100, 100000"),
+        ("starts_at", "1735689600"),
+        ("ends_at", "1735689660"),
+        ("top", "true"),
+        ("donation_enabled", "true"),
+        (
+            "links",
+            "Orchid | https://ko-fi.com/orchid\nGitHub | https://github.com/sponsors/orchid",
+        ),
+    ] {
+        db.set_setting(&format!("funding.{key}"), value, editor, None)
+            .await
+            .unwrap();
+    }
+    let edited = db.funding_settings().await.unwrap();
+    assert_eq!(edited.links.len(), 2);
+    assert!(edited.top && !edited.bottom && !edited.overview);
+    assert_eq!(
+        serde_json::to_value(&edited).unwrap()["startsAt"],
+        1735689600
+    );
+    for (key, value) in [
+        ("profile", "unknown"),
+        ("membership_mode", "invite"),
+        ("membership_mode", " required "),
+        ("membership_cents", "100001"),
+        ("suggested_cents", "99,500"),
+        ("suggested_cents", "100, 100"),
+        ("starts_at", "1735689660"),
+        ("ends_at", "1735689599"),
+        ("message", "https://example.com"),
+        ("links", "Patreon | https://patreon.com.example.org/orchid"),
+    ] {
+        assert!(
+            matches!(
+                db.set_setting(&format!("funding.{key}"), value, editor, None)
+                    .await,
+                Err(SettingChangeError::Invalid(_))
+            ),
+            "{key}"
+        );
+    }
+    assert_eq!(db.funding_settings().await.unwrap(), edited);
+    db.reset_setting_category("funding", editor, None)
+        .await
+        .unwrap();
+    assert_eq!(db.funding_settings().await.unwrap(), initial);
+}
+
+#[tokio::test]
 async fn helpbot_settings_are_private_scoped_and_bounded() {
     let site = TestDatabase::create().await;
     let db = site.database();

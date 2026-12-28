@@ -1,0 +1,47 @@
+.funding-page, .funding-options, .funding-page .panel, .funding-links, .funding-page form {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.funding-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+.funding-options .panel { margin: 0; border-top: 2px solid var(--sun); }
+.funding-options .panel + .panel { border-color: var(--ice); }
+.funding-banner, .funding-intro, .funding-gate {
+  border-radius: var(--radius);
+  background: linear-gradient(110deg, var(--raised), var(--deck));
+  padding: var(--space-4);
+  border-inline-start: .2rem solid var(--sun);
+  overflow-wrap: anywhere;
+}
+.funding-banner, .funding-shortcut {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-block: var(--space-3);
+}
+.funding-shortcut { justify-content: end; }
+.funding-banner div { flex: 1 1 18rem; min-inline-size: 0; }
+.funding-intro p, .funding-banner p { white-space: pre-line; margin: var(--space-1) 0 0; }
+.funding-banner p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.funding-intro small, .funding-price { color: var(--sun); font-weight: 650; }
+.funding-price { font-size: var(--text-l); }
+.funding-currency { display: grid; gap: var(--space-2); max-inline-size: 24rem; min-inline-size: 0; }
+.funding-page fieldset { min-inline-size: 0; }
+.funding-amounts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block: var(--space-2); }
+.funding-amounts label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.funding-amounts label:has(:checked) { border-color: var(--sun); }
+.funding-links { border-top: 1px solid var(--line); padding-block-start: var(--space-3); }
+.funding-page :is(.button, button) { white-space: normal; overflow-wrap: anywhere; }

@@ -381,6 +381,7 @@
     const root = $('[data-view]');
     const view = root && views.get(root.dataset.view);
     if (!view) return Promise.resolve();
+    if (typeof funding !== 'undefined' && !meta('staff-view')) funding.visit(root.dataset.view);
     startView.countPage?.(root.dataset.view);
     page = { root, view, original: root.cloneNode(true), edited: false, touched: false, renewing: null, isOutdated: false };
     watchRoot(page);

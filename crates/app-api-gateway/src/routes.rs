@@ -24,7 +24,7 @@ mod moons;
 mod notifications;
 mod oauth;
 mod passkeys;
-mod payments;
+pub(crate) mod payments;
 mod planet_images;
 mod planets;
 mod player_blocks;

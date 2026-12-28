@@ -719,6 +719,7 @@ mod tests {
             "PRIVACY_REQUEST_IP_PEPPER",
             "STRIPE_SECRET_KEY",
             "STRIPE_WEBHOOK_SECRETS",
+            "STRIPE_FUNDING_WEBHOOK_SECRET",
             "ADYEN_HMAC_KEYS",
             "SMS_ACCOUNT_SID",
             "SHARD_DATABASES",

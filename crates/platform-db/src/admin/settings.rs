@@ -56,6 +56,7 @@ fn category_permission(category: &str) -> Permission {
             Permission::GameConfigFeatures
         }
         "notifications" | "legal" => Permission::ConfigWrite,
+        "funding" => Permission::AdminManage,
         _ => Permission::GameConfigWrite,
     }
 }
@@ -550,7 +551,8 @@ impl Database {
     }
 
     /// Whether it touches the limits of the MCP servers themselves or of the
-    /// requests that everybody may make. No token changes those.
+    /// requests that everybody may make, or the funding policy that gates player access.
+    /// No token changes those.
     pub(super) async fn setting_limits_assistants(
         &self,
         setting: SettingOf<'_>,
@@ -568,7 +570,7 @@ impl Database {
                 "SELECT EXISTS (
                     SELECT 1 FROM config_parameters AS setting
                     JOIN config_categories AS category USING (category_id)
-                    WHERE (setting.is_secret OR setting.parameter_key ~ '^(mcp|limits)[.]')
+                    WHERE (setting.is_secret OR setting.parameter_key ~ '^(mcp|limits|funding)[.]')
                       AND ($1::TEXT IS NULL OR setting.parameter_key = $1)
                       AND ($2::TEXT IS NULL OR category.category_name = $2)
                       AND ($3::BIGINT IS NULL OR setting.parameter_id = (

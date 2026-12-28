@@ -21,6 +21,41 @@ You need an account at Twilio or an endpoint of your own, a sender number or nam
 
 Then staff switch SMS on, and set the price of a part, the limits per day and month for one player and for everybody, and the countries (as prefixes such as `+351`). No country is allowed at first.
 
+## Server funding
+
+Open **Game settings → Server funding** as a superadmin. Standard, personal and nonprofit are public descriptions. The shop, donations and membership have independent controls. All funding features start off.
+
+### Voluntary support
+
+Enable donations and choose the top bar, bottom bar or permanent overview shortcut. The bars use UTC start and end times. Leave either boundary empty for an open interval. Players can also open `/funding` from the menu. A contribution grants no items, currency or membership.
+
+To accept support elsewhere, enter up to eight links, one per line. Replace the examples with accounts you control.
+
+```text
+Buy Me a Coffee | https://buymeacoffee.com/example
+Ko-fi | https://ko-fi.com/example
+GitHub Sponsors | https://github.com/sponsors/example
+PayPal | https://paypal.me/example
+```
+
+The editor also accepts specific profile or payment links for Patreon, Open Collective, GoFundMe, Liberapay, Stripe Payment Links, PayPal donation buttons and Mollie. Check the destination before announcing it. The external service handles its payments, renewals, receipts and refunds. Universus cannot verify contributions through these links.
+
+### Hosted checkout and membership
+
+1. Start on a test server. Set `PUBLIC_SITE_URL` to the canonical origin and configure `STRIPE_SECRET_KEY` with a test key. Use Stripe’s standard Checkout and portal hosts. The integration uses cards and verifies sessions, subscriptions, invoices, invoice payments, payment intents and charges.
+2. Create a separate [Stripe webhook destination](https://docs.stripe.com/billing/subscriptions/webhooks) at `<PUBLIC_SITE_URL>/game-api/api/webhooks/payments/stripe-funding` with the API version listed below. Subscribe to `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `charge.dispute.created` and `charge.dispute.closed`. Use a distinct signing secret in `STRIPE_FUNDING_WEBHOOK_SECRET`.
+3. Configure the [customer portal](https://docs.stripe.com/customer-management/integrate-customer-portal) for payment method management, invoices and cancellation at period end. Keep plan switching, discounts and quantity changes off. Restart the gateway.
+4. Choose one to eight suggestions in euro cents and decide whether to accept custom amounts and monthly donations. The range is 100 to 100000 minor units in the chosen currency. Check your operator details, terms and refund information.
+5. Start with **Optional** membership for free play. **Required** checks paid time on player game requests. Players keep access to their account, support and billing. Linked seasonal characters use their primary account’s membership. Staff accounts are exempt.
+6. Test checkout, renewal, cancellation, failed payment and refund. Only verified membership payments grant access. A successful redirect alone cannot unlock play.
+7. For live use, switch to live credentials and a separate live webhook and set `PAYMENTS_LIVE_ENABLED=true`. Keep membership optional until checkout, webhook delivery and the portal work. If players cannot pay, switch back to optional or off. Disabling new payments does not cancel existing subscriptions. Keep the keys, webhook and portal available until all subscriptions are closed.
+
+### Currency preferences
+
+Funding uses EUR by default. Save fixed price multipliers first, for example `USD=1.10,GBP=0.85`, then enable `EUR,USD,GBP`. These examples are illustrative prices. No exchange rate feed is used. A 500 cent base price in this example becomes USD 5.50 or GBP 4.25. Existing subscriptions retain the agreed price. Supported codes are EUR, USD, GBP, CAD, AUD, NZD, CHF, BRL, SEK, NOK, DKK and PLN.
+
+Players can choose a supported currency or use automatic selection. A stored preference takes priority over the account country and browser region when a matching price exists. Billing country is confirmed separately. Dark Matter packs keep their own prices and payment limits. External providers control their own currencies.
+
 ## Payments
 
 Optional. Nothing is for sale for money until a provider is configured. Real money also needs `PAYMENTS_LIVE_ENABLED=true` and the details of the seller on the page "Payments" of the admin site.

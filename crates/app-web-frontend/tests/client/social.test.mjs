@@ -582,6 +582,37 @@ test('redeeming a gift submits only the trimmed code and clears the field on suc
   assert.ok(!result.includes(code));
 });
 
+test('pack currency uses available preferences, browser region and EUR without choosing a provider or billing country', () => {
+  let dialog;
+  const selects = {};
+  const navigator = { language: 'en-GB' };
+  const button = new EventTarget();
+  const { openCheckout } = functions(['commerce/shared.js','commerce/checkout.js'], ['openCheckout'], {
+    formDialog: options => { dialog = options; }, choiceHtml: field => { selects[field.name] = field.value; return ''; },
+    fieldHtml: () => '', orderKeys: () => ({}), navigator, $: () => button
+  });
+  const pack = {code:'dm-500',darkMatter:500,prices:['EUR','USD','GBP'].map(currency=>({currency,amount:'2.99'}))};
+  const offer = {providers:[{provider:'stripe'}], seller:{},allowedCountries:['US','GB'], preferredCurrency:'USD'};
+  openCheckout(offer,pack);
+  assert.deepEqual(selects, {currency:'USD',country:undefined,provider:undefined});
+  offer.preferredCurrency='BRL';
+  openCheckout(offer,pack);
+  assert.equal(selects.currency,'GBP');
+  navigator.language='pt';
+  openCheckout(offer,pack);
+  assert.equal(selects.currency,'EUR');
+  const field = value => Object.assign(new EventTarget(),{value});
+  const fields = {currency:field('EUR'),provider:field(''),country:field('US'),code:field('')};
+  dialog.opened({elements:fields});
+  fields.country.dispatchEvent(new Event('change'));
+  assert.equal(fields.currency.value,'USD');
+  fields.currency.value='EUR';
+  fields.currency.dispatchEvent(new Event('change'));
+  fields.country.value='GB';
+  fields.country.dispatchEvent(new Event('change'));
+  assert.equal(fields.currency.value,'EUR');
+});
+
 test('older servers cannot sell a gift as an ordinary order and enabled checkout posts the chosen player', async () => {
   let dialog;
   const sent = [];

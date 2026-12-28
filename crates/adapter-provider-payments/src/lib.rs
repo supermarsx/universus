@@ -95,6 +95,7 @@
 //! | `PAYMENTS_LIVE_ENABLED` | `true` allows live credentials |
 //! | `STRIPE_SECRET_KEY` | `sk_` or restricted `rk_` key; its prefix sets the mode |
 //! | `STRIPE_WEBHOOK_SECRETS` | `whsec_...`, or `new,old` while rolling |
+//! | `STRIPE_FUNDING_WEBHOOK_SECRET` | Separate subscription and donation endpoint, or `new,old` while rolling |
 //! | `STRIPE_CHECKOUT_DOMAIN` | optional custom checkout domain |
 //! | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | REST app |
 //! | `PAYPAL_WEBHOOK_IDS` | webhook id, or two |
@@ -146,7 +147,7 @@ pub use record::{
     RefundState, Update, WrongPayment,
 };
 pub use secret::Secret;
-pub use stripe::StripeGateway;
+pub use stripe::{FundingHint, FundingState, StripeGateway};
 
 /// The last step of `resolve` for gateways whose state was read by API.
 fn finish_resolve(

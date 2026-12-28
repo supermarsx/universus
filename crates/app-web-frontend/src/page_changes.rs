@@ -428,11 +428,12 @@ pub(crate) fn pack_answer(
     is_json: bool,
     bytes: &[u8],
 ) -> Option<Vec<u8>> {
-    const SENSITIVE: [&str; 6] = [
+    const SENSITIVE: [&str; 7] = [
         "api/auth/",
         "api/privacy/",
         "api/mcp/",
         "api/payments/",
+        "api/funding",
         "api/support/",
         "api/account/",
     ];

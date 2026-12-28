@@ -114,7 +114,7 @@ fn nav_icon(path: &str) -> &'static str {
         "/alliance/treasury" => "treasury",
         "/alliance/depot" => "b-alliance_depot",
         "/alliance/find" => "search",
-        "/shop" => "shop",
+        "/shop" | "/funding" => "shop",
         "/matrix-shop" => "matrix",
         "/account/security" | "/account/2fa" | "/account/password" => "lock",
         "/account/email" => "messages",
@@ -472,7 +472,12 @@ fn nav_link(path: &str, title: &str, symbol: &str, current: bool) -> String {
         ("", "")
     };
     format!(
-        r#"<li><a href="{path}" class="nav-link{class}"{state}>{icon}<span>{title}</span></a></li>"#,
+        r#"<li{visibility}><a href="{path}" class="nav-link{class}"{state}>{icon}<span>{title}</span></a></li>"#,
+        visibility = if path == "/funding" {
+            " data-funding-menu hidden"
+        } else {
+            ""
+        },
         path = escape(path),
         title = escape(title),
         icon = icon(symbol),
@@ -556,7 +561,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
       <div class="popover" id="account-menu" hidden>
         <p class="menu-name" dir="auto"><span class="sr-only">{{shell.signed_in_as}}</span> @username</p>
-        <ul><li><a href="/players">{{shell.my_profile}}</a></li><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li hidden>@install</li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
+        <ul><li><a href="/players">{{shell.my_profile}}</a></li><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li data-funding-menu hidden><a href="/funding">{{page.funding}}</a></li><li hidden>@install</li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
       </div>
     </div>
   </div>
@@ -566,11 +571,13 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   <main id="main">
     <div id="notices" class="notices" aria-live="polite"></div>
     <p id="incident-notice" class="callout" role="status" hidden></p>
+    <div data-funding-top hidden></div>
     <noscript><p class="callout">{{public.needs_script}}</p></noscript>
     <div class="page-head" data-head="@head"><div class="page-picture"></div><div class="page-words"><h1>@title</h1><p class="page-place"></p><dl class="page-facts"></dl></div><div class="page-action"></div><span id="page-help">@help</span></div>
     <div id="content" data-route="@route" tabindex="-1">
       @body
     </div>
+    <div data-funding-bottom hidden></div>
   </main>
   @sidebar
 </div>
