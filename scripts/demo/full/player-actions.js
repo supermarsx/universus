@@ -296,7 +296,29 @@
     return ok({...status,credited});
   }
 
+  const visited = new Set();
+  let totalViews;
   function handle(path,body,get) {
+    if(path==='/api/users/me/profile-visibility') {
+      const me=get('/api/users/me');
+      const profile=get('/api/users/'+me.id+'/profile');
+      if(!['off','private','public'].includes(body.viewVisibility)||typeof body.showRelationships!=='boolean')return refuse('Invalid profile settings.');
+      totalViews??=profile.profileViews??0;
+      profile.viewVisibility=body.viewVisibility;
+      profile.showRelationships=body.showRelationships;
+      if(body.viewVisibility==='off')delete profile.profileViews;
+      else profile.profileViews=totalViews;
+      return ok({});
+    }
+    const visit=path.match(/^\/api\/users\/(\d+)\/profile-view$/);
+    if(visit){
+      const profile=get('/api/users/'+visit[1]+'/profile');
+      if(profile?.profileViews!=null&&!visited.has(visit[1])&&!same(visit[1],get('/api/users/me').id)){
+        profile.profileViews++;
+        visited.add(visit[1]);
+      }
+      return ok({});
+    }
     if(path==='/api/achievements/check-in') return daily(get,body);
     if(path==='/api/research/start') return levelOrder(get,body,null);
     if(path==='/api/shipyard/build') return buildUnits(get,body);

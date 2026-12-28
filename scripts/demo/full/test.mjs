@@ -43,6 +43,15 @@ test('signed-in demo shells work below the Pages project path',async t=>{
       assert.equal(seen[0],to);
       assert.doesNotMatch(seen[2]||'',/This could not be loaded|Something went wrong/);
       console.log(to,seen[1],seen[2]?.split('\n')[0]);
+      if(role==='player' && to==='/players'){
+        assert.ok(await p.until("!!document.querySelector('.profile-views strong')",2500));
+        for(const expected of ['public','private']){
+          await p.js("document.querySelector('[data-visibility]').click()");
+          assert.deepEqual(await p.js("[document.querySelector('#profile-views').value,document.querySelector('#profile-sharing').value]"),[expected,'private']);
+          await p.js(`(()=>{const v=document.querySelector('#profile-views');v.value='${expected==='public'?'private':'public'}';v.form.requestSubmit()})()`);
+          assert.ok(await p.until("!document.querySelector('#profile-views') && !!document.querySelector('[data-visibility]')",2500));
+        }
+      }
       if(p.errors.length>0)break;
     }
     if(role==='player'){

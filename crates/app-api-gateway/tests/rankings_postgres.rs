@@ -447,6 +447,7 @@ async fn a_profile_tells_others_nothing_private() {
             "bio",
             "id",
             "onVacation",
+            "profileViews",
             "ranks",
             "recentAchievements",
             "scores",
@@ -931,9 +932,35 @@ async fn player_relationships_need_consent_and_respect_blocks() {
     assert_eq!(from_ada(command("share")).await.0, StatusCode::OK);
     assert_eq!(read(&app, &b, &cy).await["data"]["entries"], json!([]));
     assert_eq!(from_ben(command("share")).await.0, StatusCode::OK);
+    // Per-connection consent never overrides either player's private profile setting.
+    assert_eq!(read(&app, &a, &cy).await["data"]["entries"], json!([]));
+    let settings = "/api/users/me/profile-visibility";
+    let show = |yes| Some(json!({"viewVisibility":"public","showRelationships":yes}));
+    assert_eq!(
+        call(&app, "PUT", settings, &ada, show(true)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(read(&app, &b, &cy).await["data"]["entries"], json!([]));
+    assert_eq!(
+        call(&app, "PUT", settings, &ben, show(true)).await.0,
+        StatusCode::OK
+    );
     let public = read(&app, &b, &cy).await["data"]["entries"].clone();
     assert_eq!(public[0]["state"], "friends");
     assert!(public[0].get("revision").is_none());
+    assert_eq!(
+        call(&app, "PUT", settings, &ada, show(false)).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(read(&app, &b, &cy).await["data"]["entries"], json!([]));
+    assert_eq!(
+        read(&app, &a, &ben).await["data"]["entries"][0]["state"],
+        "friends"
+    );
+    assert_eq!(
+        call(&app, "PUT", settings, &ada, show(true)).await.0,
+        StatusCode::OK
+    );
     assert_eq!(from_ben(command("hide")).await.0, StatusCode::OK);
     assert_eq!(read(&app, &b, &cy).await["data"]["entries"], json!([]));
     assert_eq!(from_ben(command("cancel")).await.0, StatusCode::OK);
@@ -965,4 +992,78 @@ async fn player_relationships_need_consent_and_respect_blocks() {
     )
     .await;
     assert_eq!(from_ben(request).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn profile_views_are_daily_private_when_chosen_and_pausable() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let cy = sign_in(&db, "Cyrus", "player").await;
+    let url = format!("/api/users/{}/profile", ada.id);
+    let path = format!("{url}-view");
+    let prefs = "/api/users/me/profile-visibility";
+    let set = |mode: &str| {
+        call(
+            &app,
+            "PUT",
+            prefs,
+            &ada,
+            Some(json!({"viewVisibility":mode,"showRelationships":false})),
+        )
+    };
+    let mine = read(&app, &url, &ada).await;
+    assert_eq!(mine["data"]["viewVisibility"], "public");
+    assert_eq!(mine["data"]["showRelationships"], false);
+    assert_eq!(
+        call(&app, "POST", &path, &ada, None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(read(&app, &url, &ben).await["data"]["profileViews"], 0);
+    assert_eq!(read(&app, &url, &ben).await["data"]["profileViews"], 0);
+    let (a, b) = tokio::join!(
+        call(&app, "POST", &path, &ben, None),
+        call(&app, "POST", &path, &ben, None)
+    );
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(read(&app, &url, &ben).await["data"]["profileViews"], 1);
+    assert_eq!(set("invalid").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(set("private").await.0, StatusCode::OK);
+    assert_eq!(call(&app, "POST", &path, &cy, None).await.0, StatusCode::OK);
+    let other = read(&app, &url, &cy).await;
+    for key in ["profileViews", "viewVisibility", "showRelationships"] {
+        assert!(other["data"].get(key).is_none());
+    }
+    assert_eq!(read(&app, &url, &ada).await["data"]["profileViews"], 2);
+    run(
+        &db,
+        "UPDATE profile_daily_visits SET visited_on=visited_on-1",
+    )
+    .await;
+    assert_eq!(set("off").await.0, StatusCode::OK);
+    assert_eq!(
+        call(&app, "POST", &path, &ben, None).await.0,
+        StatusCode::OK
+    );
+    assert!(read(&app, &url, &ada).await["data"]
+        .get("profileViews")
+        .is_none());
+    assert_eq!(set("public").await.0, StatusCode::OK);
+    assert_eq!(read(&app, &url, &ada).await["data"]["profileViews"], 2);
+    assert_eq!(
+        call(&app, "POST", &path, &ben, None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(read(&app, &url, &ada).await["data"]["profileViews"], 3);
+    run(
+        &db,
+        &format!(
+            "INSERT INTO player_blocks(user_id,blocked_user_id,block_scope) VALUES ({},{},'all')",
+            ada.id, cy.id
+        ),
+    )
+    .await;
+    assert_eq!(call(&app, "POST", &path, &cy, None).await.0, StatusCode::OK);
+    assert_eq!(read(&app, &url, &ada).await["data"]["profileViews"], 3);
 }

@@ -1500,6 +1500,11 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Delete(MINE)])
         .account()
         .codes(&["category", "subject", "status"]),
+    table("profile_daily_visits", "One counter increment per visitor and profile per UTC day.")
+        .people(&["profile_id", "viewer_id"])
+        .not_exported("Private deduplication keys. Only the aggregate belongs on the profile.")
+        .erase(&[Erase::Delete("profile_id = $1 OR viewer_id = $1")])
+        .sooner("The chat worker removes prior UTC days on its regular cleanup cycle."),
     table("player_relationships", "Player friendship requests, friendships and declarations of war.")
         .people(&["user_id", "other_id"])
         .rows("relationships", "user_id = $1 OR other_id = $1", &["user_public", "other_public"])
@@ -2386,6 +2391,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             "profile",
             "SELECT jsonb_build_object(
                 'id', id, 'universeId', universe_id, 'username', username, 'bio', bio, 'profileFlag', profile_flag, 'email', email,
+                'profileViews', profile_views, 'viewVisibility', profile_view_visibility, 'showRelationships', show_relationships,
                 'phoneNumber', phone_number, 'language', language, 'badgeVisibility', badge_visibility, 'createdAt', created_at,
                 'lastLogin', COALESCE(last_login_at, last_login), 'lastAddress',
                 COALESCE(last_login_ip, last_ip), 'countryCode', country_code,
@@ -2410,7 +2416,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             ),
         ])
         .account()
-        .codes(&["account_status", "registration_review", "badge_visibility"]),
+        .codes(&["account_status", "registration_review", "badge_visibility", "profile_view_visibility"]),
     // SH2
     table("service_leases", "Which instance does a job.").codes(&["name", "holder"]),
     table("worker_heartbeats", "Which instances run.").months(Category::System, "seen_at").codes(&["service", "instance"]),

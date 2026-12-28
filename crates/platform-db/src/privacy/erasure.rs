@@ -460,6 +460,7 @@ async fn erase_account(
         .execute(
             "UPDATE users
              SET username = $3::TEXT, bio = '', profile_flag = NULL,
+                 profile_views = 0, profile_view_visibility = 'off', show_relationships = FALSE,
                  helpbot_requests = ARRAY[]::BIGINT[], universe_feed_seen = ARRAY[]::TEXT[],
                  email = $3::TEXT || '@privacy.invalid',
                  password_hash = '!privacy-erased!',

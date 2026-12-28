@@ -92,7 +92,7 @@ export async function prepare() {
   const vela = ids.Vela;
   // Move everyone away from the destination before filling the system.
   await sql(`BEGIN;
-    UPDATE users SET quick_start_seen=TRUE, created_at=now()-interval '180 days' WHERE universe_id=1;
+    UPDATE users SET profile_views=CASE WHEN username='Vela' THEN 1284 ELSE 27*id END, quick_start_seen=TRUE, created_at=now()-interval '180 days' WHERE universe_id=1;
     UPDATE planets SET galaxy=9, system=499, position=id%15+1 WHERE universe_id=1;
     ${neighbours.map(([name, planet, slot, score]) => `
       UPDATE planets SET name='${planet}', galaxy=2, system=146, position=${slot},

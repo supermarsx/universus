@@ -7,6 +7,139 @@ fn text(error: impl std::fmt::Display) -> String {
 }
 
 impl Database {
+    /// Count one visit per UTC day. Lock in account order, then check blocks
+    /// in a fresh statement, after any concurrent changes have committed.
+    pub async fn record_profile_visit(
+        &self,
+        viewer: i32,
+        profile: i32,
+        universe: i64,
+    ) -> DbResult<()> {
+        if viewer == profile {
+            return Ok(());
+        }
+        let mut client = self.pool.get().await.map_err(text)?;
+        let tx = client.transaction().await.map_err(text)?;
+        let eligible = tx
+            .query(
+                "SELECT id FROM users WHERE id IN ($1,$2) AND universe_id=$3
+               AND (id<>$2 OR profile_view_visibility<>'off')
+               AND privacy_erased_at IS NULL AND NOT privacy_erasure_pending
+               AND NOT privacy_restriction_active AND deleted_at IS NULL
+               AND account_status='active' AND NOT is_banned AND NOT is_bot
+               AND NOT COALESCE(is_locked,FALSE)
+               AND COALESCE(registration_review,'approved')='approved'
+             ORDER BY id FOR NO KEY UPDATE",
+                &[&viewer, &profile, &universe],
+            )
+            .await
+            .map_err(text)?;
+        if eligible.len() != 2 {
+            return Ok(());
+        }
+        tx.execute(
+            "WITH counted AS (
+                INSERT INTO profile_daily_visits(viewer_id,profile_id)
+                SELECT $1::integer,$2::integer
+                WHERE NOT EXISTS (SELECT FROM player_blocks
+                    WHERE (user_id=$1 AND blocked_user_id=$2)
+                       OR (user_id=$2 AND blocked_user_id=$1))
+                ON CONFLICT DO NOTHING RETURNING profile_id
+             )
+             UPDATE users SET profile_views=profile_views+1
+             FROM counted WHERE users.id=counted.profile_id",
+            &[&viewer, &profile],
+        )
+        .await
+        .map_err(text)?;
+        tx.commit().await.map_err(text)
+    }
+
+    /// A busy shard drains yesterday's keys in bounded batches. No attempt to
+    /// reconstruct viewer identities is needed to serve the aggregate.
+    pub async fn purge_profile_visits(&self) -> DbResult<u64> {
+        self.pool
+            .get()
+            .await
+            .map_err(text)?
+            .execute(
+                "DELETE FROM profile_daily_visits WHERE ctid IN (
+                SELECT ctid FROM profile_daily_visits
+                WHERE visited_on < (statement_timestamp() AT TIME ZONE 'UTC')::date
+                ORDER BY visited_on,profile_id,viewer_id LIMIT 10000
+             )",
+                &[],
+            )
+            .await
+            .map_err(text)
+    }
+
+    pub async fn set_profile_visibility(
+        &self,
+        viewer: i32,
+        universe: i64,
+        views: &str,
+        relationships: bool,
+    ) -> DbResult<bool> {
+        if !matches!(views, "off" | "private" | "public") {
+            return Ok(false);
+        }
+        let client = self.pool.get().await.map_err(text)?;
+        let changed = client
+            .execute(
+                "UPDATE users SET profile_view_visibility=$3, show_relationships=$4
+             WHERE id=$1 AND universe_id=$2 AND privacy_erased_at IS NULL
+               AND NOT privacy_erasure_pending AND NOT privacy_restriction_active
+               AND deleted_at IS NULL AND account_status='active' AND NOT is_banned AND NOT is_bot
+               AND NOT COALESCE(is_locked,FALSE)
+               AND COALESCE(registration_review,'approved')='approved'",
+                &[&viewer, &universe, &views, &relationships],
+            )
+            .await
+            .map_err(text)?;
+        Ok(changed == 1)
+    }
+
+    pub async fn profile_visibility(
+        &self,
+        viewer: i32,
+        profile: i32,
+        universe: i64,
+    ) -> DbResult<Value> {
+        let client = self.pool.get().await.map_err(text)?;
+        let row = client.query_opt(
+            "SELECT owner.profile_views, owner.profile_view_visibility, owner.show_relationships
+             FROM users owner JOIN users viewer ON viewer.id=$1
+             WHERE owner.id=$2 AND owner.universe_id=$3 AND viewer.universe_id=$3
+               AND owner.privacy_erased_at IS NULL AND NOT owner.privacy_erasure_pending
+               AND NOT owner.privacy_restriction_active AND owner.deleted_at IS NULL
+               AND owner.account_status='active' AND NOT owner.is_banned AND NOT owner.is_bot
+               AND NOT COALESCE(owner.is_locked,FALSE)
+               AND COALESCE(owner.registration_review,'approved')='approved'
+               AND viewer.privacy_erased_at IS NULL AND NOT viewer.privacy_erasure_pending
+               AND NOT viewer.privacy_restriction_active AND viewer.deleted_at IS NULL
+               AND viewer.account_status='active' AND NOT viewer.is_banned AND NOT viewer.is_bot
+               AND NOT COALESCE(viewer.is_locked,FALSE)
+               AND COALESCE(viewer.registration_review,'approved')='approved'
+               AND NOT EXISTS (SELECT FROM player_blocks
+                   WHERE (user_id=$1 AND blocked_user_id=$2)
+                      OR (user_id=$2 AND blocked_user_id=$1))",
+            &[&viewer,&profile,&universe],
+        ).await.map_err(text)?;
+        let mut info = json!({});
+        if let Some(row) = row {
+            let mode: &str = row.get("profile_view_visibility");
+            if viewer == profile {
+                info["viewVisibility"] = json!(mode);
+                info["showRelationships"] = json!(row.get::<_, bool>("show_relationships"));
+            }
+            if mode == "public" || (viewer == profile && mode != "off") {
+                info["profileViews"] = json!(row.get::<_, i64>("profile_views"));
+            }
+        }
+        Ok(info)
+    }
+
     /// The viewer's own list includes requests. Other profiles expose only the
     /// viewer's relationship and entries that both players made public.
     pub async fn player_relationships(
@@ -25,7 +158,8 @@ impl Database {
                'entries', COALESCE((
                  SELECT jsonb_agg(jsonb_build_object(
                    'id', peer.id, 'username', peer.username, 'state', r.state,
-                   'public', r.user_public AND r.other_public
+                   'public', owner.show_relationships AND peer.show_relationships
+                     AND r.user_public AND r.other_public
                  ) || CASE WHEN $1 IN (r.user_id,r.other_id) THEN jsonb_build_object(
                    'revision', r.id, 'incoming', r.other_id=$1,
                    'sharing', CASE WHEN r.user_id=$1 THEN r.user_public ELSE r.other_public END
@@ -38,7 +172,8 @@ impl Database {
                    AND peer.deleted_at IS NULL AND peer.account_status='active'
                    AND NOT peer.is_banned AND NOT peer.is_bot
                    AND ($1 IN (r.user_id,r.other_id)
-                     OR (r.state<>'request' AND r.user_public AND r.other_public))
+                     OR (r.state<>'request' AND r.user_public AND r.other_public
+                       AND owner.show_relationships AND peer.show_relationships))
                    AND NOT EXISTS (SELECT FROM player_blocks b WHERE
                      (b.user_id=$1 AND b.blocked_user_id IN (peer.id,owner.id)) OR
                      (b.blocked_user_id=$1 AND b.user_id IN (peer.id,owner.id)))

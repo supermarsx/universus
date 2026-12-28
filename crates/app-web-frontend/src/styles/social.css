@@ -95,6 +95,9 @@
 .badge-tiles small, .badge-choice small { display: block; }
 .profile-rank { font-size: var(--text-s); color: var(--muted); font-variant-numeric: tabular-nums; }
 .profile-rank a { font-weight: 650; }
+.profile-views { display: inline-flex; gap: .35rem; margin-inline-start: .65rem; padding-inline-start: .65rem; border-inline-start: 1px solid var(--edge); }
+.profile-views strong { color: var(--ice); }
+.player-head > .button-row { flex-wrap: wrap; }
 .profile-intel li, .profile-milestones li {
   display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem;
   padding-block: .65rem; border-block-end: 1px solid var(--line); overflow-wrap: anywhere;

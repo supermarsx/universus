@@ -10,21 +10,23 @@ pub struct CleanupResult {
     pub live_events_removed: u64,
 }
 
-/// Runs both parts even if one fails, and reports every failure.
+/// Run each cleanup even if another fails, and report every failure.
 pub async fn run_cleanup_cycle(
     database: &Database,
     now_unix: i64,
 ) -> Result<CleanupResult, String> {
     let mutes = database.cleanup_expired_chat_restrictions(now_unix).await;
     let events = database.purge_live_events().await;
-    match (mutes, events) {
-        (Ok(expired_mutes_removed), Ok(live_events_removed)) => Ok(CleanupResult {
+    let visits = database.purge_profile_visits().await;
+    match (mutes, events, visits) {
+        (Ok(expired_mutes_removed), Ok(live_events_removed), Ok(_)) => Ok(CleanupResult {
             expired_mutes_removed,
             live_events_removed,
         }),
-        (mutes, events) => Err([
+        (mutes, events, visits) => Err([
             mutes.err().map(|error| format!("mutes: {error}")),
             events.err().map(|error| format!("live events: {error}")),
+            visits.err().map(|error| format!("profile visits: {error}")),
         ]
         .into_iter()
         .flatten()

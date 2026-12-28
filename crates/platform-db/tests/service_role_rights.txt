@@ -249,6 +249,7 @@ privacy_retention_settings SIUD
 private_conversations SIUD
 private_messages SIUD
 production_rate_changes SIUD
+profile_daily_visits SID
 promotion_attempts SIUD
 promotion_codes SIUD
 promotion_settings SIUD

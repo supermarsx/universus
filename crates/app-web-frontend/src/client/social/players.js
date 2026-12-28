@@ -122,6 +122,35 @@
     });
   }
 
+  function profileViewCount(player) {
+    if (player.profileViews == null) return '';
+    return `<span class="profile-views">${escapeHtml(t('social.profile.views'))} <strong>${formatNumber(player.profileViews)}</strong></span>`;
+  }
+
+  function profileVisibility(player, reload) {
+    const title = t('social.profile.visibility');
+    const views = choiceHtml({ fieldId: 'profile-views', name: 'views', label: t('social.profile.views'),
+      value: player.viewVisibility, options: [
+        ['public', t('social.profile.everyone')], ['private', t('social.profile.only_me')], ['off', t('social.profile.pause')]
+      ] });
+    const relations = choiceHtml({ fieldId: 'profile-sharing', name: 'sharing', label: t('social.relations.title'),
+      value: player.showRelationships ? 'shared' : 'private', options: [
+        ['private', t('social.profile.participants')], ['shared', t('social.profile.agreed')]
+      ] });
+    formDialog({
+      title, submit: t('social.save'),
+      fields: `${views}<p class="field-hint">${escapeHtml(t('social.profile.views_hint'))}</p>
+        ${relations}<p class="field-hint">${escapeHtml(t('social.profile.sharing_hint'))}</p>`,
+      task: async fields => {
+        await api('/api/users/me/profile-visibility', { method: 'PUT', body: jsonBody({
+          viewVisibility: fields.views.value, showRelationships: fields.sharing.value === 'shared'
+        }) });
+        reload();
+        return t('social.saved');
+      }
+    });
+  }
+
   async function loadPlayer(root) {
     const reload = () => loadPlayer(root);
     loading(root, t('gameplay.loading'));
@@ -130,7 +159,7 @@
       const wanted = query().get('id') || String(me.id);
       const isMe = wanted === String(me.id);
       const [player, worn, blocks] = await Promise.all([
-        isMe ? api(`/api/users/${id(wanted)}/profile`) : api(`/api/users/${id(wanted)}/profile?intel=true`, { cache: 'no-store' }),
+        isMe ? api(`/api/users/${id(wanted)}/profile`, { fresh: true }) : api(`/api/users/${id(wanted)}/profile?intel=true`, { cache: 'no-store' }),
         captureApi(`/api/shop-enhanced/worn?players=${id(wanted)}`), isMe ? { ok: true, value: [] } : captureApi('/api/player-blocks')]);
       const block = blocks.ok && blocks.value.find((item) => String(item.blockedUserId) === wanted);
       const cosmetics = worn.ok ? worn.value.filter((item) => ['avatar', 'badge', 'theme'].includes(item.kind)) : [];
@@ -141,8 +170,8 @@
       ];
       const wornLabels = cosmetics.filter(item => item.kind !== 'badge');
       root.innerHTML = `
-        <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}${player.staffBadge ? ' ' + chatBadge(player.staffBadge) : ''}<span data-profile-flag>${profileFlag(player.flag)}</span></h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
-          <div class="button-row">${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}${!isMe && me.reviewTools ? staffReview.control(me, Number(player.id)) : ''}</div></section>
+        <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}${player.staffBadge ? ' ' + chatBadge(player.staffBadge) : ''}<span data-profile-flag>${profileFlag(player.flag)}</span></h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}${profileViewCount(player)}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
+          <div class="button-row">${isMe && player.viewVisibility && !meta('staff-view') ? `<button type="button" class="secondary compact-button" data-visibility>${icon('privacy')}${escapeHtml(t('social.profile.visibility'))}</button>` : ''}${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}${!isMe && me.reviewTools ? staffReview.control(me, Number(player.id)) : ''}</div></section>
         ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio aria-controls="profile-editor">${escapeHtml(t('social.profile.edit_bio'))}</button>` : `<button type="button" class="secondary compact-button" data-report-bio>${escapeHtml(t('social.report.bio_action'))}</button>`)}
           <div class="community-output" data-bio>${player.bio ? communityText(player.bio, true) : emptyState(t('social.profile.empty_bio'))}</div>${isMe ? '<form id="profile-editor" method="post" hidden novalidate></form>' : ''}</section>` : ''}
         <div data-relationships></div>
@@ -157,6 +186,7 @@
         <section class="panel">${panelHead(t('page.achievements'))}<p class="big-number">${escapeHtml(t('social.achievements.points', { count: numeric(player.achievementPoints) }))}</p><p>${escapeHtml(t('social.profile.earned', { count: numeric(player.achievementsEarned) }))}</p>${recentMilestones(player.recentAchievements)}<h3>${escapeHtml(t('social.badges'))}</h3>${player.badges.length ? badgeTiles(player.badges) : emptyState(t('social.profile.no_badges'))}</section></div>`;
       wireCommunityText(root);
       if (isMe) wireProfileEditor(root, player);
+      $('[data-visibility]', root)?.addEventListener('click', () => profileVisibility(player, reload));
       loadRelationships($('[data-relationships]', root), player, isMe);
       $('[data-block]', root)?.addEventListener('click', () => openBlock(player.username, reload, block || player.id));
       const report = kind => openReport({
@@ -168,6 +198,18 @@
       $('[data-report]', root)?.addEventListener('click', () => report('player_profile'));
       $('[data-report-bio]', root)?.addEventListener('click', () => report('player_bio'));
       finish(root);
+      if (!isMe && root.isConnected && !meta('staff-view')) {
+        // Count only a displayed profile. Background previews and prefetches are reads.
+        const count = () => {
+          if (root.isConnected && query().get('id') === wanted) {
+            ask(`/api/users/${id(wanted)}/profile-view`, { method: 'POST', body: '{}' }).catch(() => {});
+          }
+        };
+        if (document.hidden) {
+          document.addEventListener('visibilitychange', count, { once: true });
+          whenLeft(root, () => document.removeEventListener('visibilitychange', count));
+        } else count();
+      }
     } catch (error) { failure(root, error, reload); }
   }
 

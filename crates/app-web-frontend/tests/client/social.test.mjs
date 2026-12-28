@@ -858,6 +858,21 @@ test('overview links to the daily reward without claiming it', () => {
   assert.doesNotMatch(closed, /Claim reward/);
 });
 
+test('profile visibility keeps the private count and per-connection sharing independent', async () => {
+  let dialog, saved, reloads=0;
+  const { profileViewCount, profileVisibility }=functions(['social/players.js'], ['profileViewCount','profileVisibility'], {
+    choiceHtml:args=>args.value+' ', formDialog:config=>{dialog=config;},
+    api:async (path,options)=>{saved=[path,options.method,JSON.parse(options.body)];}
+  });
+  assert.equal(profileViewCount({}), '');
+  assert.match(profileViewCount({profileViews:0}), /Profile views.*>0</);
+  profileVisibility({viewVisibility:'public',showRelationships:false},()=>reloads++);
+  assert.match(dialog.fields,/public .*private /s);
+  await dialog.task({views:{value:'private'},sharing:{value:'shared'}});
+  assert.deepEqual(saved,['/api/users/me/profile-visibility','PUT',{viewVisibility:'private',showRelationships:true}]);
+  assert.equal(reloads,1);
+});
+
 test('daily check-in previews, bonus and redeemed state keep one explicit claim action', () => {
   const { checkInPanel } = functions(['commerce/shared.js','social/players.js'], ['checkInPanel'], { statusChip: String });
   const state = { enabled: true, day: '2026-12-27', amount: 10, bonus: 5, claimed: false };

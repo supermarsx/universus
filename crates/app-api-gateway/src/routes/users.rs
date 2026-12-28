@@ -24,6 +24,16 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("POST", "/api/users/me/quick-start", ActorPolicy::Player),
     rule!("PUT", "/api/users/me/bio", ActorPolicy::Player),
     rule!(
+        "PUT",
+        "/api/users/me/profile-visibility",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/users/:user_id/profile-view",
+        ActorPolicy::Player
+    ),
+    rule!(
         "GET",
         "/api/users/:user_id/relationships",
         ActorPolicy::Player
@@ -42,6 +52,8 @@ pub fn router() -> Router {
         .route("/api/users/me/interaction", post(interaction))
         .route("/api/users/me/quick-start", post(finish_guide))
         .route("/api/users/me/bio", put(bio_handler))
+        .route("/api/users/me/profile-visibility", put(save_visibility))
+        .route("/api/users/:user_id/profile-view", post(record_visit))
         .route(
             "/api/users/:user_id/relationships",
             get(relationships).put(change_relationship),
@@ -302,6 +314,72 @@ async fn change_relationship(
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ProfileVisibility {
+    view_visibility: String,
+    show_relationships: bool,
+}
+
+async fn save_visibility(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Extension(claims): Extension<platform_auth::Claims>,
+    payload: Result<Json<ProfileVisibility>, JsonRejection>,
+) -> Response {
+    if super::staff_view::is_view(&claims) || claims.purpose != "access" {
+        return bad_request("Game session required");
+    }
+    let Ok(Json(settings)) = payload else {
+        return bad_request("Invalid profile visibility");
+    };
+    let (database, viewer, universe) = match player(&user.user_id, db).await {
+        Ok(found) => found,
+        Err(refused) => return refused.into_response(),
+    };
+    match database
+        .set_profile_visibility(
+            viewer,
+            universe,
+            &settings.view_visibility,
+            settings.show_relationships,
+        )
+        .await
+    {
+        Ok(true) => success(json!({})),
+        Ok(false) => bad_request("Invalid profile visibility"),
+        Err(error) => unavailable("profile visibility", &error).into_response(),
+    }
+}
+
+// A profile GET can be prefetched or used for a small player card.
+// Only the full player page posts this signal after it finishes rendering.
+async fn record_visit(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Extension(claims): Extension<platform_auth::Claims>,
+    Path(wanted): Path<i32>,
+) -> Response {
+    if super::staff_view::is_view(&claims) || claims.purpose != "access" {
+        return bad_request("Game session required");
+    }
+    let (database, viewer, universe) = match player(&user.user_id, db).await {
+        Ok(found) => found,
+        Err(refused) => return refused.into_response(),
+    };
+    if viewer == wanted || user.universe_id != Some(universe) {
+        return success(json!({}));
+    }
+    // A uniform reply reveals neither the owner's settings nor a block.
+    match database
+        .record_profile_visit(viewer, wanted, universe)
+        .await
+    {
+        Ok(()) => success(json!({})),
+        Err(error) => unavailable("profile visit", &error).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct ProfileQuery {
     #[serde(default)]
     intel: bool,
@@ -334,6 +412,20 @@ async fn profile_handler(
     {
         Ok(Some((profile, reports))) => {
             let mut answer = profile_json(&profile);
+            if !super::staff_view::is_view(&claims) && user.universe_id == Some(universe_id) {
+                match database
+                    .profile_visibility(viewer, wanted, universe_id)
+                    .await
+                {
+                    Ok(Value::Object(fields)) => {
+                        if let Some(object) = answer.as_object_mut() {
+                            object.extend(fields);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => return unavailable("profile visibility", &error).into_response(),
+                }
+            }
             if query.intel {
                 answer["spyReports"] = Value::Array(reports);
             }
