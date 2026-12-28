@@ -8,7 +8,7 @@
 //! that exists once.
 
 mod check_in;
-mod timed;
+pub(crate) mod timed;
 mod prizes;
 mod seasons;
 
@@ -352,7 +352,9 @@ impl Database {
                 "SELECT id FROM users
                  WHERE is_bot AND privacy_erased_at IS NULL AND (
                      EXISTS (SELECT 1 FROM user_achievements WHERE user_id = users.id)
-                     OR EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id)
+                     OR (EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id)
+                         AND NOT EXISTS (SELECT 1 FROM bots WHERE user_id = users.id
+                                         AND capabilities->>'badges' = 'true'))
                      OR EXISTS (SELECT 1 FROM user_rewards WHERE user_id = users.id))
                  ORDER BY id LIMIT $1",
                 &[&PLAYERS_AT_ONCE],
@@ -476,8 +478,9 @@ async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbRe
     let transaction = client.transaction().await.map_err(text)?;
     let Some(account) = transaction
         .query_opt(
-            "SELECT universe_id FROM users
-             WHERE id = $1 AND is_bot FOR NO KEY UPDATE SKIP LOCKED",
+            "SELECT universe_id, EXISTS (SELECT 1 FROM bots WHERE user_id = users.id
+                         AND capabilities->>'badges' = 'true') AS keep_badges
+             FROM users WHERE id = $1 AND is_bot FOR NO KEY UPDATE SKIP LOCKED",
             &[&user_id],
         )
         .await
@@ -487,6 +490,10 @@ async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbRe
         return Ok(());
     };
     for table in ["user_achievements", "user_badges", "user_rewards"] {
+        // Opted-in bots earn only the badge, never points, boosts or money.
+        if table == "user_badges" && account.get::<_, bool>("keep_badges") {
+            continue;
+        }
         transaction
             .execute(
                 &format!("DELETE FROM {table} WHERE user_id = $1"),

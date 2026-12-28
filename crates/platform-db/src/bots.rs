@@ -476,6 +476,25 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
             crate::bot_society::recover(connection, user_id, &kind, &action).await?
         } else {
             match kind.as_str() {
+            "daily" => connection.query_opt(
+                "SELECT 1 FROM dark_matter_ledger WHERE user_id=$1
+                   AND kind='daily_check_in' AND reference=$2",
+                &[&user_id, &item("day")],
+            ).await,
+            "badge_claim" => connection.query_opt(
+                "SELECT 1 FROM user_badges WHERE user_id=$1 AND badge_id=$2::BIGINT",
+                &[&user_id, &action["badgeId"].as_i64()],
+            ).await,
+            "badge_display" => connection.query_opt(
+                "SELECT 1 WHERE (SELECT COALESCE(jsonb_agg(badge_id ORDER BY display_slot),'[]')
+                   FROM user_badges WHERE user_id=$1 AND display_slot IS NOT NULL) = $2::JSONB",
+                &[&user_id, &action["badgeIds"]],
+            ).await,
+            "avatar_equip" => connection.query_opt(
+                "SELECT 1 FROM player_cosmetics WHERE user_id=$1 AND cosmetic_code=$2
+                   AND kind='avatar' AND worn",
+                &[&user_id, &item("code")],
+            ).await,
             "build" => {
                 connection
                     .query_opt(

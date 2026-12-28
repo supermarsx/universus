@@ -102,6 +102,71 @@ fn is_limited<T: std::fmt::Debug>(result: Result<T, FleetWriteError>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn daily_and_profile_capabilities_are_explicit_and_independent_on_each_turn() {
+    let yard = Yard::create().await;
+    yard.bots(1, None, 5).await;
+    let first = claim(&yard.database).await;
+    let caps = first.capabilities;
+    assert!(!caps.daily && !caps.avatar && !caps.badges);
+    first.finish(None).await.unwrap();
+    yard.run(
+        r#"UPDATE bots SET next_turn_at = now(),
+           capabilities = '{"daily":true,"badges":true,"avatar":false}'"#,
+    )
+    .await;
+    let next = claim(&yard.database).await;
+    let caps = next.capabilities;
+    assert!(caps.daily && caps.badges && !caps.avatar && !caps.shop);
+    next.finish(None).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn daily_requires_an_active_planned_bot_and_pays_once() {
+    let yard = Yard::create().await;
+    let bot = yard.bots(1, None, 5).await[0];
+    yard.run(r#"UPDATE bots SET capabilities = '{"daily":true}'"#)
+        .await;
+    let db = &yard.database;
+    let turn = claim(db).await;
+    let preview = db.bot_check_in(&turn, None).await.unwrap();
+    assert_eq!(preview["enabled"], true);
+    let day = preview["day"].as_str().unwrap();
+    assert_eq!(
+        db.daily_check_in(bot, Some(day)).await.unwrap()["enabled"],
+        false
+    );
+    assert_eq!(
+        db.bot_check_in(&turn, Some(day)).await.unwrap()["enabled"],
+        false
+    );
+    let order = plan("daily", json!({"day":day,"universeId":turn.universe_id}));
+    assert!(db.plan_bot_turn(&turn, &order).await.unwrap());
+    assert_eq!(
+        db.bot_check_in(&turn, Some(day)).await.unwrap()["credited"],
+        true
+    );
+    assert_eq!(
+        db.bot_check_in(&turn, Some(day)).await.unwrap()["credited"],
+        false
+    );
+    assert_eq!(
+        yard.number("SELECT COUNT(*) FROM dark_matter_ledger WHERE kind='daily_check_in'")
+            .await,
+        1
+    );
+    db.close_bot_turn(&turn, None).await.unwrap();
+    turn.finish(None).await.unwrap();
+    yard.run("UPDATE bots SET next_turn_at=now();
+        UPDATE universes SET game_settings = game_settings || '{\"gameplay.daily_reward_enabled\":\"false\"}'::jsonb").await;
+    let turn = claim(db).await;
+    assert_eq!(
+        db.bot_check_in(&turn, None).await.unwrap()["enabled"],
+        false
+    );
+    turn.finish(None).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_workers_never_play_one_bot_at_the_same_time() {
     let yard = Yard::create().await;
     let bots = yard.bots(3, None, 5).await;
@@ -179,7 +244,10 @@ async fn consecutive_interruptions_credit_only_the_turn_that_built() {
             let order =
                 quotes::building_quote(&account, &context, game_economy::Building::MetalMine)
                     .unwrap();
-            yard.database.gameplay_enqueue_building(&order).await.unwrap();
+            yard.database
+                .gameplay_enqueue_building(&order)
+                .await
+                .unwrap();
         }
         kill(turn);
         yard.run("UPDATE bot_turns SET created_at = now() - INTERVAL '2 minutes'")

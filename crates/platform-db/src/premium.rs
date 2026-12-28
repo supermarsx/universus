@@ -985,13 +985,14 @@ pub(crate) async fn staff_shop_grant(
     }
     let player = tx
         .query_opt(
-            "SELECT email_verified FROM users
-         WHERE id = $1 AND NOT is_banned AND NOT is_bot AND account_status = 'active'
+            "SELECT email_verified, is_bot FROM users
+         WHERE id = $1 AND NOT is_banned AND account_status = 'active'
+           AND (NOT is_bot OR ($2 AND bot_society_enabled(id,'avatar')))
            AND NOT privacy_erasure_pending AND NOT privacy_restriction_active
            AND privacy_erased_at IS NULL AND COALESCE(registration_review, 'approved') = 'approved'
            AND NOT EXISTS (SELECT 1 FROM privacy_held_accounts WHERE user_id = users.id)
          FOR NO KEY UPDATE OF users",
-            &[&user_id],
+            &[&user_id, &cosmetic],
         )
         .await?
         .ok_or(PremiumShopError::NotFound("player"))?;
@@ -1001,6 +1002,12 @@ pub(crate) async fn staff_shop_grant(
     let mut result = json!({"code": code, "cosmetic": cosmetic, "price": expected_price});
     if cosmetic {
         let (offer, price) = crate::cosmetics::shop_cosmetic(tx, user_id, code).await?;
+        // Never consume a limited edition on a computer-controlled account.
+        if player.get::<_, bool>("is_bot")
+            && (offer.kind != "avatar" || offer.stock_limit.is_some())
+        {
+            return Err(PremiumShopError::NotFound("player"));
+        }
         if price != expected_price {
             return Err(PremiumShopError::Conflict("price_changed"));
         }

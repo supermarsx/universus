@@ -664,7 +664,19 @@ fn old_bot_settings_keep_normal_play_and_do_not_authorize_spending() {
             && defaults.trade
     );
     assert!(!defaults.shop && !defaults.alliance_join && !defaults.alliance_create);
+    assert!(!defaults.daily && !defaults.badges && !defaults.avatar);
     assert_eq!(defaults.daily_shop_budget, 0);
+    let opt_in = serde_json::json!({"daily":true, "badges":true, "avatar":true});
+    let extra: Capabilities = serde_json::from_value(opt_in).unwrap();
+    assert_eq!(
+        extra,
+        Capabilities {
+            daily: true,
+            badges: true,
+            avatar: true,
+            ..defaults
+        }
+    );
     let custom: Capabilities =
         serde_json::from_str(r#"{"attack":false,"daily_shop_budget":42}"#).unwrap();
     assert_eq!(

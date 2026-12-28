@@ -8,6 +8,7 @@ mod analytics;
 mod antiabuse;
 mod auth;
 mod blocks;
+mod bot_profile;
 mod bot_shopping;
 pub mod bot_society;
 mod bots;

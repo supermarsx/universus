@@ -6,6 +6,7 @@
 //! every change to the audit log.
 
 pub mod play;
+mod profile;
 mod shopping;
 mod society;
 

@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use game_economy::{Building, Cost, Technology, Unit};
 
 /// Administrative limits on what a bot may do. Old configurations retain
-/// ordinary play. Spending and alliance participation require explicit opt-in
-/// and are handled outside this single economic or fleet order.
+/// ordinary play. Spending, alliances, daily rewards and profile customization
+/// require explicit opt-in and are handled outside the economic or fleet order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct Capabilities {
@@ -17,6 +17,9 @@ pub struct Capabilities {
     pub spy: bool,
     pub recycle: bool,
     pub trade: bool,
+    pub daily: bool,
+    pub badges: bool,
+    pub avatar: bool,
     pub shop: bool,
     pub alliance_create: bool,
     pub alliance_join: bool,
@@ -33,6 +36,9 @@ impl Default for Capabilities {
             spy: true,
             recycle: true,
             trade: true,
+            daily: false,
+            badges: false,
+            avatar: false,
             shop: false,
             alliance_create: false,
             alliance_join: false,

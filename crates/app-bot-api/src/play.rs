@@ -145,6 +145,38 @@ async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, Strin
                 return errand(database, turn, choice.plan(), choice.act(database, turn)).await;
             }
         }
+        if slot == 1 && turn.capabilities.daily {
+            let preview = database.bot_check_in(turn, None).await?;
+            if preview["enabled"] == true && preview["claimed"] == false {
+                let day = preview["day"].as_str().ok_or("missing reward day")?;
+                let plan = BotPlan {
+                    kind: "daily",
+                    key: format!("daily:{day}"),
+                    action: serde_json::json!({"day": day, "universeId": turn.universe_id}),
+                    why: "daily_check_in",
+                };
+                return errand(database, turn, plan, async {
+                    let result = database.bot_check_in(turn, Some(day)).await?;
+                    if result["claimed"] == true {
+                        Ok(())
+                    } else {
+                        Err("Daily reward unavailable".into())
+                    }
+                })
+                .await;
+            }
+        }
+        if slot == 4 && (turn.capabilities.badges || turn.capabilities.avatar) {
+            if let Some(choice) = crate::profile::plan(database, turn).await? {
+                return errand(
+                    database,
+                    turn,
+                    choice.plan(),
+                    choice.perform(database, turn),
+                )
+                .await;
+            }
+        }
         if slot == 3 && turn.capabilities.shop && turn.capabilities.daily_shop_budget > 0 {
             if let Some(choice) = crate::shopping::consider(database, turn).await? {
                 return errand(database, turn, choice.plan(), choice.act(database, turn)).await;

@@ -114,7 +114,7 @@ async fn staff_run_the_bots_over_http() {
     let site = Site::open().await;
     let chief = site.sign_in("Chief", Some("superadmin")).await;
     let create = json!({"universeId": 1, "count": 3, "personality": "miner", "difficulty": 7,
-        "capabilities":{"attack":false,"expedition":true}});
+        "capabilities":{"attack":false,"expedition":true,"daily":true}});
 
     for (name, role) in [("Player", None), ("Mod", Some("mod"))] {
         let token = site.sign_in(name, role).await;
@@ -153,6 +153,11 @@ async fn staff_run_the_bots_over_http() {
     let (status, list) = site.ask("GET /api/admin/bots", &chief, None).await;
     assert_eq!(status, 200);
     assert_eq!(list["data"]["bots"][0]["canViewGame"], true, "{list}");
+    for bot in list["data"]["bots"].as_array().unwrap() {
+        assert_eq!(bot["capabilities"]["daily"], true);
+        assert_eq!(bot["capabilities"]["badges"], false);
+        assert_eq!(bot["capabilities"]["avatar"], false);
+    }
     for (query, expected) in [
         ("", None),
         ("?bot=true", Some(true)),
@@ -194,7 +199,10 @@ async fn staff_run_the_bots_over_http() {
         .ask(
             &format!("PATCH /api/admin/bots/{id}"),
             &chief,
-            command(json!({"personality": "trader", "showBadge": false, "activeFromHour": 6, "activeHours": 12, "capabilities":{"spy":false,"daily_shop_budget":250}})),
+            command(json!({
+                "personality": "trader", "showBadge": false, "activeFromHour": 6, "activeHours": 12,
+                "capabilities":{"spy":false,"daily_shop_budget":250,"badges":true,"avatar":true}
+            })),
         )
         .await;
     assert_eq!(status, 200, "{answer}");
@@ -203,6 +211,18 @@ async fn staff_run_the_bots_over_http() {
         (
             format!("PATCH /api/admin/bots/{id}"),
             json!({"capabilities":{"spy":1}}),
+        ),
+        (
+            format!("PATCH /api/admin/bots/{id}"),
+            json!({"capabilities":{"daily":1}}),
+        ),
+        (
+            format!("PATCH /api/admin/bots/{id}"),
+            json!({"capabilities":{"badges":"true"}}),
+        ),
+        (
+            format!("PATCH /api/admin/bots/{id}"),
+            json!({"capabilities":{"avatar":null}}),
         ),
         (
             format!("PATCH /api/admin/bots/{id}"),
@@ -239,6 +259,11 @@ async fn staff_run_the_bots_over_http() {
     assert_eq!(changed["showBadge"], false);
     assert_eq!(changed["capabilities"]["daily_shop_budget"], 250);
     assert_eq!(changed["capabilities"]["shop"], false);
+    assert_eq!(changed["capabilities"]["daily"], true);
+    for key in ["badges", "avatar"] {
+        assert_eq!(changed["capabilities"][key], true);
+        assert_eq!(all["bots"][1]["capabilities"][key], false);
+    }
     assert_eq!(changed["capabilities"]["spy"], false);
     assert_eq!(changed["capabilities"]["attack"], false);
     assert_eq!(all["bots"][1]["capabilities"]["spy"], true);

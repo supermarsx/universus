@@ -55,6 +55,27 @@ test('a player sheet edits bot and colony names with the same scoped editor as t
   assert.equal(actions.remove().danger, true);
 });
 
+test('daily claims, achievements and owned avatars require separate opt-ins in every locale', async () => {
+  const keys = ['daily', 'badges', 'avatar'];
+  const edit = (await open()).actions.edit();
+  for (const key of keys) {
+    assert.equal(edit.values[key], false);
+    const field = edit.fields.find(field => field.name === key);
+    assert.equal(field.type, 'check');
+    assert.equal(field.label, 'configuration.bots.allow_' + key);
+    for (const locale of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
+      const strings = JSON.parse(readFileSync(new URL('../locales/' + locale + '/configuration.json', import.meta.url)));
+      assert.ok(strings[field.label]?.trim(), locale + ' ' + key);
+    }
+    const body = edit.request({ ...edit.values, [key]: true }).body;
+    assert.equal(body[key], undefined);
+    for (const other of keys) assert.equal(body.capabilities[other], key === other);
+    const enabled = (await open({ found: { ...bot, capabilities: body.capabilities } })).actions.edit();
+    assert.equal(enabled.values[key], true);
+    assert.equal(enabled.request({ ...enabled.values, [key]: false }).body.capabilities[key], false);
+  }
+});
+
 test('the bot sheet respects permissions, lifecycle and the exact account and universe', async () => {
   assert.equal((await open({ manage: false })).reads.length, 0);
   assert.equal((await open({ player: { ...row, isBot: false } })).reads.length, 0);

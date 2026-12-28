@@ -6,10 +6,41 @@ impl Database {
     /// A preview has no side effects. A claim names the day shown to the player,
     /// so a delayed retry cannot collect tomorrow's reward just after midnight.
     pub async fn daily_check_in(&self, user: i32, claim: Option<&str>) -> DbResult<Value> {
+        self.check_in_for(user, claim, false).await
+    }
+
+    pub async fn bot_check_in(
+        &self,
+        turn: &crate::BotTurn,
+        claim: Option<&str>,
+    ) -> DbResult<Value> {
+        if !turn.capabilities.daily {
+            return Ok(json!({"enabled":false}));
+        }
+        self.check_in_for(turn.user_id, claim, true).await
+    }
+
+    async fn check_in_for(&self, user: i32, claim: Option<&str>, bot: bool) -> DbResult<Value> {
         let mut db = self.pool.get().await.map_err(text)?;
         let tx = db.transaction().await.map_err(text)?;
-        if claim.is_some() && lock_account(&tx, user).await?.is_none() {
-            return Ok(json!({"enabled":false}));
+        if let Some(day) = claim {
+            let allowed = if bot {
+                tx.query_opt(
+                    "SELECT id FROM users WHERE id=$1 AND is_bot
+                       AND bot_society_enabled(id,'daily')
+                       AND bot_society_planned(id,'daily',jsonb_build_object('day',$2::TEXT))
+                     FOR NO KEY UPDATE",
+                    &[&user, &day],
+                )
+                .await
+                .map_err(text)?
+                .is_some()
+            } else {
+                lock_account(&tx, user).await?.is_some()
+            };
+            if !allowed {
+                return Ok(json!({"enabled":false}));
+            }
         }
         let Some(row)=tx.query_opt(
             "WITH today AS (SELECT to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD') AS day),
@@ -19,9 +50,10 @@ impl Database {
              SELECT u.id,day,defaults.settings || u.game_settings AS settings,u.season_id IS NOT NULL AS seasonal,
                     (SELECT amount FROM dark_matter_ledger WHERE user_id=p.id AND kind='daily_check_in' AND reference=day) AS paid
              FROM users p JOIN universes u ON p.universe_id=u.id CROSS JOIN today CROSS JOIN defaults
-             WHERE p.id=$1 AND NOT p.is_bot AND NOT p.is_banned AND p.privacy_erased_at IS NULL
+             WHERE p.id=$1 AND p.is_bot=$2 AND (NOT p.is_bot OR bot_society_enabled(p.id,'daily'))
+               AND NOT p.is_banned AND p.privacy_erased_at IS NULL
                AND NOT p.privacy_restriction_active AND u.state='online' AND u.merged_into IS NULL
-               AND season_access(u.id,p.id)='open'", &[&user]).await.map_err(text)? else {
+               AND season_access(u.id,p.id)='open'", &[&user, &bot]).await.map_err(text)? else {
             return Ok(json!({"enabled":false}));
         };
         let day: &str = row.get("day");

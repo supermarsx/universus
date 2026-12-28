@@ -1106,7 +1106,8 @@
   const personalityOptions = () => PERSONALITIES.map((name) => [name, t(`configuration.bots.personality.${name}`)]);
   const botDefaults = {
     colonize: true, attack: true, expedition: true, defend: true, spy: true, recycle: true, trade: true,
-    alliance_create: false, alliance_join: false, shop: false, daily_shop_budget: 0
+    alliance_create: false, alliance_join: false, daily: false, badges: false, avatar: false,
+    shop: false, daily_shop_budget: 0
   };
   function botPayload(values) {
     const body = { ...values }, capabilities = {};
