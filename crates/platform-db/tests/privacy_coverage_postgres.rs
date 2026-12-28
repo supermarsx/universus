@@ -126,7 +126,18 @@ async fn an_export_has_every_listed_table_and_nothing_of_others() {
         }
         // Whom the person wrote to, blocked or gave something is what the person
         // did. Nothing else says who the other side was, not even by number.
+        // The account's own relationships name both parties. No other
+        // relationship or private display preference belongs in this export.
+        if section == "relationships" {
+            let rows = value.as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            for row in rows {
+                assert!(row["user_id"] == PERSON || row["other_id"] == PERSON);
+                assert!(row.get("other_public").is_none() && row.get("user_public").is_none());
+            }
+        }
         let own_act = [
+            "relationships",
             "blocks",
             "messages",
             "oldChatMessages",
@@ -289,11 +300,33 @@ async fn after_an_erasure_nothing_names_the_person() {
     erase(&site.database, &site.shard, PERSON).await;
     site.sync_directory().await;
 
+    // Step 401 ties a private snapshot to BOTH a case and a message.
+    // Only copies sent to someone else may survive this sender's erasure.
+    let retained = site
+        .shard
+        .query(
+            "SELECT part.case_id, part.message_id FROM moderation_case_messages part
+         JOIN moderation_cases c ON c.id=part.case_id
+         JOIN messages m ON m.id=part.message_id
+         WHERE m.from_user_id=$1 AND m.to_user_id<>$1",
+            &[&PERSON],
+        )
+        .await
+        .unwrap();
     let left: Vec<String> = site
         .search(&NEEDLES)
         .await
         .into_iter()
-        .filter(|(table, _)| !STAYS.iter().any(|(stays, _)| stays == table))
+        .filter(|(table, row)| {
+            if table == "moderation_case_messages" {
+                let snapshot: serde_json::Value = serde_json::from_str(row).unwrap();
+                return !retained.iter().any(|link| {
+                    snapshot["case_id"] == link.get::<_, i64>(0)
+                        && snapshot["message_id"] == link.get::<_, i32>(1)
+                });
+            }
+            !STAYS.iter().any(|(stays, _)| stays == table)
+        })
         .map(|(table, row)| format!("{table}: {row}"))
         .collect();
     assert!(left.is_empty(), "{}", left.join("\n"));

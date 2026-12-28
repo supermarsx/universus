@@ -489,6 +489,9 @@ async fn fill_tables(
                         name if name == *person_column => person,
                         // The lower number is always the first of the two.
                         "user1_id" => person - 1,
+                        // A friendship is unique in both directions. Exercise
+                        // both ends using two different counterparties.
+                        "user_id" if table.name == "player_relationships" => person - 1,
                         _ => other,
                     };
                     match column.kind.as_str() {
