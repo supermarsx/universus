@@ -17,16 +17,21 @@ use crate::{BadgeRow, Database, DbResult};
 
 /// Shared population for personal position and universe achievement rates.
 /// Requires `users AS player`; the caller scopes that player to the viewer's universe.
-pub(crate) const ELIGIBLE_PLAYER: &str = "COALESCE(player.account_status, 'active') = 'active'
+const ACTIVE_PLAYER: &str = "COALESCE(player.account_status, 'active') = 'active'
      AND player.deleted_at IS NULL AND NOT player.is_banned
      AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
-     AND NOT player.privacy_restriction_active AND NOT player.is_bot
-     AND NOT EXISTS (SELECT 1 FROM generated_bots WHERE user_id = player.id)
+     AND NOT player.privacy_restriction_active
      AND NOT EXISTS (SELECT 1 FROM account_suspensions AS ban
          WHERE ban.user_id = player.id AND ban.is_active
            AND ban.lifted_at IS NULL AND ban.expires_at IS NULL)
      AND EXISTS (SELECT 1 FROM planets AS planet
          WHERE planet.user_id = player.id AND planet.universe_id = player.universe_id)";
+const HUMAN_PLAYER: &str = "NOT player.is_bot
+     AND NOT EXISTS (SELECT 1 FROM generated_bots WHERE user_id = player.id)";
+
+pub(crate) fn achievement_population() -> String {
+    format!("{ACTIVE_PLAYER} AND {HUMAN_PLAYER}")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RankingQuery {
@@ -135,6 +140,9 @@ pub struct PlayerProfileRow {
 /// The player's own account, for `/api/users/me`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnAccountRow {
+    pub review_mode: String,
+    pub can_review_player: bool,
+    pub can_review_chat: bool,
     pub badge_visibility: String,
     pub combat_styles: serde_json::Value,
     pub id: i32,
@@ -209,7 +217,8 @@ impl Database {
                      JOIN users AS player ON player.universe_id = viewer.universe_id
                      LEFT JOIN player_scores AS score ON score.user_id = player.id
                      WHERE viewer.id = $1
-                       AND {ELIGIBLE_PLAYER}
+                       AND {ACTIVE_PLAYER}
+                       AND (({HUMAN_PLAYER}) OR player.universe_id IN (SELECT universe_id FROM bot_leaderboard_worlds))
                      HAVING BOOL_OR(player.id = $1)"
                 ),
                 &[&user_id],
@@ -495,6 +504,8 @@ impl Database {
         let row = client
             .query_opt(
                 "SELECT account.id, account.universe_id, account.username, account.email, account.badge_visibility,
+                    staff_review_permissions(account.id, account.universe_id) AS own_permissions,
+                    COALESCE((SELECT review_mode FROM theme_preferences WHERE user_id = account.id), 'normal') AS review_mode,
                     COALESCE((SELECT jsonb_object_agg(kind, cosmetic_code)
                               FROM player_cosmetics WHERE user_id = account.id AND worn
                                 AND kind IN ('fleet_beam','defense_beam','dome_shield')), '{}'::jsonb) AS combat_styles,
@@ -508,16 +519,22 @@ impl Database {
             )
             .await
             .map_err(text)?;
-        Ok(row.map(|row| OwnAccountRow {
-            badge_visibility: row.get("badge_visibility"),
-            combat_styles: row.get("combat_styles"),
-            id: row.get("id"),
-            universe_id: row.get("universe_id"),
-            username: row.get("username"),
-            avatar: row.get("avatar"),
-            email: row.get("email"),
-            dark_matter: row.get("dark_matter"),
-            research: row.get("research"),
+        Ok(row.map(|row| {
+            let held: Vec<String> = row.get("own_permissions");
+            OwnAccountRow {
+                review_mode: row.get("review_mode"),
+                can_review_player: platform_auth::Permission::UserRead.granted_by(&held),
+                can_review_chat: platform_auth::Permission::ContentModerate.granted_by(&held),
+                badge_visibility: row.get("badge_visibility"),
+                combat_styles: row.get("combat_styles"),
+                id: row.get("id"),
+                universe_id: row.get("universe_id"),
+                username: row.get("username"),
+                avatar: row.get("avatar"),
+                email: row.get("email"),
+                dark_matter: row.get("dark_matter"),
+                research: row.get("research"),
+            }
         }))
     }
 

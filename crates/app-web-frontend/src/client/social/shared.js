@@ -139,7 +139,7 @@
 
   function communityEditor(fieldId, name, label, value = '') {
     const bio = name === 'bio';
-    const button = (kind, title) => `<button type="button" class="secondary compact-button" data-insert-ref="${kind}">${escapeHtml(title)}</button>`;
+    const button = (kind, title) => `<button type="button" class="secondary compact-button" data-insert-ref="${kind}" aria-controls="${fieldId}-picker" aria-expanded="false">${escapeHtml(title)}</button>`;
     return `<div class="community-editor" data-community-editor>
       <div class="field"><label for="${fieldId}">${escapeHtml(label)}</label>
         ${bio ? bioToolbar() : ''}
@@ -152,6 +152,14 @@ ${escapeHtml(value ?? '')}</textarea>
         ${button('player', t('social.community.player'))}${button('alliance', t('social.community.alliance'))}
         <button type="button" class="secondary compact-button" data-community-preview aria-expanded="false" aria-controls="${fieldId}-preview">${escapeHtml(t('social.community.preview'))}</button>
         <span class="field-hint" data-community-count id="${fieldId}-count"></span>
+      </div>
+      <div class="reference-picker" id="${fieldId}-picker" data-ref-picker hidden>
+        <label for="${fieldId}-search"></label>
+        <div><input id="${fieldId}-search" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${fieldId}-options" aria-describedby="${fieldId}-instructions" autocomplete="off" spellcheck="false" maxlength="64">
+          <button type="button" class="secondary compact-button" data-ref-close>${escapeHtml(t('shell.cancel'))}</button></div>
+        <span class="field-hint" id="${fieldId}-instructions">${escapeHtml(t('social.community.instructions'))}</span>
+        <span class="field-hint" role="status"></span>
+        <ul role="listbox" id="${fieldId}-options" hidden></ul>
       </div>
       <p class="field-hint" id="${fieldId}-hint">${bio ? escapeHtml(t('social.community.formatting_hint')) + ' ' : ''}${escapeHtml(t('social.community.hint'))}</p>
       <div class="community-output" id="${fieldId}-preview" data-community-output hidden></div>
@@ -178,21 +186,7 @@ ${escapeHtml(value ?? '')}</textarea>
       if (field.name === 'bio') wireBioToolbar(editor, field);
       field.addEventListener('input', update);
       update();
-      for (const button of $$('[data-insert-ref]', editor)) {
-        button.addEventListener('click', () => {
-          const start = field.selectionStart;
-          const end = field.selectionEnd;
-          const selected = field.value.slice(start, end);
-          const isId = /^[1-9][0-9]*$/.test(selected);
-          const prefix = '[[' + button.dataset.insertRef + ':';
-          const ref = prefix + (isId ? selected : '123') + ']]';
-          // Keep unrelated selected text intact and highlight the sample ID.
-          field.setRangeText(ref, isId ? start : end, end, 'end');
-          field.focus();
-          if (!isId) field.setSelectionRange(end + prefix.length, end + prefix.length + 3);
-          field.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-      }
+      wireReferencePicker(editor, field);
       preview.addEventListener('click', () => {
         output.hidden = !output.hidden;
         preview.setAttribute('aria-expanded', String(!output.hidden));

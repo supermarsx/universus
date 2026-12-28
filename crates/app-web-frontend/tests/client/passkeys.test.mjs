@@ -9,13 +9,14 @@ const credential = { id: 'key', response: { clientDataJSON: 'data' } };
 const assertion = 'webauthn:' + JSON.stringify({ challengeId: 'ref', credential });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function setup({ secure = true, cancel = false, mail = false, hash = '', enrolledApp = true, BroadcastChannel } = {}) {
+function setup({ requireReset = false, secure = true, cancel = false, mail = false, hash = '', enrolledApp = true, BroadcastChannel } = {}) {
   const calls = [];
   function node(dataset = {}) {
     return { dataset, isConnected: true, hidden: true, value: '', focus() {}, remove() {},
       addEventListener(type, fn) { this[type] = fn; } };
   }
   const form = node();
+  form.replaceWith = result => { form.result = result; };
   form.elements = Object.fromEntries(['password', 'email', 'code', 'backup', 'keyName'].map(name => [name, node()]));
   form.elements.mailCode = node();
   form.elements.current = node();
@@ -55,6 +56,7 @@ function setup({ secure = true, cancel = false, mail = false, hash = '', enrolle
     async api(endpoint, options) {
       const body = JSON.parse(options.body);
       calls.push([endpoint, body]);
+      if (requireReset) throw Object.assign(Error(), { code: 'password_change_required', status: 403 });
       if (endpoint.endsWith('register/options')) return challenge;
       if (endpoint.endsWith('/email-login')) return { emailLogin: body.enabled };
       if (body.code === 'email:send') throw Object.assign(Error(), { code: 'email_login_sent', status: 403 });
@@ -189,4 +191,24 @@ test('settings bind attestation to the issued challenge and remove by opaque id'
     ['/api/auth/passkeys/register/finish', { challengeId: 'ref', credential, name: 'Phone' }],
     ['/api/auth/passkeys/remove', { id: 'opaque' }]
   ]);
+});
+
+test('required password change clears secrets and links to the public reset request', async () => {
+  for (const provider of [false, true]) {
+    const { ui, form, calls, submit } = setup({requireReset: true});
+    form.elements.code.value = '123456';
+    if (provider) {
+      ui.wireProviderCode(form);
+      await tick();
+    } else {
+      ui.wireLogin(form);
+      await submit();
+    }
+    assert.equal(calls.length, 1);
+    assert.equal(form.elements.password.value, '');
+    assert.equal(form.elements.code.value, '');
+    assert.match(form.result.innerHTML, /public.login.password_required/);
+    assert.match(form.result.innerHTML, /href="\/forgot-password"/);
+    assert.doesNotMatch(form.result.innerHTML, /123456|first|token=/);
+  }
 });

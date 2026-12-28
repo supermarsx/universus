@@ -672,3 +672,156 @@ async fn staff_badges_follow_the_public_profile_and_leaderboard_choices_independ
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_visibility_follows_staff_settings_and_invalidates_cached_orders() {
+    use game_leaderboard::{Board, ScoreCategory};
+    use platform_db::{CachedRanking, RankingQuery, StaffActor, StaffChange, StaffRequest};
+
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let database = db.database();
+    let sql = db.client().await;
+    let boss = sign_in(&db, "Observer", "superadmin").await;
+    let session: String = sql
+        .query_one(
+            "SELECT session_id::TEXT FROM auth_sessions WHERE user_id = $1",
+            &[&boss.id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let staff = StaffActor::session(boss.id, &session, None);
+    // A hidden name badge does not make a bot a human.
+    let bot: i32 = sql
+        .query_one(
+            "INSERT INTO users (username, email, password_hash, universe_id, is_bot, show_bot_badge)
+             VALUES ('Relay', 'relay@example.test', '!bot!', 1, TRUE, FALSE) RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    sql.execute(
+        "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+         VALUES ($1, 1, 'Relay home', 1, 21, 8)",
+        &[&bot],
+    )
+    .await
+    .unwrap();
+    sql.execute(
+        "INSERT INTO bots (user_id, personality, difficulty, seed, active_from_hour,
+                           active_hours, actions_per_hour)
+         VALUES ($1, 'balanced', 5, 23, 0, 24, 1)",
+        &[&bot],
+    )
+    .await
+    .unwrap();
+    give_scores(&db, &[(boss.id, 100), (bot, 500)]).await;
+    let key = "bots.in_leaderboard";
+    let defaults = sql
+        .query_one(
+            "SELECT default_value, current_value FROM config_parameters WHERE parameter_key = $1",
+            &[&key],
+        )
+        .await
+        .unwrap();
+    assert_eq!(defaults.get::<_, String>(0), "false");
+    assert_eq!(defaults.get::<_, String>(1), "false");
+    let query = RankingQuery {
+        universe_id: 1,
+        board: Board::Players,
+        category: ScoreCategory::Total,
+        page: Some(1),
+        page_size: 50,
+        viewer: Some(boss.id),
+    };
+    let global = |value: &str| StaffChange::SetSetting {
+        key: key.into(),
+        value: value.into(),
+    };
+    let local = |value: &str| StaffChange::SetUniverseSetting {
+        universe_id: 1,
+        key: key.into(),
+        value: value.into(),
+    };
+    let reset = || StaffChange::ResetUniverseSetting {
+        universe_id: 1,
+        key: key.into(),
+    };
+    let mut previous = None;
+    for (step, (change, visible)) in [
+        (None, false),
+        (Some(global("true")), true),
+        (Some(local("false")), false),
+        (Some(reset()), true),
+        (Some(global("false")), false),
+        (Some(local("true")), true),
+        (Some(reset()), false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(change) = change {
+            database
+                .staff_change(
+                    &staff,
+                    &StaffRequest {
+                        command_id: format!("bot-ranking-{step}"),
+                        reason: Some("Test the visible leaderboard population".into()),
+                        change,
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(
+                database
+                    .ranking_page_from_cache(&query, previous.as_ref().unwrap())
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "stale order accepted at step {step}"
+            );
+        }
+        let rank = if visible { 2 } else { 1 };
+        for uri in [
+            "/api/leaderboard/players?page=own",
+            "/api/leaderboard/global",
+        ] {
+            let response = read(&app, uri, &boss).await;
+            let data = &response["data"];
+            assert_eq!(data["total"], rank, "{step}: {uri}");
+            assert_eq!(data["ownRank"], rank);
+            assert_eq!(data["personalPosition"], json!({"rank":rank,"total":rank}));
+            assert_eq!(
+                data["entries"][0]["name"],
+                if visible { "Relay" } else { "Observer" }
+            );
+        }
+        // Exercise the same snapshot gate used by Redis without needing a cache server.
+        let order = database
+            .ranking_order(1, query.board, query.category)
+            .await
+            .unwrap();
+        let cached = CachedRanking {
+            snapshot: order.snapshot,
+            total: rank,
+            own_rank: Some(rank),
+            page: 1,
+            ids: order.ids,
+        };
+        assert!(database
+            .ranking_page_from_cache(&query, &cached)
+            .await
+            .unwrap()
+            .is_some());
+        previous = Some(cached);
+        assert!(
+            sql.query_opt("SELECT 1 FROM ranked_accounts WHERE user_id = $1", &[&bot])
+                .await
+                .unwrap()
+                .is_none(),
+            "competitive eligibility changed at step {step}"
+        );
+    }
+}

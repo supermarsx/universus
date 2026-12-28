@@ -162,6 +162,10 @@ impl CommunicationActor {
         }
     }
 
+    pub(crate) fn delivery_universe(&self) -> Option<i64> {
+        self.allowed_universe_id
+    }
+
     pub fn require_universe(&self, universe_id: i64) -> Result<(), CommunicationError> {
         if universe_id <= 0 {
             return Err(CommunicationError::Unauthorized);

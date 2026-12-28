@@ -30,6 +30,38 @@ async fn put(app: &Router, player: &Actor, path: &str, body: Value) -> (u16, Val
 }
 
 #[tokio::test]
+async fn review_shortcuts_require_current_permissions_and_remember_display_only() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Scout", "player").await;
+    let staff = sign_in(&db, "Guide", "community_mod").await;
+    let me = "/api/users/me";
+    assert!(get(&app, &player, me).await["reviewTools"].is_null());
+    assert!(get(&app, &player, CHOICE).await["reviewMode"].is_null());
+    let highlighted = json!({"reviewMode":"highlight"});
+    assert_eq!(put(&app, &player, CHOICE, highlighted.clone()).await.0, 400);
+    assert_eq!(get(&app, &staff, CHOICE).await["reviewMode"], "normal");
+    assert_eq!(put(&app, &staff, CHOICE, highlighted).await.0, 200);
+    assert_eq!(
+        get(&app, &staff, me).await["reviewTools"],
+        json!({"player":true, "chat":true, "mode":"highlight"})
+    );
+    let (_, unchanged) = put(&app, &staff, CHOICE, json!({"chatUnread":false})).await;
+    assert_eq!(unchanged["reviewMode"], "highlight");
+    assert_eq!(
+        put(&app, &staff, CHOICE, json!({"reviewMode":"edit"})).await.0,
+        400
+    );
+    db.client()
+        .await
+        .execute("DELETE FROM staff_role_grants WHERE user_id = $1", &[&staff.id])
+        .await
+        .unwrap();
+    assert!(get(&app, &staff, me).await["reviewTools"].is_null());
+    assert!(get(&app, &staff, CHOICE).await["reviewMode"].is_null());
+}
+
+#[tokio::test]
 async fn theme_mode_infers_legacy_variants_and_persists_independently() {
     let db = TestDatabase::create().await;
     let app = router(&db);
@@ -706,6 +738,8 @@ async fn staff_badges_require_both_an_active_grant_and_an_explicit_choice() {
     let client = db.client().await;
     for (name, role, label) in [
         ("ModOne", "mod", "moderator"),
+        ("CommunityOne", "community_mod", "moderator"),
+        ("HelperOne", "support", "support"),
         ("ModTwo", "super_mod", "moderator"),
         ("LyraPrime", "game_master", "admin"),
         ("SeniorMaster", "super_game_master", "admin"),

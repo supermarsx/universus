@@ -442,6 +442,18 @@ pub const FACTS: &[Fact] = &[
         "marketplace.listings_per_hour",
     ),
     // Messages and chat
+    words(
+        "message_edit_minutes",
+        30.0,
+        "crates/platform-db/src/chat.rs",
+        "INTERVAL '30 minutes'",
+    ),
+    words(
+        "message_delete_minutes",
+        5.0,
+        "crates/platform-db/src/chat.rs",
+        "INTERVAL '5 minutes'",
+    ),
     rule("message_length", Number, || {
         game_messaging::BODY_MAX_CHARS as f64
     }),

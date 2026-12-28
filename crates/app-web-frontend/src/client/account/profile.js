@@ -27,16 +27,20 @@
     const text = (key, values) => escapeHtml(t(key, values));
     const row = (label, value, link = '') => `<div><dt>${escapeHtml(label)}</dt><dd><span dir="auto">${escapeHtml(value)}</span> ${link}</dd></div>`;
     // The menu of languages is on every page.
-    const languages = $$('.languages button[name="lang"]').map((button) => ({ tag: button.value, name: button.firstChild.textContent.trim() + ' · ' + button.value }));
+    const languages = $$('.languages button[name="lang"]').map((button) => ({ tag: button.value, name: button.firstChild.textContent.trim() }));
     root.innerHTML = `<div class="columns"><section class="panel"><h2>${text('account.profile.title')}</h2><dl class="detail-list">
         ${row(t('public.field.username'), profile.username, `<a href="/account/privacy#correct">${text('account.profile.correct')}</a>`)}
         ${row(t('public.field.email'), profile.email, `<a href="/account/email">${text('account.change')}</a>`)}
         ${row(t('page.alliance'), profile.allianceTag || t('account.profile.no_alliance'))}
         ${row(t('account.profile.rank'), profile.rank ? formatNumber(profile.rank) : t('account.profile.no_rank'))}
         ${row(t('account.profile.number'), String(profile.id), `<a href="/players">${text('social.profile.bio')}</a>`)}</dl></section>
-      <section class="panel"><h2>${text('account.language.title')}</h2><p>${text('account.language.text')}</p><form method="post" class="stacked-form" data-language novalidate>
-        <div class="field"><label for="language">${text('account.language.label')}</label><select id="language" name="language">${languages.map(({ tag, name }) => `<option value="${escapeHtml(tag)}" lang="${escapeHtml(tag)}"${tag === language ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select></div>
-        <button type="submit">${text('account.save')}</button>${FORM_FEEDBACK}</form></section></div>
+      <section class="panel language-panel"><form method="post" class="stacked-form" data-language novalidate>
+        <label for="language" title="${text('account.language.text')}">${text('account.language.label')}</label>
+        <div class="language-choice"><span class="locale-flag" lang="${escapeHtml(language)}" aria-hidden="true"></span>
+          <select id="language" name="language" aria-describedby="language-hint">${languages.map(({ tag, name }) => `<option class="locale-flag" value="${escapeHtml(tag)}" lang="${escapeHtml(tag)}"${tag === language ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select>
+        </div>
+        <button type="submit">${text('account.save')}</button>${FORM_FEEDBACK}
+        <span class="sr-only" id="language-hint">${text('account.language.text')}</span></form></section></div>
       <section class="panel" id="keyboard-navigation" hidden></section>
       <section class="panel" data-account-avatars></section>
       <section class="panel"><h2>${text('account.household.title')}</h2><p>${text('account.household.text')}</p>
@@ -45,6 +49,10 @@
     finish(root);
     keyboardNavigation.settings($('#keyboard-navigation', root));
     loadAccountAvatars($('[data-account-avatars]', root));
+    const locale = $('#language', root);
+    locale.addEventListener('change', () => {
+      $('.language-choice > .locale-flag', root).lang = locale.value;
+    });
     onSubmit($('[data-language]', root), t('public.reset.progress'), async (form) => {
       const chosen = form.elements.language.value;
       await api('/api/account/language', { method: 'PUT', body: jsonBody({ language: chosen }) });

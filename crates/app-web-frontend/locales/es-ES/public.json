@@ -29,6 +29,7 @@
   "public.login.progress": "Iniciando sesión…",
   "public.login.done": "Sesión iniciada. Abriendo tu imperio…",
   "public.login.wrong": "El correo o la contraseña no son correctos.",
+  "public.login.password_required": "Debes cambiar la contraseña antes de iniciar sesión. Usa el enlace del correo o solicita uno nuevo.",
   "public.login.forgot": "¿Has olvidado tu contraseña?",
   "public.login.register": "Crea una cuenta",
   "public.login.ended": "Tu sesión ha terminado. Inicia sesión para continuar.",

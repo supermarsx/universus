@@ -41,6 +41,11 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/users/:id/verify-email",
         AdminPolicy::destructive(Permission::UserVerifyEmail),
     ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/users/:id/password-recovery",
+        AdminPolicy::destructive(Permission::UserVerifyEmail),
+    ),
     RoutePolicy::new("POST", "/api/admin/users/:id/resources", HOLDINGS),
     RoutePolicy::new("POST", "/api/admin/users/:id/units", HOLDINGS),
     RoutePolicy::new("POST", "/api/admin/users/:id/research", HOLDINGS),
@@ -92,6 +97,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/users", get(search))
         .route("/api/admin/users/:id", get(detail))
+        .route(
+            "/api/admin/users/:id/password-recovery",
+            post(password_recovery),
+        )
         .route("/api/admin/users/:id/verify-email", post(verify_email))
         .route("/api/admin/users/:id/resources", post(resources))
         .route("/api/admin/users/:id/units", post(units))
@@ -292,6 +301,19 @@ async fn detail(
                                     && p["isBot"] == false)
                         ),
                 ),
+                (
+                    "canManagePassword",
+                    json!(
+                        staff.actor.local_superadmin(&staff.access.roles)
+                            && staff.access.user_id != id
+                            && player
+                                .personal
+                                .as_ref()
+                                .is_some_and(|p| p["emailVerified"] == true
+                                    && p["isBot"] == false
+                                    && p["primaryAccount"] == true)
+                    ),
+                ),
                 ("personal", json!(player.personal)),
                 ("darkMatterLedger", json!(player.ledger)),
             ] {
@@ -307,6 +329,46 @@ async fn detail(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VerifyEmail {
     expected_email: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PasswordRecovery {
+    expected_email: String,
+    mode: String,
+}
+
+async fn password_recovery(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    if !staff.actor.local_superadmin(&staff.access.roles) {
+        return staff_error(StaffError::PermissionDenied);
+    }
+    let Some(key) = state.evidence_key.as_ref() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "deliveries_not_configured");
+    };
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |input: PasswordRecovery| {
+            let require = match input.mode.as_str() {
+                "send" => None,
+                "require" => Some(true),
+                "clear" => Some(false),
+                _ => return Err(StaffError::Invalid("mode")),
+            };
+            Ok(StaffChange::PasswordRecovery {
+                user_id,
+                address: platform_db::EmailConfirmation::new(&input.expected_email, key),
+                require,
+            })
+        },
+    )
+    .await
 }
 
 async fn verify_email(

@@ -1844,6 +1844,12 @@ pub(crate) fn session_repository_error(error: AuthSessionError) -> Response {
         AuthSessionError::InvalidToken | AuthSessionError::ReplayDetected => {
             unauthorized("Invalid refresh token")
         }
+        AuthSessionError::PasswordChangeRequired => refusal(
+            StatusCode::FORBIDDEN,
+            "password_change_required",
+            "Please reset your password before signing in.",
+        )
+        .into(),
         AuthSessionError::AccountDisabled => unauthorized(INVALID_CREDENTIALS),
         AuthSessionError::InvalidInput => bad_request("Invalid authentication session request"),
         AuthSessionError::Database(cause) => universe_is_moving(&cause)

@@ -63,6 +63,18 @@ pub const STAFF: Plan = Plan {
         "",
         &[
             (
+                "docs/private-servers.md",
+                "Server directory, rules and how to submit a listing.",
+            ),
+            (
+                "docs/seasonal-play-and-helpbot.md",
+                "Seasonal play and the Help chat assistant.",
+            ),
+            (
+                "docs/shop-grants-and-events.md",
+                "Granting shop items and scheduling events.",
+            ),
+            (
                 "docs/admin-guide.md",
                 "The admin site page by page, and how common tasks are done.",
             ),
@@ -269,6 +281,9 @@ embedded!(
     "docs/moderator-guide/wording.md"
     "docs/moderator-guide/privacy.md"
     "docs/moderator-guide/passing-on.md"
+    "docs/private-servers.md"
+    "docs/seasonal-play-and-helpbot.md"
+    "docs/shop-grants-and-events.md"
     "docs/admin-guide.md"
     "docs/assistants.md"
     "docs/server-admin/README.md"

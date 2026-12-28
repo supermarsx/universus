@@ -23,6 +23,8 @@
     game_master: () => t('social.chat.game_master'),
     super_mod: () => t('social.chat.super_mod'),
     mod: () => t('social.chat.mod'),
+    community_mod: () => t('social.chat.community_mod'),
+    support: () => t('social.chat.role_support'),
     staff: () => t('social.chat.staff'),
     admin: () => t('social.chat.admin'),
     moderator: () => t('social.chat.moderator')
@@ -112,6 +114,7 @@
       more = `<div class="chat-extra" popover="manual" hidden>
         ${canEdit ? action('data-edit-line', t('social.chat.edit'), 'manage', 'social.chat.edit') : ''}
         ${canDelete ? action('data-delete-line', t('social.chat.delete'), 'close', 'social.chat.delete') : ''}
+        ${!mine && me.reviewTools ? staffReview.control(me, Number(line.authorId)) + staffReview.control(me, Number(line.authorId), channel.kind) : ''}
         ${mine ? '' : action(`data-block-author="${escapeHtml(name)}"`, t('social.block.title', { name }), 'block', 'social.block.open')}
       </div>`;
     }

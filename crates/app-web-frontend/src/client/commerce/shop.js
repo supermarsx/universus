@@ -227,12 +227,15 @@
       note = text('hour');
     }
     if (!rows.length) return '';
-    const renewal = Object.keys(e).every(key => !bonus(key).extra);
+    const examples = rows.filter(row => row[3]).length;
+    const mixed = examples > 0 && examples < rows.length;
+    const caption = examples === rows.length ? text('sample') : text('estimate');
+    const context = [mixed && `* ${text('sample')}`, note, Object.keys(e).every(key => !bonus(key).extra) && text('renew')].filter(Boolean).join(' ');
     const head = ['metric', 'now', 'after'].map(key => `<th scope="col">${escapeHtml(text(key))}</th>`).join('');
-    return `<table class="premium-examples premium-comparison"><caption>${escapeHtml(title)} · ${escapeHtml(text('estimate'))}</caption>
+    return `<table class="premium-examples premium-comparison"><caption>${escapeHtml(title)} · ${escapeHtml(caption)}</caption>
       <thead><tr>${head}</tr></thead><tbody>${rows.map(([name, before, after, sample]) =>
-        `<tr><th scope="row">${escapeHtml(name)}${sample ? `<small>${escapeHtml(text('sample'))}</small>` : ''}</th><td>${escapeHtml(before)}</td><td>${escapeHtml(after)}</td></tr>`).join('')}</tbody></table>
-      ${note || renewal ? `<small class="premium-context">${escapeHtml([note, renewal && text('renew')].filter(Boolean).join(' '))}</small>` : ''}`;
+        `<tr><th scope="row">${escapeHtml(name)}${mixed && sample ? ' *' : ''}</th><td>${escapeHtml(before)}</td><td>${escapeHtml(after)}</td></tr>`).join('')}</tbody></table>
+      ${context ? `<small class="premium-context">${escapeHtml(context)}</small>` : ''}`;
   }
 
   // Match GameplayOrderContext::building_seconds/research_seconds and

@@ -216,12 +216,15 @@ impl StaffChange {
             | Self::CreateUniverse { .. }
             | Self::ChangeUniverse { .. }
             | Self::EndMaintenance { .. } => Worth::Everybody,
-            Self::VerifyEmail { .. }
+            Self::PasswordRecovery { .. }
+            | Self::VerifyEmail { .. }
             | Self::Ban { .. }
             | Self::Unban { .. }
             | Self::Warn { .. }
             | Self::Mute { .. }
             | Self::Unmute { .. }
+            | Self::SetChatSlowMode { .. }
+            | Self::ClearChat { .. }
             | Self::DeleteChatLine { .. }
             | Self::AssignCase { .. }
             | Self::NoteCase { .. }

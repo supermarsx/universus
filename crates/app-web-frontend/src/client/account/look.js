@@ -164,7 +164,7 @@
 
   function badgePreview(look, style) {
     const group = look.eligibleStaffBadge;
-    if (group !== 'admin' && group !== 'moderator') return '';
+    if (!['admin', 'moderator', 'support'].includes(group)) return '';
     if (style === 'staff') return chatBadge('staff');
     if (style === 'group') return chatBadge(group);
     return chatBadge(look.eligibleStaffRole) || chatBadge(group);
@@ -172,13 +172,13 @@
 
   function staffBadgeSettings(look) {
     const role = look.eligibleStaffBadge;
-    if (role !== 'admin' && role !== 'moderator') return '';
+    if (!['admin', 'moderator', 'support'].includes(role)) return '';
     const chats = ['global', 'trade', 'help', 'alliance'];
     const selected = new Set(look.staffBadgePlaces ?? chats);
     const toggle = (place, key) => switchRow({
       label: t(key), checked: selected.has(place), data: { 'badge-place': place }
     });
-    const label = role === 'admin' ? t('account.look.badge_admin') : t('account.look.badge_mod');
+    const label = role === 'support' ? t('account.look.badge_support') : role === 'admin' ? t('account.look.badge_admin') : t('account.look.badge_mod');
     const style = look.staffBadgeStyle || 'role';
     const options = ['role', 'group', 'staff'].map(key =>
       `<option value="${key}"${style === key ? ' selected' : ''}>${escapeHtml(t('account.look.badge_style.' + key))}</option>`);
@@ -260,11 +260,13 @@
       dmPrivacy: () => `<p class="field-hint" id="look-dm-text">${text('account.look.dm_hint')}</p>`,
       motion: () => `<p class="field-hint" id="look-motion-text">${text('account.look.motion_text')}</p>${motionHint()}`,
       daytime: () => `<p class="field-hint" id="look-daytime-text">${text('account.look.daytime_text')}</p>`,
+      reviewMode: () => `<p class="field-hint" id="look-review-text">${text('account.look.review_hint')}</p>`,
       backdrop: () => `<p class="field-hint" id="look-backdrop-text" hidden>${text('account.look.backdrop_device')}</p>`
     };
     const selected = (name) => name === 'daytime' ? daytime.choice() : look[name];
     const choice = (name) => {
       const [key, values] = name === 'dmPrivacy' ? ['dm', ['everyone', 'alliance', 'nobody']]
+        : name === 'reviewMode' ? ['review', ['normal', 'highlight', 'off']]
         : name === 'chatPosition' ? ['chat_side', ['right', 'left']] : LOOK_CHOICES[name];
       return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
     };
@@ -282,6 +284,7 @@
         ${switchRow({ label: t('commerce.shop_notice'), checked: look.showShopNotice !== false, data: { flag: 'showShopNotice' } })}
         <button type="button" class="secondary compact-button" data-reset-notices>${text('account.look.reset_notices')}</button>
         <p class="field-hint">${text('account.look.reset_notices_hint')}</p></section>
+      ${look.reviewMode && staffReview.supported() ? `<section class="panel">${choice('reviewMode')}</section>` : ''}
       ${messageSettings(look, choice)}
       ${chatSettings(look, choice)}
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
@@ -305,7 +308,8 @@
     const saveLook = async (change) => {
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
-      if (!['dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
+      if (change.reviewMode) staffReview.apply(look.reviewMode);
+      if (!['reviewMode', 'dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };

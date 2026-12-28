@@ -392,7 +392,7 @@ impl Database {
         }
         let account = transaction
             .query_one(
-                "SELECT COALESCE(dark_matter, 0) AS dark_matter, email, COALESCE(email_verified,FALSE) AS email_verified, is_bot,
+                "SELECT COALESCE(dark_matter, 0) AS dark_matter, email, COALESCE(email_verified,FALSE) AS email_verified, is_bot, password_change_required, season_owner_id IS NULL AS primary_account,
                         EXTRACT(EPOCH FROM last_login)::BIGINT AS last_login,
                         COALESCE((SELECT jsonb_agg(jsonb_build_object('code', b.code, 'name', b.name,
                             'description', b.description) ORDER BY m.display_slot,m.earned_at DESC,b.id)
@@ -446,6 +446,8 @@ impl Database {
             Some(json!({
                 "email": account.get::<_, String>("email"),
                 "verification": verification,
+                "passwordChangeRequired": account.get::<_, bool>("password_change_required"),
+                "primaryAccount": account.get::<_, bool>("primary_account"),
                 "emailVerified": account.get::<_, bool>("email_verified"),
                 "isBot": account.get::<_, bool>("is_bot"),
                 "lastLoginAtUnix": account.get::<_, Option<i64>>("last_login"),
@@ -521,6 +523,51 @@ impl PartialEq for EmailConfirmation {
 }
 
 impl EmailConfirmation {
+    pub(super) async fn recover(
+        &self,
+        work: &super::Work<'_>,
+        user_id: i32,
+        require: Option<bool>,
+    ) -> Result<super::Done, StaffError> {
+        let row = work
+            .transaction
+            .query_opt(
+                "SELECT email::TEXT, password_change_required,
+                    staff_reset_last_at > now() - interval '5 minutes' AS cooling
+             FROM users WHERE id=$1 AND NOT is_bot AND deleted_at IS NULL
+               AND account_status IS DISTINCT FROM 'deleted' AND privacy_erased_at IS NULL
+               AND NOT privacy_erasure_pending AND NOT privacy_restriction_active
+               AND season_owner_id IS NULL AND email_verified AND btrim(email) <> ''
+             FOR UPDATE",
+                &[&user_id],
+            )
+            .await?
+            .ok_or(StaffError::NotFound)?;
+        let email: String = row.get("email");
+        if self.key.evidence_hmac("admin.verify_email", &email) != self.expected {
+            return Err(StaffError::Conflict("changed_meanwhile"));
+        }
+        let was: bool = row.get("password_change_required");
+        let send = require != Some(false);
+        if send && row.get::<_, Option<bool>>("cooling").unwrap_or(false) {
+            return Err(StaffError::Conflict("reset_recently_requested"));
+        }
+        let required = require.unwrap_or(was);
+        work.transaction
+            .execute(
+                "UPDATE users SET password_change_required=$2,
+              staff_reset_pending_at=CASE WHEN $3 THEN now() ELSE staff_reset_pending_at END,
+              staff_reset_last_at=CASE WHEN $3 THEN now() ELSE staff_reset_last_at END
+             WHERE id=$1",
+                &[&user_id, &required, &send],
+            )
+            .await?;
+        Ok(super::Done::new(
+            json!({"changeOnLogin":was}),
+            json!({"resetQueued":send,"changeOnLogin":required}),
+        ))
+    }
+
     pub fn new(email: &str, key: &crate::CommunicationEvidenceKey) -> Self {
         Self {
             expected: key.evidence_hmac("admin.verify_email", email),

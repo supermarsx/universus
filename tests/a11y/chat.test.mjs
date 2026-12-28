@@ -36,6 +36,7 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
     ${chat.slice(chat.indexOf('  const chatUnread ='), chat.indexOf('  async function loadChat'))}
     ${chat.slice(chat.indexOf('  const floatingChat ='))}
     window.incoming = (id, authorId, channelId = 53) => live({data:{eventType:'chat.line',payload:{id,authorId,channelId}}});
+    window.fallback = chatUnread => floatingChat.apply({chatAllowed:true,floatingChat:false,chatUnread});
     window.restore = (point, [chatDockWidth, chatDockHeight] = [0,0]) => floatingChat.apply({
       chatAllowed:true, floatingChat:true, chatUnread:true, chatPosition:'right',chatDock:point,chatDockWidth,chatDockHeight
     });
@@ -85,6 +86,7 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
   assert(await page.until('window.saved?.[0] < 200'));
   assert.equal(await page.js('document.querySelector(".chat-popup").hidden'), true);
   await page.click('.chat-bubble');
+  assert(await page.js(`!!document.querySelector('.chat-caption a[href="/chat"][aria-label] svg') && !document.querySelector('.chat-caption a').textContent.trim()`));
   await drag('#chat-caption', 1200, 780);
   assert(await page.until('window.saved?.[0] > 800'));
   const initial = await page.js('sizeOf()');
@@ -126,6 +128,15 @@ test('drag the folded toggle and caption, restore across resizes and reset from 
   assert(await page.until('saved[0] === 1000 && saved[1] === 1000'));
   await page.key('ArrowLeft');
   assert(await page.until('saved[0] === 950'));
+  await page.js(`document.body.insertAdjacentHTML('beforeend','<a class="nav-link" href="/chat">Chat</a>'),fallback(true)`);
+  const menu = 'document.querySelector(".nav-link .nav-unread")';
+  assert.equal(await page.js(menu + '.dataset.count'), '1');
+  await page.js('Promise.all([incoming(15,42),incoming(16,11),incoming(16,11),incoming(17,21,51)])');
+  assert.equal(await page.js(menu + '.dataset.count'), '2');
+  await page.js("document.dispatchEvent(new CustomEvent('playerblockchange',{detail:{playerId:11,scope:'chat'}}))");
+  assert(await page.js(menu + '.hidden'));
+  await page.js('fallback(false)');
+  assert.equal(await page.js(menu), null);
   assert.deepEqual(page.errors, []);
 });
 

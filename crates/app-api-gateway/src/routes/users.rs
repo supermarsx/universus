@@ -83,6 +83,13 @@ async fn me_handler(
         "user": identity,
         "data": identity,
     });
+    if actor.email.is_some() && (account.can_review_player || account.can_review_chat) {
+        answer["reviewTools"] = json!({
+            "mode": account.review_mode,
+            "player": account.can_review_player,
+            "chat": account.can_review_chat,
+        });
+    }
     add_standing(&mut answer, &standing);
     Json(answer).into_response()
 }

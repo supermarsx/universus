@@ -38,6 +38,12 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/chat",
         AdminPolicy::private_read(Permission::ContentModerate),
     ),
+    RoutePolicy::new("POST", "/api/admin/universes/:id/chat/slow", CONTENT),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/universes/:id/chat/clear",
+        AdminPolicy::destructive(Permission::ContentModerate),
+    ),
     RoutePolicy::new("POST", "/api/admin/chat/lines/:id/delete", CONTENT),
     RoutePolicy::new("POST", "/api/admin/cases/:id/chat", CONTENT),
     RoutePolicy::new("POST", "/api/admin/bulk/block", BAN),
@@ -70,6 +76,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/users/:id/mute", post(mute))
         .route("/api/admin/users/:id/unmute", post(unmute))
         .route("/api/admin/chat", get(chat_log))
+        .route("/api/admin/universes/:id/chat/slow", post(slow_mode))
+        .route("/api/admin/universes/:id/chat/clear", post(clear_chat))
         .route("/api/admin/chat/lines/:id/delete", post(delete_chat_line))
         .route("/api/admin/cases/:id/chat", post(open_chat))
         .route("/api/admin/bulk/block", post(block_several))
@@ -188,6 +196,52 @@ async fn unmute(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SlowMode {
+    channel_id: i32,
+    seconds: i32,
+}
+
+async fn slow_mode(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(universe_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: SlowMode| {
+        Ok(StaffChange::SetChatSlowMode {
+            universe_id,
+            channel_id: body.channel_id,
+            seconds: body.seconds,
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ClearChat {
+    channel_id: i32,
+    through_id: i64,
+}
+
+async fn clear_chat(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(universe_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(&state.database, &staff.actor, body, |body: ClearChat| {
+        Ok(StaffChange::ClearChat {
+            universe_id,
+            channel_id: body.channel_id,
+            through_id: body.through_id,
+        })
+    })
+    .await
+}
+
 async fn delete_chat_line(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
@@ -258,7 +312,7 @@ async fn chat_log(
             .database
             .chat_log(&staff.actor, query.universe_id, &search)
             .await
-            .map(|lines| json!({"lines": lines_json(&lines)})),
+            .map(|(lines, rooms)| json!({"lines": lines_json(&lines), "rooms":rooms})),
     )
 }
 

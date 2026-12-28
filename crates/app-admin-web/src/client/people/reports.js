@@ -208,6 +208,19 @@
     lines: page.length, players: new Set(page.map(line => line.authorId)).size, deleted: page.filter(line => line.deleted).length
   });
 
+  function roomControls(rooms, world) {
+    if (!rooms.length || !can('content:moderate')) return '';
+    return `<section class="stacked-form"><h2>${escapeHtml(world.name)} · ${say('safety.chat.controls')}</h2>
+      ${rooms.map(room => {
+        const name = chatRoom(room);
+        const tools = { id: room.id, about: name };
+        return `<div class="button-row"><strong>${escapeHtml(name)}</strong>
+          ${statusChip(room.seconds ? t('safety.chat.interval', { seconds: room.seconds }) : t('safety.chat.off'))}
+          ${button('slow', t('safety.chat.slow'), tools)}
+          ${room.throughId ? button('clear-room', t('safety.chat.clear'), { ...tools, tone: 'danger' }) : ''}</div>`;
+      }).join('')}</section>`;
+  }
+
   registerView('chat-log', async function chatLog(root) {
     let places;
     try { [places] = await Promise.all([staffApi('/api/admin/places'), knowMyself()]); }
@@ -231,8 +244,30 @@
       if (!world) return;
       const { shardId } = world;
       const text = form.elements.text.value.trim();
-      const read = async filters => (await staffApi(`/api/admin/chat${search({ universeId: universe, ...filters })}`,
-        { headers: { 'X-Universus-Universe': universe } })).lines;
+      let rooms = [];
+      const read = async (filters, includeRooms = false) => {
+        const data = await staffApi(`/api/admin/chat${search({ universeId: universe, ...filters })}`,
+          { headers: { 'X-Universus-Universe': universe } });
+        if (includeRooms) rooms = (data.rooms || []).filter(room => publicRooms.includes(room.channel));
+        return data.lines;
+      };
+      const moderate = async (pressed, clear) => {
+        const room = rooms.find(item => String(item.id) === pressed.dataset.id);
+        if (!room || !can('content:moderate') || (clear && !room.throughId)) return;
+        const title = clear ? t('safety.chat.clear') : t('safety.chat.slow');
+        const result = await change(`/api/admin/universes/${Number(universe)}/chat/${clear ? 'clear' : 'slow'}`, {
+          shardId, title, target: `${escapeHtml(world.name)} · ${escapeHtml(chatRoom(room))}`,
+          effect: clear ? t('safety.chat.clear_effect', { id: String(room.throughId) }) : t('safety.chat.slow_effect'),
+          fields: clear ? [] : [{ name: 'seconds', type: 'number', label: t('safety.chat.seconds'),
+            required: true, value: String(room.seconds), attributes: 'min="0" max="3600" step="1"' }],
+          confirm: title, tone: clear ? 'danger' : 'primary',
+          body: ({ values }) => ({ channelId: room.id, ...(clear ? { throughId: room.throughId } : { seconds: Number(values.seconds.value) }) })
+        });
+        if (result) {
+          done(clear ? t('safety.chat.cleared') : t('safety.chat.updated'));
+          if (root.isConnected && pressed.isConnected) await show();
+        }
+      };
       let rows;
       const picked = pressed => rows.find(row => String(row.id) === pressed.dataset.id);
       const sanction = async (pressed, action, kind) => {
@@ -241,6 +276,8 @@
         if (await action({ id: line.authorId, username: line.author, shardId }, line)) done(t(`people.${kind}.done`));
       };
       wireActions(list, {
+        slow: pressed => moderate(pressed, false),
+        'clear-room': pressed => moderate(pressed, true),
         warn: pressed => sanction(pressed, row => warnPlayer(row), 'warn'),
         ban: pressed => sanction(pressed, row => banPlayer(row), 'ban'),
         mute: pressed => sanction(pressed, row => mutePlayer(row), 'mute'),
@@ -283,11 +320,12 @@
       });
       return pagedList(list, {
         label: t('safety.chat.log'),
-        load: ({ from, limit }) => read({ channel, authorId: author, text, beforeId: from, limit }),
+        load: ({ from, limit }) => read({ channel, authorId: author, text, beforeId: from, limit }, true),
         draw: page => {
           rows = page;
-          if (!page.length) return emptyState(t('safety.chat.none'));
-          return `<div class="panel-heading"><h2>${escapeHtml(world.name)} · ${say('safety.chat.log')}</h2>
+          const controls = roomControls(rooms, world);
+          if (!page.length) return controls + emptyState(t('safety.chat.none'));
+          return `${controls}<div class="panel-heading"><h2>${escapeHtml(world.name)} · ${say('safety.chat.log')}</h2>
             <span class="field-hint" data-counts>${logCounts(page)}</span></div>
             <ol class="talk public-log">${page.map(line => logEntry(line, shardId)).join('')}</ol>`;
         }

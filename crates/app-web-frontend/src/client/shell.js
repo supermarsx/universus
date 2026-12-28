@@ -214,6 +214,31 @@
       }
     }
 
+    let messageRevision = 0;
+    async function messageCounts() {
+      const turn = ++messageRevision;
+      const answer = await captureApi('/api/messages/unread-count', { fresh: true });
+      if (answer.ok && turn === messageRevision) {
+        const count = numeric(answer.value.unreadCount);
+        for (const link of $$('a.nav-link[href="/messages"]')) {
+          let badge = $('.nav-unread', link);
+          if (!badge && !count) continue;
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'nav-unread';
+            link.append(badge);
+          }
+          badge.hidden = count < 1;
+          badge.textContent = count > 99 ? '99+' : formatNumber(count);
+          const label = document.createElement('span');
+          label.className = 'sr-only';
+          label.textContent = ' ' + t('social.messages.unread');
+          badge.append(label);
+        }
+      }
+      return answer;
+    }
+
     function drawUnread(count) {
       const link = $('#alerts-link');
       const badge = $('[data-count]', link);
@@ -311,9 +336,17 @@
       realtime.onState(drawLink);
       $('#link-state').addEventListener('click', realtime.retryNow);
       realtime.on(refresh);
+      const hasMail = !meta('staff-view') && $$('a.nav-link[href="/messages"]').length;
+      const syncMail = () => {
+        if (hasMail && !$('#content [data-view="messages"]')) messageCounts();
+      };
+      syncMail();
+      realtime.on(event => {
+        if (event.type === 'resync' || event.data?.eventType?.startsWith('message.')) syncMail();
+      });
       window.setInterval(drawResources, 1000);
       refreshTimer = window.setInterval(() => {
-        if (document.visibilityState === 'visible') refresh();
+        if (document.visibilityState === 'visible') { refresh(); syncMail(); }
       }, REFRESH_EVERY);
       signedOutHandlers.add(() => window.clearInterval(refreshTimer));
       refresh();
@@ -326,6 +359,6 @@
       stock: ['energy', 'darkMatter'].includes(name) ? null : stockNow(name)
     }));
 
-    return { start, refresh, setAvatar, setCombatStyle };
+    return { start, refresh, setAvatar, setCombatStyle, messageCounts };
   })();
 

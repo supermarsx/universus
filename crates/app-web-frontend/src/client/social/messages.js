@@ -93,7 +93,7 @@
     });
 
     async function drawCounts() {
-      const answer = await captureApi('/api/messages/unread-count');
+      const answer = await shell.messageCounts();
       if (!answer.ok) return;
       $$('[data-unread]', root).forEach((badge) => {
         const count = numeric(badge.dataset.unread ? answer.value.byKind?.[badge.dataset.unread] : answer.value.unreadCount);
@@ -152,16 +152,20 @@
       const isPlayer = item.kind === 'player' || Boolean(other.player);
       clearExpiry();
       const limits = messageDeadlines(item);
+      const direct = item.kind === 'player' && other.player && other.name && !item.report;
+      const action = (name, label, path, primary = false) =>
+        `<button type="button" class="${primary ? 'primary' : 'secondary'} compact-button" data-${name}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>${escapeHtml(label)}</button>`;
       const actions = [
-        limits.edit > 0 ? `<button type="button" class="secondary" data-mail-edit>${escapeHtml(t('social.messages.edit'))}</button>` : '',
-        limits.retract > 0 ? `<button type="button" class="secondary" data-mail-retract>${escapeHtml(t('social.messages.retract'))}</button>` : '',
-        !isMine && other.player && other.name && item.kind === 'player' ? `<button type="button" data-answer>${escapeHtml(t('social.messages.answer'))}</button>` : '',
-        `<button type="button" class="secondary" data-delete>${escapeHtml(t('social.messages.delete'))}</button>`,
-        !isMine && isPlayer ? `<button type="button" class="secondary" data-report>${escapeHtml(t('social.report.open'))}</button>` : '',
-        !isMine && other.player && other.name ? `<button type="button" class="secondary" data-block>${escapeHtml(t('social.block.open'))}</button>` : ''
+        direct && !isMine ? action('answer', t('social.messages.answer'), 'M10 5 3 12l7 7M3 12h11q7 0 7 8', true) : '',
+        direct ? action('forward', t('social.messages.forward'), 'M14 5l7 7-7 7m7-7H10q-7 0-7 8') : '',
+        limits.edit > 0 ? action('mail-edit', t('social.messages.edit'), 'M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4') : '',
+        limits.retract > 0 ? action('mail-retract', t('social.messages.retract'), 'M6 4v5h5M6 9a8 8 0 1 1-1 6M10 11l5 5m0-5-5 5') : '',
+        action('delete', t('social.messages.delete'), 'M3 6h18M9 6V3h6v3m-9 0 1 15h10l1-15m-8 5v6m4-6v6'),
+        !isMine && isPlayer ? action('report', t('social.report.open'), 'M5 21V4q4-3 8 0t7 0v10q-3 3-7 0t-8 0') : '',
+        !isMine && other.player && other.name ? action('block', t('social.block.open'), 'M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0M6 6l12 12') : ''
       ].join('');
       const report = item.report && REPORT_PAGES[item.report.kind];
-      detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${messageSenderBadge(item)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}${editedNote(item)}</p><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}<div class="button-row">${actions}</div></article>`;
+      detail.innerHTML = `<article class="mail"><h2 dir="auto">${escapeHtml(messageSubject(item))}</h2><p class="mail-head">${isPlayer ? `${escapeHtml(isMine ? t('social.messages.to') : t('social.messages.from'))} ${playerLink(other.player, other.name)}${messageSenderBadge(item)}${item.allianceTag ? ` <bdi>[${escapeHtml(item.allianceTag)}]</bdi>` : ''}` : escapeHtml(t('social.messages.from_game'))} · ${momentOf(item.sentAt)}${editedNote(item)}</p><div class="mail-actions" role="group" aria-label="${escapeHtml(t('social.manage.actions'))}">${actions}</div><div class="mail-body" dir="auto">${escapeHtml(report ? t('social.messages.report_text', { place: place(item.report) }) : item.body)}</div>${report ? `<p><a class="button" href="${reportAddress(item.report)}">${escapeHtml(t('social.messages.open_report'))}</a></p>` : ''}</article>`;
       for (const [action, ms] of Object.entries(limits)) {
         const button = $(`[data-mail-${action}]`, detail);
         if (button) expiry.push(setTimeout(() => button.remove(), ms));
@@ -187,7 +191,16 @@
         if (detail.dataset.open === message) closeDetail();
         return t('social.messages.deleted');
       }, draw);
-      $('[data-answer]', detail)?.addEventListener('click', () => write(other.name, /^re:/i.test(item.subject) ? item.subject : t('social.messages.re', { subject: item.subject }).slice(0, 100)));
+      function draft(forward) {
+        const heading = forward ? t('social.messages.forward') : t('social.messages.answer');
+        const prefix = forward ? t('social.messages.fwd', { subject: '' }).trim() : t('social.messages.re', { subject: '' }).trim();
+        const subject = item.subject || '';
+        const repeated = forward ? subject.toLowerCase().startsWith(prefix.toLowerCase()) : /^re\s*:/i.test(subject);
+        const title = repeated ? subject : forward ? t('social.messages.fwd', { subject }) : t('social.messages.re', { subject });
+        write(forward ? '' : other.name, Array.from(title).slice(0, 100).join(''), { heading, message, forward, body: forward ? item.body : '' });
+      }
+      $('[data-answer]', detail)?.addEventListener('click', () => draft(false));
+      $('[data-forward]', detail)?.addEventListener('click', () => draft(true));
       $('[data-report]', detail)?.addEventListener('click', () => openReport({ title: t('social.report.message_title'), address: `/api/messages/${id(item.id)}/report` }));
       $('[data-block]', detail)?.addEventListener('click', () => openBlock(other.name, () => { drawBlocks(); draw(); }, other.player));
       wireDeeds(detail, '[data-delete]', async () => {
@@ -207,18 +220,23 @@
     }
 
     /** The text stays in the form until the server has the message. */
-    function write(to = '', subject = '') {
+    function write(to = '', subject = '', draft = {}) {
       clearExpiry();
       delete detail.dataset.open;
       markOpen();
       detail.setAttribute('aria-busy', 'false');
-      detail.innerHTML = `<h2>${escapeHtml(t('social.messages.write'))}</h2><form method="post" id="compose-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'compose-to', name: 'to', label: t('social.messages.recipient'), value: to, max: 50, more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}${fieldHtml({ fieldId: 'compose-subject', name: 'subject', label: t('social.messages.subject'), value: subject, max: 100 })}${fieldHtml({ fieldId: 'compose-body', name: 'body', label: t('social.messages.text'), kind: 'textarea', rows: 9, max: 5000 })}<p class="form-feedback" role="status"></p><div class="button-row"><button type="submit">${escapeHtml(t('social.messages.send'))}</button></div></form>`;
+      detail.innerHTML = `<h2>${escapeHtml(draft.heading || t('social.messages.write'))}</h2><form method="post" id="compose-form" class="roomy-form" novalidate>${fieldHtml({ fieldId: 'compose-to', name: 'to', label: t('social.messages.recipient'), value: to, max: 50, more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}${fieldHtml({ fieldId: 'compose-subject', name: 'subject', label: t('social.messages.subject'), value: subject, max: 100 })}${fieldHtml({ fieldId: 'compose-body', name: 'body', label: t('social.messages.text'), kind: 'textarea', rows: 9, max: 5000, value: draft.body, hint: draft.forward ? t('social.messages.review') : '' })}<p class="form-feedback" role="status"></p><div class="button-row"><button type="submit">${escapeHtml(t('social.messages.send'))}</button><button type="button" class="secondary" data-discard>${escapeHtml(t('shell.cancel'))}</button></div></form>`;
       const form = $('#compose-form', detail);
+      $('[data-discard]', form).addEventListener('click', () => {
+        if (draft.message) return open(draft.message);
+        closeDetail();
+        $('[data-write]', root).focus();
+      });
       whenSent(form, async (fields) => {
         await send('/api/messages/send', keys.sign({ to: fields.to.value.trim(), subject: fields.subject.value.trim(), body: fields.body.value.trim() }));
         keys.done();
         notify({ tone: 'good', id: 'message', text: t('social.messages.sent', { name: fields.to.value.trim() }) });
-        closeDetail();
+        if (form.isConnected) closeDetail();
         if (state.box === 'outbox') draw();
       });
       $(to ? (subject ? '#compose-body' : '#compose-subject') : '#compose-to', detail).focus();

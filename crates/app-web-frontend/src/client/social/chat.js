@@ -123,13 +123,13 @@
     function read(id) {
       for (const [key, line] of pending) if (line.channel === String(id)) pending.delete(key);
     }
-    function paint(node, channel) {
+    function paint(node, channel, globalOnly = false) {
       const bubble = channel == null;
       const target = bubble ? globalId : String(channel);
       let count = 0;
       for (const line of pending.values()) if (line.channel === target) count++;
       const numbered = target === globalId && count > 0;
-      const hidden = !(bubble ? pending.size : count);
+      const hidden = !(bubble && !globalOnly ? pending.size : count);
       const value = numbered ? (count > 99 ? '99+' : formatNumber(count)) : '';
       if (node.hidden === hidden && node.dataset.count === value) return;
       node.dataset.count = value;
@@ -682,7 +682,7 @@
           <button type="button" class="chat-resize" data-resize-chat aria-label="${escapeHtml(t('social.chat.resize'))}"${tipText(t('social.chat.resize'))}></button>
           <span class="sr-only" data-chat-size role="status"></span>
           <div class="chat-caption"><h2 id="chat-caption">${icon('chat')}${escapeHtml(t('page.chat'))}</h2>
-          <a href="/chat">${escapeHtml(t('social.chat.full'))}</a>
+          <a class="tool" href="/chat" aria-label="${escapeHtml(t('social.chat.full'))}"${tipText(t('social.chat.full'))}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
           <button type="button" class="tool" data-fold aria-label="${escapeHtml(t('shell.close'))}"${tipText(t('shell.close'))}>${icon('close')}</button></div>
         </section>`;
       const bubble = $('.chat-bubble', dock);
@@ -704,12 +704,19 @@
       });
       document.body.append(dock);
       watchNotices(bubble);
+      watchUnread([$('[data-new]', bubble)], false);
+    }
+
+    let menuBadges = [];
+    function watchUnread(nodes, globalOnly) {
+      const paint = () => nodes.forEach(node => chatUnread.paint(node, null, globalOnly));
+      if (look.chatUnread && chatUnread.ready()) paint();
       // Resolve the global channel lazily. IDs vary between universes.
       let checking;
       const onBlock = ({ detail: { playerId, scope } }) => {
         if (room || !look.chatUnread || (scope !== 'chat' && scope !== 'all')) return;
         chatUnread.mute(playerId);
-        if (chatUnread.ready()) chatUnread.paint($('[data-new]', bubble));
+        if (chatUnread.ready()) paint();
       };
       document.addEventListener('playerblockchange', onBlock);
       const unsubscribe = realtime.on(async (event) => {
@@ -723,32 +730,46 @@
           checking = true;
           const [channels, me] = await Promise.all([captureApi('/api/chat/channels'), captureApi('/api/users/me')]);
           checking = false;
-          if (!bubble.isConnected || room || !look?.chatUnread || !channels.ok || !me.ok) return;
+          if (!nodes[0].isConnected || room || !look?.chatUnread || !channels.ok || !me.ok) return;
           chatUnread.configure(channels.value, me.value);
         }
-        chatUnread.paint($('[data-new]', bubble));
+        paint();
       });
       stop = () => { unsubscribe(); document.removeEventListener('playerblockchange', onBlock); };
     }
 
     function remove() {
+      stop?.();
+      stop = null;
+      menuBadges.forEach(node => node.remove());
+      menuBadges = [];
       if (!dock) return;
       avoidNotices?.stop();
       avoidNotices = null;
       close();
-      stop();
       dock.remove();
       dock = null;
     }
 
     function draw() {
-      if (!look?.chatAllowed || !look.floatingChat || meta('staff-view') || signedOut) {
+      if (!look || meta('staff-view') || signedOut || $('#content [data-view="chat"]')) return remove();
+      if (!look.chatAllowed || !look.floatingChat) {
+        if (menuBadges.length && look.chatUnread) return;
         remove();
         drafts.clear();
         channel = '';
+        if (!look.chatUnread) return;
+        menuBadges = Array.from(document.querySelectorAll('a.nav-link[href="/chat"]'), link => {
+          const badge = document.createElement('span');
+          badge.className = 'nav-unread';
+          badge.hidden = true;
+          link.append(badge);
+          return badge;
+        });
+        if (menuBadges.length) watchUnread(menuBadges, true);
         return;
       }
-      if ($('#content [data-view="chat"]')) return remove();
+      if (menuBadges.length) remove();
       if (!dock) mount();
       dock.dataset.side = look.chatPosition === 'left' ? 'left' : 'right';
       locate(look.chatDock);

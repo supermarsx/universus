@@ -23,7 +23,7 @@ use serde_json::json;
 use tokio_postgres::{Row, Transaction};
 
 use crate::admin::is_own_price;
-use crate::leaderboard::ELIGIBLE_PLAYER;
+use crate::leaderboard::achievement_population;
 use crate::{
     end_modifier, notify, post_dark_matter, start_modifier, Database, DbResult, ModifierEffect,
     ModifierScope, NotificationInput,
@@ -152,6 +152,7 @@ impl Database {
             Reader::StaffFor(user_id) => (Some(user_id), true),
         };
         let client = self.pool.get().await.map_err(text)?;
+        let population = achievement_population();
         let rows = client
             .query(
                 &format!(
@@ -159,7 +160,7 @@ impl Database {
                      SELECT player.id
                      FROM users AS viewer
                      JOIN users AS player ON player.universe_id = viewer.universe_id
-                     WHERE viewer.id = $1 AND NOT $2 AND {ELIGIBLE_PLAYER}
+                     WHERE viewer.id = $1 AND NOT $2 AND {population}
                  ), completions AS (
                      SELECT earned.achievement_id, COUNT(*) AS completed_players
                      FROM eligible

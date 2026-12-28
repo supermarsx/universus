@@ -21,6 +21,21 @@
   font: 1rem/1.35 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   font-variant-ligatures: none; letter-spacing: normal; tab-size: 4;
 }
+.reference-picker {
+  display: grid; min-width: 0; gap: .375rem; padding: .65rem;
+  background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius);
+}
+.reference-picker > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; }
+.reference-picker input { min-width: 0; width: 100%; }
+.reference-picker [role="status"]:empty { display: none; }
+.reference-picker ul { margin: 0; padding: 0; overflow-y: auto; max-height: min(16rem, 38dvh); overscroll-behavior: contain; }
+.reference-picker [role="option"] {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  min-height: 2.75rem; padding: .45rem .625rem; cursor: pointer; overflow-wrap: anywhere;
+}
+.reference-picker [role="option"]:hover { background: var(--hover); }
+.reference-picker [aria-selected="true"] { color: var(--sun-bright); background: var(--surface); box-shadow: inset .2rem 0 var(--sun); }
+.reference-picker small { flex: none; font-variant-numeric: tabular-nums; }
 .community-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .community-tools button { white-space: normal; }
 .community-tools [data-community-count] { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
@@ -133,7 +148,17 @@
 .mail > * + * { margin-block-start: var(--space-3); }
 .mail h2 { overflow-wrap: anywhere; }
 .mail-head { color: var(--muted); font-size: var(--text-s); }
-.mail-body { max-width: 70ch; white-space: pre-line; overflow-wrap: anywhere; }
+.mail-actions {
+  display: flex; flex-wrap: wrap; gap: .375rem;
+  padding-block: .625rem; border-block: 1px solid var(--line);
+}
+.mail-actions .compact-button {
+  display: inline-flex; gap: .4rem; align-items: center; justify-content: center;
+  min-height: 2.5rem; max-width: 100%; padding: .375rem .625rem;
+  font-size: var(--text-s); white-space: normal; overflow-wrap: anywhere;
+}
+.mail-actions svg { flex: none; }
+.mail-body { max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mail-body ul { padding-inline-start: 1.4rem; list-style: disc; }
 .notice-pager { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-3); padding-block-start: var(--space-3); text-align: center; color: var(--muted); }
 .notice-pager button { min-block-size: 44px; }
@@ -208,10 +233,29 @@
   padding: .08rem .4rem; border-radius: .45rem; border: 1px solid var(--edge);
   background: var(--tint); color: var(--ice); letter-spacing: .015em;
 }
-.chat-role:is(.role-admin, .role-superadmin) { color: var(--sun-bright); background: var(--glow); }
-.chat-role:is(.role-game_master, .role-super_game_master) { color: var(--good); }
+.chat-role:is(.role-admin, .role-superadmin) {
+  color: var(--badge-admin); background: var(--badge-admin-bg);
+}
+.chat-role:is(.role-game_master, .role-super_game_master) {
+  color: var(--badge-gm); background: var(--badge-gm-bg);
+}
+.chat-role:is(.role-mod, .role-super_mod, .role-community_mod, .role-moderator) {
+  color: var(--badge-mod); background: var(--badge-mod-bg);
+}
+.chat-role.role-support {
+  color: var(--badge-support); background: var(--badge-support-bg);
+}
 .chat-role:is(.role-superadmin, .role-super_mod, .role-super_game_master) { border-color: currentColor; }
 .chat-role.role-staff { color: var(--text); }
+.chat-role::before {
+  content: ""; flex: none; width: 1.25em; aspect-ratio: 1; margin-inline-end: .3em;
+  background: url(static:shop-pins.webp) 100% 33.3333% / 400% 400% no-repeat;
+  border-radius: .15em;
+}
+.chat-role:is(.role-game_master, .role-super_game_master)::before { background-position: 66.6667% 100%; }
+.chat-role:is(.role-mod, .role-super_mod, .role-community_mod, .role-moderator)::before { background-position: 100% 100%; }
+.chat-role.role-support::before { background-position: 0 0; }
+.chat-role.role-staff::before { background-image: url(static:service-pins.webp); background-position: 0 0; }
 .chat-line > :is([data-chat-body], .chat-quote, .chat-reactions, .chat-extra) { grid-column: 2 / -1; min-width: 0; }
 .chat-line [data-chat-body] { margin: 0; max-width: 75ch; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Out of flow even on phones and continued lines. The buttons stay in the
@@ -238,6 +282,8 @@
   overflow: auto; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong);
   border-radius: var(--radius); box-shadow: 0 .4rem 1rem var(--shade);
 }
+button[data-review][data-review-style="highlight"] { color: var(--sun); border-color: var(--sun); background: var(--glow); }
+button[data-review] .icon { width: 1rem; height: 1rem; }
 .chat-extra button { width: 100%; min-height: 2.25rem; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; }
 .chat-extra .icon { width: 1rem; height: 1rem; }
 .chat-line[data-continued] { padding-block: .08rem; }
@@ -452,14 +498,14 @@ button[aria-controls="account-menu"] > .shop-art { width: 2rem; border-radius: 5
 .premium-price .amount { color: var(--dark-matter); font-size: var(--text-m); font-variant-numeric: tabular-nums; }
 .premium-examples {
   width: 100%; table-layout: fixed; font-variant-numeric: tabular-nums; background: var(--deck);
-  border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: .65rem;
+  border-collapse: collapse; border-block: 1px solid var(--line); border-radius: 0;
 }
 .premium-examples caption {
-  padding: 0 0 .4rem; color: var(--text); text-align: start; font-size: var(--text-s);
+  padding: 0 0 .2rem; color: var(--muted); text-align: start; font-size: var(--text-s);
   font-weight: 600; overflow-wrap: anywhere;
 }
 .premium-examples :is(th, td) {
-  padding: .42rem .32rem; font-size: var(--text-s); line-height: 1.35;
+  padding: .21rem .32rem; font-size: var(--text-s); line-height: 1.25;
   white-space: normal; text-align: end; overflow-wrap: anywhere;
 }
 .premium-examples th:first-child { text-align: start; padding-inline-start: .45rem; }
@@ -470,16 +516,12 @@ button[aria-controls="account-menu"] > .shop-art { width: 2rem; border-radius: 5
 .premium-comparison .icon { vertical-align: middle; margin-inline-end: .25rem; }
 .premium-examples td:last-child { color: var(--good); font-weight: 650; }
 .premium-examples tr > :last-child { background: color-mix(in srgb, var(--good) 7%, transparent); }
-.premium-examples tr:last-child > :last-child { border-end-end-radius: .6rem; }
-.premium-examples thead tr > :last-child { border-start-end-radius: .6rem; }
 dialog.shop-details { width: min(39rem, 100% - 1.5rem); overflow-wrap: anywhere; }
 .shop-details .dialog-heading h2 { min-width: 0; }
 .shop-overview { display: grid; grid-template-columns: min(37%, 13rem) minmax(0, 1fr); align-items: center; gap: var(--space-4); }
 .shop-overview > .shop-art { width: 100%; }
 .shop-overview p { margin-block: var(--space-2) 0; line-height: 1.6; }
 .shop-details > .shop-specs { margin-block-start: var(--space-4); }
-.shop-details .premium-examples caption { font-size: var(--text-m); }
-.shop-details .premium-examples :is(th, td) { padding: .6rem clamp(.35rem, 2vw, .9rem); }
 .shop-details .premium-production th:first-child { width: 3rem; }
 .shop-details .premium-price .amount { font-size: 1.15rem; }
 .shop-details > [data-shop-continue] { width: 100%; }
@@ -647,7 +689,12 @@ a + .status-chip { margin-inline-start: var(--space-2); }
   width: .875rem; height: .875rem;
   background: var(--ice); box-shadow: 0 0 0 2px var(--deck);
 }
-.chat-bubble .new-dot.has-count, .chat .new-dot.has-count {
+.nav-link .nav-unread { margin-inline-start: auto; flex: none; }
+.tab-bar .nav-unread { position: absolute; inset-block-start: .12rem; inset-inline-end: .12rem; }
+@media (max-width: 78rem) {
+  .rail .nav-unread { position: absolute; inset-block-start: .12rem; inset-inline-end: .12rem; }
+}
+.nav-link .nav-unread, .chat-bubble .new-dot.has-count, .chat .new-dot.has-count {
   min-width: 1.25rem; width: auto; height: 1.25rem; padding-inline: .3rem;
   font-size: .75rem; line-height: 1.25rem; font-weight: 750; text-align: center;
   font-variant-numeric: tabular-nums; border-radius: 1rem;
@@ -691,7 +738,7 @@ a + .status-chip { margin-inline-start: var(--space-2); }
 }
 .chat-caption h2 { display: flex; align-items: center; gap: .5rem; margin: 0; font-size: var(--text-m); }
 .chat-caption .i-chat { color: var(--sun); }
-.chat-caption a { margin-inline-start: auto; font-size: var(--text-s); padding-block: .5rem; }
+.chat-caption a.tool { margin-inline-start: auto; display: inline-grid; place-items: center; }
 .chat-caption .tool { min-width: 2.75rem; min-height: 2.75rem; }
 .chat-compact, .chat-compact .chat, .chat-compact .chat-room { min-width: 0; min-height: 0; height: 100%; }
 .chat-compact { overflow: auto; }
@@ -913,9 +960,9 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
 .profile-flag-field select { width: 100%; min-width: 0; }
 .profile-flag-field .profile-flag { font-size: 1.5rem; margin: 0 0 .45rem; }
 
-.premium-examples th small, .premium-context {
+.premium-context {
   display: block; color: var(--muted); line-height: 1.45; font-weight: 400;
   font-size: var(--text-s); overflow-wrap: anywhere;
 }
-.premium-examples + .premium-context { margin-top: .5rem; }
+.premium-examples + .premium-context { margin-top: .25rem; }
 [data-shop-example]:empty { display: none; }

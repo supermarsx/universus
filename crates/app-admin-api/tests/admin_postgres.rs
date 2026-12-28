@@ -2712,6 +2712,70 @@ async fn mutes_and_the_chat_log_act_on_the_real_chat() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn public_chat_slow_mode_and_clear_stop_at_the_confirmed_message() {
+    let site = Site::open().await;
+    let staff = site.staff("Community", "community_mod").await;
+    let ada = site.player("Ada").await;
+    site.run("UPDATE users SET email_verified=TRUE").await;
+    let log = "/api/admin/chat?universeId=1";
+    let slow = "POST /api/admin/universes/1/chat/slow";
+    let clear = "POST /api/admin/universes/1/chat/clear";
+    let data = site.read(log, &staff).await;
+    let rooms = data["rooms"].as_array().unwrap();
+    assert_eq!(rooms.len(), 3);
+    let room = rooms.iter().find(|r| r["channel"] == "global").unwrap();
+    let id = room["id"].as_i64().unwrap() as i32;
+    assert!(room["throughId"].is_null());
+    let delay = |seconds: i32| json!({"channelId":id, "seconds":seconds});
+    assert_eq!(site.refused(slow, &staff, delay(3601)).await, "400 seconds");
+    site.change(slow, &staff, delay(60)).await;
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "chat.slow_mode");
+    assert_eq!(audit.after["seconds"], 60);
+    let send = |text: &'static str| site.database.send_chat_line(ada.id, id, text, text);
+    let first = send("earlier").await.unwrap().line.id;
+    assert!(matches!(
+        send("blocked").await,
+        Err(platform_db::ChatError::RateLimited { .. })
+    ));
+    site.change(slow, &staff, delay(0)).await;
+    let last = send("boundary").await.unwrap().line.id;
+    let snapshot = site.read(log, &staff).await;
+    assert!(snapshot["rooms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["id"] == id && r["throughId"] == last && r["seconds"] == 0));
+    let after = send("newer").await.unwrap().line.id;
+    let other = rooms.iter().find(|r| r["channel"] == "help").unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    assert!(site
+        .refused(clear, &staff, json!({"channelId":other, "throughId":last}))
+        .await
+        .starts_with("404 "));
+    site.change(clear, &staff, json!({"channelId":id, "throughId":last}))
+        .await;
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "chat.clear");
+    assert_eq!(audit.after["removed"], 2);
+    assert!(!audit.after.to_string().contains("earlier"));
+    let shown = site
+        .database
+        .chat_history(ada.id, id, platform_db::ChatPage::Latest, None)
+        .await
+        .unwrap();
+    assert_eq!(shown.lines.len(), 1);
+    assert_eq!(shown.lines[0].id, after);
+    let evidence = site.read(log, &staff).await;
+    assert!(evidence["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["id"] == first && r["deleted"] == true && r["text"] == "earlier"));
+}
+
 /// The frames of one open window: events by type, and the close code.
 struct Window(
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,

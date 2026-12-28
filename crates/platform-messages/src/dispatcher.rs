@@ -55,6 +55,10 @@ pub trait Carrier: Send + Sync + 'static {
 
     fn provider_key(&self) -> &str;
 
+    fn reset_tokens(&self) -> Option<&platform_auth::ActionTokenKey> {
+        None
+    }
+
     /// Whether a message with an unknown result is sent again.
     fn repeat_unknown(&self) -> bool;
 
@@ -205,6 +209,19 @@ impl<C: Carrier> Dispatcher<C> {
 
     /// Reports the state of the channel and ends messages that came too late.
     pub async fn upkeep(&self) {
+        if let (Ok(actor), Some(tokens)) = (
+            (self.authority)(),
+            self.carrier.as_ref().ok().and_then(Carrier::reset_tokens),
+        ) {
+            if self
+                .database
+                .dispatch_staff_resets(&actor, tokens, &self.evidence_key)
+                .await
+                .is_err()
+            {
+                tracing::warn!("staff reset queue unavailable");
+            }
+        }
         let expired = match (self.authority)() {
             Ok(actor) => self
                 .database

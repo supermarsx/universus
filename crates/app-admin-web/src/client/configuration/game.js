@@ -91,6 +91,10 @@
           setting.description = t(`${label}_hint`);
         }
       }
+      if (setting.key === 'bots.in_leaderboard') {
+        setting.name = t('configuration.settings.bot_standings');
+        setting.description = t('configuration.settings.bot_standings_hint');
+      }
       if (setting.key === 'bots.enabled') setting.description = t('configuration.settings.bot_stop');
       if (setting.key === 'gameplay.paid_boosts') {
         setting.name = t('configuration.boosts.name');
@@ -1171,7 +1175,23 @@
     const form = $('[data-edit]', dialog);
     const input = (name) => form.elements.namedItem(name);
     const settings = ['difficulty', 'activeFromHour', 'activeHours', 'actionsPerHour'];
-    const presets = { casual: [2, 9, 8, 3], regular: [5, 0, 24, 6], veteran: [9, 12, 16, 12] };
+    const presets = {
+      casual: { difficulty: 2, rate: 3, min: 5, max: 9 },
+      regular: { difficulty: 5, rate: 6, min: 10, max: 14 },
+      veteran: { difficulty: 9, rate: 12, min: 15, max: 19 }
+    };
+    const rollWindow = profile => {
+      const current = input('activeFromHour').valueAsNumber;
+      const duration = input('activeHours').valueAsNumber;
+      const pick = candidates => candidates[Math.floor(Math.random() * candidates.length)];
+      const hours = pick(Array.from({ length: profile.max - profile.min + 1 }, (_, i) => profile.min + i)
+        .filter(n => n !== duration));
+      // Both endpoints change, including when a window crosses midnight.
+      const start = pick(Array.from({ length: 24 }, (_, i) => i)
+        .filter(n => n !== current && (n + hours) % 24 !== (current + duration) % 24));
+      input('activeFromHour').value = start;
+      input('activeHours').value = hours;
+    };
     const label = key => escapeHtml(t(`configuration.bots.${key}`));
     const choices = (values, attr) => values.map(value =>
       `<button class="secondary" type="button" data-${attr}="${value}">${attr === 'preset' ? label(value) : value}</button>`).join('');
@@ -1179,6 +1199,7 @@
     form.insertAdjacentHTML('afterbegin', `<div class="bot-choices" role="group" aria-label="${label('presets')}">${choices(Object.keys(presets), 'preset')}</div>`);
     input('count')?.insertAdjacentHTML('afterend', `<div class="bot-choices" role="group" aria-label="${label('count')}">${choices([1, 5, 10, 25, 50], 'size')}</div>`);
     $('.form-feedback', form).insertAdjacentHTML('beforebegin', `<div class="bot-window">
+      <div class="bot-choices"><button type="button" class="secondary" data-roll-window>${botDie}${escapeHtml(t('configuration.bots.roll_window'))}</button></div>
       <div class="bot-summary" role="status"></div>
       <div class="bot-clock" aria-hidden="true">${'<i></i>'.repeat(24)}</div>
       <div class="bot-ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
@@ -1190,7 +1211,7 @@
     const render = () => {
       const count = input('count')?.valueAsNumber ?? 1;
       const values = settings.map(key => input(key).valueAsNumber);
-      const [, start, hours, rate] = values;
+      const [difficulty, start, hours, rate] = values;
       const valid = [...form.querySelectorAll('input[type=number]')].every(el => el.validity.valid);
       const step = input('staggerHours')?.valueAsNumber ?? 0;
       const starts = Array.from({ length: valid ? Math.min(50, count) : 0 }, (_, i) => (start + i * step) % 24);
@@ -1203,8 +1224,11 @@
           return item;
         }));
       }
-      $$('[data-preset]', form).forEach(button => button.setAttribute('aria-pressed',
-        String(presets[button.dataset.preset].every((v, i) => v === values[i]))));
+      $$('[data-preset]', form).forEach(button => {
+        const profile = presets[button.dataset.preset];
+        button.setAttribute('aria-pressed', String(profile.difficulty === difficulty && profile.rate === rate &&
+          hours >= profile.min && hours <= profile.max));
+      });
       $$('[data-size]', form).forEach(button => button.setAttribute('aria-pressed', String(count === Number(button.dataset.size))));
       $$('.bot-clock i', form).forEach((bar, h) => bar.classList.toggle('on', starts.some(from => (h - from + 24) % 24 < hours)));
       $('.bot-summary', form).textContent = valid
@@ -1214,8 +1238,15 @@
     form.addEventListener('click', event => {
       const { preset, size } = event.target.dataset;
       if (size) input('count').value = size;
-      else if (preset) settings.forEach((key, i) => { input(key).value = presets[preset][i]; });
-      else return;
+      else if (preset) {
+        const profile = presets[preset];
+        input('difficulty').value = profile.difficulty;
+        input('actionsPerHour').value = profile.rate;
+        rollWindow(profile);
+      } else if (event.target.closest('[data-roll-window]')) {
+        const level = input('difficulty').valueAsNumber;
+        rollWindow(level <= 3 ? presets.casual : level >= 8 ? presets.veteran : presets.regular);
+      } else return;
       form.dispatchEvent(new Event('input'));
     });
     form.addEventListener('input', render);
@@ -1629,12 +1660,6 @@
         $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; bots(); }));
         const clearSelection = botSelection(list, found, selected);
         const find = (id) => found.find((bot) => botKey(bot) === id);
-        const pick = (bot) => ({ ...botEditNames(bot), showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
-        const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
-          title: `${title}: ${find(id).username}`, command: true, seen, shard: shardOf(find(id)), reload: both, confirm: title,
-          rows: [[t('configuration.bots.state'), t(`configuration.bots.state.${find(id).state}`), t(`configuration.bots.state.${to}`)]],
-          request: () => ({ path: `/api/admin/bots/${find(id).id}/${action}` }), ...extra
-        });
         wireActions(list, {
           'batch-clear': clearSelection,
           'batch-pause': () => manageBots('pause', selected, both),
@@ -1646,28 +1671,7 @@
             const bot = found[Number(index) - 1];
             if (bot?.canViewGame) return openPlayerView(bot);
           },
-          turns: (id) => showBotTurns(find(id)),
-          edit: (id) => {
-            let bot = find(id);
-            return changeSomething({
-              title: `${t('configuration.change')}: ${bot.username}`, command: true, seen, reload, shard: shardOf(bot),
-              fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields(), ...botNameFields(bot)],
-              wire: planBots, values: pick(bot),
-              wrong: ({ code }) => code === 'username_taken' || code === 'usernames' ? 'username' : code,
-              request: (values) => ({ path: `/api/admin/bots/${bot.id}`, method: 'PATCH', body: botConfiguration(values, bot) }),
-              current: async () => {
-                const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${bot.id - 1}`, { headers: shardOf(bot) });
-                if (now[0]?.id !== bot.id || !manageableBot(now[0]) || (bot.worlds || []).some(world => !now[0].worlds?.some(item => item.id === world.id))) {
-                  throw new Error(t('shell.error.not_found'));
-                }
-                bot = now[0];
-                return pick(bot);
-              }
-            });
-          },
-          pause: stateChange('pause', t('configuration.bots.pause_one'), 'paused'),
-          resume: stateChange('resume', t('configuration.bots.resume_one'), 'active'),
-          remove: stateChange('remove', t('configuration.bots.remove'), 'removing', { danger: true, text: t('configuration.bots.remove_text') })
+          ...botRowActions(find, seen, reload, both)
         });
       });
       return show();
@@ -1676,9 +1680,73 @@
     return both();
   });
 
+  function botRowActions(find, seen, reload, both = reload) {
+    const pick = (bot) => ({ ...botEditNames(bot), showBadge: bot.showBadge !== false, personality: bot.personality, difficulty: bot.difficulty, activeFromHour: bot.activeFromHour, activeHours: bot.activeHours, actionsPerHour: bot.actionsPerHour });
+    const stateChange = (action, title, to, extra = {}) => (id) => changeSomething({
+      title: `${title}: ${find(id).username}`, command: true, seen, shard: botHeaders(find(id)), reload: both, confirm: title,
+      rows: [[t('configuration.bots.state'), t(`configuration.bots.state.${find(id).state}`), t(`configuration.bots.state.${to}`)]],
+      request: () => ({ path: `/api/admin/bots/${find(id).id}/${action}` }), ...extra
+    });
+    return {
+      turns: (id) => showBotTurns(find(id)),
+      edit: (id) => {
+        let bot = find(id);
+        return changeSomething({
+          title: `${t('configuration.change')}: ${bot.username}`, command: true, seen, reload, shard: botHeaders(bot),
+          fields: [{ name: 'personality', label: t('configuration.bots.personality'), type: 'choice', options: personalityOptions() }, ...botFields(), ...botNameFields(bot)],
+          wire: planBots, values: pick(bot),
+          wrong: ({ code }) => code === 'username_taken' || code === 'usernames' ? 'username' : code,
+          request: (values) => ({ path: `/api/admin/bots/${bot.id}`, method: 'PATCH', body: botConfiguration(values, bot) }),
+          current: async () => {
+            const { bots: now } = await staffApi(`/api/admin/bots?limit=1&after=${bot.id - 1}`, { headers: botHeaders(bot) });
+            if (now[0]?.id !== bot.id || now[0].universeId !== bot.universeId || !manageableBot(now[0]) || (bot.worlds || []).some(world => !now[0].worlds?.some(item => item.id === world.id))) {
+              throw new Error(t('shell.error.not_found'));
+            }
+            bot = { ...now[0], shardId: bot.shardId };
+            return pick(bot);
+          }
+        });
+      },
+      pause: stateChange('pause', t('configuration.bots.pause_one'), 'paused'),
+      resume: stateChange('resume', t('configuration.bots.resume_one'), 'active'),
+      remove: stateChange('remove', t('configuration.bots.remove'), 'removing', { danger: true, text: t('configuration.bots.remove_text') })
+    };
+  }
+
+  const botHeaders = bot => bot.shardId == null ? universeOf(bot) : shardOf(bot);
+
+  // The list endpoint is filtered by scope. A different next row is never a substitute.
+  showPlayerBot = async (target, row, reload) => {
+    if (!target || !row.isBot || !can('bot:manage')) return;
+    const headers = botHeaders(row);
+    await loadPanel(target, async () => {
+      const { bots } = await staffApi(`/api/admin/bots?universeId=${row.universeId}&limit=1&after=${row.id - 1}`, { headers });
+      const bot = bots[0];
+      if (bot?.id !== row.id || bot.universeId !== row.universeId) return null;
+      return { ...bot, shardId: row.shardId };
+    }, (bot, seen) => {
+      if (!target.isConnected) return;
+      if (!bot) { target.replaceChildren(); return; }
+      const tools = actions(
+        actButton('turns', bot.id, t('configuration.bots.what')),
+        can('bot:config') && manageableBot(bot) && actButton('edit', bot.id, t('configuration.change') + ' · ' + t('configuration.bots.names')),
+        bot.state === 'active' && actButton('pause', bot.id, t('configuration.bots.pause_one')),
+        bot.state === 'paused' && actButton('resume', bot.id, t('configuration.bots.resume_one')),
+        manageableBot(bot) && actButton('remove', bot.id, t('configuration.bots.remove'), '', 'danger')
+      );
+      target.innerHTML = section(t('people.bot'), facts([
+        [t('configuration.bots.state'), statusChip(t(`configuration.bots.state.${bot.state}`), BOT_TONES[bot.state])],
+        [t('configuration.bots.personality'), escapeHtml(t(`configuration.bots.personality.${bot.personality}`))],
+        [t('configuration.bots.difficulty'), escapeHtml(formatNumber(bot.difficulty))],
+        [t('configuration.bots.pace'), escapeHtml(formatNumber(bot.actionsPerHour))]
+      ]), { action: tools });
+      wireActions(target, botRowActions(() => bot, seen, () => target.isConnected && reload()));
+    }, headers);
+  };
+
   async function showBotTurns(bot) {
     let turns;
-    try { ({ turns } = await staffApi(`/api/admin/bots/${bot.id}/turns`, { headers: shardOf(bot) })); }
+    try { ({ turns } = await staffApi(`/api/admin/bots/${bot.id}/turns`, { headers: botHeaders(bot) })); }
     catch (error) { return notify({ tone: 'danger', text: error.message }); }
     showDetails(t('configuration.bots.what_of', { name: bot.username }), dataTable({
       caption: t('configuration.bots.turns_caption'),

@@ -5,6 +5,7 @@ pub(super) const STANDINGS_AND_MESSAGES: &str = concat!(
     include_str!("community.js"),
     include_str!("leaderboard.js"),
     include_str!("badge_art.js"),
+    include_str!("review.js"),
     include_str!("players.js"),
     include_str!("season_worlds.js"),
     include_str!("prizes.js"),

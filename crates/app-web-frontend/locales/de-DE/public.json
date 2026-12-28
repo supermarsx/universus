@@ -29,6 +29,7 @@
   "public.login.progress": "Anmeldung läuft …",
   "public.login.done": "Angemeldet. Dein Imperium wird geöffnet …",
   "public.login.wrong": "E-Mail-Adresse oder Passwort ist falsch.",
+  "public.login.password_required": "Ändere vor der Anmeldung dein Passwort. Nutze den Link in der E-Mail oder fordere einen neuen an.",
   "public.login.forgot": "Passwort vergessen?",
   "public.login.register": "Konto erstellen",
   "public.login.ended": "Deine Sitzung ist abgelaufen. Melde dich an, um fortzufahren.",

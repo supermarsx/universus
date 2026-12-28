@@ -300,6 +300,7 @@ test('private messages stay configurable without floating chat and only eligible
   assert.match(settings('admin'), /role-admin">social.chat.admin/);
   assert.match(settings('moderator'), /account.look.badge_mod/);
   assert.match(settings('admin'), /account.look.badge_admin/);
+  assert.match(settings('support'), /account.look.badge_support/);
   assert.match(settings('admin', true), /data-flag="showStaffBadge" checked/);
   assert.doesNotMatch(settings('moderator'), /data-flag="showStaffBadge" checked/);
   staffView = true;
@@ -308,8 +309,8 @@ test('private messages stay configurable without floating chat and only eligible
 
 test('the badge style preview follows the exact eligible role unless a more general label is selected', () => {
   const { staffBadgeSettings } = make(['fields', 'look'], 'staffBadgeSettings');
-  for (const role of ['superadmin', 'super_game_master', 'game_master', 'super_mod', 'mod']) {
-    const group = role.endsWith('mod') ? 'moderator' : 'admin';
+  for (const role of ['superadmin', 'super_game_master', 'game_master', 'super_mod', 'mod', 'community_mod', 'support']) {
+    const group = role === 'support' ? 'support' : role.endsWith('mod') ? 'moderator' : 'admin';
     const render = staffBadgeStyle => staffBadgeSettings({ eligibleStaffBadge: group, eligibleStaffRole: role, staffBadgeStyle });
     assert.match(render(), /value="role" selected/);
     assert.ok(render().includes('role-' + role + '"'));

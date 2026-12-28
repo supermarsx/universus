@@ -30,6 +30,7 @@ fn keys() -> Vec<&'static str> {
             "marketplace.max_open_listings",
             "marketplace.listings_per_hour",
             "bots.enabled",
+            "bots.in_leaderboard",
             "bots.attacks_on_one_player_per_day",
             "bots.raids_by_player_per_day",
             "bots.raids_per_bot_per_day",

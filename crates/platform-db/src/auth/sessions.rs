@@ -695,12 +695,15 @@ async fn principal_disabled(
         .query_one(
             "SELECT is_banned OR privacy_erasure_pending OR universe_id IS NULL
                     OR ($2::TEXT IS NOT NULL AND password_hash IS DISTINCT FROM $2)
-                    AS disabled
+                    AS disabled, password_change_required
              FROM users WHERE id = $1",
             &[&account_id, &checked_password_hash],
         )
         .await
         .map_err(database_error)?;
+    if !row.get::<_, bool>("disabled") && row.get::<_, bool>("password_change_required") {
+        return Err(AuthSessionError::PasswordChangeRequired);
+    }
     Ok(row.get("disabled"))
 }
 

@@ -29,6 +29,7 @@
   "public.login.progress": "Accesso in corso…",
   "public.login.done": "Accesso eseguito. Apertura del tuo impero…",
   "public.login.wrong": "E-mail o password errata.",
+  "public.login.password_required": "Devi cambiare password prima di accedere. Usa il link ricevuto via email o richiedine uno nuovo.",
   "public.login.forgot": "Password dimenticata?",
   "public.login.register": "Crea un account",
   "public.login.ended": "La tua sessione è terminata. Accedi per continuare.",

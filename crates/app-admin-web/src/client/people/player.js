@@ -4,7 +4,7 @@
   const SHIPS = ['small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'deathstar', 'recycler', 'espionage_probe', 'colony_ship', 'salvager', 'surveyor', 'solar_satellite', 'excavator'];
   const DEFENCES = ['rocket_launcher', 'light_laser', 'heavy_laser', 'gauss_cannon', 'ion_cannon', 'plasma_turret', 'small_shield_dome', 'large_shield_dome', 'anti_ballistic_missile', 'interplanetary_missile'];
   const BUILDINGS = ['metal_mine', 'crystal_mine', 'deuterium_synthesizer', 'solar_plant', 'fusion_reactor', 'metal_storage', 'crystal_storage', 'deuterium_tank', 'robotics_factory', 'shipyard', 'research_lab', 'nanite_factory', 'terraformer', 'missile_silo', 'alliance_depot', 'space_dock', 'lunar_base', 'sensor_phalanx', 'jump_gate'];
-  const MUTE_CHOICES = [3600, DAY, 7 * DAY, 30 * DAY];
+  const MUTE_CHOICES = [300, 900, 1800, 3600, 6 * 3600, DAY, 7 * DAY, 30 * DAY];
 
   /** What of `keys` stands on a planet or moon. Columns it lacks do not count. */
   const standing = (site, keys) => keys.filter((key) => numeric(site[key]) > 0);
@@ -122,10 +122,44 @@
     ].join('')}</dl>`);
   }
 
+  function passwordOptions(row) {
+    const personal = row.personal;
+    if (row.canManagePassword !== true || String(row.id) === String(ownId) ||
+        !personal?.email || !personal.emailVerified || personal.isBot) return [];
+    return [
+      { mode: 'send', label: t('people.recovery.send'), effect: t('people.recovery.send_effect'), done: t('people.recovery.sent') },
+      personal.passwordChangeRequired
+        ? { mode: 'clear', label: t('people.recovery.clear'), effect: t('people.recovery.clear_effect'), done: t('people.recovery.cleared') }
+        : { mode: 'require', label: t('people.recovery.require'), effect: t('people.recovery.require_effect'), done: t('people.recovery.required') }
+    ];
+  }
+
+  function passwordRecovery(row) {
+    const options = passwordOptions(row);
+    if (!options.length) return '';
+    return `<section class="stacked-form"><h3>${say('people.recovery.title')}</h3>
+      ${row.personal.passwordChangeRequired ? `<p class="callout warn">${say('people.recovery.required')}</p>` : ''}
+      <p class="field-hint">${say('people.recovery.hint')}</p>
+      <div class="button-row">${options.map(({ mode, label }) => button('password-recovery', label, {
+        value: mode, tone: mode === 'send' ? 'secondary' : 'danger'
+      })).join('')}</div></section>`;
+  }
+
+  async function recoverPassword(row, mode, after) {
+    const action = passwordOptions(row).find(option => option.mode === mode);
+    if (!action) return;
+    const expectedEmail = row.personal.email;
+    return after(await change(`/api/admin/users/${row.id}/password-recovery`, {
+      title: action.label, confirm: action.label, effect: action.effect, tone: 'danger',
+      target: `${player(row.id, row.username)} · <bdi>${escapeHtml(expectedEmail)}</bdi>`,
+      body: () => ({ expectedEmail, mode })
+    }), action.done);
+  }
+
   function personalOf(row) {
     if (!row.personal) return `<p>${say('people.personal.hidden')}</p>`;
     const { email, lastLoginAtUnix, sessions } = row.personal;
-    return `<p class="field-hint">${say('people.personal.recorded')}</p>${facts([[t('people.email'), `<span dir="ltr">${escapeHtml(email)}</span> · ${say(row.personal.emailVerified ? 'people.verify_email.done' : 'people.verify_email.pending')}`], [t('people.last_login'), time(lastLoginAtUnix)]])}${dataTable({
+    return `<p class="field-hint">${say('people.personal.recorded')}</p>${facts([[t('people.email'), `<span dir="ltr">${escapeHtml(email)}</span> · ${say(row.personal.emailVerified ? 'people.verify_email.done' : 'people.verify_email.pending')}`], [t('people.last_login'), time(lastLoginAtUnix)]])}${passwordRecovery(row)}${dataTable({
       caption: t('people.sessions'),
       rows: sessions,
       empty: t('people.sessions.none'),
@@ -374,6 +408,7 @@
           ${own ? `<p class="callout warn">${say(mayGrantSelf(row) ? 'people.own.grants' : 'people.own')}</p>` : ''}
           ${facts([[t('people.leaderboard'), row.leaderboardRank ? '#' + escapeHtml(formatNumber(row.leaderboardRank)) : nothing], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
         </section>
+        ${row.isBot && !own && can('bot:manage') ? '<div data-player-bot></div>' : ''}
         ${tools}${playerChecks(row)}
         <section class="panel">${tabbed(t('people.parts'), [
           ['colonies', t('people.colonies'), colonyTable(row, own)],
@@ -410,6 +445,7 @@
         },
         research: async () => after(await changeResearch(row), t('people.research.done')),
         view: () => viewGame(row),
+        'password-recovery': pressed => recoverPassword(row, pressed.dataset.value, after),
         'verify-email': async () => after(await change(`/api/admin/users/${row.id}/verify-email`, {
           title: t('people.verify_email'),
           target: `${player(row.id, row.username)} · <bdi>${escapeHtml(row.personal.email)}</bdi>`,
@@ -444,6 +480,8 @@
         recall: async (pressed) => after(await recallFleet(pressed.dataset.id, player(row.id, row.username)), t('people.recall.done'))
       }));
       finish(root);
+      const botTools = $('[data-player-bot]', root);
+      if (botTools) await showPlayerBot(botTools, { ...row, shardId: row.shardId ?? pageShard() }, load);
       showTokens($('[data-tokens]', root), row);
       showRunningView().catch((error) => notify({ tone: 'danger', text: error.message }));
     }

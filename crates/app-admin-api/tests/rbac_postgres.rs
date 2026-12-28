@@ -125,6 +125,10 @@ const ROLES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "community_mod",
+        &["staff:chat", "user:read", "user:mute", "content:moderate"],
+    ),
+    (
         "auditor",
         &[
             "staff:chat",
@@ -396,6 +400,13 @@ async fn rba_007_every_route_against_every_role() {
     let mut checked = 0;
     for (role, held) in ROLES {
         let account = site.staff(&format!("Staff_{role}"), role).await;
+        let (status, state) = site.call("GET /api/admin/session", &account, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let review = &state["data"]["review"];
+        assert_eq!(review["userId"], account.id);
+        assert_eq!(review["universeId"], 1);
+        assert_eq!(review["player"], Permission::UserRead.granted_by(held));
+        assert_eq!(review["chat"], Permission::ContentModerate.granted_by(held));
         for (route, permission, _) in &routes {
             let answer = site.answer(route, &account, None).await;
             if permission.granted_by(held) {
@@ -1216,6 +1227,7 @@ async fn adm_007_without_an_approved_second_factor_only_enrolment_opens() {
             assert_eq!(status, StatusCode::OK);
             assert_eq!(state["data"]["open"], false);
             assert_eq!(state["data"]["permissions"], json!([]));
+            assert!(state["data"]["review"].is_null());
             assert_eq!(
                 format!("403 {}", state["data"]["nextStep"].as_str().unwrap()),
                 expected

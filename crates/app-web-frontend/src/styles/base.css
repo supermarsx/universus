@@ -98,13 +98,13 @@ a:hover { color: var(--sun-bright); }
 }
 @keyframes reveal-content { from { opacity: .48; } to { opacity: 1; } }
 
-.languages [lang="en-US"] { --locale-mark: var(--flag-us); }
-.languages [lang="pt-PT"] { --locale-mark: var(--flag-pt); }
-.languages [lang="de-DE"] { --locale-mark: var(--flag-de); }
-.languages [lang="es-ES"] { --locale-mark: var(--flag-es); }
-.languages [lang="fr-FR"] { --locale-mark: var(--flag-fr); }
-.languages [lang="it-IT"] { --locale-mark: var(--flag-it); }
-.languages :is(button,summary)[lang]::before { content: ""; width: 1.15rem; height: .76rem; flex: none; background: var(--locale-mark); border-radius: 2px; box-shadow: 0 0 0 1px var(--line-strong); }
+:is(.languages *, .locale-flag)[lang="en-US"] { --locale-mark: var(--flag-us); }
+:is(.languages *, .locale-flag)[lang="pt-PT"] { --locale-mark: var(--flag-pt); }
+:is(.languages *, .locale-flag)[lang="de-DE"] { --locale-mark: var(--flag-de); }
+:is(.languages *, .locale-flag)[lang="es-ES"] { --locale-mark: var(--flag-es); }
+:is(.languages *, .locale-flag)[lang="fr-FR"] { --locale-mark: var(--flag-fr); }
+:is(.languages *, .locale-flag)[lang="it-IT"] { --locale-mark: var(--flag-it); }
+.languages :is(button,summary)[lang]::before, .locale-flag[lang]::before { display: inline-block; content: ""; width: 1.15rem; height: .76rem; flex: none; background: var(--locale-mark); border-radius: 2px; box-shadow: 0 0 0 1px var(--line-strong); }
 .languages .language-list { min-width: min(16rem,95vw); background: var(--surface) var(--lit); }
 .languages .language-list > p { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: var(--text-s); padding: .5rem .65rem; }
 .languages .language-list button { gap: .65rem; justify-content: flex-start; border-radius: var(--radius); }

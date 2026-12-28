@@ -29,6 +29,7 @@
   "public.login.progress": "Logging in…",
   "public.login.done": "Logged in. Opening your empire…",
   "public.login.wrong": "Email or password is wrong.",
+  "public.login.password_required": "You need to change your password before signing in. Use the link in your email or request a new one.",
   "public.login.forgot": "Forgot your password?",
   "public.login.register": "Create an account",
   "public.login.ended": "Your session has ended. Log in to continue.",

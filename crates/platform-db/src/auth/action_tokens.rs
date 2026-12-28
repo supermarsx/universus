@@ -515,7 +515,7 @@ async fn set_password(
 ) -> Result<(), AuthSessionError> {
     transaction
         .execute(
-            "UPDATE users SET password_hash = $2 WHERE id = $1",
+            "UPDATE users SET password_hash = $2, password_change_required = FALSE, staff_reset_pending_at = NULL WHERE id = $1",
             &[&owner.user_id, &new_password_hash],
         )
         .await
@@ -788,5 +788,59 @@ mod tests {
     fn masked_addresses_keep_only_initials() {
         assert_eq!(mask_email("person@mail.example"), "p***@m***.e***");
         assert_eq!(mask_email("x@a.b"), "x***@a***.b***");
+    }
+}
+
+impl Database {
+    /// Only the dispatcher can mint a link. Lock and consume the request
+    /// together with the normal token and outbox write, even on retries.
+    pub async fn dispatch_staff_resets(
+        &self,
+        actor: &crate::CommunicationActor,
+        tokens: &platform_auth::ActionTokenKey,
+        key: &CommunicationEvidenceKey,
+    ) -> Result<(), AuthSessionError> {
+        actor
+            .require_scope(crate::COMMUNICATION_SCOPE_DISPATCH)
+            .map_err(|_| AuthSessionError::InvalidInput)?;
+        let mut client = self.auth_client().await?;
+        let tx = client.transaction().await.map_err(database_error)?;
+        let rows = tx.query(
+            "SELECT id, universe_id, email::TEXT,
+                    staff_reset_pending_at > now() - interval '1 hour' AND email_verified
+                    AND NOT is_bot AND season_owner_id IS NULL AND deleted_at IS NULL
+                    AND privacy_erased_at IS NULL AND NOT privacy_erasure_pending
+                    AND NOT privacy_restriction_active AND account_status IS DISTINCT FROM 'deleted' AS valid
+             FROM users WHERE staff_reset_pending_at IS NOT NULL AND universe_id IS NOT NULL
+               AND ($1::BIGINT IS NULL OR universe_id = $1)
+             ORDER BY staff_reset_pending_at, id LIMIT 16 FOR UPDATE SKIP LOCKED",
+            &[&actor.delivery_universe()]).await.map_err(database_error)?;
+        for row in rows {
+            let uid: i32 = row.get("id");
+            let universe: i64 = row.get("universe_id");
+            actor
+                .require_universe(universe)
+                .map_err(|_| AuthSessionError::InvalidInput)?;
+            if row.get::<_, Option<bool>>("valid") == Some(true) {
+                let purpose = AuthActionPurpose::PasswordReset;
+                issue_token(
+                    &tx,
+                    purpose,
+                    &tokens.generate(purpose.as_str()),
+                    universe,
+                    uid,
+                    &row.get::<_, String>("email"),
+                    key,
+                )
+                .await?;
+            }
+            tx.execute(
+                "UPDATE users SET staff_reset_pending_at=NULL WHERE id=$1",
+                &[&uid],
+            )
+            .await
+            .map_err(database_error)?;
+        }
+        tx.commit().await.map_err(database_error)
     }
 }

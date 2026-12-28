@@ -136,6 +136,7 @@ pub enum AuthSessionError {
     InvalidToken,
     ReplayDetected,
     AccountDisabled,
+    PasswordChangeRequired,
     InvalidInput,
     Database(String),
 }

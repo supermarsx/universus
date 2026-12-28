@@ -49,10 +49,10 @@ test('mention cards and player boards show only server-approved localized roles'
     const player = {name: 'Raven', id: 2, rank: 1};
     assert.doesNotMatch(render(player), /chat-role/);
     assert.doesNotMatch(render({...player, staffBadge:'<img>'}), /chat-role|<img>/);
-    for (const role of ['superadmin', 'super_game_master', 'game_master', 'super_mod', 'mod', 'admin', 'moderator', 'staff']) {
+    for (const role of ['superadmin', 'super_game_master', 'game_master', 'super_mod', 'mod', 'community_mod', 'support', 'admin', 'moderator', 'staff']) {
       const result = render({...player, staffBadge:role});
       assert.ok(result.includes('role-' + role));
-      assert.ok(result.includes('social.chat.' + role));
+      assert.ok(result.includes('social.chat.' + (role === 'support' ? 'role_support' : role)));
     }
   }
 });
@@ -67,8 +67,8 @@ test('chat role codes have localized text in visible and continued messages, nev
     };
     const { chatBadge, chatLine } = new Function(...Object.keys(args), script + '\nreturn { chatBadge, chatLine };')(...Object.values(args));
     const line = staffBadge => chatLine({ id: 2, author: 'Raven', authorId: 7, sentAt: 990, text: 'Ready', staffBadge }, {id: 4}, {kind: 'help'});
-    for (const role of ['superadmin','super_game_master','game_master','super_mod','mod','admin','moderator','staff']) {
-      const expected = labels['social.chat.' + role];
+    for (const role of ['superadmin','super_game_master','game_master','super_mod','mod','community_mod','support','admin','moderator','staff']) {
+      const expected = labels['social.chat.' + (role === 'support' ? 'role_support' : role)];
       assert.ok(expected, locale + ' ' + role);
       const html = line(role);
       assert.ok(html.includes(`data-role="${role}"`));

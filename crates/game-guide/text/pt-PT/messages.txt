@@ -4,7 +4,7 @@
 Podes ler tudo desde o início. Para escrever, precisas de um [endereço de e-mail confirmado](account#email).
 
 ## #messages Mensagens
-Na página [<page.messages>](/messages) escreves a um jogador. Uma mensagem pode ter {message_length} caracteres, e podes enviar {messages_per_minute} por minuto. Podes editar as tuas mensagens de chat e privadas durante 30 minutos e apagá-las para todos durante 5 minutos após o envio. Editar não reinicia os prazos. Apagar para mim apenas oculta a mensagem na tua caixa.
+Na página [<page.messages>](/messages) escreves a um jogador. Uma mensagem pode ter {message_length} caracteres, e podes enviar {messages_per_minute} por minuto. Podes editar as tuas mensagens de chat e privadas durante {message_edit_minutes} minutos e apagá-las para todos durante {message_delete_minutes} minutos após o envio. Editar não reinicia os prazos. Apagar para mim apenas oculta a mensagem na tua caixa.
 
 ## #chat Chat
 O [<page.chat>](/chat) tem canais:

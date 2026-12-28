@@ -59,6 +59,10 @@ impl Carrier for EmailCarrier {
     type Message = Outgoing;
     const CHANNEL: CommunicationChannel = CommunicationChannel::Email;
 
+    fn reset_tokens(&self) -> Option<&ActionTokenKey> {
+        Some(&self.token_key)
+    }
+
     fn provider_key(&self) -> &str {
         self.provider.provider_key()
     }

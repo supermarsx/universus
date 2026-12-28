@@ -6,7 +6,7 @@ const source = readFileSync(new URL('../../src/client/shell.js', import.meta.url
 const noop = () => {};
 const projection = { energy: { net: 8, supply: 10 } };
 
-async function refresh(planet, avatar, combatStyles, beforeIdentity) {
+async function refresh(planet, avatar, combatStyles, beforeIdentity, mail) {
   const calls = [];
   let resource;
   const node = {
@@ -15,10 +15,12 @@ async function refresh(planet, avatar, combatStyles, beforeIdentity) {
   };
   const profile = {};
   const globals = {
-    $: selector => selector === 'button[aria-controls="account-menu"]' ? profile : node, $$: () => [], window: { location: { search: '' }, setInterval: noop },
-    document: { documentElement: { dataset: {} }, addEventListener: noop, dispatchEvent: noop }, CustomEvent: class {},
+    $: (selector, root) => selector === '.nav-unread' ? root.badge : selector.includes('[data-view="messages"]') ? null :
+      selector === 'button[aria-controls="account-menu"]' ? profile : node,
+    $$: selector => selector.includes('/messages') && mail ? mail.links : [], window: { location: { search: '' }, setInterval: noop },
+    document: { createElement: () => ({ append(label) { this.label = label; } }), documentElement: { dataset: {} }, addEventListener: noop, dispatchEvent: noop }, CustomEvent: class {},
     registerTip: (_, tip) => { resource = tip; }, resourceCard: (_, data) => data,
-    realtime: { on: noop, onState: noop, start: noop }, meta: noop, logOut: noop,
+    realtime: { on: callback => mail?.events.push(callback), onState: noop, start: noop }, meta: noop, logOut: noop,
     wirePopover: noop, signedOutHandlers: new Set(), t: String, numeric: Number,
     formatCompact: String, formatNumber: String, escapeHtml: String, STOCKS: [],
     shopArt: code => 'picture:' + code, icon: String,
@@ -30,6 +32,7 @@ async function refresh(planet, avatar, combatStyles, beforeIdentity) {
     },
     captureApi: async path => {
       calls.push(path);
+      if (path === '/api/messages/unread-count') return { ok: true, value: { unreadCount: mail.count } };
       if (path === '/api/users/me') return { ok: true, value: { avatar, combatStyles } };
       return { ok: true, value: { count: 0, darkMatter: 427 } };
     }
@@ -81,4 +84,17 @@ test('older gateways still supply production and the account balance separately'
   assert.deepEqual(data.calls, ['/api/account/resources', '/api/notifications/unread-count', '/api/planets', '/api/planets/8/resources', '/api/users/me']);
   assert.equal(data.darkMatter, 427);
   assert.equal(data.projection, projection);
+});
+
+test('unread mail reaches both menus on boot, live delivery, and reading the inbox', async () => {
+  const links = [0, 1].map(() => ({ append(badge) { this.badge = badge; } }));
+  const mail = { links, count: 4, events: [] };
+  const { shell } = await refresh({id: 8}, null, null, null, mail);
+  assert.deepEqual(links.map(link => link.badge.textContent), ['4', '4']);
+  mail.count = 140;
+  await Promise.all(mail.events.map(callback => callback({data:{eventType:'message.sent'}})));
+  assert.deepEqual(links.map(link => link.badge.textContent), ['99+', '99+']);
+  mail.count = 0;
+  await shell.messageCounts();
+  assert(links.every(link => link.badge.hidden));
 });

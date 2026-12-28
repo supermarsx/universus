@@ -21,6 +21,14 @@
   --sample-border: #416782;
   --sample-heading: #83ebd9;
   --sample-label: #ffcd8b;
+  --badge-admin: light-dark(#9e1728, #ffacb3);
+  --badge-admin-bg: light-dark(#ffedef, #491820);
+  --badge-gm: light-dark(#705000, #ffdb66);
+  --badge-gm-bg: light-dark(#fff6c9, #3d3009);
+  --badge-mod: light-dark(#116237, #85edb5);
+  --badge-mod-bg: light-dark(#e2f9ed, #0d3925);
+  --badge-support: light-dark(#144d9b, #9fceff);
+  --badge-support-bg: light-dark(#e8f2ff, #12355c);
   color-scheme: dark;
 
   /* The same planetary lighting and impact effects in both themes. */

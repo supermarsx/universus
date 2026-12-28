@@ -113,6 +113,13 @@
     result.focus();
   }
 
+  function passwordChangeNotice(form) {
+    for (const field of ['password', 'code', 'backup', 'mailCode']) {
+      if (form.elements[field]) form.elements[field].value = '';
+    }
+    showResult(form, t('public.login.password_required'), { href: '/forgot-password', label: t('public.reset.new_link') });
+  }
+
   const signInLink = () => ({ href: '/login', label: t('shell.login') });
 
   // --- Challenge after repeated failures ------------------------------------
@@ -531,6 +538,10 @@
       try {
         await postForm(form, '/api/auth/login', body);
       } catch (error) {
+        if (error.code === 'password_change_required') {
+          channel?.close();
+          return passwordChangeNotice(form);
+        }
         if (error.code === 'second_factor_required') {
           const data = error.answer?.data;
           offer(data?.passkey);
@@ -892,6 +903,7 @@
     // the same optional challenge as the password step and spends no attempt.
     if (supportsPasskeys()) {
       api(endpoint, { method: 'POST', body: jsonBody({ code: '' }) }).catch((error) => {
+        if (error.code === 'password_change_required') return passwordChangeNotice(form);
         if (error.code === 'second_factor_required') offer(error.answer?.data?.passkey);
       });
     }
@@ -901,6 +913,7 @@
         feedback(form, t('public.login.done'));
         await enterGame(next === '/' ? '' : next);
       } catch (error) {
+        if (error.code === 'password_change_required') return passwordChangeNotice(form);
         if (error.code === 'second_factor_invalid') {
           if (assertion) throw new Error(t('public.passkey.rejected'));
           return codeRefused(form, method === 'backup' ? backup : code, error);

@@ -43,6 +43,7 @@
     if (document.body.classList.contains('app')) {
       startNavigation();
       startStaffSocket();
+      listenForReview();
       mountStaffView();
     }
   }

@@ -400,11 +400,26 @@ pub(crate) fn missing_step(access: &StaffAccess) -> Option<&'static str> {
 }
 
 /// Tells the admin site which step to show, and which parts the roles allow.
-async fn session_state(Extension(staff): Extension<Staff>) -> Response {
+async fn session_state(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    home: Option<Extension<HomeShard>>,
+) -> Response {
     let next_step = missing_step(&staff.access);
     // Before the second factor, the answer says nothing about the account's power.
     let open = next_step.is_none();
+    let review = open.then(|| {
+        let universe = staff.access.universe_id;
+        json!({
+            "userId": staff.access.user_id,
+            "universeId": universe,
+            "shard": home.as_ref().map_or(&state.shard_id, |h| &h.shard_id),
+            "player": staff.access.allows_in(Permission::UserRead, universe),
+            "chat": staff.access.allows_in(Permission::ContentModerate, universe),
+        })
+    });
     ok(json!({
+        "review": review,
         "open": open,
         "nextStep": next_step,
         "stepUpNeeded": !staff.access.recently_proved,

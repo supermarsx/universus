@@ -81,9 +81,19 @@ You see only the pages that your roles allow.
 
 ## Roles
 
-Ten roles come with the game; [the table](../specification/spec-accounts-admin.md#3-roles) says what each may do. They cannot be changed, only copied. Give the smallest role that is enough, with an end date for guests, and limited to the universes somebody looks after.
+The built-in roles are protected. [The table](../specification/spec-accounts-admin.md#3-roles) says what each may do. They cannot be changed, only copied. Give the smallest role that is enough, with an end date for guests, and limited to the universes somebody looks after.
 
-Keep at least **two superadmins**. A single one cannot approve what they asked for themselves, and the last one can neither be removed nor erased.
+Keep at least **two Superadmins** so another person can review grants. The sole-admin exception applies only to eligible requests. The last Superadmin cannot be removed or erased.
+
+## Player support and moderation
+
+**Open a review from the game.** Keep an authenticated admin tab open in the same browser with the same account and universe. Use the player or public chat review shortcut in the game and confirm Open in the admin tab. Choose hidden, normal or highlighted shortcuts in Settings. Each review still requires the relevant permission.
+
+**Recover access.** In Players, open the personal details of a verified primary account. A local Superadmin can request a password reset email or require a password change at the next login. Both queue a link for delivery to the verified address. The email worker must be configured. Wait five minutes between requests. Clearing the requirement leaves existing reset requests intact. Requiring a change leaves current sessions open. Staff never receive a copy of the reset link.
+
+**Moderate a public room.** In Chat log, select the universe and the global, trade or help room. Adjust the minimum interval between messages or clear messages through the last message you reviewed. Clearing hides the messages from players and preserves staff evidence. New arrivals stay visible. A player mute can cover one room or all channels.
+
+**Configure bots.** Open a bot from Players to use its roster controls, edit its username or rename its colonies. Selecting a schedule preset rolls new hours. The dice button rolls hours independently. In Game settings, turn on Show bots on the leaderboard to count bots in ordinary standings. Universes inherit the server setting until you override it. The default is off. Season prizes and achievement rarity still exclude bots.
 
 ## How to
 

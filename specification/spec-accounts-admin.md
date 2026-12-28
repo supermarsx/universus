@@ -90,6 +90,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 | game_master | Runs events and helps players | As above without monitoring write, reports write, managing admins, shop settings, bots, changing settings, SMS settings and analytics export |
 | super_mod | Leads moderation | Player read, mute, warn, tag; moderate content; reports read and write; monitoring read; analytics |
 | mod | Moderates | As super_mod without writing reports and analytics |
+| community_mod | Moderates community chat | Staff chat, player lookup, mute and content moderation |
 | auditor | Reviews | Monitoring read; audit read; settings read; shop figures; analytics |
 | support | Helps players | Player read, personal data and assist; reports read; tickets; analytics |
 | finance | Payments and refunds | Player read; orders, refunds, reconciliation, financial retention; prices in real money, with superadmin the only role that may change them (`NEW` detail) |

@@ -103,6 +103,11 @@ impl CaseDecision {
 /// here, because a repeated request is recognized by its content.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StaffChange {
+    PasswordRecovery {
+        user_id: i32,
+        address: EmailConfirmation,
+        require: Option<bool>,
+    },
     VerifyEmail {
         user_id: i32,
         address: EmailConfirmation,
@@ -131,6 +136,16 @@ pub enum StaffChange {
     Unmute {
         user_id: i32,
         channel_id: Option<i32>,
+    },
+    SetChatSlowMode {
+        universe_id: i64,
+        channel_id: i32,
+        seconds: i32,
+    },
+    ClearChat {
+        universe_id: i64,
+        channel_id: i32,
+        through_id: i64,
     },
     DeleteChatLine {
         line_id: i64,
@@ -374,12 +389,15 @@ impl StaffChange {
     /// Name in the audit log.
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::PasswordRecovery { .. } => "player.password_recovery",
             Self::VerifyEmail { .. } => "player.email_verified",
             Self::Ban { .. } => "player.ban",
             Self::Unban { .. } => "player.unban",
             Self::Warn { .. } => "player.warn",
             Self::Mute { .. } => "player.mute",
             Self::Unmute { .. } => "player.unmute",
+            Self::SetChatSlowMode { .. } => "chat.slow_mode",
+            Self::ClearChat { .. } => "chat.clear",
             Self::DeleteChatLine { .. } => "chat.delete_line",
             Self::AdjustResources { .. } => "player.resources",
             Self::AdjustUnits { .. } => "player.units",
@@ -458,7 +476,9 @@ impl StaffChange {
             }
             Self::Warn { .. } => Permission::UserWarn,
             Self::Mute { .. } | Self::Unmute { .. } => Permission::UserMute,
-            Self::DeleteChatLine { .. } => Permission::ContentModerate,
+            Self::SetChatSlowMode { .. } | Self::ClearChat { .. } | Self::DeleteChatLine { .. } => {
+                Permission::ContentModerate
+            }
             Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
             | Self::SetResearch { .. }
@@ -467,7 +487,7 @@ impl StaffChange {
             | Self::CancelBuilding { .. }
             | Self::RefundOrder { .. } => Permission::GameResources,
             Self::ShopGrant { .. } | Self::AdjustDarkMatter { .. } => Permission::PaymentsRefund,
-            Self::VerifyEmail { .. } => Permission::UserVerifyEmail,
+            Self::PasswordRecovery { .. } | Self::VerifyEmail { .. } => Permission::UserVerifyEmail,
             Self::MovePlanet { .. } => Permission::UserWrite,
             Self::RecallFleet { .. } | Self::RetryFleet { .. } | Self::SendFleetHome { .. } => {
                 Permission::FleetManage
@@ -519,7 +539,8 @@ impl StaffChange {
     /// Needs a sign-in proof of the last minutes (ADM-009).
     pub const fn is_destructive(&self) -> bool {
         match self {
-            Self::Ban { .. }
+            Self::ClearChat { .. }
+            | Self::Ban { .. }
             | Self::Unban { .. }
             | Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
@@ -529,6 +550,7 @@ impl StaffChange {
             | Self::CancelBuilding { .. }
             | Self::ShopGrant { .. }
             | Self::AdjustDarkMatter { .. }
+            | Self::PasswordRecovery { .. }
             | Self::VerifyEmail { .. }
             | Self::MovePlanet { .. }
             | Self::SendFleetHome { .. }
@@ -577,6 +599,7 @@ impl StaffChange {
         };
         match self {
             Self::SetResearch { user_id, .. }
+            | Self::PasswordRecovery { user_id, .. }
             | Self::VerifyEmail { user_id, .. }
             | Self::Ban { user_id, .. }
             | Self::Unban { user_id }
@@ -595,6 +618,21 @@ impl StaffChange {
                 .await?
                 .map(|row| StaffTarget::player(row.get("universe_id"), *user_id))
                 .ok_or(StaffError::NotFound),
+            Self::SetChatSlowMode {
+                universe_id,
+                channel_id,
+                ..
+            }
+            | Self::ClearChat {
+                universe_id,
+                channel_id,
+                ..
+            } => Ok(StaffTarget::in_universe(
+                *universe_id,
+                "chat_channel",
+                *channel_id,
+                None,
+            )),
             Self::DeleteChatLine { line_id } => {
                 let row = client
                     .query_opt(
@@ -801,6 +839,11 @@ impl StaffChange {
                 ends_at_unix,
                 case_id,
             } => bans::ban(work, *user_id, *ends_at_unix, *case_id).await,
+            Self::PasswordRecovery {
+                user_id,
+                address,
+                require,
+            } => address.recover(work, *user_id, *require).await,
             Self::VerifyEmail { user_id, address } => address.apply(work, *user_id).await,
             Self::Unban { user_id } => bans::unban(work, *user_id).await,
             Self::Warn { user_id, case_id } => cases::warn(work, *user_id, *case_id).await,
@@ -813,6 +856,16 @@ impl StaffChange {
                 user_id,
                 channel_id,
             } => mutes::unmute(work, *user_id, *channel_id).await,
+            Self::SetChatSlowMode {
+                universe_id,
+                channel_id,
+                seconds,
+            } => mutes::slow_mode(work, *universe_id, *channel_id, *seconds).await,
+            Self::ClearChat {
+                universe_id,
+                channel_id,
+                through_id,
+            } => mutes::clear(work, *universe_id, *channel_id, *through_id).await,
             Self::DeleteChatLine { line_id } => mutes::delete_line(work, *line_id).await,
             Self::AdjustResources {
                 place,

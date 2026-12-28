@@ -51,6 +51,13 @@
         row.textContent = option.label;
         if (owner?.label) row.setAttribute('aria-label', owner.label + ' · ' + option.label);
         if (option.lang) row.lang = option.lang;
+        if (option.classList.contains('locale-flag')) {
+          const flag = document.createElement('span');
+          flag.className = 'locale-flag';
+          flag.lang = option.lang;
+          flag.setAttribute('aria-hidden', 'true');
+          row.prepend(flag);
+        }
         if (option.matches(':disabled')) row.setAttribute('aria-disabled', 'true');
         else items.push({ option, row });
         menu.append(row);

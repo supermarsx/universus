@@ -32,8 +32,8 @@ pub(super) async fn mute(
                     OR $1 BETWEEN unix_seconds(now()) + 1
                               AND unix_seconds(now()) + 315360000 AS time_ok,
                     $2::INTEGER IS NULL
-                    OR EXISTS (SELECT 1 FROM chat_channels WHERE id = $2) AS channel_ok",
-            &[&ends_at_unix, &channel_id],
+                    OR chat_channel_is_open_to($2, $3) AS channel_ok",
+            &[&ends_at_unix, &channel_id, &user_id],
         )
         .await?;
     if !checks.get::<_, bool>("time_ok") {
@@ -93,6 +93,74 @@ pub(super) async fn delete_line(work: &Work<'_>, line_id: i64) -> Result<Done, S
     ))
 }
 
+/// Serialize staff actions and verify that the channel belongs to the authorized universe.
+async fn public_room(
+    work: &Work<'_>,
+    universe_id: i64,
+    channel_id: i32,
+) -> Result<i32, StaffError> {
+    let room = work
+        .transaction
+        .query_opt(
+            "SELECT COALESCE(rate_limit_seconds, 3) FROM chat_channels
+         WHERE universe_id = $1 AND id = $2 AND alliance_id IS NULL
+           AND channel_type IN ('global', 'help', 'trade') AND is_active FOR NO KEY UPDATE",
+            &[&universe_id, &channel_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    Ok(room.get(0))
+}
+
+pub(super) async fn slow_mode(
+    work: &Work<'_>,
+    universe_id: i64,
+    channel_id: i32,
+    seconds: i32,
+) -> Result<Done, StaffError> {
+    if !(0..=3600).contains(&seconds) {
+        return Err(StaffError::Invalid("seconds"));
+    }
+    let before = public_room(work, universe_id, channel_id).await?;
+    work.transaction
+        .execute(
+            "UPDATE chat_channels SET rate_limit_seconds = $2 WHERE id = $1",
+            &[&channel_id, &seconds],
+        )
+        .await?;
+    Ok(Done::new(
+        json!({"seconds":before}),
+        json!({"seconds":seconds}),
+    ))
+}
+
+/// Staff evidence and reports remain intact. The existing per-line event trigger
+/// removes each affected message from connected clients just like a single delete.
+pub(super) async fn clear(
+    work: &Work<'_>,
+    universe_id: i64,
+    channel_id: i32,
+    through_id: i64,
+) -> Result<Done, StaffError> {
+    public_room(work, universe_id, channel_id).await?;
+    work.transaction
+        .query_opt(
+            "SELECT id FROM chat_messages WHERE channel_id=$1 AND id=$2::BIGINT FOR SHARE",
+            &[&channel_id, &through_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    let removed = work.transaction.execute(
+        "UPDATE chat_messages SET is_deleted=TRUE, deleted_at=clock_timestamp() AT TIME ZONE 'UTC'
+         WHERE channel_id=$1 AND id <= $2::BIGINT AND NOT is_deleted",
+        &[&channel_id, &through_id],
+    ).await?;
+    Ok(Done::new(
+        json!({"throughId":through_id}),
+        json!({"throughId":through_id,"removed":removed}),
+    ))
+}
+
 impl Database {
     /// The public channels of one universe. Every search is recorded.
     pub async fn chat_log(
@@ -100,7 +168,7 @@ impl Database {
         actor: &StaffActor,
         universe_id: i64,
         search: &ChatLogSearch<'_>,
-    ) -> Result<Vec<ChatLogLine>, StaffError> {
+    ) -> Result<(Vec<ChatLogLine>, Value), StaffError> {
         let mut client = self.pool.get().await?;
         let action = StaffAction::begin(
             &mut client,
@@ -115,9 +183,22 @@ impl Database {
         )
         .await?;
         let lines = search_chat_log(&**action.transaction(), universe_id, search).await?;
+        let rooms: Value = action.transaction().query(
+            "SELECT c.id, c.channel_type, COALESCE(c.rate_limit_seconds, 3) AS seconds,
+                    (SELECT m.id::BIGINT FROM chat_messages m
+                     WHERE m.channel_id = c.id AND NOT m.is_deleted ORDER BY m.id DESC LIMIT 1) AS through_id
+             FROM chat_channels c WHERE c.universe_id = $1 AND c.alliance_id IS NULL
+               AND c.channel_type IN ('global','trade','help') AND c.is_active ORDER BY c.id",
+            &[&universe_id],
+        ).await?.iter().map(|row| json!({
+            "id":row.get::<_, i32>("id"),
+            "channel":row.get::<_, &str>("channel_type"),
+            "seconds":row.get::<_, i32>("seconds"),
+            "throughId":row.get::<_, Option<i64>>("through_id"),
+        })).collect();
         let after = json!({"authorId": search.author_id, "lines": lines.len()});
         action.finish(None, Some(after)).await?;
-        Ok(lines)
+        Ok((lines, rooms))
     }
 
     /// The reported line with those around it, the only way to the chat of an
