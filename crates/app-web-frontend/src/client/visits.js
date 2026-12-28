@@ -388,7 +388,9 @@
       const chosen = colony.remembered();
       if (chosen) root.dataset.selectedPlanet = chosen;
     }
-    return showView(page);
+    const drawn = showView(page);
+    if (root.matches?.('.account-view')) settingsSearch(root, drawn);
+    return drawn;
   }
 
   /** Once for all pages of this document. */

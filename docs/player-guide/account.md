@@ -1,5 +1,15 @@
 # Account and safety
 
+## Find a setting
+
+Open Settings and start typing the name of a control. Results cover the other tabs too. Select a result to go directly to that setting.
+
+## Edit your public profile
+
+Open My profile and choose **Edit bio and flag**. Choose a national flag, the pirate flag or no flag. Select text in the editor and use the toolbar to format it. Ctrl+B, Ctrl+I and Ctrl+U also work. Choose **Preview** to check lists, quotes, headings and text drawings before you save.
+
+To link to a player or alliance, select its numeric ID and use the appropriate insert button. You can also insert a reference first and replace the highlighted sample number. Up to eight distinct references can become links. Keep personal contact information and external addresses out of your public bio.
+
 ## Confirm your email address
 
 After you register we send you a link. It works for 24 hours; you can ask for a new one under Email address. Until you confirm the address you can play, but not write, trade or buy. After 7 days you have to confirm it to go on.

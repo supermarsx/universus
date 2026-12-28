@@ -6,6 +6,33 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
 }
+.settings-search {
+  padding: .625rem .75rem;
+  border-block-end: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .375rem;
+}
+.settings-search input { width: 100%; min-width: 0; }
+.settings-search [role="status"] { font-size: .875rem; color: var(--muted); }
+.settings-search [role="status"]:empty { position: absolute; }
+.settings-search ul { list-style: none; padding: 0; margin: 0; max-height: min(18rem, 40vh); overflow-y: auto; }
+.settings-search a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .125rem .875rem;
+  min-height: 2.75rem;
+  padding: .625rem;
+  border-radius: var(--radius);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.settings-search a:hover, .settings-search a:focus-visible { background: var(--raised); }
+.settings-search a:focus-visible { outline-offset: -2px; }
+.settings-search small { color: var(--muted); }
+.settings-frame .account-view [tabindex="-1"]:focus { outline: 2px solid var(--sun); outline-offset: 3px; }
 .settings-tabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
