@@ -107,6 +107,7 @@ const REGISTRATION_RULES: &[&str] = &[
 pub struct UniverseRow {
     pub id: i64,
     pub name: String,
+    pub description: String,
     pub speed: i32,
     /// The switch. New accounts also need the state `online`.
     pub approval_required: bool,
@@ -177,6 +178,7 @@ impl UniverseActor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UniverseChange {
     Rename(String),
+    Description(String),
     /// Only before the universe has planets.
     Seed(i64),
     /// Production until now is credited at the old speed when a planet is next
@@ -498,7 +500,7 @@ impl Database {
             .await
             .map_err(|error| UniverseWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await?;
-        let row = apply_universe_creation(&transaction, &input, actor).await?;
+        let row = apply_universe_creation(&transaction, &input, "", actor).await?;
         transaction.commit().await?;
         Ok(row)
     }
@@ -603,28 +605,40 @@ async fn available_name(
     Ok(name)
 }
 
+fn public_description(description: &str) -> Result<String, UniverseWriteError> {
+    let text = description.replace("\r\n", "\n");
+    if text.chars().count() > 1000 || text.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(UniverseWriteError::Invalid(
+            "Use at most 1000 plain-text characters for the description".into(),
+        ));
+    }
+    Ok(text.trim().to_owned())
+}
+
 /// Creates a universe as part of the caller's transaction, and records it.
 pub(crate) async fn apply_universe_creation(
     transaction: &Transaction<'_>,
     input: &UniverseCreateInput,
+    description: &str,
     actor: UniverseActor,
 ) -> Result<UniverseRow, UniverseWriteError> {
+    let description = public_description(description)?;
     let name = available_name(transaction, &input.name, None).await?;
     let speed = validate_speed(input.speed)?;
     let seed = input.seed.map(validate_seed).transpose()?;
     let id = transaction
         .query_one(
-            "INSERT INTO universes (name, speed, registration_open, state, seed)
+            "INSERT INTO universes (name, speed, registration_open, state, seed, description)
              VALUES ($1, $2, $3, 'creating',
-                     COALESCE($4, floor(random() * 9007199254740991)::BIGINT))
+                     COALESCE($4, floor(random() * 9007199254740991)::BIGINT), $5)
              RETURNING id",
-            &[&name, &speed, &input.registration_open, &seed],
+            &[&name, &speed, &input.registration_open, &seed, &description],
         )
         .await?
         .get::<_, i64>("id");
     let row = one_universe(transaction, id).await?;
     let after = json!({
-        "name": row.name, "speed": row.speed, "seed": row.seed,
+        "name": row.name, "description": row.description, "speed": row.speed, "seed": row.seed,
         "registrationOpen": row.registration_open,
     });
     record_change(transaction, id, "created", actor, None, Some(after)).await?;
@@ -710,6 +724,20 @@ pub(crate) async fn apply_universe_change(
                 "season",
                 Value::Null,
                 json!({"ladderId":ladder_id,"price":price,"launchAt":start,"paidBoosts":current.paid_boosts}),
+            )
+        }
+        UniverseChange::Description(proposed) => {
+            let description = public_description(proposed)?;
+            transaction
+                .execute(
+                    "UPDATE universes SET description = $2, updated_at = now() WHERE id = $1",
+                    &[&id, &description],
+                )
+                .await?;
+            (
+                "description",
+                json!(current.description),
+                json!(description),
             )
         }
         UniverseChange::Rename(proposed) => {
@@ -847,7 +875,7 @@ async fn universe_rows<C: GenericClient + Sync>(
     // Number 0 stands for the universes on other shards.
     let rows = client
         .query(
-            "SELECT id, name, speed, registration_open AND season_access(id,0)<>'ended' AS registration_open, approval_required, signup_announcement, state, seed,
+            "SELECT id, name, description, speed, registration_open AND season_access(id,0)<>'ended' AS registration_open, approval_required, signup_announcement, state, seed,
                     paid_boosts_policy(id) AS paid_boosts, season_details(id) AS season,
                     COALESCE((SELECT jsonb_object_agg(parameter_key, effective::jsonb)
                        FROM config_parameters AS p
@@ -883,6 +911,7 @@ async fn universe_rows<C: GenericClient + Sync>(
                 name: row.get("name"),
                 speed: row.get("speed"),
                 approval_required: row.get("approval_required"),
+                description: row.get("description"),
                 signup_announcement: row.get("signup_announcement"),
                 paid_boosts: row.get("paid_boosts"),
                 public_rules: row.get("public_rules"),

@@ -298,7 +298,7 @@ async fn registration_rules_are_effective_public_gameplay_values_only() {
     db.client()
         .await
         .batch_execute(
-            r#"UPDATE universes SET fleet_speed_multiplier_milli=1250,
+            r#"UPDATE universes SET fleet_speed_multiplier_milli=1250, description=E'Explore\nArgo & beyond',
                    game_settings = game_settings || '{"research.time_multiplier":"0.75",
                    "resources.starting_metal":"750","admin.private":"hidden-token"}'::jsonb
                WHERE id=1;
@@ -315,6 +315,7 @@ async fn registration_rules_are_effective_public_gameplay_values_only() {
             &body["data"][0]
         };
         let rules = &world["rules"];
+        assert_eq!(world["description"], "Explore\nArgo & beyond");
         assert_eq!(world["fleetFactor"], 1.25);
         assert_eq!(rules["research.time_multiplier"], 0.75);
         assert_eq!(rules["resources.starting_metal"], 750);

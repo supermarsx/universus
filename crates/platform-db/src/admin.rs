@@ -261,6 +261,7 @@ pub enum StaffChange {
     },
     CreateUniverse {
         name: String,
+        description: String,
         speed: i64,
         registration_open: bool,
         seed: Option<i64>,
@@ -425,6 +426,7 @@ impl StaffChange {
             Self::CreateUniverse { .. } => "universe.create",
             Self::ChangeUniverse { change, .. } => match change {
                 UniverseChange::Rename(_) => "universe.rename",
+                UniverseChange::Description(_) => "universe.description",
                 UniverseChange::Seed(_) => "universe.seed",
                 UniverseChange::Speed { .. } => "universe.speed",
                 UniverseChange::SignupPolicy { .. } | UniverseChange::Registration(_) => {
@@ -977,6 +979,7 @@ impl StaffChange {
             Self::RestoreSetting { change_id } => settings::restore(work, *change_id).await,
             Self::CreateUniverse {
                 name,
+                description,
                 speed,
                 registration_open,
                 seed,
@@ -987,7 +990,7 @@ impl StaffChange {
                     registration_open: *registration_open,
                     seed: *seed,
                 };
-                settings::create_universe(work, &input).await
+                settings::create_universe(work, &input, description).await
             }
             Self::ChangeUniverse {
                 universe_id,

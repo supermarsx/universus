@@ -579,7 +579,7 @@
 
   // Match the explicit public projection on /api/universe. Unknown keys never
   // become labels or content, even during a rolling upgrade.
-  function registrationRules(item) {
+  function registrationRules(item, showDescription = true) {
     const rules = item.rules || {};
     const label = key => key === 'created' ? t('public.intro.created') : t(`public.rules.${key}`);
     const number = new Intl.NumberFormat(language, { maximumFractionDigits: 6 });
@@ -699,6 +699,7 @@
       group.rows.push(row(key, amount(key, value, unit)));
     }
     return `<summary>${escapeHtml(label('title'))} · <bdi>${escapeHtml(item.name)}</bdi></summary>
+      ${showDescription && item.description ? `<p class="world-description" dir="auto">${escapeHtml(item.description)}</p>` : ''}
       <dl>${entry.join('')}</dl><p class="field-hint">${escapeHtml(label('note'))}</p>
       ${groups.filter(section => section.rows.length).map(section => `<details><summary>${escapeHtml(section.title)}</summary><dl>${section.rows.join('')}</dl></details>`).join('')}`;
   }
@@ -728,7 +729,8 @@
       ['build_time', rules['buildings.time_multiplier']], ['research_time', rules['research.time_multiplier']]
     ].filter(([, value]) => Number.isFinite(value));
     return `<header class="intro-world">
-      <div><p class="intro-kicker">${escapeHtml(t('public.intro.latest'))}</p><h2 id="latest-title"><bdi>${escapeHtml(item.name)}</bdi></h2></div>
+      <div><p class="intro-kicker">${escapeHtml(item.launchPending ? t('public.intro.upcoming') : t('public.intro.latest'))}</p><h2 id="latest-title"><bdi>${escapeHtml(item.name)}</bdi></h2></div>
+      ${item.description ? `<p class="world-description" dir="auto">${escapeHtml(item.description)}</p>` : ''}
       <dl><div><dt>${label('players')}</dt><dd>${escapeHtml(number.format(item.playerCount))}</dd></div>
         ${date ? `<div><dt>${item.launchAt == null ? escapeHtml(t('public.intro.created')) : label('launch')}</dt><dd>${escapeHtml(date)}</dd></div>` : ''}
       </dl></header>
@@ -737,14 +739,32 @@
         ${item.registrationOpen ? `<a href="/register?universe=${item.id}">${escapeHtml(status)} <span aria-hidden="true">↗</span></a>` : `<span>${escapeHtml(status)}</span>`}
         ${entry.length ? `<span>${entry.join(' · ')}</span>` : ''}
       </div>
-      <details class="signup-rules">${registrationRules(item)}</details>`;
+      <details class="signup-rules">${registrationRules(item, false)}</details>`;
   }
 
   async function showLatestUniverse(card) {
-    const result = await captureApi('/api/universe');
-    const world = result.ok && Array.isArray(result.value) && latestUniverse(result.value);
-    if (!world) return;
-    card.innerHTML = universeSpotlight(world);
+    const result = await captureApi('/api/universe', { fresh: true });
+    if (!result.ok || !Array.isArray(result.value)) return;
+    const scheduled = result.value.filter(item => item?.state === 'online' && item.launchPending
+      && Number.isFinite(item.launchAt) && Number.isSafeInteger(item.id) && item.id > 0 && typeof item.name === 'string')
+      .sort((a, b) => a.launchAt - b.launchAt || a.id - b.id);
+    const world = latestUniverse(result.value.filter(item => !item?.launchPending)) || scheduled.shift();
+    if (!world) {
+      card.hidden = true;
+      if (card._spotlight) { card.innerHTML = ''; delete card._spotlight; }
+      return;
+    }
+    const notices = scheduled.map(item => `<article>
+      <div><strong dir="auto">${escapeHtml(item.name)}</strong>
+        <time>${escapeHtml(formatDateTime(item.launchAt * 1000))}</time></div>
+      ${item.registrationOpen ? `<a href="/register?universe=${item.id}">${escapeHtml(t('public.register.reserve'))} ↗</a>` : `<span>${escapeHtml(t('public.intro.closed'))}</span>`}
+      <details class="signup-rules">${registrationRules(item)}</details>
+    </article>`).join('');
+    const markup = universeSpotlight(world) + (notices ? `<section class="intro-launches"><h3>${escapeHtml(t('public.intro.upcoming'))}</h3>${notices}</section>` : '');
+    if (card._spotlight !== markup) {
+      card.innerHTML = markup;
+      card._spotlight = markup;
+    }
     card.hidden = false;
   }
 
@@ -1030,6 +1050,12 @@
     });
     $$('[data-still-loading]').forEach((node) => node.remove());
     $$('[data-providers]').forEach(wireProviders);
-    $$('[data-newest-universe]').forEach(showLatestUniverse);
+    $$('[data-newest-universe]').forEach(card => {
+      showLatestUniverse(card);
+      const timer = setInterval(() => {
+        if (!card.isConnected) return clearInterval(timer);
+        if (!document.hidden && !card.matches(':focus-within') && !card.querySelector('details[open]')) showLatestUniverse(card);
+      }, 60000);
+    });
   }
 

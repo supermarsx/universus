@@ -1,4 +1,5 @@
 {
+  "public.intro.upcoming": "Bevorstehende Starts",
   "public.intro.latest": "Neuestes Universum",
   "public.intro.created": "Erstellt",
   "public.intro.closed": "Anmeldung geschlossen",
@@ -6,6 +7,7 @@
   "public.home.lead": "Baue sie aus, schicke deine Flotte los und finde Verbündete in einer Galaxie, die du mit anderen Spielern teilst. Gespielt wird in deinem Browser.",
   "public.home.register": "Konto erstellen",
   "public.home.login": "Anmelden",
+  "public.home.yard_speed": "Schiffbautempo",
   "public.home.colony": "Kolonien ausbauen",
   "public.home.colony_text": "Errichte Minen, versorge sie mit Energie und schalte neue Technologien frei. Gebaut wird auch, während du weg bist.",
   "public.home.fleet": "Flotten befehligen",

@@ -1,4 +1,5 @@
 {
+  "public.intro.upcoming": "Próximas aberturas",
   "public.intro.latest": "Universo mais recente",
   "public.intro.created": "Criação",
   "public.intro.closed": "Inscrições encerradas",
@@ -6,6 +7,7 @@
   "public.home.lead": "Fá-la crescer, lança a tua frota e encontra aliados numa galáxia partilhada com outros jogadores. Joga-se no navegador.",
   "public.home.register": "Criar conta",
   "public.home.login": "Iniciar sessão",
+  "public.home.yard_speed": "Velocidade de construção naval",
   "public.home.colony": "Desenvolve colónias",
   "public.home.colony_text": "Constrói minas, dá-lhes energia e desbloqueia novas tecnologias. As obras continuam mesmo quando não estás.",
   "public.home.fleet": "Comanda frotas",

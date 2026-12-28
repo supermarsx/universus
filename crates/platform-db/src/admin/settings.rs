@@ -170,6 +170,7 @@ pub(super) async fn restore(work: &Work<'_>, change_id: i64) -> Result<Done, Sta
 fn describe(row: &UniverseRow) -> Value {
     json!({
         "name": row.name,
+        "description": row.description,
         "state": row.state.as_str(),
         "speed": row.speed,
         "fleetSpeedMultiplierMilli": row.fleet_speed_multiplier_milli,
@@ -203,9 +204,10 @@ async fn universe_actor(work: &Work<'_>) -> Result<UniverseActor, StaffError> {
 pub(super) async fn create_universe(
     work: &Work<'_>,
     input: &UniverseCreateInput,
+    description: &str,
 ) -> Result<Done, StaffError> {
     let actor = universe_actor(work).await?;
-    let row = apply_universe_creation(work.transaction, input, actor).await?;
+    let row = apply_universe_creation(work.transaction, input, description, actor).await?;
     let mut after = describe(&row);
     after["createdUniverseId"] = row.id.into();
     Ok(Done::new(json!({}), after))

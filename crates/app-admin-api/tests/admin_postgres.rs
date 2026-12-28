@@ -1682,6 +1682,50 @@ async fn act_014_and_015_universes_are_created_maintained_and_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn universe_description_is_public_text_with_an_independent_audit() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let before = site.read("/api/admin/universes", &boss).await;
+    assert_eq!(before["universes"][0]["description"], "");
+    let created = site.change(
+        "POST /api/admin/universes",
+        &boss,
+        json!({"name":"Argo", "description":"  First line\r\nNext  ", "speed":2, "registrationOpen":false}),
+    ).await;
+    let id = created["createdUniverseId"].as_i64().unwrap();
+    assert_eq!(created["description"], "First line\nNext");
+    let route = format!("PATCH /api/admin/universes/{id}");
+    let update = |description: &str| json!({"change":"description","description":description});
+    assert_eq!(
+        site.call(&route, &helper, Some(command(update("Hidden"))))
+            .await
+            .0,
+        403
+    );
+    site.refused(&route, &boss, update(&"X".repeat(1001))).await;
+    site.refused(&route, &boss, update("Control\u{001f}character"))
+        .await;
+    let description = "Open galaxy\n& exploration";
+    let edited = site.change(&route, &boss, update(description)).await;
+    assert_eq!(edited["description"], description);
+    assert_eq!(edited["registrationOpen"], false);
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "universe.description");
+    assert_eq!(audit.before["description"], "First line\nNext");
+    assert_eq!(audit.after["description"], description);
+    let listed = site.read("/api/admin/universes", &boss).await;
+    let rows = listed["universes"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().find(|row| row["id"] == id).unwrap()["description"],
+        description
+    );
+    assert_eq!(rows[0]["description"], "");
+    let cleared = site.change(&route, &boss, update("")).await;
+    assert_eq!(cleared["description"], "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn universe_rename_keeps_identity_and_audits_the_name() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;
@@ -1832,7 +1876,7 @@ async fn adm_018_the_dashboard_counts_what_is_there() {
          VALUES ('late', '{{}}', now() - INTERVAL '1 hour'), ('soon', '{{}}', now());
          INSERT INTO scheduled_tasks (task_type, payload, run_at, status, last_error)
          VALUES ('late', '{{}}', now(), 'failed', 'broken');
-         UPDATE auth_sessions SET last_used_at = now() - INTERVAL '1 hour'
+         UPDATE auth_sessions SET created_at = now() - INTERVAL '1 hour', last_used_at = now()
          WHERE user_id = {};",
         ada.planet_id, cara.id
     ))
@@ -1858,7 +1902,7 @@ async fn adm_018_the_dashboard_counts_what_is_there() {
         (
             "/online",
             "SELECT COUNT(DISTINCT user_id) FROM auth_sessions
-             WHERE revoked_at IS NULL AND last_used_at > now() - INTERVAL '5 minutes'",
+             WHERE revoked_at IS NULL AND COALESCE(last_interaction_at,created_at) > now() - INTERVAL '5 minutes'",
         ),
         ("/registeredToday", "SELECT COUNT(*) FROM users"),
         ("/banned", "SELECT COUNT(*) FROM users WHERE is_banned"),

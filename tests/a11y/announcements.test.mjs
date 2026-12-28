@@ -1,11 +1,11 @@
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens', 'base', 'shell', 'components', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n')
-  .replace('static:archivo.woff2', 'data:font/woff2;base64,' + readFileSync(new URL('../../crates/app-web-frontend/static/fonts/archivo.woff2', import.meta.url)).toString('base64'));
+const css = withFonts(['tokens', 'base', 'shell', 'components', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n'));
 const client = name => read('src/client/' + name + '.js');
 const part = (name, start, end) => client(name).split(start)[1].split(end)[0];
 const source = client('social/announcements');
@@ -56,9 +56,11 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
     const tabStrip${part('social/shared','const tabStrip','const panelHead')}
     function registrationRules${part('auth','function registrationRules','// Use only the same public projection')}
     ${source}
+    window.launchSample=announcementCard({kind:'launch',id:'n',title:'Nova <img>',message:'Test <img>',endsAt:1900000000},true);
     watchAnnouncements();
     window.show=async()=>{ $('main').dataset.view='announcements'; await loadAnnouncements($('main')); };
   })()`);
+  assert.match(await page.js('launchSample'), /Nova &lt;img&gt;.*Test &lt;img&gt;.*Launch 1900000000/s);
   const badge = 'Array.from(document.querySelectorAll(".nav-unread .sr-only"),b=>b.textContent.trim())';
   assert.deepEqual(await page.js(badge), ['2 unread','2 unread']);
   await page.js('show()');

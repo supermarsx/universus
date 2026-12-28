@@ -1,4 +1,5 @@
 {
+  "public.intro.upcoming": "Prossime aperture",
   "public.intro.latest": "Universo più recente",
   "public.intro.created": "Creazione",
   "public.intro.closed": "Registrazioni chiuse",
@@ -6,6 +7,7 @@
   "public.home.lead": "Falla crescere, lancia la tua flotta e trova alleati in una galassia condivisa con altri giocatori. Si gioca nel browser.",
   "public.home.register": "Crea account",
   "public.home.login": "Accedi",
+  "public.home.yard_speed": "Velocità di costruzione navale",
   "public.home.colony": "Fai crescere le colonie",
   "public.home.colony_text": "Costruisci miniere, forniscile di energia e sblocca nuove tecnologie. La costruzione continua anche mentre non ci sei.",
   "public.home.fleet": "Comanda le flotte",

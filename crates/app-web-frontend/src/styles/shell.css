@@ -415,18 +415,53 @@ body { padding-block-end: var(--notice-room, 0px); }
 .public-header { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem clamp(1rem, 4vw, 3rem); }
 .public-header nav { display: flex; align-items: center; gap: 1.1rem; }
 .public-header nav a:not(.button) { color: var(--text); }
-/* The planet, with shade above for the links and below for the page. */
+/* A viewport crop, independent of the height of the translated page. */
 .landing-page {
-  --art: url(static:first-light.webp);
-  --art-height: clamp(36rem, 54vw, 72rem);
-  --art-place: 44%;
-  background:
-    linear-gradient(90deg, var(--intro-shade), var(--intro-fade) min(29rem, 43%), transparent 68%) 0 0 / 100% var(--art-height) no-repeat,
-    linear-gradient(var(--shade), transparent) 0 0 / 100% 7rem no-repeat,
-    linear-gradient(transparent 55%, var(--void) 99%) 0 0 / 100% calc(var(--art-height) + 1px) no-repeat,
-    var(--art) var(--art-place) 0 / max(100%, var(--art-height) * 2) auto no-repeat,
-    var(--void);
+  isolation: isolate;
+  --art-place: 26%;
 }
+.landing-page::before, .landing-page::after, .landing-light {
+  content: ""; pointer-events: none; position: fixed; inset: 0; z-index: -1;
+}
+.landing-page::before {
+  z-index: -3;
+  background: url(static:first-light.webp) var(--art-place) center / cover no-repeat;
+}
+.landing-page::after {
+  background:
+    linear-gradient(90deg, var(--intro-shade), var(--intro-fade) 32%, transparent 62%),
+    linear-gradient(var(--shade), transparent) 0 0 / 100% 7rem no-repeat,
+    linear-gradient(transparent 55%, var(--intro-shade) 99%);
+}
+/* Both light passes share the photograph's exact cover rectangle. Only
+   emission intensity varies. The nozzles, bridge and escorts stay fixed. */
+.landing-light { z-index: -2; overflow: hidden; container-type: size; mix-blend-mode: screen; }
+.landing-light::before, .landing-light::after {
+  position: absolute; width: max(100%, 200cqh); aspect-ratio: 2;
+  left: var(--art-place); top: 50%; translate: calc(-1 * var(--art-place)) -50%;
+}
+:root[data-motion="full"] .landing-light::before {
+  content: "";
+  background:
+    radial-gradient(ellipse 2.2% 5.2% at 39.55% 52.9%, white, var(--fx-arc-2) 20%, transparent 96%),
+    radial-gradient(ellipse 2.2% 5.2% at 43.6% 59.6%, white, var(--fx-arc-2) 20%, transparent 96%),
+    radial-gradient(ellipse 1.8% 4.5% at 40.4% 61.3%, white, var(--fx-arc-3) 24%, transparent 96%),
+    radial-gradient(ellipse 8.5% 2.25% at 37.6% 53.8%, var(--fx-arc-1), transparent),
+    radial-gradient(ellipse 9.5% 2.65% at 39% 61.4%, var(--fx-arc-1), transparent);
+  animation: landing-drive 3.8s ease-in-out infinite alternate;
+}
+:root[data-motion="full"] .landing-light::after {
+  content: "";
+  background:
+    radial-gradient(ellipse 1.8% 1.2% at 70.3% 34.6%, var(--fx-arc-8), transparent),
+    radial-gradient(ellipse 1.8% 1.2% at 78.1% 57%, var(--fx-arc-8), transparent),
+    radial-gradient(ellipse 2.3% 1% at 53.9% 40.6%, var(--fx-core-8), transparent),
+    radial-gradient(ellipse 1.5% 1.4% at 63.1% 55.8%, var(--fx-fire-11), transparent),
+    radial-gradient(ellipse 9% 8% at 91.4% 8%, var(--fx-core-4), transparent);
+  animation: landing-glint 6.7s ease-in-out infinite alternate;
+}
+@keyframes landing-drive { 0%, 62% { opacity: .09; } 39% { opacity: .35; } 100% { opacity: .43; } }
+@keyframes landing-glint { from { opacity: .03; } to { opacity: .46; } }
 /* The still picture: stars, and the planet in the same place as in `layout` of
    `sky.js`. Its square is 1.12 times as wide as the planet. */
 .auth-page {
@@ -443,6 +478,12 @@ body { padding-block-end: var(--notice-room, 0px); }
   background:
     url(static:sky-still-globe.webp) var(--globe-x) var(--globe-y) / calc(var(--globe) * 1.12) auto no-repeat,
     url(static:sky-still.webp) 50% 0 / cover no-repeat;
+}
+/* The first frame of the renderer at 3840 × 2160. On portrait screens keep
+   the independent planet and star layers so the globe stays beside the form. */
+@media (min-aspect-ratio: 4/3) and (max-aspect-ratio: 21/9) and (min-width: 90rem),
+       (min-aspect-ratio: 4/3) and (max-aspect-ratio: 21/9) and (min-width: 60rem) and (min-resolution: 1.5dppx) {
+  .auth-page::before { background: url(static:sky-uhd.webp) 80% 76% / cover no-repeat; }
 }
 @media (max-width: 47.99rem) {
   .auth-page { --globe: 154vw; --globe-x: calc(70vw - var(--globe) * .56); --globe-y: calc(66.5vh - var(--globe) * .06); }
@@ -462,11 +503,19 @@ body { padding-block-end: var(--notice-room, 0px); }
 .landing-hero .button { min-width: 8rem; min-height: 3rem; }
 .landing-hero h1 { font-size: clamp(2.35rem, 4.7vw, 4.6rem); font-stretch: 101%; letter-spacing: -.048em; font-weight: 650; line-height: 1.01; }
 .landing-hero p { margin-block: 1.1rem 1.6rem; font-size: clamp(1rem, 1.25vw, 1.15rem); color: var(--text); max-width: 39ch; }
-.landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin-block-start: 2rem; }
-.landing-features li { min-width: 0; padding-block-start: 1.15rem; border-block-start: 1px solid var(--line); }
-.landing-features .icon { color: var(--sun); width: 1.5rem; height: 1.5rem; vertical-align: middle; margin-inline-end: .7rem; }
-.landing-features h2 { display: inline; vertical-align: middle; }
-.landing-features p { color: var(--muted); margin-block-start: .55rem; }
+.landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.85rem, 2vw, 1.65rem); margin-block-start: 2rem; list-style: none; padding: 0; }
+.landing-features li { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.sample-art { position: relative; aspect-ratio: 2.25; background: var(--deck); }
+.sample-art img { width: 100%; height: 100%; position: absolute; object-fit: cover; }
+.sample-art span { position: absolute; top: .7rem; inset-inline-end: .7rem; padding: .18rem .55rem; background: var(--deck); color: var(--text); border-radius: var(--radius); font-size: var(--text-s); }
+.sample-content { padding: clamp(1rem, 1.6vw, 1.4rem); overflow-wrap: anywhere; }
+.sample-content h2 { font-size: var(--text-s); color: var(--sun); margin-bottom: .28rem; }
+.sample-content strong { font-size: 1.35rem; letter-spacing: -.02em; }
+.sample-content dl { display: flex; flex-wrap: wrap; gap: .6rem 1rem; justify-content: space-between; margin-block: .9rem; padding-block: .8rem; border-block: 1px solid var(--line); }
+.sample-content dt { font-size: var(--text-s); color: var(--muted); }
+.sample-content dd { font-variant-numeric: tabular-nums; margin: .2rem 0 0; font-weight: 600; }
+.sample-content b { color: var(--sun-bright); }
+.sample-content p { color: var(--muted); line-height: 1.5; }
 .login-pair {
   width: min(88%, 74rem); margin: clamp(1rem, 5vh, 5rem) auto 2rem;
   display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 27rem);
@@ -499,7 +548,15 @@ body { padding-block-end: var(--notice-room, 0px); }
 }
 .intro-kicker { color: var(--ice); font-size: var(--text-xs); font-weight: 640; letter-spacing: .12em; text-transform: uppercase; }
 .intro-world h2 { font-size: clamp(1.4rem, 3vw, 1.85rem); letter-spacing: -.025em; }
+.world-description { white-space: pre-line; overflow-wrap: anywhere; color: var(--text); line-height: 1.5; }
+.intro-world .world-description { grid-column: 1 / -1; max-block-size: 7.5em; overflow: auto; }
 .intro-world dl { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .55rem 1.5rem; }
+.intro-launches { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 1rem; }
+.intro-launches h3 { font-size: var(--text-s); color: var(--sun); }
+.intro-launches article { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem 1rem; padding-top: .75rem; }
+.intro-launches article > div { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
+.intro-launches time { display: block; font-size: var(--text-s); color: var(--muted); }
+.intro-launches details { flex-basis: 100%; }
 .newest-universe dt { color: var(--muted); font-size: var(--text-s); line-height: 1.25; }
 .newest-universe dd { font-weight: 610; margin-block-start: .15rem; }
 .intro-rates { display: grid; gap: .8rem; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: .9rem; border-block: 1px solid var(--line); }
@@ -625,7 +682,8 @@ body { padding-block-end: var(--notice-room, 0px); }
   .tab-bar ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .tab-bar .nav-link { width: 100%; flex-direction: column; justify-content: center; gap: .15rem; min-height: 3.5rem; padding: .3rem .1rem; font-size: .6875rem; font-stretch: var(--narrow); border-radius: 0; }
   .tab-bar .nav-link.active { background: none; box-shadow: inset 0 2px var(--sun); }
-  .landing-page { --art-height: 23rem; --art-place: 84%; background-image: linear-gradient(transparent, transparent), linear-gradient(var(--shade), transparent), linear-gradient(transparent 46%, var(--void) 97%), var(--art); }
+  .landing-page { --art-place: 45%; }
+  .landing-page::after { background: linear-gradient(var(--shade), transparent 18%, var(--intro-fade) 34%, var(--intro-shade) 67%); }
   .landing { padding-block-start: 14rem; }
   .landing-features { grid-template-columns: 1fr; gap: 1.5rem; }
   .landing-hero { min-height: auto; }

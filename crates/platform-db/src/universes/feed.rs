@@ -27,6 +27,12 @@ impl Database {
                 &format!(
                     "SELECT account.universe_feed_seen, w.id, w.announcement_history,
                     w.signup_announcement, w.maintenance_notice, w.landing_notice,
+                    (SELECT jsonb_agg(upcoming ORDER BY upcoming.launch, upcoming.id) FROM (
+                        SELECT u.id, u.name, u.description, unix_seconds(u.launch_at) AS launch
+                          FROM universes u
+                         WHERE u.id > 0 AND u.state = 'online' AND u.launch_at > statement_timestamp()
+                         ORDER BY u.launch_at, u.id LIMIT 50
+                    ) upcoming) AS launches,
                     unix_seconds(w.landing_until) AS deadline,
                     unix_seconds(w.maintenance_started_at) AS maintenance_start,
                     (SELECT jsonb_agg(visible ORDER BY visible.starts DESC,visible.id DESC) FROM (
@@ -54,7 +60,8 @@ impl Database {
                        start: &Value,
                        end: &Value,
                        version: &Value| {
-            if !message.as_str().is_some_and(|s| !s.trim().is_empty())
+            if kind != "launch"
+                && !message.as_str().is_some_and(|s| !s.trim().is_empty())
                 && !message.as_object().is_some_and(|m| {
                     m.values()
                         .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
@@ -81,6 +88,24 @@ impl Database {
                 &notice["startsAt"],
                 &null,
                 &notice["version"],
+            );
+        }
+        // Derive notices from public schedules. Moving the date invalidates
+        // earlier acknowledgements and cancellation removes the notice.
+        let launches: Option<Value> = row.get("launches");
+        for world in launches
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            add(
+                "launch",
+                &world["name"],
+                &world["description"],
+                &null,
+                &world["launch"],
+                &world["id"],
             );
         }
         let events: Option<Value> = row.get("events");

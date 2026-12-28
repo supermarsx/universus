@@ -208,6 +208,7 @@ struct UniverseSummary {
     speed: i32,
     state: &'static str,
     player_count: i64,
+    description: String,
     /// Whether a new account can join now.
     signup_announcement: String,
     approval_required: bool,
@@ -249,6 +250,7 @@ impl From<UniverseRow> for UniverseSummary {
             fleet_factor: f64::from(row.fleet_speed_multiplier_milli) / 1_000.0,
             paid_boosts: row.paid_boosts.clone(),
             season: row.season.clone(),
+            description: row.description.clone(),
             signup_announcement: row.signup_announcement.clone(),
             approval_required: row.approval_required,
             created_at: row.created_at,
@@ -1115,6 +1117,31 @@ mod tests {
         assert_eq!(live.len(), 1);
         assert_eq!(live[0]["message"], "Visible");
         assert!(live[0].get("playerIds").is_none());
+        sql.batch_execute(
+            "INSERT INTO universes(name,speed,registration_open,state,launch_at)
+          VALUES ('Nova',2,false,'online',now()+interval '2 days')",
+        )
+        .await
+        .unwrap();
+        let (_, future) = send(&app, "GET", path, Value::Null).await;
+        let launch = &future["data"]["announcements"][1];
+        assert_eq!(launch["kind"], "launch");
+        assert_eq!(launch["title"], "Nova");
+        assert_eq!(launch["unread"], true);
+        let (_, read_back) = send(&app, "POST", read, json!({"ids":[launch["id"]]})).await;
+        assert_eq!(read_back["data"]["unread"], 1);
+        sql.batch_execute(
+            "UPDATE universes SET launch_at=now()+interval '3 days' WHERE name='Nova'",
+        )
+        .await
+        .unwrap();
+        let (_, changed) = send(&app, "GET", count, Value::Null).await;
+        assert_eq!(changed["data"]["unread"], 2);
+        sql.batch_execute("UPDATE universes SET launch_at=NULL WHERE name='Nova'")
+            .await
+            .unwrap();
+        let (_, canceled) = send(&app, "GET", count, Value::Null).await;
+        assert_eq!(canceled["data"]["unread"], 1);
         let mismatch = UniverseActor {
             user_id: ada,
             universe_id: Some(2),

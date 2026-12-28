@@ -8,7 +8,8 @@
 
   function startSky() {
     const address = meta('sky');
-    if (!address) return;
+    const landing = !address && document.body.classList?.contains('landing-page');
+    if (!address && !landing) return;
     const plain = ['(prefers-contrast: more)', '(forced-colors: active)'].map((wish) => window.matchMedia(wish));
     const refused = () => plain.some(({ matches }) => matches) || navigator.connection?.saveData === true;
     let choice = motionChoice.get();
@@ -26,11 +27,21 @@
     function follow() {
       if (over) return;
       const moves = !refused() && !empty() && document.visibilityState === 'visible' && !still();
-      if (moves && !asked) void load();
       offerPause();
       button.textContent = still() ? t('public.sky.play') : t('public.sky.pause');
       button.dataset.playing = String(!still());
       button.hidden = refused() || empty();
+      if (landing) {
+        if (moves && !canvas) {
+          canvas = document.createElement('div');
+          canvas.className = 'landing-light';
+          canvas.setAttribute('aria-hidden', 'true');
+          document.body.prepend(canvas);
+        }
+        if (canvas) canvas.hidden = !moves;
+        return;
+      }
+      if (moves && !asked) void load();
       if (!scene) return;
       // More contrast is wanted: back to the still picture. Otherwise it stops where it is.
       canvas?.classList.toggle('is-live', !refused());

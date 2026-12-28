@@ -100,6 +100,7 @@ async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>)
             })).collect::<Vec<_>>(),
             "id": universe.id,
             "name": universe.name,
+            "description": universe.description,
             "state": universe.state.as_str(),
             "speed": universe.speed,
             "fleetSpeedMultiplierMilli": universe.fleet_speed_multiplier_milli,
@@ -118,6 +119,8 @@ async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>)
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CreateBody {
     name: String,
+    #[serde(default)]
+    description: String,
     speed: i64,
     registration_open: bool,
     seed: Option<i64>,
@@ -134,6 +137,7 @@ async fn create(
     let created = change(&state.database, &staff.actor, body, |body: CreateBody| {
         Ok(StaffChange::CreateUniverse {
             name: body.name,
+            description: body.description,
             speed: body.speed,
             registration_open: body.registration_open,
             seed: body.seed,
@@ -169,6 +173,9 @@ enum UpdateBody {
     },
     Rename {
         name: String,
+    },
+    Description {
+        description: String,
     },
     Seed {
         seed: i64,
@@ -218,6 +225,7 @@ async fn update(
                     UniverseChange::Season { ladder_id, price }
                 }
                 UpdateBody::Rename { name } => UniverseChange::Rename(name),
+                UpdateBody::Description { description } => UniverseChange::Description(description),
                 UpdateBody::Seed { seed } => UniverseChange::Seed(seed),
                 UpdateBody::Speed {
                     speed: None,

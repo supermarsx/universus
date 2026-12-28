@@ -54,16 +54,18 @@
       signup: t('social.feed.signup'), merge: t('social.notice_type.universe_merged'),
       maintenance: t('social.feed.maintenance'), event: t('social.feed.event')
     })[item.kind] || t('social.feed.announcement');
+    const launch = item.kind === 'launch';
     const title = announcementMessage(item.title) || kind;
+    const copy = announcementMessage(item.message);
     const mark = item.unread && writable
       ? `<button type="button" class="secondary compact-button" data-feed-read="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('social.notices.read_named', { title }))}">${escapeHtml(t('social.notices.read'))}</button>` : '';
     return `<article class="panel feed-item${item.unread ? ' is-unread' : ''}" data-entry="${escapeHtml(item.id)}" tabindex="-1">
       <header>${icon(item.kind === 'event' ? 'star' : 'info')}<h3 dir="auto">${escapeHtml(title)}</h3>
         ${item.unread ? statusChip(t('social.messages.unread'), 'good') : ''}</header>
-      <p class="feed-copy" dir="auto">${escapeHtml(announcementMessage(item.message))}</p>
-      <footer>${title !== kind ? `<span>${escapeHtml(kind)}</span>` : ''}
+      ${copy ? `<p class="feed-copy" dir="auto">${escapeHtml(copy)}</p>` : ''}
+      <footer>${launch ? `<span>${escapeHtml(t('public.intro.upcoming'))}</span>` : title !== kind ? `<span>${escapeHtml(kind)}</span>` : ''}
         ${item.startsAt != null ? moment(item.startsAt) : ''}
-        ${item.endsAt != null ? `<span>${escapeHtml(t('social.feed.until'))} ${moment(item.endsAt)}</span>` : ''}
+        ${item.endsAt != null ? `<span>${escapeHtml(launch ? t('public.rules.launch') : t('social.feed.until'))} ${moment(item.endsAt)}</span>` : ''}
         ${mark}</footer></article>`;
   }
 

@@ -605,6 +605,10 @@
   );
   const universeNameField = () => ({ name: 'name', label: t('configuration.name'), min: 3, max: 100,
     check: (name) => [...name.trim()].length < 3 || [...name.trim()].length > 50 ? t('configuration.universes.name_length') : '' });
+  const universeDescriptionField = () => ({
+    name: 'description', label: t('configuration.description'), type: 'area', max: 1000,
+    optional: true, hint: t('configuration.universes.description_hint')
+  });
   const universeAddress = (id) => escapeHtml(`${apiPrefix}/universes?id=${encodeURIComponent(id)}`);
   const universeRegistration = (open) => t(open ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed');
   const fleetSpeed = (row) => fromUnits(row.fleetSpeedMultiplierMilli, 3, true);
@@ -686,6 +690,10 @@
     const button = (action, label, tone) => actButton(action, id, t(label), name, tone);
     const tools = (...buttons) => mergedInto ? '' : `<div class="button-row">${buttons.join('')}</div>`;
     const message = (texts) => escapeHtml(texts?.[language] || texts?.['en-US'] || '');
+    const description = section(t('configuration.description'),
+      row.description ? `<p class="long-text" dir="auto">${escapeHtml(row.description)}</p>` : '',
+      { text: t('configuration.universes.description_hint'),
+        action: mergedInto ? '' : button('description', 'configuration.change') });
     const identity = section(name, facts([
       [t('configuration.universes.state'), universeState(row)],
       [t('configuration.universes.players'), escapeHtml(formatNumber(row.players))],
@@ -716,7 +724,7 @@
       can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
     ));
     const events = !mergedInto && canManagePlayerEvents() ? section(t('configuration.timed.title'), `<a class="button secondary" href="${escapeHtml(apiPrefix)}/seasons?universe=${Number(id)}&amp;tab=events">${escapeHtml(t('configuration.timed.open'))}</a>`, { text: t('configuration.timed.help') }) : '';
-    return back + identity + events + access + settings + universeSeason(row, button);
+    return back + identity + description + events + access + settings + universeSeason(row, button);
   }
 
   // Keep the shared editor's comparison, confirmation, reason and command ID.
@@ -766,7 +774,7 @@
     const several = shards.length > 1;
     const steps = [
       { title: t('configuration.universes.identity'), text: t('configuration.universes.name_length'), fields: [
-        universeNameField(),
+        universeNameField(), universeDescriptionField(),
         ...(several ? [{ name: 'shardId', label: t('configuration.universes.database'), type: 'choice',
           hint: t('configuration.universes.database_hint'), options: shards.filter(shard => shard.takesUniverses)
             .map(shard => [shard.shardId, t('configuration.universes.database_option', { name: shard.shardId, count: shard.players })]) }] : [])
@@ -787,8 +795,8 @@
       values: { speed: 1, registrationOpen: false, ...(several ? { shardId: suggestedShard(shards) } : {}) },
       wire: dialog => guideUniverseCreation(dialog, steps),
       preview: () => `<p class="callout">${escapeHtml(t('configuration.universes.create_text'))}</p>`,
-      request: ({ seed, shardId, ...values }) => ({ path: '/api/admin/universes',
-        body: seed === null ? values : { ...values, seed }, ...(several ? { on: shardOf({ shardId }) } : {}) })
+      request: ({ seed, shardId, description, ...values }) => ({ path: '/api/admin/universes',
+        body: { ...values, ...(description ? { description } : {}), ...(seed === null ? {} : { seed }) }, ...(several ? { on: shardOf({ shardId }) } : {}) })
     };
   }
 
@@ -835,6 +843,11 @@
           </section>`);
           $('[data-created]', target).focus();
         },
+        description: (id) => change(id, {
+          title: t('configuration.description'), fields: [universeDescriptionField()],
+          values: { description: find(id).description || '' }, current: now(id),
+          body: ({ description }) => ({ change: 'description', description: description || '' })
+        }),
         rename: (id) => change(id, {
           title: t('configuration.universes.rename'), fields: [universeNameField()],
           values: { name: find(id).name }, current: now(id),

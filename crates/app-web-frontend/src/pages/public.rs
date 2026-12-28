@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::{AccessLevel, RouteEntry};
 use crate::i18n::{Language, Locale};
-use crate::layout::{back_button, brand, escape, footer, icon, install_line, Document};
+use crate::layout::{back_button, brand, escape, footer, install_line, Document};
 use crate::static_files::url;
 use crate::AppState;
 
@@ -604,7 +604,10 @@ pub(crate) async fn legal_page(
         );
         for field in ["email", "withdrawal"] {
             if let Some(value) = details.get(field).filter(|s| !s.trim().is_empty()) {
-                policy.push_str(&format!(r#"<p class="legal-document" dir="auto">{}</p>"#, escape(value)));
+                policy.push_str(&format!(
+                    r#"<p class="legal-document" dir="auto">{}</p>"#,
+                    escape(value)
+                ));
             }
         }
         policy.push_str(&locale.render(
@@ -735,10 +738,14 @@ pub(crate) async fn home_page(
     Extension(state): Extension<Arc<AppState>>,
     Language(locale): Language,
 ) -> Html<String> {
-    let feature = |name: &str, title: &str, text: &str| {
+    let feature = |title: &str, text: &str, image: &str, name: &str, stats: &str| {
         format!(
-            r#"<li>{}<h2>{{{{{title}}}}}</h2><p>{{{{{text}}}}}</p></li>"#,
-            icon(name)
+            r#"<li>
+  <div class="sample-art"><img src="{image}" alt="" loading="lazy" decoding="async">
+    <span>{{{{commerce.preview.sample}}}}</span></div>
+  <div class="sample-content"><h2>{title}</h2><strong>{name}</strong>
+    <dl>{stats}</dl><p>{text}</p></div>
+</li>"#
         )
     };
     let body = format!(
@@ -751,12 +758,31 @@ pub(crate) async fn home_page(
   {NEWEST_UNIVERSE}
   <ul class="landing-features">{colony}{fleet}{alliance}</ul>
 </main>"#,
-        colony = feature("buildings", "public.home.colony", "public.home.colony_text"),
-        fleet = feature("fleet", "public.home.fleet", "public.home.fleet_text"),
+        colony = feature(
+            "{{public.home.colony}}",
+            "{{public.home.colony_text}}",
+            &crate::objects::example_url("shipyard"),
+            "{{gameplay.building.shipyard}}",
+            r#"<div><dt>{{gameplay.levels.level}}</dt><dd>11 → <b>12</b></dd></div>
+               <div><dt>{{public.home.yard_speed}}</dt><dd>12× → <b>13×</b></dd></div>"#,
+        ),
+        fleet = feature(
+            "{{public.home.fleet}}",
+            "{{public.home.fleet_text}}",
+            &crate::objects::example_url("destroyer"),
+            "{{gameplay.unit.destroyer}}",
+            r#"<div><dt>{{gameplay.spec.attack}}</dt><dd>2 000</dd></div>
+               <div><dt>{{gameplay.spec.shield}}</dt><dd>500</dd></div>
+               <div><dt>{{gameplay.spec.integrity}}</dt><dd>110 000</dd></div>"#,
+        ),
         alliance = feature(
-            "alliance",
-            "public.home.alliance",
-            "public.home.alliance_text"
+            "{{public.home.alliance}}",
+            "{{public.home.alliance_text}}",
+            url("alliance-960.webp"),
+            "[VGR] Vanguard",
+            r#"<div><dt>{{social.rank.position}}</dt><dd><b>#1</b></dd></div>
+               <div><dt>{{social.members}}</dt><dd>30</dd></div>
+               <div><dt>{{social.points}}</dt><dd>842 516 900</dd></div>"#,
         ),
     );
     Html(public_document(&state, locale, "/", "landing-page", &body))
@@ -1161,6 +1187,24 @@ mod tests {
             let (_, html) = page(Request::get(format!("/login?problem={code}"))).await;
             assert!(html.contains(text), "{code}");
             assert!(!html.contains("<script>"), "{code}");
+        }
+    }
+
+    #[tokio::test]
+    async fn landing_examples_use_available_game_art_and_localized_stats() {
+        let (_, html) = page(Request::get("/")).await;
+        assert!(html.contains("Vanguard") && html.contains("13×") && !html.contains("{{"));
+        for src in [
+            crate::objects::example_url("shipyard"),
+            crate::objects::example_url("destroyer"),
+            url("alliance-960.webp").to_string(),
+        ] {
+            assert!(html.contains(&src));
+            let response = crate::build_router_with_state(test_state())
+                .oneshot(Request::get(src).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
         }
     }
 

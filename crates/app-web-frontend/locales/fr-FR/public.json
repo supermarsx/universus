@@ -1,4 +1,5 @@
 {
+  "public.intro.upcoming": "Prochaines ouvertures",
   "public.intro.latest": "Dernier univers",
   "public.intro.created": "Création",
   "public.intro.closed": "Inscriptions fermées",
@@ -6,6 +7,7 @@
   "public.home.lead": "Développez-la, lancez votre flotte et trouvez des alliés dans une galaxie partagée avec d’autres joueurs. Le jeu se joue dans votre navigateur.",
   "public.home.register": "Créer un compte",
   "public.home.login": "Se connecter",
+  "public.home.yard_speed": "Vitesse de construction navale",
   "public.home.colony": "Développez vos colonies",
   "public.home.colony_text": "Construisez des mines, alimentez-les en énergie et accédez à de nouvelles technologies. Les chantiers avancent même en votre absence.",
   "public.home.fleet": "Commandez vos flottes",

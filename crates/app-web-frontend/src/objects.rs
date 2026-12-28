@@ -25,6 +25,11 @@ pub(crate) fn files() -> impl Iterator<Item = (String, &'static [u8])> {
         .map(|(name, bytes)| (format!("object-{}.{}.webp", served(name), *DIGEST), *bytes))
 }
 
+/// Large portraits for server-rendered examples on the public landing page.
+pub(crate) fn example_url(key: &str) -> String {
+    format!("/static/object-{key}-512.{}.webp", *DIGEST)
+}
+
 /// Tiny resource portraits reuse the same files as the resource details.
 pub(crate) fn resource_url(name: &str) -> Option<String> {
     let key = match name {

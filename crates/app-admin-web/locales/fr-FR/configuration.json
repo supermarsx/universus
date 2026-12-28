@@ -295,6 +295,7 @@
   "configuration.settings.recent_caption": "Dernières modifications de tous les réglages",
   "configuration.universes.title": "Univers",
   "configuration.universes.text": "Chaque changement est annoncé aux joueurs concernés.",
+  "configuration.universes.description_hint": "Les joueurs voient ce texte en choisissant un univers. Utilisez jusqu’à 1 000 caractères sans mise en forme. Laissez le champ vide pour masquer la description.",
   "configuration.universes.rename": "Renommer l’univers",
   "configuration.universes.name_length": "Saisissez un nom de 3 à 50 caractères.",
   "configuration.universes.preregistration": "Préinscription",

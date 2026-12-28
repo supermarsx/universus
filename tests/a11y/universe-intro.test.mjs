@@ -1,10 +1,11 @@
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens', 'base', 'shell', 'components'].map(name => read('src/styles/' + name + '.css')).join('\n');
+const css = withFonts(['tokens', 'base', 'shell', 'components'].map(name => read('src/styles/' + name + '.css')).join('\n'));
 const source = read('src/client/auth.js');
 const world = {
   id: 21, state: 'online', registrationOpen: true, launchPending: true, name: 'Andromeda',
@@ -17,10 +18,20 @@ const world = {
 function intro(language, captureApi) {
   const texts = JSON.parse(read('locales/' + language + '/public.json'));
   return new Function('globalThis', 't', 'language', 'escapeHtml', 'formatDateTime', 'captureApi',
-    source + '\nreturn {latestUniverse,universeSpotlight,showLatestUniverse};')({},
+    source + '\nreturn {latestUniverse,universeSpotlight,showLatestUniverse,registrationRules};')({},
     key => { assert.ok(texts[key], language + key); return texts[key]; }, language,
     s => String(s).replaceAll('<', '&lt;'), ms => new Date(ms).toISOString(), captureApi);
 }
+
+test('the same universe description appears once as plain text in each public view', () => {
+  const { universeSpotlight, registrationRules } = intro('en-US');
+  for (const render of [universeSpotlight, registrationRules]) {
+    const html = render({ ...world, description: 'Pacific Rim\\n<img src=x>' });
+    assert.equal(html.split('Pacific Rim').length, 2);
+    assert.ok(html.includes('Pacific Rim\\n&lt;img src=x>'));
+    assert.doesNotMatch(render(world), /world-description/);
+  }
+});
 
 test('latest launch or creation wins and closed worlds cannot hijack registration', () => {
   const { latestUniverse } = intro('en-US');
@@ -28,6 +39,21 @@ test('latest launch or creation wins and closed worlds cannot hijack registratio
   assert.equal(latestUniverse([recent, world, { ...world, id: 98, state: 'closed' }]), world);
   assert.equal(latestUniverse([recent, { ...world, launchAt: 1100000000 }]), recent);
   assert.equal(latestUniverse([{ ...world, state: 'creating' }]), undefined);
+});
+
+test('public launch notices retain the newest live universe, sort future dates, and gate signup', async () => {
+  const card = {hidden:true};
+  const items = [{...world, id:22, name:'Live', launchPending:false, launchAt:null},
+    {...world, id:24, name:'Soon <img>', launchAt:1899000000, registrationOpen:false},
+    {...world, id:25, name:'Secret', state:'creating'}, world];
+  const screen = intro('en-US', async () => ({ok:true, value:items}));
+  await screen.showLatestUniverse(card);
+  assert.match(card.innerHTML, /Live.*Soon &lt;img>.*Andromeda/s);
+  assert.match(card.innerHTML, /register\?universe=21/);
+  assert.doesNotMatch(card.innerHTML, /Secret|register\?universe=24/);
+  items.splice(1);
+  await screen.showLatestUniverse(card);
+  assert.doesNotMatch(card.innerHTML, /Andromeda|Soon/);
 });
 
 test('an unavailable universe list leaves sign-in and the generic signup link alone', async () => {

@@ -1,4 +1,5 @@
 {
+  "public.intro.upcoming": "Upcoming launches",
   "public.intro.latest": "Newest universe",
   "public.intro.created": "Created",
   "public.intro.closed": "Registration closed",
@@ -6,6 +7,7 @@
   "public.home.lead": "Build it up, launch your fleet and find allies in a galaxy shared with other players. It plays in your browser.",
   "public.home.register": "Create account",
   "public.home.login": "Log in",
+  "public.home.yard_speed": "Shipbuilding speed",
   "public.home.colony": "Grow colonies",
   "public.home.colony_text": "Raise mines, power them and unlock new technology. Building goes on while you are away.",
   "public.home.fleet": "Command fleets",
