@@ -34,6 +34,13 @@
 
   let ownId = 0;
   const knowMyself = async () => { ownId = (await whatWaits()).userId; };
+  // The detail endpoint checks the acting session, active role and home shard.
+  // Never infer that exception from a wildcard permission or a matching local id.
+  function mayGrantSelf(row) {
+    return ownId > 0 && row.id === ownId && row.canSelfGrant === true
+      && Array.isArray(row.roles) && row.roles.includes('superadmin')
+      && (!pageShard() || row.shardId == null || String(row.shardId) === pageShard());
+  }
   /** Lists name staff by number. Nobody means that a rule or the system did it. */
   const staff = (id) => {
     if (!id) return say('people.system');

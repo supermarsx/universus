@@ -1,5 +1,5 @@
-//! What staff can give: never to themselves or their household, much of it only
-//! with a second person, and nothing from a price of their own (ACT-020 to
+//! Direct superadmin gifts, household exclusions, review limits
+//! and protection against benefiting from one's own prices (ACT-020 to
 //! ACT-023). The lists below name every route that changes something, so a new one
 //! fails here until somebody has said what it is worth.
 
@@ -36,6 +36,20 @@ const TO_A_PLAYER: &[&str] = &[
     "POST /api/admin/users/:id/buildings",
     "POST /api/admin/users/:id/buildings/cancel",
     "POST /api/admin/users/:id/buildings/queue",
+    "POST /api/admin/users/:id/dark-matter",
+    "POST /api/admin/users/:id/research",
+    "POST /api/admin/users/:id/resources",
+    "POST /api/admin/users/:id/rewards/:entry",
+    "POST /api/admin/users/:id/shop-grant",
+    "POST /api/admin/users/:id/units",
+];
+
+/// Each exception has a successful delivery test below. A new endpoint
+/// must still reject the actor as a target until explicitly covered.
+const DIRECT_GIFTS: &[&str] = &[
+    "POST /api/admin/users/:id/achievements/:entry",
+    "POST /api/admin/users/:id/badges/:entry",
+    "POST /api/admin/users/:id/buildings",
     "POST /api/admin/users/:id/dark-matter",
     "POST /api/admin/users/:id/research",
     "POST /api/admin/users/:id/resources",
@@ -581,7 +595,7 @@ impl Office {
 /// ACT-020. Every route that gives something, on the own account and on that of
 /// somebody of the same household, for the most powerful role there is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn nobody_gives_anything_to_themselves_or_their_household() {
+async fn superadmins_cannot_benefit_household_members_or_self_target_other_actions() {
     let office = Office::open().await;
     let boss = office.staff("Boss", "superadmin").await;
     // The three signs of a household: the mailbox, a declaration, a finding.
@@ -611,7 +625,10 @@ async fn nobody_gives_anything_to_themselves_or_their_household() {
         let chances = office.chances(player, &stranger).await;
         assert_eq!(chances.len(), TO_A_PLAYER.len());
         let before = office.belongings(player).await;
-        for (route, body) in chances {
+        for (pattern, (route, body)) in TO_A_PLAYER.iter().zip(chances) {
+            if player.id == boss.id && DIRECT_GIFTS.contains(pattern) {
+                continue;
+            }
             assert_eq!(
                 office.change(&route, &boss, body).await,
                 (403, json!(refusal)),
@@ -627,7 +644,7 @@ async fn nobody_gives_anything_to_themselves_or_their_household() {
              WHERE result = 'refused' AND refusal IN ('own_account', 'own_household')",
         )
         .await;
-    assert_eq!(logged, 4 * TO_A_PLAYER.len() as i64);
+    assert_eq!(logged, (4 * TO_A_PLAYER.len() - DIRECT_GIFTS.len()) as i64);
 
     // The same requests are fine for somebody else, so the refusals above were
     // not about their form.
@@ -643,6 +660,220 @@ async fn nobody_gives_anything_to_themselves_or_their_household() {
             "{route}: {answer}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn superadmin_direct_self_gifts_apply_but_confiscations_and_peer_grants_do_not() {
+    let office = Office::open().await;
+    let boss = office.staff("Boss", "superadmin").await;
+    let peer = office.staff("Peer", "superadmin").await;
+    let master = office.staff("Master", "game_master").await;
+    let finance = office.staff("Finance", "finance").await;
+    let route = |who: &Account, action: &str| format!("POST /api/admin/users/{}/{action}", who.id);
+    let planet = boss.planet;
+    let stock = |column: &str| format!("SELECT {column}::BIGINT FROM planets WHERE id={planet}");
+    let metal = office.number(&stock("metal")).await;
+    let dm = office.dark_matter(&boss).await;
+    for (action, body) in [
+        ("resources", json!({"planetId":planet,"metal":500})),
+        ("units", json!({"planetId":planet,"units":{"cruiser":3}})),
+        (
+            "research",
+            json!({"technology":"energy_technology","expectedLevel":0,"level":3}),
+        ),
+        (
+            "buildings",
+            json!({"planetId":planet,"building":"robotics_factory","level":4}),
+        ),
+        ("dark-matter", json!({"amount":100})),
+    ] {
+        office.done(&route(&boss, action), &boss, body).await;
+    }
+    assert!(office.number(&stock("metal")).await >= metal + 500);
+    assert_eq!(office.number(&stock("cruiser")).await, 3);
+    assert_eq!(office.number(&stock("robotics_factory")).await, 4);
+    assert_eq!(
+        office
+            .number(&format!(
+                "SELECT energy_technology::BIGINT FROM research WHERE user_id={}",
+                boss.id
+            ))
+            .await,
+        3
+    );
+    assert_eq!(office.dark_matter(&boss).await, dm + 100);
+    let before = office.belongings(&boss).await;
+    for (action, body) in [
+        ("resources", json!({"planetId":planet,"metal":-1})),
+        (
+            "resources",
+            json!({"planetId":planet,"metal":3,"crystal":-1}),
+        ),
+        ("units", json!({"planetId":planet,"units":{"cruiser":-1}})),
+        (
+            "units",
+            json!({"planetId":planet,"units":{"cruiser":-1,"light_fighter":3}}),
+        ),
+        ("dark-matter", json!({"amount":-1})),
+        (
+            "research",
+            json!({"technology":"energy_technology","expectedLevel":3,"level":2}),
+        ),
+        (
+            "buildings",
+            json!({"planetId":planet,"building":"robotics_factory","level":1}),
+        ),
+    ] {
+        assert_eq!(
+            office.change(&route(&boss, action), &boss, body).await,
+            (403, json!("own_account")),
+            "{action}"
+        );
+    }
+    assert_eq!(office.belongings(&boss).await, before);
+    assert_eq!(
+        office
+            .change(
+                &route(&peer, "resources"),
+                &boss,
+                json!({"planetId":peer.planet,"metal":1})
+            )
+            .await,
+        (403, json!("target_outranks"))
+    );
+    for (actor, action, body) in [
+        (
+            &master,
+            "resources",
+            json!({"planetId":master.planet,"metal":5}),
+        ),
+        (
+            &master,
+            "units",
+            json!({"planetId":master.planet,"units":{"cruiser":1}}),
+        ),
+        (&finance, "dark-matter", json!({"amount":5})),
+        (
+            &finance,
+            "shop-grant",
+            json!({"code":"officer-commander","cosmetic":false,"expectedPrice":5000}),
+        ),
+        (&finance, "badges/1", json!({})),
+    ] {
+        assert_eq!(
+            office.change(&route(actor, action), actor, body).await,
+            (403, json!("own_account")),
+            "{action}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn superadmin_self_rewards_and_shop_grants_still_require_applicable_review() {
+    let office = Office::open().await;
+    let boss = office.staff("Boss", "superadmin").await;
+    let id = boss.id;
+    let user = format!("/api/admin/users/{id}");
+    let gifts = format!("GET {user}/gifts");
+    let catalogue = office.done(&gifts, &boss, json!({})).await;
+    let entry = |list: &Value, kind: &str, code: &str| {
+        list[kind]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["code"] == code)
+            .unwrap()
+            .clone()
+    };
+    let start = office.dark_matter(&boss).await;
+    let effect = format!(
+        "SELECT count(*) FROM premium_effects WHERE user_id={id} AND item_code='officer-commander'"
+    );
+    let shop = office
+        .done(
+            &format!("POST {user}/shop-grant"),
+            &boss,
+            json!({"code":"officer-commander","cosmetic":false,"expectedPrice":5000}),
+        )
+        .await;
+    assert_eq!(shop["waiting"], true);
+    assert_eq!(office.number(&effect).await, 0);
+    let decision = |grant: &Value| format!("POST /api/admin/grants/{}/decision", grant["grantId"]);
+    let confirmed = office
+        .done(&decision(&shop), &boss, json!({"approve":true}))
+        .await;
+    assert_eq!(confirmed["approved"], true);
+    assert_eq!(
+        office
+            .number(&format!(
+                "SELECT COUNT(*) FROM staff_audit_log WHERE action='grant.approve'
+         AND actor_user_id={id} AND result='done' AND after_state->>'soleAdmin'='true'"
+            ))
+            .await,
+        1
+    );
+    assert_eq!(office.number(&effect).await, 1);
+    assert_eq!(office.dark_matter(&boss).await, start);
+    let items = [
+        ("achievements", "fleet_admiral"),
+        ("badges", "cadet"),
+        ("rewards", "battle_hardened"),
+    ];
+    for (kind, code) in items {
+        let item = entry(&catalogue, kind, code);
+        assert_eq!(item["given"], false);
+        let path = format!("POST {user}/{kind}/{}", item["id"]);
+        let result = office.done(&path, &boss, json!({})).await;
+        assert_ne!(result["waiting"], true, "{path}");
+    }
+    let delivered = office.done(&gifts, &boss, json!({})).await;
+    for (kind, code) in items {
+        assert_eq!(
+            entry(&delivered, kind, code)["given"],
+            true,
+            "{kind} {code}"
+        );
+    }
+    let peer = office.staff("Peer", "superadmin").await;
+    let prior = office.dark_matter(&boss).await;
+    let waiting = office
+        .done(
+            &format!("POST {user}/dark-matter"),
+            &boss,
+            json!({"amount":11_000}),
+        )
+        .await;
+    assert_eq!(waiting["waiting"], true);
+    let approve = decision(&waiting);
+    let housemate = office
+        .account(
+            "Housemate",
+            "boss+housemate@example.test",
+            Some("superadmin"),
+        )
+        .await;
+    assert_eq!(
+        office
+            .change(&approve, &housemate, json!({"approve":true}))
+            .await,
+        (403, json!("own_household"))
+    );
+    assert_eq!(
+        office
+            .change(&approve, &boss, json!({"approve":true}))
+            .await,
+        (409, json!("grant_second_person"))
+    );
+    assert_eq!(office.dark_matter(&boss).await, prior);
+    office.done(&approve, &peer, json!({"approve":true})).await;
+    assert_eq!(office.dark_matter(&boss).await, prior + 11_000);
+    assert_eq!(
+        office
+            .change(&approve, &peer, json!({"approve":true}))
+            .await,
+        (409, json!("grant_decided"))
+    );
+    assert_eq!(office.dark_matter(&boss).await, prior + 11_000);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

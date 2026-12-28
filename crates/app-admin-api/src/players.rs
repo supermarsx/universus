@@ -255,6 +255,13 @@ async fn detail(
                     Err(refused) => return staff_error(refused),
                 };
             for (name, value) in [
+                (
+                    "canSelfGrant",
+                    json!(
+                        staff.actor.user_id() == Some(id)
+                            && staff.actor.local_superadmin(&staff.access.roles)
+                    ),
+                ),
                 ("darkMatter", json!(player.dark_matter)),
                 ("fleetsInFlight", json!(player.fleets_in_flight)),
                 ("roles", json!(player.roles)),

@@ -1035,7 +1035,11 @@ impl Database {
             .map_or(change, |(_, _, _, asked)| &asked.change);
         let mut target = about.target(self).await?;
         if about.worth() == Worth::Player {
-            target = target.giving();
+            let requester = asked
+                .as_ref()
+                .map_or(staff_id, |(_, _, _, grant)| grant.requested_by);
+            let self_grant = target.player_id() == Some(requester) && about.is_direct_gift();
+            target = target.giving(self_grant);
         }
         let permission = match change.setting() {
             Some(setting) => self.setting_permission(setting).await?,

@@ -22,12 +22,13 @@
       can('game:resources') ? button('units', t('people.units'), { id: site.id, value: kind, about }) : '',
       !own && can('game:resources') ? button('queue-building', t('people.order.add'), { id: site.id, value: kind, about }) : '',
       can('game:resources') ? button('building', t('people.building'), { id: site.id, value: kind, about }) : '',
-      !moon && can('user:write') ? button('move', t('people.move'), { id: site.id, about }) : ''
+      !own && !moon && can('user:write') ? button('move', t('people.move'), { id: site.id, about }) : ''
     ].join('');
     return tools ? `<div class="button-row">${tools}</div>` : nothing;
   }
 
-  function colonyTable({ planets, moons }, own) {
+  function colonyTable(row, own) {
+    const { planets, moons } = row;
     // Keep each moon under its parent. A partial response still shows unpaired moons.
     const rows = [];
     const remaining = new Set(moons);
@@ -53,7 +54,7 @@
         ['people.buildings', BUILDINGS], ['people.ships', SHIPS], ['people.defences', DEFENCES]
       ].map(([label, keys]) => `<details><summary>${say(label)}</summary>${amounts(site, keys)}</details>`).join('') }
     ];
-    if (can('game:resources') || can('user:write')) {
+    if ((!own || mayGrantSelf(row)) && (can('game:resources') || (!own && can('user:write')))) {
       columns.push({ label: t('name.actions'), html: item => colonyActions(item, own) });
     }
     const table = dataTable({ caption: t('people.colonies'), rows, columns, empty: t('people.colonies.none') });
@@ -73,22 +74,24 @@
     return [
       list('people.history.bans', row.bans, banHistory),
       list('people.history.warnings', row.warningList, (item) => `${quote(item.reason)}<p class="field-hint">${time(item.atUnix)} &middot; ${say('people.by')} ${staff(item.by)}</p>`),
-      list('people.history.mutes', row.mutes, (item) => `${quote(item.reason)}<p class="field-hint">${item.channelId ? say('people.mute.channel', { id: String(item.channelId) }) : say('people.mute.everywhere')} &middot; ${say('people.by')} ${staff(item.by)} &middot; ${item.endsAtUnix ? `${say('people.until')} ${time(item.endsAtUnix)}` : say('people.lasts.for_good')}</p>${can('user:mute') ? button('unmute', t('people.unmute'), { id: item.channelId ?? '', about: item.channelId ? '' : t('people.mute.everywhere') }) : ''}`),
+      list('people.history.mutes', row.mutes, (item) => `${quote(item.reason)}<p class="field-hint">${item.channelId ? say('people.mute.channel', { id: String(item.channelId) }) : say('people.mute.everywhere')} &middot; ${say('people.by')} ${staff(item.by)} &middot; ${item.endsAtUnix ? `${say('people.until')} ${time(item.endsAtUnix)}` : say('people.lasts.for_good')}</p>${row.id !== ownId && can('user:mute') ? button('unmute', t('people.unmute'), { id: item.channelId ?? '', about: item.channelId ? '' : t('people.mute.everywhere') }) : ''}`),
       list('people.history.cases', row.cases, (item) => `${can('reports:read') ? pageLink(`${item.subjectKind === 'anticheat' ? '/anticheat' : '/reports'}${search({ case: Number(item.caseId), shard: pageShard() })}`, say('people.case', { id: String(item.caseId) })) : say('people.case', { id: String(item.caseId) })} ${escapeHtml(named('safety.kind', item.subjectKind))} ${statusChip(item.decision ? named('safety.decision', item.decision) : named('safety.status', item.status), item.status === 'open' ? 'warn' : '')} <span class="field-hint">${time(item.openedAtUnix)}</span>`)
     ].join('');
   }
 
   function playerActions(row) {
+    const own = row.id === ownId;
+    if (own && !mayGrantSelf(row)) return '';
     const group = (title, items) => {
       const actions = items.filter(Boolean).join('');
       return actions ? `<div><h3>${escapeHtml(title)}</h3><div class="button-row">${actions}</div></div>` : '';
     };
     const groups = [
-      group(t('people.controls.access'), [
+      own ? '' : group(t('people.controls.access'), [
         row.canViewGame && button('view', t('people.view')),
         row.canVerifyEmail && row.personal?.email && button('verify-email', t('people.verify_email'), { tone: 'danger' })
       ]),
-      group(t('people.controls.moderation'), [
+      own ? '' : group(t('people.controls.moderation'), [
         can('user:warn') && button('warn', t('people.warn')),
         can('user:mute') && button('mute', t('people.mute')),
         can('user:ban') && (row.banned ? button('unban', t('people.unban')) : button('ban', t('people.ban'), { tone: 'danger' }))
@@ -190,20 +193,66 @@
     if (view) wireActions(slot, { 'end-view': async (pressed) => { if (await endView(pressed.dataset.id)) await showRunningView(); } });
   }
 
+  function playerActionHandlers(row, actions) {
+    if (row.id !== ownId) return actions;
+    const allowed = ['refresh-presence'];
+    if (mayGrantSelf(row)) {
+      if (can('game:resources')) allowed.push('resources', 'units', 'building', 'research');
+      if (can('payments:refund')) allowed.push('dark-matter', 'gift');
+      if (mayGiveShopItem()) allowed.push('shop-grant');
+    }
+    return Object.fromEntries(allowed.map(name => [name, actions[name]]));
+  }
+
+  // Keep the normal reason, identity check, approval and retry path. For a
+  // self-grant constrain both the input and the actual change it represents.
+  function playerValue(row, operation, options, site = null) {
+    const path = `/api/admin/users/${row.id}/${operation}`;
+    if (row.id !== ownId) return change(path, options);
+    if (!mayGrantSelf(row) || !can(operation === 'dark-matter' ? 'payments:refund' : 'game:resources')) return null;
+    const resources = operation === 'resources';
+    const levels = operation === 'research' ? row.research || {} : operation === 'buildings' ? site : null;
+    const selected = operation === 'research' ? 'technology' : 'building';
+    const hint = t(levels ? 'people.own.level' : 'people.own.positive');
+    const minimum = values => levels ? numeric(levels[values[selected].value]) + 1 : resources ? 0 : 1;
+    const fields = options.fields.map(field => {
+      if (field.type !== 'number') return field;
+      return { ...field, attributes: `min="${resources ? 0 : 1}" step="1"${levels ? ' max="100"' : ''}`,
+        hint: resources ? t('people.own.stock', { amount: formatNumber(Math.floor(numeric(site[field.name]))) }) : hint };
+    });
+    return change(path, {
+      ...options, fields,
+      effect: operation === 'research' ? t('people.own.research') : options.effect,
+      wire(form) {
+        if (!levels) return;
+        const update = () => { form.elements.level.min = String(minimum(form.elements)); };
+        form.elements[selected].addEventListener('change', update);
+        update();
+      },
+      body(sent) {
+        const amounts = fields.filter(field => field.type === 'number').map(field => Number(sent.values[field.name].value));
+        if (!amounts.some(amount => amount > 0) || amounts.some(amount => !Number.isSafeInteger(amount) || amount < minimum(sent.values))) {
+          throw new Error(hint);
+        }
+        return options.body(sent);
+      }
+    });
+  }
+
   function changeResources(row, site, kind) {
-    return change(`/api/admin/users/${row.id}/resources`, {
+    return playerValue(row, 'resources', {
       title: t('people.resources.title'),
       target: `${player(row.id, row.username)} &middot; ${siteName(site, kind === 'moon')}`,
       fields: RESOURCES.map((name) => ({ name, label: RESOURCE_LABELS[name](), type: 'number', value: '0', hint: t('people.resources.has', { amount: formatNumber(Math.floor(numeric(site[name]))) }), attributes: 'step="1"', required: true })),
       effect: t('people.resources.effect'),
       confirm: t('people.resources.confirm'),
       body: ({ values }) => ({ [`${kind}Id`]: site.id, ...Object.fromEntries(RESOURCES.map((name) => [name, Number(values[name].value)])) })
-    });
+    }, site);
   }
 
   function changeUnits(row, site, kind) {
     const offered = [...SHIPS, ...DEFENCES].filter((key) => key in site && !(kind === 'moon' && ['solar_satellite', 'excavator'].includes(key)));
-    return change(`/api/admin/users/${row.id}/units`, {
+    return playerValue(row, 'units', {
       title: t('people.units.title'),
       target: `${player(row.id, row.username)} &middot; ${siteName(site, kind === 'moon')}`,
       fields: [
@@ -217,7 +266,7 @@
   }
 
   function changeResearch(row) {
-    return change(`/api/admin/users/${row.id}/research`, {
+    return playerValue(row, 'research', {
       title: t('people.research.change'),
       target: player(row.id, row.username),
       fields: [
@@ -232,7 +281,7 @@
 
   function changeBuilding(row, site, kind) {
     const offered = BUILDINGS.filter((key) => key in site);
-    return change(`/api/admin/users/${row.id}/buildings`, {
+    return playerValue(row, 'buildings', {
       title: t('people.building.title'),
       target: `${player(row.id, row.username)} &middot; ${siteName(site, kind === 'moon')}`,
       fields: [
@@ -242,7 +291,7 @@
       effect: t('people.building.effect'),
       confirm: t('people.building.confirm'),
       body: ({ values }) => ({ [`${kind}Id`]: site.id, building: values.building.value, level: Number(values.level.value) })
-    });
+    }, site);
   }
 
   function movePlanet(row, site) {
@@ -309,7 +358,7 @@
       try { [row] = await Promise.all([rowApi(`/api/admin/users/${id}`), knowMyself()]); }
       catch (error) { return failure(root, error, load); }
       const own = row.id === ownId;
-      const tools = own ? '' : playerActions(row);
+      const tools = playerActions(row);
       const awards = [
         row.banned && statusChip(t('people.banned'), 'danger'),
         row.onVacation && statusChip(t('people.vacation')),
@@ -322,7 +371,7 @@
         <section class="panel player-head"><h2>${written(row.username)}</h2>
           ${playerPresence(row, true)}
           ${awards ? `<div class="profile-awards">${awards}</div>` : ''}
-          ${own ? `<p class="callout">${say('people.own')}</p>` : ''}
+          ${own ? `<p class="callout warn">${say(mayGrantSelf(row) ? 'people.own.grants' : 'people.own')}</p>` : ''}
           ${facts([[t('people.leaderboard'), row.leaderboardRank ? '#' + escapeHtml(formatNumber(row.leaderboardRank)) : nothing], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
         </section>
         ${tools}${playerChecks(row)}
@@ -334,10 +383,10 @@
               { label: t('people.state'), html: (item) => `${escapeHtml(pretty(item.status))}${numeric(item.failedAttempts) ? ` ${statusChip(t('people.failed_tries', { count: item.failedAttempts }), 'danger')}` : ''}` },
               { label: t('people.due'), html: (item) => time(item.dueAtUnix) },
               { label: t('people.cargo'), html: (item) => costList(item.cargo) },
-              { label: t('people.action'), html: (item) => can('fleet:manage') && ['outbound', 'holding'].includes(item.status) ? button('recall', t('people.recall'), { id: item.fleetId, about: String(item.fleetId) }) : nothing }
+              { label: t('people.action'), html: (item) => !own && can('fleet:manage') && ['outbound', 'holding'].includes(item.status) ? button('recall', t('people.recall'), { id: item.fleetId, about: String(item.fleetId) }) : nothing }
             ]
           })}${playerOrders(row, own)}`],
-          ['research', t('people.research'), (!own && can('game:resources') && row.researchOptions?.length ? button('research', t('people.research.change')) : '') + (levels.length ? `<ul class="amounts wide-amounts">${levels.map(([key, level]) => `<li><span>${escapeHtml(pretty(key))}</span> <strong>${escapeHtml(formatNumber(level))}</strong></li>`).join('')}</ul>` : emptyState(t('people.research.none')))],
+          ['research', t('people.research'), ((!own || mayGrantSelf(row)) && can('game:resources') && row.researchOptions?.length ? button('research', t('people.research.change')) : '') + (levels.length ? `<ul class="amounts wide-amounts">${levels.map(([key, level]) => `<li><span>${escapeHtml(pretty(key))}</span> <strong>${escapeHtml(formatNumber(level))}</strong></li>`).join('')}</ul>` : emptyState(t('people.research.none')))],
           ['history', t('people.history'), `<div class="history">${historyOf(row)}</div>`],
           ['personal', t('people.personal'), personalOf(row)],
           row.darkMatterLedger && ['ledger', t('people.ledger'), ledgerOf(row)],
@@ -351,7 +400,7 @@
         else done(text);
         await load();
       };
-      wireActions(root, {
+      wireActions(root, playerActionHandlers(row, {
         'refresh-presence': async pressed => {
           const updated = await rowApi(`/api/admin/users/${id}`);
           if (!pressed.isConnected) return;
@@ -373,7 +422,7 @@
         unmute: async (pressed) => after(await change(`/api/admin/users/${row.id}/unmute`, { title: t('people.unmute.title'), target: player(row.id, row.username), confirm: t('people.unmute'), tone: '', body: () => pressed.dataset.id ? { channelId: Number(pressed.dataset.id) } : {} }), t('people.unmute.done')),
         ban: async () => after(await banPlayer(row), t('people.ban.done')),
         unban: async () => after(await change(`/api/admin/users/${row.id}/unblock`, { title: t('people.unban.title'), target: player(row.id, row.username), effect: t('people.unban.effect'), confirm: t('people.unban'), tone: '' }), t('people.unban.done')),
-        'dark-matter': async () => after(await change(`/api/admin/users/${row.id}/dark-matter`, {
+        'dark-matter': async () => after(await playerValue(row, 'dark-matter', {
           title: t('people.dark_matter.title'), target: player(row.id, row.username), effect: t('people.dark_matter.effect', { amount: formatNumber(row.darkMatter) }), confirm: t('people.dark_matter.confirm'),
           fields: [{ name: 'amount', label: t('people.amount'), type: 'number', required: true, hint: t('people.change.hint'), attributes: 'step="1"' }],
           body: ({ values }) => ({ amount: Number(values.amount.value) })
@@ -393,7 +442,7 @@
         building: async (pressed) => after(await changeBuilding(row, site(pressed), pressed.dataset.value), t('people.changed')),
         move: async (pressed) => after(await movePlanet(row, row.planets.find((item) => String(item.id) === pressed.dataset.id)), t('people.move.done')),
         recall: async (pressed) => after(await recallFleet(pressed.dataset.id, player(row.id, row.username)), t('people.recall.done'))
-      });
+      }));
       finish(root);
       showTokens($('[data-tokens]', root), row);
       showRunningView().catch((error) => notify({ tone: 'danger', text: error.message }));

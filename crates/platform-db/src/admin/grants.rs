@@ -1,5 +1,5 @@
 //! What a change of staff is worth to somebody, and the rules that follow from it
-//! (ACT-020 to ACT-023): nothing for one's own account or household, a second
+//! (ACT-020 to ACT-023): restricted self-grants, no household grants, a second
 //! person for much Dark Matter, and nobody gains from a price they set.
 
 use platform_auth::Permission;
@@ -20,7 +20,7 @@ pub(super) const WAITING_DAYS: i32 = 7;
 pub enum Worth {
     /// Nobody gets anything.
     Nothing,
-    /// The player it is done to. Never the own account or household.
+    /// The player who receives the benefit.
     Player,
     /// Whoever buys or earns it later. Whoever set it does not.
     Price,
@@ -131,6 +131,35 @@ impl Kept {
 }
 
 impl StaffChange {
+    /// Do not extend the self-grant exception to refunds, fleet actions,
+    /// queue edits, relocations or any new action just because it has value.
+    pub(super) fn is_direct_gift(&self) -> bool {
+        match self {
+            Self::AdjustResources {
+                metal,
+                crystal,
+                deuterium,
+                ..
+            } => {
+                let amounts = [*metal, *crystal, *deuterium];
+                amounts.iter().all(|n| *n >= 0) && amounts.iter().any(|n| *n > 0)
+            }
+            Self::AdjustUnits { units, .. } => {
+                units.values().all(|n| *n >= 0) && units.values().any(|n| *n > 0)
+            }
+            Self::AdjustDarkMatter { amount, .. } => *amount > 0,
+            Self::SetResearch {
+                level,
+                expected_level,
+                ..
+            } => level > expected_level,
+            // The previous level is checked with the site locked.
+            Self::SetBuilding { level, .. } => *level > 0,
+            Self::ShopGrant { .. } | Self::Reward(GameRewardChange::Give { .. }) => true,
+            _ => false,
+        }
+    }
+
     /// Without a wildcard, so that a new change cannot be forgotten.
     pub const fn worth(&self) -> Worth {
         match self {
@@ -394,7 +423,7 @@ pub(super) async fn admit(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct AskedGrant {
     pub(super) change: StaffChange,
-    requested_by: i32,
+    pub(super) requested_by: i32,
     reason: String,
 }
 
@@ -569,7 +598,12 @@ pub(super) async fn decide(
             .query_one(
                 "SELECT staff_can($1, $2, $3)
                         AND ($4::INTEGER IS NULL
-                             OR NOT same_household($1, $4) AND staff_outranks($1, $4, $2))
+                             OR ($1 <> $4 AND NOT same_household($1, $4) AND staff_outranks($1, $4, $2))
+                             OR ($1 = $4 AND $5 AND EXISTS (
+                                SELECT 1 FROM staff_role_grants g JOIN roles r ON r.id = g.role_id
+                                WHERE g.user_id = $1 AND r.protected AND r.name = 'superadmin'
+                                  AND g.universe_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
+                             )))
                         AS may_still,
                         EXISTS (SELECT 1 FROM users
                                 WHERE id = $4 AND privacy_erased_at IS NOT NULL) AS is_erased",
@@ -578,6 +612,7 @@ pub(super) async fn decide(
                     &row.get::<_, Option<i64>>("universe_id"),
                     &row.get::<_, String>("permission"),
                     &player,
+                    &asked.change.is_direct_gift(),
                 ],
             )
             .await?;

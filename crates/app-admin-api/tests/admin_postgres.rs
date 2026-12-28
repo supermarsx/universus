@@ -488,7 +488,7 @@ async fn act_004_a_banned_player_produces_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nobody_acts_on_themselves_or_on_those_above_them() {
+async fn nobody_blocks_themselves_or_peers_or_confiscates_their_own_resources() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;
     let other_boss = site.staff("OtherBoss", "superadmin").await;
@@ -512,7 +512,7 @@ async fn nobody_acts_on_themselves_or_on_those_above_them() {
         assert_eq!(entry.result, "refused");
         assert!(expected.ends_with(entry.refusal.as_deref().unwrap()));
     }
-    let own = json!({"planetId": boss.planet_id, "metal": 5});
+    let own = json!({"planetId": boss.planet_id, "metal": -5});
     let route = format!("POST /api/admin/users/{}/resources", boss.id);
     assert_eq!(site.refused(&route, &boss, own).await, "403 own_account");
     assert_eq!(

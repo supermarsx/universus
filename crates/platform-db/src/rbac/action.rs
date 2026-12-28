@@ -436,6 +436,13 @@ impl StaffActor {
         }
     }
 
+    /// Only a local browser session may request or review a self-grant.
+    /// The caller supplies roles from the live staff access check.
+    pub fn local_superadmin(&self, roles: &[String]) -> bool {
+        matches!(self.identity, Identity::Session { .. })
+            && roles.iter().any(|role| role == "superadmin")
+    }
+
     pub(crate) fn session_id(&self) -> Option<&str> {
         match &self.identity {
             Identity::Session { session_id, .. } | Identity::Visitor { session_id, .. } => {
@@ -488,12 +495,15 @@ pub struct StaffTarget {
     pub(super) recorded_in: Option<i64>,
     /// The player gets something of value, so the household counts as well.
     pub(super) gets_something: bool,
+    /// Derived from the typed grant and original requester, never the request body.
+    pub(super) self_grant: bool,
 }
 
 impl StaffTarget {
-    pub(crate) fn giving(self) -> Self {
+    pub(crate) fn giving(self, self_grant: bool) -> Self {
         Self {
             gets_something: true,
+            self_grant,
             ..self
         }
     }
@@ -521,6 +531,7 @@ impl StaffTarget {
             player_id: Some(user_id),
             recorded_in: None,
             gets_something: false,
+            self_grant: false,
         }
     }
 
@@ -539,6 +550,7 @@ impl StaffTarget {
             player_id: owner,
             recorded_in: None,
             gets_something: false,
+            self_grant: false,
         }
     }
 
@@ -551,6 +563,7 @@ impl StaffTarget {
             player_id: None,
             recorded_in: None,
             gets_something: false,
+            self_grant: false,
         }
     }
 }
@@ -917,12 +930,19 @@ impl<'a> StaffAction<'a> {
         })
     }
 
-    /// Nobody acts on their own account, or on staff who are not below them.
+    /// Self-grants are limited to the explicit gift types and local Superadmins.
     async fn check_rank(&self, user_id: i32) -> Result<(), StaffError> {
         let Some(player_id) = self.spec.target.player_id else {
             return Ok(());
         };
+        let self_grant = self.spec.target.self_grant
+            && self.spec.destructive
+            && self.actor.local_superadmin(&self.roles)
+            && self.actor.user_id() == Some(user_id);
         if player_id == user_id {
+            if self_grant {
+                return Ok(());
+            }
             // Removing a line is content moderation. Keep the author on the
             // audit target and all permission, scope and reason checks intact.
             if self.spec.name == "chat.delete_line"
@@ -936,6 +956,11 @@ impl<'a> StaffAction<'a> {
         }
         if self.spec.target.gets_something && self.shares_household(user_id, player_id).await? {
             return Err(StaffError::OwnHousehold);
+        }
+        // A peer Superadmin can review a self-grant, but cannot initiate
+        // changes to another Superadmin. Household checks still apply.
+        if self_grant && matches!(self.spec.name, "grant.approve" | "grant.refuse") {
+            return Ok(());
         }
         // Roles have their own rule: nobody gives or takes what they do not hold.
         if self.spec.target.kind == STAFF_KIND {

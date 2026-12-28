@@ -24,7 +24,7 @@ You sign in with the account you play with. The site also asks for the code of y
 - For 30 minutes after verification you can reopen Admin in the same session. Activity does not extend this window. Locking ends reuse. Sensitive changes still check for fresh verification.
 - Do not pass on the address of the site, and do not bookmark it on shared machines. If somebody may know it, replace it on the page "Security".
 - Everything you do is in the audit log under your name, and so is opening personal data. Write reasons that a stranger can understand; the player may get to read some of them.
-- You cannot act on your own player account, nor on staff of your rank or above.
+- Only a Superadmin signed in on the local server can grant items to their own player. Open your player sheet to add resources, Dark Matter, units, building or research levels, shop items and rewards. Give a reason and confirm your identity. The usual audit and approval rules apply. Another Superadmin can review a self-grant. All other actions on yourself or staff of your rank or above remain blocked.
 
 ## Reviewing a player
 
@@ -150,7 +150,7 @@ Only the buyer can generate a replacement code for a fully paid, unclaimed pack.
 
 **Refund a purchase.** Open the order under Payments and choose "Refund". The provider returns the money to the payer. The corresponding Dark Matter comes out of the account that received it, including a gift recipient. If it was spent, that account owes it. A refund invalidates an unclaimed code. Change a balance by hand only when the payment page shows no order for it.
 
-**Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for approval under Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Nobody can give anything to themselves or their household.
+**Give Dark Matter.** On the page of the player, with a reason. What goes above your limit for 24 hours waits for approval under Payments, "Dark Matter from staff". A superadmin sets the limit under Security. Only Superadmins can give to themselves. Grants to other household members are blocked.
 
 **Give an achievement, badge or reward.** On the page of the player, "Achievement or reward", with a reason. Finance and superadmin can. The rules are those for Dark Matter; besides, some accounts cannot receive gifts at the moment, for example banned ones. Only staff who may read about privacy requests are told the cause. A correction or refund of Dark Matter stays possible.
 

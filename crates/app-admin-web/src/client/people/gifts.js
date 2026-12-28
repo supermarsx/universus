@@ -18,6 +18,7 @@
   }
 
   async function giveSomething(row) {
+    if (!can('payments:refund') || (row.id === ownId && !mayGrantSelf(row))) return null;
     // The shard of the player, as the address of the page names it.
     const headers = shardOf({ shardId: query().get('shard') });
     const gifts = await staffApi(`/api/admin/users/${row.id}/gifts`, { headers });
@@ -67,7 +68,7 @@
   }
 
   async function giveShopItem(row) {
-    if (!mayGiveShopItem() || row.id === ownId) return null;
+    if (!mayGiveShopItem() || (row.id === ownId && !mayGrantSelf(row))) return null;
     const shardId = row.shardId ?? pageShard();
     const [shop, matrix] = await Promise.all([
       can('payments:read') ? rowApi('/api/admin/payments/settings', {}, shardId) : { items: [] },
