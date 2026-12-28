@@ -37,6 +37,7 @@ const TO_A_PLAYER: &[&str] = &[
     "POST /api/admin/users/:id/buildings/cancel",
     "POST /api/admin/users/:id/buildings/queue",
     "POST /api/admin/users/:id/dark-matter",
+    "POST /api/admin/users/:id/leaderboard",
     "POST /api/admin/users/:id/research",
     "POST /api/admin/users/:id/resources",
     "POST /api/admin/users/:id/rewards/:entry",
@@ -57,6 +58,7 @@ const DIRECT_GIFTS: &[&str] = &[
     "POST /api/admin/users/:id/badges/:entry",
     "POST /api/admin/users/:id/buildings",
     "POST /api/admin/users/:id/dark-matter",
+    "POST /api/admin/users/:id/leaderboard",
     "POST /api/admin/users/:id/research",
     "POST /api/admin/users/:id/resources",
     "POST /api/admin/users/:id/rewards/:entry",
@@ -538,6 +540,7 @@ impl Office {
                     "resources" => json!({"planetId": planet, "metal": 500}),
                     "units" => json!({"planetId": planet, "units": {"light_fighter": 5}}),
                     "cancel" => json!({"planetId":planet,"orderId":failed}),
+                    "leaderboard" => json!({"hidden":true}),
                     "research" => json!({"technology":"energy_tech","expectedLevel":0,"level":1}),
                     "buildings" | "queue" => {
                         json!({"planetId": planet, "building": "metal_mine", "level": 5})
@@ -694,6 +697,7 @@ async fn superadmin_can_adjust_own_gameplay_in_both_directions_but_not_peers() {
             "buildings",
             json!({"planetId":planet,"building":"robotics_factory","level":4}),
         ),
+        ("leaderboard", json!({"hidden":true})),
         ("dark-matter", json!({"amount":100})),
     ] {
         office.done(&route(&boss, action), &boss, body).await;
@@ -722,6 +726,7 @@ async fn superadmin_can_adjust_own_gameplay_in_both_directions_but_not_peers() {
             "units",
             json!({"planetId":planet,"units":{"cruiser":-1,"light_fighter":3}}),
         ),
+        ("leaderboard", json!({"hidden":false})),
         ("dark-matter", json!({"amount":-1})),
         (
             "research",

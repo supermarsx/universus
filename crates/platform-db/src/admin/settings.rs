@@ -411,7 +411,109 @@ pub struct PublicIncident {
     pub ended_at_unix: Option<i64>,
 }
 
+/// Audience changes are serialized with other universe edits. Store only the
+/// audience size in history, so a withdrawn notice leaves no recipient list.
+pub(super) async fn notices(
+    work: &Work<'_>,
+    universe_id: i64,
+    change: &super::StaffChange,
+) -> Result<Done, StaffError> {
+    use super::StaffChange;
+    let tx = work.transaction;
+    crate::universes::lock_editable_universe(tx, universe_id).await?;
+    let mut notices: Value = tx
+        .query_one(
+            "SELECT player_notices FROM universes WHERE id=$1",
+            &[&universe_id],
+        )
+        .await?
+        .get(0);
+    let entries = notices
+        .as_array_mut()
+        .ok_or(StaffError::Conflict("universe_state"))?;
+    let (action, notice) = match change {
+        StaffChange::PublishNotice {
+            text,
+            player_ids,
+            mode,
+            ..
+        } => {
+            if entries.len() >= 20 {
+                return Err(StaffError::Conflict("notice_limit"));
+            }
+            let text = game_universe::validate_notice(text.clone())
+                .map_err(|_| StaffError::Invalid("text"))?
+                .ok_or(StaffError::Invalid("text"))?;
+            if !matches!(mode.as_str(), "dismissible" | "fixed" | "feed") {
+                return Err(StaffError::Invalid("mode"));
+            }
+            if player_ids.len()>100 || (!player_ids.is_empty() && tx.query(
+                "SELECT id FROM users WHERE universe_id=$1 AND id=ANY($2) AND NOT is_bot
+                 AND deleted_at IS NULL AND account_status IS DISTINCT FROM 'deleted'
+                 AND privacy_erased_at IS NULL AND NOT privacy_erasure_pending
+                 AND NOT privacy_restriction_active AND NOT is_banned ORDER BY id FOR SHARE",
+                &[&universe_id,player_ids],
+            ).await?.len()!=player_ids.len()) {
+                return Err(StaffError::Invalid("playerIds"));
+            }
+            let row = tx
+                .query_one(
+                    "SELECT nextval('universe_notice_id_seq'), unix_seconds(clock_timestamp())",
+                    &[],
+                )
+                .await?;
+            let notice = json!({"id":row.get::<_,i64>(0), "createdAt":row.get::<_,i64>(1),
+                "text":text,"mode":mode,"playerIds":player_ids});
+            entries.insert(0, notice.clone());
+            ("publish", notice)
+        }
+        StaffChange::WithdrawNotice { notice_id, .. } => {
+            let at = entries
+                .iter()
+                .position(|entry| entry["id"].as_i64() == Some(*notice_id))
+                .ok_or(StaffError::NotFound)?;
+            ("withdraw", entries.remove(at))
+        }
+        _ => return Err(StaffError::Invalid("change")),
+    };
+    tx.execute(
+        "UPDATE universes SET player_notices=$2, updated_at=now() WHERE id=$1",
+        &[&universe_id, &Json(&notices)],
+    )
+    .await?;
+    let summary = json!({"id":notice["id"], "mode":notice["mode"], "createdAt":notice["createdAt"],
+        "playerCount":notice["playerIds"].as_array().map(Vec::len), "text":notice["text"]});
+    let (before, after) = if action == "publish" {
+        (json!({}), summary)
+    } else {
+        (summary, json!({}))
+    };
+    crate::universes::record_change(
+        tx,
+        universe_id,
+        action,
+        universe_actor(work).await?,
+        Some(before.clone()),
+        Some(after.clone()),
+    )
+    .await?;
+    Ok(Done::new(before, after))
+}
+
 impl Database {
+    /// Only requested after checking UniverseManage in the admin universe list.
+    /// Deliberately separate from UniverseRow, which also serves public routes.
+    pub async fn staff_universe_notices(&self, universe_id: i64) -> Result<Value, StaffError> {
+        let client = self.pool.get().await?;
+        Ok(client
+            .query_one(
+                "SELECT player_notices FROM universes WHERE id=$1",
+                &[&universe_id],
+            )
+            .await?
+            .get(0))
+    }
+
     /// A category with protective settings in it needs the right for those.
     pub(super) async fn setting_permission(
         &self,

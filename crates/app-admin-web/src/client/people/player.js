@@ -122,6 +122,31 @@
     ].join('')}</dl>`);
   }
 
+  function rankingAction(row) {
+    if (row.canManageLeaderboard !== true || typeof row.leaderboardHidden !== 'boolean'
+        || !can('universe:manage') || (String(row.id) === String(ownId) && !mayGrantSelf(row))) return null;
+    return row.leaderboardHidden
+      ? { hidden: false, label: t('people.ranking.show'), effect: t('people.ranking.show_effect'), done: t('people.ranking.restored') }
+      : { hidden: true, label: t('people.ranking.hide'), effect: t('people.ranking.hide_effect'), done: t('people.ranking.removed') };
+  }
+
+  function rankingControl(row) {
+    const action = rankingAction(row);
+    if (!action) return '';
+    return `<div class="player-ranking">${button('leaderboard', action.label)}
+      <p class="field-hint">${escapeHtml(action.effect)}</p></div>`;
+  }
+
+  async function changeRanking(row, after) {
+    const action = rankingAction(row);
+    if (!action) return;
+    return after(await change(`/api/admin/users/${row.id}/leaderboard`, {
+      title: action.label, confirm: action.label, effect: action.effect, tone: 'danger',
+      target: `${player(row.id, row.username, row.shardId)} · ${say('people.universe')} #${escapeHtml(row.universeId)}`,
+      shardId: row.shardId, body: () => ({ hidden: action.hidden })
+    }), action.done);
+  }
+
   function passwordOptions(row) {
     const personal = row.personal;
     if (row.canManagePassword !== true || String(row.id) === String(ownId) ||
@@ -234,6 +259,7 @@
       if (can('game:resources')) allowed.push('resources', 'units', 'building', 'research', 'queue-building', 'cancel-building');
       if (can('user:write')) allowed.push('move');
       if (can('fleet:manage')) allowed.push('recall');
+      if (rankingAction(row)) allowed.push('leaderboard');
       if (can('payments:refund')) allowed.push('dark-matter', 'gift');
       if (mayGiveShopItem()) allowed.push('shop-grant');
     }
@@ -381,8 +407,9 @@
         <section class="panel player-head"><h2>${written(row.username)}</h2>
           ${playerPresence(row, true)}
           ${awards ? `<div class="profile-awards">${awards}</div>` : ''}
-          ${own ? `<p class="callout warn">${say(mayGrantSelf(row) ? 'people.own.grants' : 'people.own')}</p>` : ''}
-          ${facts([[t('people.leaderboard'), row.leaderboardRank ? '#' + escapeHtml(formatNumber(row.leaderboardRank)) : nothing], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
+          ${own ? `<p class="callout warn">${say(mayGrantSelf(row) ? 'people.own.grants' : 'people.own')}${rankingAction(row) ? ' ' + say('people.ranking.self') : ''}</p>` : ''}
+          ${facts([[t('people.leaderboard'), playerRanking(row)], [t('people.universe'), escapeHtml(String(row.universeId))], [t('people.alliance'), row.allianceTag ? written(row.allianceTag) : nothing], [t('people.score'), escapeHtml(formatNumber(row.totalScore))], [t('people.dark_matter'), icon('darkMatter') + ' ' + escapeHtml(formatNumber(row.darkMatter))], [t('people.in_flight'), escapeHtml(formatNumber(row.fleetsInFlight))], [t('people.registered'), time(row.registeredAtUnix)]])}
+          ${rankingControl(row)}
         </section>
         ${row.isBot && !own && can('bot:manage') ? '<div data-player-bot></div>' : ''}
         ${tools}${playerChecks(row)}
@@ -421,6 +448,7 @@
         },
         research: async () => after(await changeResearch(row), t('people.research.done')),
         view: () => viewGame(row),
+        leaderboard: () => changeRanking(row, after),
         'password-recovery': pressed => recoverPassword(row, pressed.dataset.value, after),
         'verify-email': async () => after(await change(`/api/admin/users/${row.id}/verify-email`, {
           title: t('people.verify_email'),

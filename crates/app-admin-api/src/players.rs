@@ -46,6 +46,11 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/users/:id/password-recovery",
         AdminPolicy::destructive(Permission::UserVerifyEmail),
     ),
+    RoutePolicy::new(
+        "POST",
+        "/api/admin/users/:id/leaderboard",
+        AdminPolicy::destructive(Permission::UniverseManage),
+    ),
     RoutePolicy::new("POST", "/api/admin/users/:id/resources", HOLDINGS),
     RoutePolicy::new("POST", "/api/admin/users/:id/units", HOLDINGS),
     RoutePolicy::new("POST", "/api/admin/users/:id/research", HOLDINGS),
@@ -102,6 +107,7 @@ pub fn router() -> Router<AppState> {
             post(password_recovery),
         )
         .route("/api/admin/users/:id/verify-email", post(verify_email))
+        .route("/api/admin/users/:id/leaderboard", post(leaderboard))
         .route("/api/admin/users/:id/resources", post(resources))
         .route("/api/admin/users/:id/units", post(units))
         .route("/api/admin/users/:id/research", post(research))
@@ -170,6 +176,7 @@ fn summary_json(player: &PlayerSummary, eligible: &BTreeSet<i32>, personal: bool
         "allianceTag": player.alliance_tag,
         "totalScore": player.total_score,
         "leaderboardRank": player.leaderboard_rank,
+        "leaderboardHidden": player.leaderboard_hidden,
         "banned": player.is_banned,
         "isBot": player.is_bot,
         "onVacation": player.on_vacation,
@@ -281,15 +288,21 @@ async fn detail(
                     Ok(eligible) => summary_json(&player.summary, &eligible, parts.personal),
                     Err(refused) => return staff_error(refused),
                 };
+            let is_self = staff.actor.user_id() == Some(id);
+            let can_self = is_self
+                && match staff.actor.can_edit_own_player(&state.database).await {
+                    Ok(allowed) => allowed,
+                    Err(error) => return staff_error(error),
+                };
             for (name, value) in [
+                ("canSelfGrant", json!(can_self)),
                 (
-                    "canSelfGrant",
+                    "canManageLeaderboard",
                     json!(
-                        staff.actor.user_id() == Some(id)
-                            && match staff.actor.can_edit_own_player(&state.database).await {
-                                Ok(allowed) => allowed,
-                                Err(error) => return staff_error(error),
-                            }
+                        (!is_self || can_self)
+                            && staff
+                                .access
+                                .allows_in(Permission::UniverseManage, universe_id)
                     ),
                 ),
                 ("darkMatter", json!(player.dark_matter)),
@@ -386,6 +399,37 @@ async fn password_recovery(
                 user_id,
                 address: platform_db::EmailConfirmation::new(&input.expected_email, key),
                 require,
+            })
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaderboardVisibility {
+    hidden: bool,
+}
+
+async fn leaderboard(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(user_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    let universe_id = match state.database.player_universe(user_id).await {
+        Ok(id) => id,
+        Err(error) => return staff_error(error),
+    };
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |input: LeaderboardVisibility| {
+            Ok(StaffChange::LeaderboardVisibility {
+                user_id,
+                universe_id,
+                hidden: input.hidden,
             })
         },
     )

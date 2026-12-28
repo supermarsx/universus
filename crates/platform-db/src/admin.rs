@@ -108,6 +108,11 @@ pub enum StaffChange {
         address: EmailConfirmation,
         require: Option<bool>,
     },
+    LeaderboardVisibility {
+        user_id: i32,
+        universe_id: i64,
+        hidden: bool,
+    },
     VerifyEmail {
         user_id: i32,
         address: EmailConfirmation,
@@ -259,6 +264,16 @@ pub enum StaffChange {
     RestoreSetting {
         change_id: i64,
     },
+    PublishNotice {
+        universe_id: i64,
+        text: game_universe::LocalizedText,
+        player_ids: Vec<i32>,
+        mode: String,
+    },
+    WithdrawNotice {
+        universe_id: i64,
+        notice_id: i64,
+    },
     CreateUniverse {
         name: String,
         description: String,
@@ -391,6 +406,7 @@ impl StaffChange {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::PasswordRecovery { .. } => "player.password_recovery",
+            Self::LeaderboardVisibility { .. } => "player.leaderboard_visibility",
             Self::VerifyEmail { .. } => "player.email_verified",
             Self::Ban { .. } => "player.ban",
             Self::Unban { .. } => "player.unban",
@@ -423,6 +439,8 @@ impl StaffChange {
             Self::ResetSetting { .. } => "setting.reset",
             Self::ResetSettingCategory { .. } => "setting.reset_category",
             Self::RestoreSetting { .. } => "setting.restore",
+            Self::PublishNotice { .. } => "universe.publish",
+            Self::WithdrawNotice { .. } => "universe.withdraw",
             Self::CreateUniverse { .. } => "universe.create",
             Self::ChangeUniverse { change, .. } => match change {
                 UniverseChange::Rename(_) => "universe.rename",
@@ -505,7 +523,10 @@ impl StaffChange {
             | Self::ResetSetting { .. }
             | Self::ResetSettingCategory { .. }
             | Self::RestoreSetting { .. } => Permission::GameConfig,
-            Self::CreateUniverse { .. }
+            Self::LeaderboardVisibility { .. }
+            | Self::PublishNotice { .. }
+            | Self::WithdrawNotice { .. }
+            | Self::CreateUniverse { .. }
             | Self::ChangeUniverse { .. }
             | Self::EndMaintenance { .. } => Permission::UniverseManage,
             Self::OpenIncident { .. } | Self::UpdateIncident { .. } => Permission::MonitoringWrite,
@@ -541,7 +562,8 @@ impl StaffChange {
     /// Needs a sign-in proof of the last minutes (ADM-009).
     pub const fn is_destructive(&self) -> bool {
         match self {
-            Self::ClearChat { .. }
+            Self::LeaderboardVisibility { .. }
+            | Self::ClearChat { .. }
             | Self::Ban { .. }
             | Self::Unban { .. }
             | Self::AdjustResources { .. }
@@ -600,6 +622,11 @@ impl StaffChange {
             ))
         };
         match self {
+            Self::LeaderboardVisibility {
+                user_id,
+                universe_id,
+                ..
+            } => Ok(StaffTarget::player(*universe_id, *user_id)),
             Self::SetResearch { user_id, .. }
             | Self::PasswordRecovery { user_id, .. }
             | Self::VerifyEmail { user_id, .. }
@@ -772,9 +799,15 @@ impl StaffChange {
             Self::RestoreSetting { change_id } => {
                 Ok(StaffTarget::platform("setting_change", change_id))
             }
-            Self::ChangeUniverse { universe_id, .. } | Self::EndMaintenance { universe_id } => Ok(
-                StaffTarget::in_universe(*universe_id, "universe", universe_id, None),
-            ),
+            Self::PublishNotice { universe_id, .. }
+            | Self::WithdrawNotice { universe_id, .. }
+            | Self::ChangeUniverse { universe_id, .. }
+            | Self::EndMaintenance { universe_id } => Ok(StaffTarget::in_universe(
+                *universe_id,
+                "universe",
+                universe_id,
+                None,
+            )),
             Self::CreateUniverse { .. } => Ok(StaffTarget::platform("universe", "")),
             Self::OpenIncident { .. } => Ok(StaffTarget::platform("incident", "")),
             Self::UpdateIncident { incident_id, .. } => {
@@ -846,6 +879,11 @@ impl StaffChange {
                 address,
                 require,
             } => address.recover(work, *user_id, *require).await,
+            Self::LeaderboardVisibility {
+                user_id,
+                universe_id,
+                hidden,
+            } => players::set_leaderboard_visibility(work, *user_id, *universe_id, *hidden).await,
             Self::VerifyEmail { user_id, address } => address.apply(work, *user_id).await,
             Self::Unban { user_id } => bans::unban(work, *user_id).await,
             Self::Warn { user_id, case_id } => cases::warn(work, *user_id, *case_id).await,
@@ -977,6 +1015,9 @@ impl StaffChange {
                 settings::reset_category(work, category).await
             }
             Self::RestoreSetting { change_id } => settings::restore(work, *change_id).await,
+            Self::PublishNotice { universe_id, .. } | Self::WithdrawNotice { universe_id, .. } => {
+                settings::notices(work, *universe_id, self).await
+            }
             Self::CreateUniverse {
                 name,
                 description,

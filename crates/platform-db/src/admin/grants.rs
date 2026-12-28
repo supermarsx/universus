@@ -136,7 +136,8 @@ impl StaffChange {
     pub(super) fn is_player_edit(&self) -> bool {
         matches!(
             self,
-            Self::AdjustResources { .. }
+            Self::LeaderboardVisibility { .. }
+                | Self::AdjustResources { .. }
                 | Self::AdjustUnits { .. }
                 | Self::AdjustDarkMatter { .. }
                 | Self::SetResearch { .. }
@@ -155,7 +156,8 @@ impl StaffChange {
     /// Without a wildcard, so that a new change cannot be forgotten.
     pub const fn worth(&self) -> Worth {
         match self {
-            Self::AdjustResources { .. }
+            Self::LeaderboardVisibility { .. }
+            | Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
             | Self::SetResearch { .. }
             | Self::SetBuilding { .. }
@@ -205,6 +207,8 @@ impl StaffChange {
             | Self::ResetSetting { .. }
             | Self::ResetSettingCategory { .. }
             | Self::RestoreSetting { .. }
+            | Self::PublishNotice { .. }
+            | Self::WithdrawNotice { .. }
             | Self::CreateUniverse { .. }
             | Self::ChangeUniverse { .. }
             | Self::EndMaintenance { .. } => Worth::Everybody,

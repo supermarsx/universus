@@ -16,7 +16,56 @@
     }
   }
 
-  // Fetch only a count away from the feed. A late count must not undo a read.
+  function announcementPins(pins = []) {
+    const deck = $('header.deck');
+    if (!deck || meta('staff-view')) return;
+    let tray = $('#announcement-pins');
+    if (!pins.length) {
+      tray?._observer?.disconnect();
+      tray?.remove();
+      document.documentElement.style.removeProperty('--pinned-top');
+      return;
+    }
+    const key = JSON.stringify(pins);
+    if (tray?._key === key) return;
+    if (!tray) {
+      tray = document.createElement('aside');
+      tray.id = 'announcement-pins';
+      tray.setAttribute('aria-label', t('page.announcements'));
+      tray.setAttribute('aria-live', 'polite');
+      deck.after(tray);
+      const syncSize = () => {
+        if (!tray.isConnected) return;
+        tray.style.top = `${deck.getBoundingClientRect().bottom}px`;
+        document.documentElement.style.setProperty('--pinned-top', `${deck.getBoundingClientRect().bottom + tray.offsetHeight}px`);
+      };
+      tray._observer = new ResizeObserver(syncSize);
+      tray._observer.observe(deck);
+      tray._observer.observe(tray);
+      tray.addEventListener('click', event => {
+        const button = event.target.closest('[data-dismiss-pin]');
+        if (!button || signedOut) return;
+        withButtonLock(button, async () => {
+          ++feedRevision;
+          try {
+            const answer = await send(universeFeedPath + '/read', { ids: [button.dataset.dismissPin], dismiss: true });
+            if (signedOut) return;
+            ++feedRevision;
+            announcementBadge(answer.unread);
+            announcementPins(answer.pins);
+            const view = $('[data-view="announcements"]');
+            if (view) await view._refreshFeed?.();
+            ($('#announcement-pins button') || $('#alerts-link'))?.focus({ preventScroll: true });
+          } catch (error) { tellRefusal(error, 'announcements'); }
+        });
+      });
+    }
+    tray._key = key;
+    tray.innerHTML = pins.map(pin => `<div>${icon('info')}<span dir="auto">${escapeHtml(announcementMessage(pin.message))}</span>
+      ${pin.dismissible ? `<button type="button" class="tool" data-dismiss-pin="${escapeHtml(pin.id)}" aria-label="${escapeHtml(t('shell.notice.dismiss'))}">${icon('close')}</button>` : ''}</div>`).join('');
+  }
+
+  // Fetch the count and visible pins away from the feed. A late count must not undo a read.
   function watchAnnouncements() {
     if (!$('a.nav-link[href="/announcements"]')) return;
     let timer;
@@ -26,7 +75,10 @@
       if (root) return root._refreshFeed?.();
       const request = ++feedRevision;
       const result = await captureApi(universeFeedPath + '/unread', { fresh: true });
-      if (request === feedRevision && result.ok) announcementBadge(result.value.unread);
+      if (request === feedRevision && result.ok) {
+        announcementBadge(result.value.unread);
+        announcementPins(result.value.pins);
+      }
     }
     const stop = realtime.on(event => {
       if (event.type !== 'resync' && !/^(universe|notification|event)\./.test(event.data?.eventType || '')) return;
@@ -36,6 +88,7 @@
     const interval = setInterval(sync, 45000);
     signedOutHandlers.add(() => {
       ++feedRevision;
+      announcementPins();
       clearTimeout(timer);
       clearInterval(interval);
       document.removeEventListener('visibilitychange', sync);
@@ -91,7 +144,7 @@
 
     function display(feed) {
       const { universe, unread, announcements } = feed;
-      if (writable) announcementBadge(unread);
+      if (writable) { announcementBadge(unread); announcementPins(feed.pins); }
       $('.feed-heading h2', root).textContent = universe.name;
       $('[data-feed-count]', root).textContent = t('social.notices.group_unread', { count: unread });
       const rulesKey = JSON.stringify(universe);
@@ -136,6 +189,7 @@
           $('.feed-heading h2', root).textContent = '';
           $('[data-feed-count]', root).textContent = '';
           announcementBadge(0);
+          announcementPins();
         }
         failure(problem, error, update);
       } finally {

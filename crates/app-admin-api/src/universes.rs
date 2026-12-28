@@ -83,11 +83,16 @@ async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>)
             .access
             .allows_in(Permission::UniverseManage, universe.id)
     }) {
+        let notices = match state.database.staff_universe_notices(universe.id).await {
+            Ok(rows) => rows,
+            Err(cause) => return staff_error(cause),
+        };
         let invitations = match state.database.universe_invitations(universe.id).await {
             Ok(rows) => rows,
             Err(cause) => return staff_error(StaffError::Database(cause)),
         };
         rows.push(json!({
+            "notices": notices,
             "season": universe.season,
             "paidBoosts": universe.paid_boosts,
             "launchAt": universe.launch_at,
@@ -200,6 +205,14 @@ enum UpdateBody {
     RevokeInvitation {
         id: i64,
     },
+    Publish {
+        text: LocalizedText,
+        player_ids: Vec<i32>,
+        mode: String,
+    },
+    Withdraw {
+        notice_id: i64,
+    },
     Announcement {
         text: LocalizedText,
     },
@@ -266,6 +279,24 @@ async fn update(
                     }
                 }
                 UpdateBody::RevokeInvitation { id } => UniverseChange::RevokeInvitation { id },
+                UpdateBody::Publish {
+                    text,
+                    player_ids,
+                    mode,
+                } => {
+                    return Ok(StaffChange::PublishNotice {
+                        universe_id,
+                        text,
+                        player_ids,
+                        mode,
+                    });
+                }
+                UpdateBody::Withdraw { notice_id } => {
+                    return Ok(StaffChange::WithdrawNotice {
+                        universe_id,
+                        notice_id,
+                    });
+                }
                 UpdateBody::Announcement { text } => UniverseChange::Announcement(text),
                 UpdateBody::State { state, text } => UniverseChange::State {
                     next: UniverseState::parse(&state).ok_or(StaffError::Invalid("state"))?,

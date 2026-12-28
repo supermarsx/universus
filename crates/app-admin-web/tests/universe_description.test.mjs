@@ -8,6 +8,7 @@ const source = game.slice(game.indexOf('  const universeNameField'), game.indexO
 test('universe creation, preview and edits carry only the public text on the selected shard', () => {
   const row = { id: 8, name: 'Argo', description: '<b>Plain</b>\nUniverse', state: 'online', shardId: 'west' };
   const env = {
+    dataTable: () => '',
     readUniverses: () => [row], loadPanel: (_, read, draw) => draw(read(), 3, () => {}),
     wireActions: (target, actions) => { target.actions = actions; },
     t: key => key, apiPrefix: '', language: 'en-US', NEXT_STATES: {online: []},

@@ -505,6 +505,31 @@ async fn playing_staff_are_visible_but_ineligible_for_season_rewards() {
         .unwrap();
     assert_eq!(public.own_rank, Some(1));
     assert_eq!(ids(&public), [admin, player]);
+    client
+        .execute(
+            "UPDATE users SET leaderboard_hidden = TRUE WHERE id = $1",
+            &[&admin],
+        )
+        .await
+        .unwrap();
+    assert_eq!(position(admin, Total).await, None);
+    assert_eq!(position(player, Total).await, Some((1, 1)));
+    assert_eq!(position(other, Total).await, Some((1, 1)));
+    for category in ScoreCategory::ALL {
+        let mut request = query(1, Board::Players, Some(admin));
+        request.category = category;
+        let board = database.ranking_page(&request).await.unwrap();
+        assert_eq!(board.own_rank, None);
+        assert_eq!(ids(&board), [player]);
+    }
+    client
+        .execute(
+            "UPDATE users SET leaderboard_hidden = FALSE WHERE id = $1",
+            &[&admin],
+        )
+        .await
+        .unwrap();
+    assert_eq!(position(player, Total).await, Some((2, 2)));
     assert!(client
         .query_opt("SELECT 1 FROM ranked_accounts WHERE user_id=$1", &[&admin])
         .await
@@ -560,6 +585,35 @@ async fn a_cached_order_is_never_served_out_of_date() {
             .unwrap(),
         Some(database.ranking_page(&ask).await.unwrap())
     );
+    let hidden = first.ids[0];
+    client
+        .execute(
+            "UPDATE users SET leaderboard_hidden = TRUE WHERE id = $1",
+            &[&hidden],
+        )
+        .await
+        .unwrap();
+    assert!(database
+        .ranking_page_from_cache(&ask, &first)
+        .await
+        .unwrap()
+        .is_none());
+    let visible = cached().await;
+    assert_eq!(visible.ids, first.ids[1..]);
+    client
+        .execute(
+            "UPDATE users SET leaderboard_hidden = FALSE WHERE id = $1",
+            &[&hidden],
+        )
+        .await
+        .unwrap();
+    assert!(database
+        .ranking_page_from_cache(&ask, &visible)
+        .await
+        .unwrap()
+        .is_none());
+    let first = cached().await;
+    assert_eq!(first.ids[0], hidden);
     // A new name is not a new order, and is shown at once.
     client
         .batch_execute("UPDATE users SET username = 'renamed' WHERE username = 'p_5'")

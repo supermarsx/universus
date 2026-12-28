@@ -1142,6 +1142,37 @@ mod tests {
             .unwrap();
         let (_, canceled) = send(&app, "GET", count, Value::Null).await;
         assert_eq!(canceled["data"]["unread"], 1);
+
+        let pins = json!([
+            {"id": 5, "playerIds": [ada], "text":{"en-US":"Selected only"}, "mode":"dismissible", "createdAt":1},
+            {"id": 6, "playerIds": [], "text":{"en-US":"Everybody"}, "mode":"fixed", "createdAt":2},
+            {"id": 7, "playerIds": [rio], "text":{"en-US":"Rio only"}, "mode":"feed", "createdAt":3}
+        ]);
+        sql.execute(
+            "UPDATE universes SET player_notices=$1 WHERE id=1",
+            &[&pins],
+        )
+        .await
+        .unwrap();
+        let (_, mine) = send(&app, "GET", path, Value::Null).await;
+        assert!(!mine.to_string().contains("Rio only"));
+        assert!(!mine.to_string().contains("playerIds"));
+        let mine = &mine["data"]["pins"];
+        assert_eq!(mine.as_array().unwrap().len(), 2);
+        let pin_ids = json!([mine[0]["id"], mine[1]["id"]]);
+        let (_, marked) = send(&app, "POST", read, json!({"ids":pin_ids})).await;
+        assert_eq!(&marked["data"]["pins"], mine);
+        let (_, dismissed) = send(&app, "POST", read, json!({"ids":pin_ids,"dismiss":true})).await;
+        assert_eq!(dismissed["data"]["pins"], json!([mine[0]]));
+        assert_eq!(dismissed["data"]["unread"], 1);
+        let (_, later) = send(&app, "GET", count, Value::Null).await;
+        assert_eq!(later["data"], dismissed["data"]);
+        let (_, theirs) = send(&as_actor(&database, 30, rio), "GET", path, Value::Null).await;
+        assert!(!theirs.to_string().contains("Selected only"));
+        assert!(theirs.to_string().contains("Rio only"));
+        assert_eq!(theirs["data"]["pins"].as_array().unwrap().len(), 1);
+        let (_, public) = send(&app, "GET", "/api/universe", Value::Null).await;
+        assert!(!public.to_string().contains("Selected only"));
         let mismatch = UniverseActor {
             user_id: ada,
             universe_id: Some(2),

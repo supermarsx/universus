@@ -30,6 +30,7 @@ pub struct PlayerSummary {
     pub alliance_tag: Option<String>,
     pub total_score: i64,
     pub leaderboard_rank: Option<i64>,
+    pub leaderboard_hidden: bool,
     pub is_banned: bool,
     pub is_bot: bool,
     pub on_vacation: bool,
@@ -179,7 +180,7 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
                 ELSE (ordering, id) {comparison} (SELECT ordering, id FROM candidates WHERE id = $6) END
             ORDER BY ordering {direction}, id {direction} LIMIT $7
          )
-         SELECT u.id, u.username, u.universe_id, u.is_bot, a.tag AS alliance_tag,
+         SELECT u.id, u.username, u.universe_id, u.is_bot, u.leaderboard_hidden, a.tag AS alliance_tag,
                 CASE WHEN $11::BOOLEAN THEN (SELECT COUNT(*) FROM reviewed u {PLAYER_MATCH}) END AS matched,
                 {place} AS leaderboard_rank,
                 COALESCE(s.total_score, 0)::BIGINT AS score,
@@ -211,6 +212,40 @@ fn player_page(sort: &str, descending: bool) -> Result<String, StaffError> {
     ))
 }
 
+/// Account membership may change between the scope check and this lock.
+/// Recheck the authorized universe in the same statement as the update.
+pub(super) async fn set_leaderboard_visibility(
+    work: &super::Work<'_>,
+    user_id: i32,
+    universe_id: i64,
+    hidden: bool,
+) -> Result<super::Done, StaffError> {
+    let before: bool = work
+        .transaction
+        .query_opt(
+            "SELECT leaderboard_hidden FROM users WHERE id=$1 AND universe_id=$2
+         AND universe_id>0 AND deleted_at IS NULL AND privacy_erased_at IS NULL
+         FOR NO KEY UPDATE",
+            &[&user_id, &universe_id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?
+        .get(0);
+    if before == hidden {
+        return Err(StaffError::Conflict("no_change"));
+    }
+    work.transaction
+        .execute(
+            "UPDATE users SET leaderboard_hidden=$3 WHERE id=$1 AND universe_id=$2",
+            &[&user_id, &universe_id, &hidden],
+        )
+        .await?;
+    Ok(super::Done::new(
+        json!({"leaderboardHidden":before}),
+        json!({"leaderboardHidden":hidden}),
+    ))
+}
+
 fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
     PlayerSummary {
         id: row.get("id"),
@@ -219,6 +254,7 @@ fn summary(row: &tokio_postgres::Row) -> PlayerSummary {
         alliance_tag: row.get("alliance_tag"),
         total_score: row.get("score"),
         leaderboard_rank: row.get("leaderboard_rank"),
+        leaderboard_hidden: row.get("leaderboard_hidden"),
         is_banned: row.get("is_banned"),
         is_bot: row.get("is_bot"),
         on_vacation: row.get("vacation_mode"),

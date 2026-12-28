@@ -645,12 +645,9 @@ pub(crate) async fn apply_universe_creation(
     Ok(row)
 }
 
-/// Changes a universe as part of the caller's transaction, and records it.
-pub(crate) async fn apply_universe_change(
+pub(crate) async fn lock_editable_universe(
     transaction: &Transaction<'_>,
     id: i64,
-    change: &UniverseChange,
-    actor: UniverseActor,
 ) -> Result<UniverseRow, UniverseWriteError> {
     transaction
         .query_opt("SELECT id FROM universes WHERE id = $1 FOR UPDATE", &[&id])
@@ -667,6 +664,17 @@ pub(crate) async fn apply_universe_change(
             "A merge with this universe is running".to_string(),
         ));
     }
+    Ok(current)
+}
+
+/// Changes a universe as part of the caller's transaction, and records it.
+pub(crate) async fn apply_universe_change(
+    transaction: &Transaction<'_>,
+    id: i64,
+    change: &UniverseChange,
+    actor: UniverseActor,
+) -> Result<UniverseRow, UniverseWriteError> {
+    let current = lock_editable_universe(transaction, id).await?;
     if current.season.is_some()
         && matches!(
             change,
@@ -949,7 +957,7 @@ pub(crate) async fn one_universe(
         .ok_or(UniverseWriteError::NotFound)
 }
 
-async fn record_change(
+pub(crate) async fn record_change(
     transaction: &Transaction<'_>,
     universe_id: i64,
     action: &str,

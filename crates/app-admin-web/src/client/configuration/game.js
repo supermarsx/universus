@@ -683,6 +683,108 @@
     });
   }
 
+  const noticeModes = () => [
+    ['feed', t('configuration.notices.feed')],
+    ['dismissible', t('configuration.notices.dismissible')],
+    ['fixed', t('configuration.notices.fixed')]
+  ];
+
+  function universeNotices(row) {
+    if (row.mergedInto) return '';
+    const rows = row.notices || [];
+    const caption = t('configuration.notices.title');
+    const modes = new Map(noticeModes());
+    return section(caption, dataTable({ caption, rows, empty: t('configuration.notices.empty'), columns: [
+      { label: t('configuration.when'), value: notice => formatDateTime(notice.createdAt * 1000) },
+      { label: t('configuration.universes.notice'), html: notice => {
+        const first = notice.text[language] ? language : 'en-US';
+        const translations = Object.entries(notice.text).filter(([lang]) => lang !== first);
+        const line = ([lang, text]) => `<p class="long-text" dir="auto" lang="${escapeHtml(lang)}">${escapeHtml(text)}</p>`;
+        const main = line([first, notice.text[first]]);
+        return translations.length ? `<details><summary>${escapeHtml(notice.text[first])}</summary>${translations.map(line).join('')}</details>` : main;
+      } },
+      { label: t('configuration.notices.mode'), value: notice => modes.get(notice.mode) },
+      { label: t('configuration.timed.audience'), html: notice => notice.playerIds.length
+        ? `<details><summary>${escapeHtml(t('configuration.timed.ids'))} (${notice.playerIds.length})</summary><span class="long-text">${escapeHtml(notice.playerIds.join(', '))}</span></details>`
+        : escapeHtml(t('configuration.timed.all')) },
+      { label: t('configuration.actions'), html: notice => actButton('withdraw', `${row.id}:${notice.id}`, t('configuration.notices.withdraw'), `#${notice.id}`, 'danger') }
+    ] }), {
+      text: t(rows.length >= 20 ? 'configuration.notices.full' : 'configuration.notices.help'),
+      action: rows.length >= 20 ? '' : actButton('publish', row.id, t('configuration.notices.publish'), row.name)
+    });
+  }
+
+  function wireNoticeSearch(dialog, universe) {
+    if (!can('user:read')) return;
+    const ids = $('#edit-playerIds', dialog);
+    ids.insertAdjacentHTML('beforebegin', `<div class="field"><label for="notice-search">${escapeHtml(t('people.search.name'))}</label>
+      <input id="notice-search" type="search" autocomplete="off" maxlength="60">
+      <div class="button-row"><button type="button" class="secondary" data-find-player>${escapeHtml(t('people.search'))}</button></div>
+      <div role="status" class="button-row" data-players></div></div>`);
+    const query = $('#notice-search', dialog);
+    const results = $('[data-players]', dialog);
+    const find = $('[data-find-player]', dialog);
+    let version = 0;
+    const reset = () => { version += 1; results.replaceChildren(); };
+    query.addEventListener('input', reset);
+    query.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); find.click(); }
+    });
+    find.addEventListener('click', async () => {
+      reset();
+      const ticket = version;
+      const search = query.value.trim();
+      if (!search) return query.focus();
+      results.textContent = t('configuration.loading');
+      const params = new URLSearchParams({ universeId: universe.id, search, bot: false, limit: 10 });
+      try {
+        const { players } = await staffApi('/api/admin/users?' + params, { headers: shardOf(universe) });
+        if (ticket !== version || !dialog.isConnected) return;
+        const matches = players.filter(row => Number(row.universeId) === Number(universe.id) && !row.isBot);
+        results.textContent = matches.length ? '' : t('people.none');
+        for (const { id, username } of matches) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'secondary compact-button';
+          button.textContent = `+ ${username} · #${id}`;
+          button.addEventListener('click', () => {
+            const selected = ids.value.trim().split(/[,\s]+/).filter(Boolean);
+            if (!selected.includes(String(id))) selected.push(String(id));
+            if (!playerEventIds(selected.join(', '))) return fieldError(ids, t('configuration.timed.id_hint'));
+            ids.value = selected.join(', ');
+            fieldError(ids, '');
+            ids.focus();
+          });
+          results.append(button);
+        }
+      } catch (error) {
+        if (ticket === version) results.textContent = error.message;
+      }
+    });
+  }
+
+  function publishNotice(row) {
+    return {
+      title: t('configuration.notices.publish'), text: t('configuration.notices.help'),
+      isNew: true, confirm: t('configuration.notices.publish'),
+      fields: [
+        { name: 'mode', type: 'choice', label: t('configuration.notices.mode'), options: noticeModes() },
+        { name: 'audience', type: 'choice', label: t('configuration.timed.audience'),
+          options: [['all', t('configuration.timed.all')], ['ids', t('configuration.timed.ids')]] },
+        { name: 'playerIds', type: 'area', max: 1400, onlyIf: ['audience', 'ids'], label: t('configuration.timed.ids'),
+          hint: t('configuration.timed.id_hint'), check: text => playerEventIds(text) ? '' : t('configuration.timed.id_hint') },
+        { name: 'text', type: 'texts', label: t('configuration.universes.notice'), hint: t('configuration.universes.notice_hint') }
+      ],
+      values: { mode: 'feed' },
+      wire: dialog => wireNoticeSearch(dialog, row),
+      body: ({ text, mode, audience, playerIds }) => {
+        const ids = audience === 'all' ? [] : audience === 'ids' ? playerEventIds(playerIds || '') : null;
+        if (!ids) throw new Error(t('configuration.timed.id_hint'));
+        return { change: 'publish', text, mode, playerIds: ids };
+      }
+    };
+  }
+
   function universeDetails(row) {
     const back = `<div class="toolbar"><a data-universe-list href="${escapeHtml(apiPrefix)}/universes?tab=list">← ${escapeHtml(t('configuration.universes.title'))}</a></div>`;
     if (!row) return back + `<p class="callout" role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`;
@@ -724,7 +826,7 @@
       can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
     ));
     const events = !mergedInto && canManagePlayerEvents() ? section(t('configuration.timed.title'), `<a class="button secondary" href="${escapeHtml(apiPrefix)}/seasons?universe=${Number(id)}&amp;tab=events">${escapeHtml(t('configuration.timed.open'))}</a>`, { text: t('configuration.timed.help') }) : '';
-    return back + identity + description + events + access + settings + universeSeason(row, button);
+    return back + identity + universeNotices(row) + description + events + access + settings + universeSeason(row, button);
   }
 
   // Keep the shared editor's comparison, confirmation, reason and command ID.
@@ -895,6 +997,21 @@
             title: t('configuration.mcp.revoke'), danger: true,
             rows: [[`#${invite}`, t('configuration.mcp.usable'), t('configuration.mcp.revoked')]],
             body: () => ({ change: 'revokeInvitation', id: Number(invite) })
+          });
+        },
+        publish: id => {
+          const row = find(id);
+          if (row && !row.mergedInto && (row.notices?.length || 0) < 20) return change(id, publishNotice(row));
+        },
+        withdraw: key => {
+          const [id, noticeId] = key.split(':');
+          const row = find(id);
+          const notice = row?.notices?.find(item => String(item.id) === noticeId);
+          if (!notice || row.mergedInto) return;
+          return change(id, {
+            title: t('configuration.notices.withdraw'), confirm: t('configuration.notices.withdraw'), danger: true,
+            rows: [[`#${noticeId}`, notice.text[language] || notice.text['en-US'], t('configuration.none')]],
+            body: () => ({ change: 'withdraw', noticeId: notice.id })
           });
         },
         announce: (id) => change(id, {

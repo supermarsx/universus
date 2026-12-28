@@ -83,10 +83,16 @@
       <button type="button" class="secondary compact-button" data-act="refresh-presence" aria-label="${say('overview.refresh')}"${tipText(t('overview.refresh'))}>${icon('refresh')}</button></div>`;
   }
 
+  function playerRanking(row) {
+    if (row.leaderboardHidden === true) return statusChip(t('people.ranking.hidden'), 'warn');
+    if (row.leaderboardRank) return '#' + escapeHtml(formatNumber(row.leaderboardRank));
+    return row.leaderboardHidden === false ? say('people.ranking.unranked') : nothing;
+  }
+
   function playerColumns(several) {
     return [
       ['username', t('people.name'), row => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}${row.isBot ? ' ' + statusChip(t('people.bot')) : ''}${playerPresence(row)}</div></div>`],
-      ['leaderboard', t('people.leaderboard'), row => row.leaderboardRank ? '#' + formatNumber(row.leaderboardRank) : nothing],
+      ['leaderboard', t('people.leaderboard'), playerRanking],
       ['universe', t('people.universe'), row => String(Number(row.universeId))],
       ['score', t('people.score'), row => formatNumber(row.totalScore)],
       ['alliance', t('people.alliance'), row => row.allianceTag ? written(row.allianceTag) : nothing],

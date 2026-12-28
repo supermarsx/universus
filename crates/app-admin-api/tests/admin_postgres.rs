@@ -3652,3 +3652,138 @@ async fn staff_building_orders_match_site_and_level_and_use_normal_refunds() {
         );
     }
 }
+
+#[tokio::test]
+async fn leaderboard_visibility_is_audited_scoped_and_available_for_bots() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let pilot = site.player("Pilot").await;
+    let bot = site.player("Robot").await;
+    site.run(&format!(
+        "UPDATE users SET is_bot=true,show_bot_badge=false WHERE id={}",
+        bot.id
+    ))
+    .await;
+    for id in [pilot.id, bot.id, boss.id] {
+        let path = format!("/api/admin/users/{id}");
+        let route = format!("POST {path}/leaderboard");
+        let before = site.read(&path, &boss).await;
+        assert_eq!(before["leaderboardHidden"], false);
+        assert_eq!(before["canManageLeaderboard"], true);
+        let change = command(json!({"hidden":true}));
+        assert_eq!(
+            site.call(&route, &helper, Some(change.clone())).await.0,
+            403
+        );
+        site.refused(&route, &boss, json!({"hidden":true,"reason":""}))
+            .await;
+        for _ in 0..2 {
+            let result = site.change(&route, &boss, change.clone()).await;
+            assert_eq!(result["leaderboardHidden"], true);
+        }
+        let audit = site.audited().await;
+        assert_eq!(audit.action, "player.leaderboard_visibility");
+        assert_eq!(audit.before["leaderboardHidden"], false);
+        assert_eq!(audit.after["leaderboardHidden"], true);
+        assert_eq!(site.read(&path, &boss).await["leaderboardHidden"], true);
+        assert_eq!(
+            site.number(&format!(
+                "SELECT COUNT(*) FROM leaderboard_accounts WHERE user_id={id}"
+            ))
+            .await,
+            0
+        );
+        let list = site.read("/api/admin/users", &boss).await;
+        let found = list["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        assert_eq!(found["leaderboardHidden"], true);
+        assert_eq!(
+            site.refused(&route, &boss, json!({"hidden":true})).await,
+            "409 no_change"
+        );
+        assert_eq!(
+            site.change(&route, &boss, json!({"hidden":false})).await["leaderboardHidden"],
+            false
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn universe_notices_are_scoped_bounded_and_audited() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let pilot = site.player("Pilot").await;
+    let route = "PATCH /api/admin/universes/1";
+    let created = site
+        .change(
+            "POST /api/admin/universes",
+            &boss,
+            json!({"name":"Argo","speed":2,"registrationOpen":false}),
+        )
+        .await;
+    let other = format!(
+        "PATCH /api/admin/universes/{}",
+        created["createdUniverseId"]
+    );
+    let publish =
+        json!({"change":"publish","mode":"feed","text":{"en-US":"Explore"},"playerIds":[pilot.id]});
+    assert_eq!(
+        site.call(route, &helper, Some(command(publish.clone())))
+            .await
+            .0,
+        403
+    );
+    site.refused(&other, &boss, publish.clone()).await;
+    for (field, invalid) in [
+        ("mode", json!("unknown")),
+        ("text", json!({})),
+        ("playerIds", json!([pilot.id, pilot.id])),
+        ("playerIds", json!(vec![pilot.id; 101])),
+    ] {
+        let mut bad = publish.clone();
+        bad[field] = invalid;
+        site.refused(route, &boss, bad).await;
+    }
+    let body = command(publish.clone());
+    for _ in 0..2 {
+        site.change(route, &boss, body.clone()).await;
+    }
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "universe.publish");
+    assert_eq!(audit.after["playerCount"], 1);
+    assert!(audit.after.get("playerIds").is_none());
+    let listed = site.read("/api/admin/universes", &boss).await;
+    let notices = &listed["universes"][0]["notices"];
+    assert_eq!(notices.as_array().unwrap().len(), 1);
+    let id = notices[0]["id"].as_i64().unwrap();
+    assert_eq!(notices[0]["playerIds"], json!([pilot.id]));
+    assert_eq!(notices[0]["text"], publish["text"]);
+    assert_eq!(notices[0]["mode"], "feed");
+    assert!(notices[0]["createdAt"].as_i64().unwrap() > 0);
+    assert_eq!(listed["universes"][1]["notices"], json!([]));
+    let withdraw = json!({"change":"withdraw","noticeId":id});
+    site.refused(&other, &boss, withdraw.clone()).await;
+    site.change(route, &boss, withdraw.clone()).await;
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "universe.withdraw");
+    assert_eq!(audit.before["id"], id);
+    site.refused(route, &boss, withdraw).await;
+    assert_eq!(
+        site.read("/api/admin/universes", &boss).await["universes"][0]["notices"],
+        json!([])
+    );
+    for n in 0..20 {
+        let mode = if n % 2 == 0 { "fixed" } else { "dismissible" };
+        site.change(route,&boss,json!({"change":"publish","mode":mode,"playerIds":[],"text":{"en-US":format!("Message {n}")}})).await;
+    }
+    assert_eq!(
+        site.refused(route, &boss, publish).await,
+        "409 notice_limit"
+    );
+}

@@ -15,6 +15,17 @@ impl Database {
         acknowledge: Option<&[String]>,
         include_messages: bool,
     ) -> DbResult<Option<Value>> {
+        self.universe_feed_with_pins(actor, acknowledge, include_messages, false)
+            .await
+    }
+
+    pub async fn universe_feed_with_pins(
+        &self,
+        actor: UniverseActor,
+        acknowledge: Option<&[String]>,
+        include_messages: bool,
+        dismiss: bool,
+    ) -> DbResult<Option<Value>> {
         let mut db = self.pool.get().await.map_err(|e| e.to_string())?;
         let tx = db.transaction().await.map_err(|e| e.to_string())?;
         let lock = if acknowledge.is_some() {
@@ -26,6 +37,9 @@ impl Database {
             .query_opt(
                 &format!(
                     "SELECT account.universe_feed_seen, w.id, w.announcement_history,
+                    (SELECT jsonb_agg(n.value - 'playerIds') FROM jsonb_array_elements(w.player_notices) n
+                      WHERE n.value->'playerIds' = '[]'::jsonb
+                         OR n.value->'playerIds' @> jsonb_build_array(account.id)) AS notices,
                     w.signup_announcement, w.maintenance_notice, w.landing_notice,
                     (SELECT jsonb_agg(upcoming ORDER BY upcoming.launch, upcoming.id) FROM (
                         SELECT u.id, u.name, u.description, unix_seconds(u.launch_at) AS launch
@@ -153,6 +167,20 @@ impl Database {
             &null,
             &null,
         );
+        let notices: Option<Value> = row.get("notices");
+        for notice in notices
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let key = json!([universe, "notice", notice["id"]]);
+            let id = format!("{:x}", Sha256::digest(key.to_string().as_bytes()));
+            items.push(
+                json!({"id":id, "kind":"announcement", "message":notice["text"],
+                "startsAt":notice["createdAt"], "mode":notice["mode"]}),
+            );
+        }
         items.sort_by_key(|item| std::cmp::Reverse(item["startsAt"].as_i64()));
         let prior: Vec<String> = row.get("universe_feed_seen");
         let seen: BTreeSet<_> = prior
@@ -161,8 +189,20 @@ impl Database {
             .map(String::as_str)
             .collect();
         let mut retained = Vec::new();
+        let mut pins = Vec::new();
         for item in &mut items {
             let id = item["id"].as_str().expect("feed id");
+            let close = item["mode"] == "dismissible";
+            let fixed = item["mode"] == "fixed";
+            let dismissed = format!("pin:{id}");
+            if close
+                && (seen.contains(dismissed.as_str())
+                    || (dismiss && acknowledge.unwrap_or_default().iter().any(|a| a == id)))
+            {
+                retained.push(dismissed);
+            } else if close || fixed {
+                pins.push(json!({"id":id,"message":item["message"],"dismissible":close}));
+            }
             let read = seen.contains(id);
             if read {
                 retained.push(id.to_owned());
@@ -178,7 +218,10 @@ impl Database {
             .map_err(|e| e.to_string())?;
         }
         tx.commit().await.map_err(|e| e.to_string())?;
-        let mut data = json!({"unread":items.len()-retained.len()});
+        let mut data = json!({"unread":items.iter().filter(|item| item["unread"] == true).count()});
+        if !pins.is_empty() {
+            data["pins"] = Value::Array(pins);
+        }
         if include_messages {
             data["announcements"] = Value::Array(items);
         }

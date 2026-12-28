@@ -1,14 +1,46 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { browser } from './driver.mjs';
 
 const read = file => readFileSync(new URL(`../../crates/app-admin-web/${file}`, import.meta.url), 'utf8');
-const source = read('src/client/configuration/game.js');
+const source = 'const FIELD_TYPES = {};\n' + read('src/client/configuration/game.js') + '\n' +
+  read('src/client/configuration/player_events.js');
 const rows = [
   { id: 3, name: 'First', state: 'online', registrationOpen: true, speed: 3, launchAt: null },
   { id: 8, name: 'Second <b>', state: 'maintenance', speed: 1, shardId: 'west' },
   { id: 9, name: 'Merged', state: 'closed', mergedInto: 3 }
 ];
+
+test('notice picker searches one universe and shard and adds player IDs only once', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const p = await b.tab();
+  await p.js(`(() => {
+    const $ = (selector, root) => root.querySelector(selector);
+    const registerView = () => {}, t = key => key, can = permission => permission === 'user:read';
+    const escapeHtml = String, shardOf = row => row.shardId, fieldError = () => {};
+    const staffApi = async (path, { headers }) => {
+      window.sent = [path, headers];
+      return { players: [
+        { id: 11, universeId: 8, username: 'June <b>' },
+        { id: 21, universeId: 3, username: 'June' },
+        { id: 22, universeId: 8, username: 'June', isBot: true }
+      ] };
+    };
+    ${source}
+    document.body.innerHTML = '<dialog open><textarea id="edit-playerIds">9</textarea></dialog>';
+    wireNoticeSearch(document.querySelector('dialog'), { id: 8, shardId: 'west' });
+    document.querySelector('#notice-search').value = 'June';
+    document.querySelector('[data-find-player]').click();
+  })()`);
+  assert.deepEqual(await p.js('window.sent'), ['/api/admin/users?universeId=8&search=June&bot=false&limit=10', 'west']);
+  assert.equal(await p.js('document.querySelectorAll("[data-players] button").length'), 1);
+  assert.equal(await p.js('document.querySelector("[data-players] button").textContent'), '+ June <b> · #11');
+  await p.js('document.querySelector("[data-players] button").click()');
+  await p.js('document.querySelector("[data-players] button").click()');
+  assert.equal(await p.js('document.querySelector("#edit-playerIds").value'), '9, 11');
+});
 
 function render(search, language = 'en-US', viewName = 'universes', overrides = {}) {
   const texts = { ...JSON.parse(read(`locales/${language}/configuration.json`)), ...JSON.parse(read(`locales/${language}/people.json`)) };
@@ -40,6 +72,40 @@ function render(search, language = 'en-US', viewName = 'universes', overrides = 
 }
 
 for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
+  test(`${language} private notices use a deliberate audience and the selected universe only`, () => {
+    const text = { 'en-US': 'Reserved <script>', 'fr-FR': 'Réservé <i>' };
+    const notice = { id: 17, text, playerIds: [9,20], mode: 'fixed', createdAt: 123 };
+    const setup = notices => render('?id=8', language, 'universes', {
+      loadPanel: (_, read, show) => show([{ ...rows[1], notices }])
+    });
+    const page = setup([notice]);
+    assert.match(page.innerHTML, /action:withdraw:8:17/);
+    assert.match(page.innerHTML, /action:publish:8/);
+    assert.match(page.innerHTML, /9, 20/);
+    assert.doesNotMatch(page.innerHTML, /<script>|<i>/);
+    const editor = page.actions.publish('8');
+    assert.equal(editor.shard, 'west');
+    assert.equal(editor.values.audience, undefined);
+    assert.equal(editor.fields.find(f => f.name === 'text').type, 'texts');
+    assert.equal(editor.fields.find(f => f.name === 'mode').options.length, 3);
+    for (const mode of ['feed', 'dismissible', 'fixed']) {
+      const request = editor.request({ text, mode, audience: 'ids', playerIds: '9, 20' });
+      assert.deepEqual(request, { path: '/api/admin/universes/8', method: 'PATCH',
+        body: { change: 'publish', text, mode, playerIds: [9,20] } });
+      assert.deepEqual(editor.request({ text, mode, audience: 'all', playerIds: '9' }).body.playerIds, []);
+      for (const playerIds of ['', '9 9', '0', '-1', '12345678910', Array.from({length:101},(_,i)=>i+1).join(',')]) {
+        assert.throws(() => editor.request({ text, mode, audience: 'ids', playerIds }));
+      }
+    }
+    assert.throws(() => editor.request({ text, mode: 'feed' }));
+    assert.equal(page.actions.withdraw('8:2'), undefined);
+    const withdrawal = page.actions.withdraw('8:17');
+    assert.equal(withdrawal.shard, 'west');
+    assert.deepEqual(withdrawal.request(), { path: '/api/admin/universes/8', method: 'PATCH', body: { change: 'withdraw', noticeId: 17 } });
+    const full = setup(Array(20).fill(notice));
+    assert.doesNotMatch(full.innerHTML, /action:publish/);
+    assert.equal(full.actions.publish('8'), undefined);
+  });
   test(`${language} new universes default to closed registration and omit an automatic seed`, () => {
     const texts = JSON.parse(read(`locales/${language}/configuration.json`));
     const make = new Function('registerView', 't', 'suggestedShard', 'shardOf', 'escapeHtml',

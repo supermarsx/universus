@@ -220,6 +220,7 @@ impl Database {
                      LEFT JOIN player_scores AS score ON score.user_id = player.id
                      WHERE viewer.id = $1
                        AND {ACTIVE_PLAYER}
+                       AND NOT player.leaderboard_hidden
                        AND (({HUMAN_PLAYER}) OR player.universe_id IN (SELECT universe_id FROM bot_leaderboard_worlds))
                      HAVING BOOL_OR(player.id = $1)"
                 ),
@@ -753,7 +754,7 @@ async fn entries(
                     score.economy_score, score.research_score, score.military_score,
                     account.vacation_mode, NULL::BIGINT AS members, past.rank AS previous_rank
              FROM unnest($1::INTEGER[]) WITH ORDINALITY AS wanted (id, place)
-             JOIN users AS account ON account.id = wanted.id
+             JOIN users AS account ON account.id = wanted.id AND NOT account.leaderboard_hidden
              JOIN player_scores AS score ON score.user_id = wanted.id
              LEFT JOIN alliance_members AS member ON member.user_id = wanted.id
              LEFT JOIN alliances AS alliance

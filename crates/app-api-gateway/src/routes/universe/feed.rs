@@ -28,13 +28,15 @@ pub(super) async fn unread(
     AuthUser(user): AuthUser,
     Extension(db): Extension<Option<Database>>,
 ) -> Result<Response, Rejection> {
-    count(db, actor(&user)?, None).await
+    count(db, actor(&user)?, None, false).await
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Read {
     ids: Vec<String>,
+    #[serde(default)]
+    dismiss: bool,
 }
 
 pub(super) async fn read(
@@ -42,7 +44,7 @@ pub(super) async fn read(
     Extension(db): Extension<Option<Database>>,
     payload: Result<Json<Read>, JsonRejection>,
 ) -> Result<Response, Rejection> {
-    let ids = body(payload)?.ids;
+    let Read { ids, dismiss } = body(payload)?;
     if ids.len() > 250
         || ids
             .iter()
@@ -50,17 +52,18 @@ pub(super) async fn read(
     {
         return Err(bad_request("Invalid announcement IDs").into());
     }
-    count(db, actor(&user)?, Some(&ids)).await
+    count(db, actor(&user)?, Some(&ids), dismiss).await
 }
 
 async fn count(
     db: Option<Database>,
     who: UniverseActor,
     ids: Option<&[String]>,
+    dismiss: bool,
 ) -> Result<Response, Rejection> {
     let data = db
         .ok_or_else(unavailable)?
-        .universe_feed(who, ids, false)
+        .universe_feed_with_pins(who, ids, false, dismiss)
         .await
         .map_err(fault)?
         .ok_or_else(|| not_found("Universe not found"))?;

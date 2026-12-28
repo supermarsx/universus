@@ -45,7 +45,8 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
       return {universe:structuredClone(universe),announcements:structuredClone(rows),unread:unread()};
     };
     const captureApi=async path=>{if(path!=='/api/universe-feed/unread')throw Error(path);return {ok:true,value:{unread:unread()}};};
-    const send=async(path,{ids})=>{
+    const send=async(path,{ids,dismiss})=>{
+      if (dismiss) { window.pinDismiss = {path,ids}; return {unread:unread(),pins:[window.fixed]}; }
       calls.push({path,ids});
       if(ids.includes('b')) rows.unshift({id:'c',kind:'merge',message:'New arrival',unread:true});
       rows.forEach(row=>{if(ids.includes(row.id))row.unread=false;});
@@ -56,6 +57,7 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
     const tabStrip${part('social/shared','const tabStrip','const panelHead')}
     function registrationRules${part('auth','function registrationRules','// Use only the same public projection')}
     ${source}
+    window.pinTest=announcementPins;
     window.launchSample=announcementCard({kind:'launch',id:'n',title:'Nova <img>',message:'Test <img>',endsAt:1900000000},true);
     watchAnnouncements();
     window.show=async()=>{ $('main').dataset.view='announcements'; await loadAnnouncements($('main')); };
@@ -84,6 +86,20 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
   assert.deepEqual(await page.js(badge), ['1 unread','1 unread']);
   await page.click('[data-feed-all]');
   assert.deepEqual(await page.js(badge), []);
+  await page.js(`(() => {
+    document.body.insertAdjacentHTML('afterbegin','<header class="deck"></header>');
+    window.fixed={id:'locked',message:'Always <img>',dismissible:false};
+    document.querySelector('main').removeAttribute('data-view');
+    pinTest([fixed,{id:'close',message:'X'.repeat(500),dismissible:true}]);
+  })()`);
+  assert.equal(await page.js('document.querySelectorAll("#announcement-pins button").length'),1);
+  assert.equal(await page.js('document.querySelectorAll("#announcement-pins img").length'),0);
+  assert.equal(await page.js('document.querySelector("#announcement-pins").scrollWidth <= innerWidth'),true);
+  await page.click('[data-dismiss-pin]');
+  assert.deepEqual(await page.js('pinDismiss'), {path:'/api/universe-feed/read',ids:['close']});
+  assert.equal(await page.js('document.querySelector("#announcement-pins").textContent.trim()'), 'Always <img>');
+  await page.js('pinTest([])');
+  assert.equal(await page.js('!!document.querySelector("#announcement-pins")'), false);
   await page.js('(leave(),window.staff=true,rows[0].unread=true,show())');
   assert.equal(await page.js('document.querySelectorAll("[data-feed-read],[data-feed-all]:not([hidden])").length'),0);
   assert.deepEqual(page.errors,[]);

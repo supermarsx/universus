@@ -174,7 +174,7 @@ impl Database {
                 &format!(
                     "SELECT standing.user_id, standing.points, standing.rank,
                             standing.reward_dark_matter, standing.reward_cosmetic,
-                            CASE WHEN ranked.user_id IS NOT NULL THEN account.username END
+                            CASE WHEN ranked.user_id IS NOT NULL AND NOT account.leaderboard_hidden THEN account.username END
                                 AS username
                      FROM (
                          SELECT user_id, score AS points, rank::BIGINT AS rank,
