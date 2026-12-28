@@ -181,6 +181,8 @@ const NOTHING: &[&str] = &[
     "POST /api/admin/staff/:user_id/activation-code",
     "POST /api/admin/staff/:user_id/roles",
     "POST /api/admin/status/incidents",
+    // Updating a support case records the reply and status only. Refunds use the payment route.
+    "POST /api/admin/support/cases/:id",
     "POST /api/admin/users/:id/block",
     "POST /api/admin/users/:id/mute",
     "POST /api/admin/users/:id/unblock",
