@@ -364,6 +364,7 @@ pub(super) async fn lock_order(
                     credit_changes, receipt_sent_at IS NOT NULL AS has_receipt, record,
                     can_be_paid, checkout_started_at IS NOT NULL AS has_started,
                     unix_seconds(now()) AS now,
+                    terms AS checkout_terms, unix_seconds(created_at) AS placed_at,
                     created_at < now() - INTERVAL '35 days' AS is_old
              FROM payment_orders WHERE id = $1 FOR UPDATE",
             &[&order_id],
@@ -542,6 +543,7 @@ async fn send_receipt(
     let item = format!("{dark_matter} Dark Matter");
     let amount = decimal_amount(record.expected());
     let currency = record.currency();
+    let acceptance = super::PaymentAcceptance::read(row);
     let input = NotificationInput {
         metadata: Some(json!({
             "event": "purchase_receipt",
@@ -551,6 +553,10 @@ async fn send_receipt(
             "amount": amount,
             "currency": currency.code(),
             "paidAt": row.get::<_, i64>("now"),
+            "acceptedTerms": acceptance.accepted_terms,
+            "termsVersion": acceptance.terms_version,
+            "immediateDelivery": acceptance.immediate_delivery,
+            "acceptedAt": acceptance.accepted_at,
         })),
         ..NotificationInput::of(row.get("user_id"), "purchase_receipt")
     };

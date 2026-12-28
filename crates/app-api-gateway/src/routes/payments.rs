@@ -155,6 +155,7 @@ fn failed(error: PurchaseError) -> Rejection {
                 "gift_code_invalid" => "This gift code cannot be redeemed",
                 "gift_code_unavailable" => "This order cannot issue a gift code",
                 "terms_not_accepted" => "The terms must be accepted",
+                "terms_changed" => "The terms have changed. Review them before ordering.",
                 "delivery_not_accepted" => "The immediate delivery must be accepted",
                 "too_young" => "You must have the minimum age",
                 "country_not_served" => "Purchases are not possible in this country",
@@ -212,6 +213,10 @@ fn order_json(order: &PaymentOrderRow) -> Value {
         "giftRedeemed": order.gift_redeemed,
         "createdAt": order.created_at_unix,
         "paidAt": order.paid_at_unix,
+        "acceptedTerms": order.acceptance.accepted_terms,
+        "termsVersion": order.acceptance.terms_version,
+        "immediateDelivery": order.acceptance.immediate_delivery,
+        "acceptedAt": order.acceptance.accepted_at,
     })
 }
 
@@ -289,6 +294,7 @@ struct OrderRequest {
     provider: String,
     country: String,
     accept_terms: bool,
+    terms_version: Option<String>,
     accept_immediate_delivery: bool,
     confirm_age: bool,
     locale: Locale,
@@ -339,6 +345,7 @@ async fn create_order_handler(
             &PaymentOrderDiscount {
                 promo_code: input.promo_code,
                 shown_minor: input.shown_amount_minor,
+                shown_terms_version: input.terms_version,
             },
             &delivery,
         )

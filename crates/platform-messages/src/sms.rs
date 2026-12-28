@@ -35,6 +35,7 @@ pub fn write_sms(delivery: &Delivery, code_key: &ActionTokenKey) -> Result<Strin
         DeliveryContent::Link { .. }
         | DeliveryContent::SecurityNotice { .. }
         | DeliveryContent::VerificationReminder { .. }
+        | DeliveryContent::Withdrawal { .. }
         | DeliveryContent::Receipt { .. } => return Err(Unwritable("content_not_for_sms")),
     })
 }

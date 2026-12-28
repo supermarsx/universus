@@ -27,6 +27,7 @@ mod season_worlds;
 mod oauth;
 mod passkeys;
 mod payments;
+mod support;
 mod planet_images;
 mod planets;
 mod player_blocks;
@@ -102,6 +103,7 @@ pub(crate) const POLICY_GROUPS: &[&[RouteAuthorization]] = &[
     oauth::POLICIES,
     passkeys::POLICIES,
     payments::POLICIES,
+    support::POLICIES,
     planet_images::POLICIES,
     planets::POLICIES,
     player_blocks::POLICIES,
@@ -151,6 +153,7 @@ fn feature_routes() -> Router {
         .merge(oauth::router())
         .merge(passkeys::router())
         .merge(payments::router())
+        .merge(support::router())
         .merge(planet_images::router())
         .merge(planets::router())
         .merge(player_blocks::router())

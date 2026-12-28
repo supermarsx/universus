@@ -6,6 +6,15 @@ use super::{AdminPage, Group};
 
 pub(crate) const PAGES: &[AdminPage] = &[
     AdminPage {
+        path: "/support",
+        title: "configuration.support.title",
+        group: Group::Business,
+        icon: "reports",
+        needs: &[Permission::PrivacyManage],
+        in_tab_bar: false,
+        body: r#"<div data-view="support" aria-busy="true"></div>"#,
+    },
+    AdminPage {
         path: "/payments",
         title: "configuration.payments.title",
         group: Group::Business,

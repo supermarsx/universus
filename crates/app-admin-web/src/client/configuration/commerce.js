@@ -35,7 +35,9 @@
   ]));
 
   function showOrders(target) {
-    const wanted = new URLSearchParams(window.location.search).get('order');
+    const query = new URLSearchParams(window.location.search);
+    const wanted = query.get('order');
+    const universeId = query.get('universe');
     const filter = { userId: '', reference: '', which: '', status: '' };
     target.innerHTML = `${section(t('configuration.payments.orders'), `<form class="toolbar" method="post" data-find novalidate>
       <label for="orders-reference">${escapeHtml(t('configuration.payments.reference'))}<input id="orders-reference" name="reference" maxlength="100" autocomplete="off"></label>
@@ -91,7 +93,9 @@
       load();
     });
     const loaded = load();
-    if (/^\d+$/.test(wanted || '')) showOrder($('[data-order]', target), { id: wanted }, load);
+    if (/^\d+$/.test(wanted || '') && (universeId === null || /^[1-9]\d*$/.test(universeId))) {
+      showOrder($('[data-order]', target), { id: wanted, universeId }, load);
+    }
     return loaded;
   }
 
@@ -99,7 +103,8 @@
   const missingShards = (shards = []) => shards.length ? `<p class="callout" role="alert">${escapeHtml(t('configuration.shards_missing', { shards: shards.join(', ') }))}</p>` : '';
 
   function showOrder(target, row, reloadList) {
-    const shard = shardOf(row);
+    // A linked support order is local to the universe's shard.
+    const shard = row.shardId == null ? universeOf(row) : shardOf(row);
     return loadPanel(target, async () => { const { order, ...more } = await staffApi(`/api/admin/payments/orders/${row.id}`, { headers: shard }); return { ...order, ...more }; }, (order, seen, again) => {
       const reload = () => Promise.all([again(), reloadList()]);
       const money = (minor) => formatMoney(minor, order.currency);
@@ -143,7 +148,7 @@
           { label: t('configuration.payments.detail'), value: (one) => detailText(one.detail) },
           { label: t('configuration.payments.state'), value: (one) => t(one.open ? 'configuration.payments.still_open' : 'configuration.payments.settled') }
         ] }) : ''}`);
-      const base = { seen, shard, command: true, reload };
+      const base = { seen, shard, seenOnShard: true, command: true, reload };
       const review = (approve) => () => changeSomething({
         ...base, title: t(approve ? 'configuration.payments.approve' : 'configuration.payments.reject'),
         text: t(approve ? 'configuration.payments.approve_text' : 'configuration.payments.reject_text'), danger: !approve,
@@ -165,11 +170,11 @@
           request: ({ amountMinor }) => ({ path: `/api/admin/payments/orders/${order.id}/refund`, body: { amountMinor } })
         }, t('configuration.payments.refund_sent'))
       });
-      if (!row.reference) return;
+      if (!row.reference && !row.universeId) return;
       const heading = $('h2', target);
       heading.tabIndex = -1;
       heading.focus();
-    });
+    }, shard);
   }
 
   function showReconciliation(target) {

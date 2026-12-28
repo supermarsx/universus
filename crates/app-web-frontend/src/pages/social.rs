@@ -46,6 +46,13 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
         nav_order: 100,
     },
     RouteEntry {
+        path: "/support",
+        title: "Support",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("account"),
+        nav_order: 190,
+    },
+    RouteEntry {
         path: "/announcements",
         title: "Announcements",
         access: AccessLevel::Authenticated,
@@ -182,6 +189,7 @@ pub(crate) fn body_for(title: &str) -> Option<String> {
         "Messages" => "messages",
         "Notifications" => "notifications",
         "Announcements" => "announcements",
+        "Support" => "support",
         "Chat" => "chat",
         "Marketplace" => "marketplace",
         "Achievements" => "achievements",

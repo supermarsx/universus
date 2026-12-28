@@ -310,7 +310,15 @@ async fn a_refund_after_spending_leaves_a_debt() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn partial_refunds_and_disputes() {
     at_every_gateway(|shop| async move {
+        shop.client
+            .batch_execute("UPDATE payment_settings SET terms_version='Sale-A'")
+            .await
+            .unwrap();
         let (order, payment) = shop.buy("command-1").await;
+        shop.client
+            .batch_execute("UPDATE payment_settings SET terms_version='Sale-B'")
+            .await
+            .unwrap();
         shop.refund(&order, 100).await;
         let notice = shop.bank.refunded(&order, &payment, 1, 100);
         for _ in 0..3 {
@@ -319,6 +327,17 @@ async fn partial_refunds_and_disputes() {
         // 199 of 299 cents are still ours: 332 of 500, rounded down.
         assert_eq!(shop.status(&order).await, "partly_refunded");
         assert_eq!(shop.balance().await, START + 332);
+        assert_eq!(
+            shop.number(
+                "SELECT COUNT(*) FROM notifications AS n
+                 JOIN payment_orders AS o ON o.reference = n.metadata->>'order'
+                 WHERE n.metadata->>'event'='purchase_receipt'
+                   AND n.metadata @> '{\"acceptedTerms\":true,\"immediateDelivery\":true,\"termsVersion\":\"Sale-A\"}'
+                   AND (n.metadata->>'acceptedAt')::BIGINT=unix_seconds(o.created_at)"
+            )
+            .await,
+            1
+        );
 
         for (command, end, status, kept) in [
             ("command-2", Dispute::Won, "chargeback_won", 500),

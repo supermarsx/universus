@@ -6,6 +6,8 @@ Explore both interfaces with fictional data. The demos require no account and ma
 
 ## Player
 
+[Refunds, withdrawal and privacy requests](server-admin/consumer-support.md)
+
 - [Private servers](private-servers.md) lists player addresses, universes, admin policies and game styles.
 - [Player guide](player-guide/README.md): how to play, from the first planet to alliances and battles.
 - [AI assistants](assistants.md#for-players): let an assistant read the game for you.

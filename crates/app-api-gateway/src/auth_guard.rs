@@ -20,6 +20,7 @@ use crate::routes::staff_view::{is_view, view_refusal};
 /// password, address and second factor, and the look of its pages.
 const RESTRICTED_ACCOUNT_PREFIXES: &[&str] = &[
     "/api/privacy/",
+    "/api/support/cases",
     "/api/auth/",
     // Colours and contrast, for the pages that are left.
     "/api/themes/current",
@@ -57,7 +58,8 @@ fn seasonal_route(method: &axum::http::Method, path: &str) -> bool {
                     | "/api/privacy/communications"
             );
     }
-    !path.starts_with("/api/mcp/")
+    !path.starts_with("/api/support/")
+        && !path.starts_with("/api/mcp/")
         && !path.starts_with("/api/account/phone")
         && path != "/api/account/household"
 }

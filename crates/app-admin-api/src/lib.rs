@@ -24,6 +24,7 @@ pub mod mcp_places;
 pub mod mcp_policy;
 pub mod moderation;
 pub mod payments;
+pub mod support;
 pub mod platform;
 pub mod players;
 pub mod privacy;
@@ -72,6 +73,7 @@ pub fn route_policies() -> Vec<RoutePolicy> {
         mcp_policy::POLICIES,
         moderation::POLICIES,
         payments::POLICIES,
+        support::POLICIES,
         platform::POLICIES,
         players::POLICIES,
         privacy::POLICIES,
@@ -112,6 +114,7 @@ fn shard_router(state: AppState) -> Router {
         .merge(mcp_policy::router())
         .merge(moderation::router())
         .merge(payments::router())
+        .merge(support::router())
         .merge(platform::router())
         .merge(players::router())
         .merge(promotions::router())

@@ -169,8 +169,34 @@ pub fn gateway_problem(gateways: &Gateways, provider: Provider) -> Option<String
     })
 }
 
+/// Only evidence captured with the original order, never today's seller settings.
+/// A missing flag on a legacy order is not evidence that consent was given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaymentAcceptance {
+    pub accepted_terms: Option<bool>,
+    pub terms_version: Option<String>,
+    pub immediate_delivery: Option<bool>,
+    pub accepted_at: Option<i64>,
+}
+
+impl PaymentAcceptance {
+    fn read(row: &Row) -> Self {
+        let terms: Value = row.get("checkout_terms");
+        let accepted_terms = terms["accepted"].as_bool();
+        let immediate_delivery = terms["immediateDelivery"].as_bool();
+        Self {
+            accepted_terms,
+            terms_version: terms["version"].as_str().map(str::to_owned),
+            immediate_delivery,
+            accepted_at: (accepted_terms == Some(true) && immediate_delivery == Some(true))
+                .then(|| row.get("placed_at")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaymentOrderRow {
+    pub acceptance: PaymentAcceptance,
     pub id: i64,
     pub reference: String,
     pub universe_id: i64,
@@ -198,6 +224,7 @@ pub struct PaymentOrderRow {
 
 const ORDER_COLUMNS: &str = "id, reference, universe_id, user_id, pack_code, dark_matter,
     amount_minor, currency::TEXT AS currency, provider, mode, status, review, credited, attention,
+    terms AS checkout_terms, unix_seconds(created_at) AS placed_at,
     COALESCE(terms->>'giftMode'='direct',false) AS gift_direct,
     (SELECT u.username FROM payment_gifts g JOIN users u ON u.id=g.recipient_id
       WHERE g.order_id=payment_orders.id AND g.mode='direct' AND u.privacy_erased_at IS NULL) AS gift_to,
@@ -211,6 +238,7 @@ const ORDER_COLUMNS: &str = "id, reference, universe_id, user_id, pack_code, dar
 impl PaymentOrderRow {
     pub(crate) fn read(row: &Row) -> Self {
         Self {
+            acceptance: PaymentAcceptance::read(row),
             id: row.get("id"),
             reference: row.get("reference"),
             universe_id: row.get("universe_id"),

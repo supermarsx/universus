@@ -104,7 +104,7 @@ test('the seconds that are left count on from the moment of the answer', async (
 });
 
 test('nothing about signing in, consents, tokens or payments is kept', async () => {
-  const paths = ['/api/auth/sessions', '/api/privacy/requests?limit=50', '/api/mcp/tokens', '/api/payments/orders', '/api/account/phone'];
+  const paths = ['/api/auth/sessions', '/api/privacy/requests?limit=50', '/api/mcp/tokens', '/api/payments/orders', '/api/support/cases', '/api/account/phone'];
   const { world, answers } = tab(Object.fromEntries(paths.map((path) => [path, 1])));
   for (const path of paths) {
     await answers.read(path);

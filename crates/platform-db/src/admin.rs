@@ -25,6 +25,7 @@ mod rewards;
 mod settings;
 mod shards;
 mod small_groups;
+mod support;
 mod views;
 
 use std::collections::BTreeMap;
@@ -53,6 +54,7 @@ pub use rewards::*;
 pub use settings::*;
 pub use shards::*;
 pub use small_groups::SMALLEST_GROUP;
+pub use support::SupportInput;
 pub use views::*;
 
 use crate::rbac::without_secrets;
@@ -103,6 +105,12 @@ impl CaseDecision {
 /// here, because a repeated request is recognized by its content.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StaffChange {
+    AnswerSupport {
+        id: i64,
+        universe_id: i64,
+        status: String,
+        response: String,
+    },
     PasswordRecovery {
         user_id: i32,
         address: EmailConfirmation,
@@ -405,6 +413,7 @@ impl StaffChange {
     /// Name in the audit log.
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::AnswerSupport { .. } => "support.answer",
             Self::PasswordRecovery { .. } => "player.password_recovery",
             Self::LeaderboardVisibility { .. } => "player.leaderboard_visibility",
             Self::VerifyEmail { .. } => "player.email_verified",
@@ -523,6 +532,7 @@ impl StaffChange {
             | Self::ResetSetting { .. }
             | Self::ResetSettingCategory { .. }
             | Self::RestoreSetting { .. } => Permission::GameConfig,
+            Self::AnswerSupport { .. } => Permission::PrivacyManage,
             Self::LeaderboardVisibility { .. }
             | Self::PublishNotice { .. }
             | Self::WithdrawNotice { .. }
@@ -562,7 +572,8 @@ impl StaffChange {
     /// Needs a sign-in proof of the last minutes (ADM-009).
     pub const fn is_destructive(&self) -> bool {
         match self {
-            Self::LeaderboardVisibility { .. }
+            Self::AnswerSupport { .. }
+            | Self::LeaderboardVisibility { .. }
             | Self::ClearChat { .. }
             | Self::Ban { .. }
             | Self::Unban { .. }
@@ -622,6 +633,8 @@ impl StaffChange {
             ))
         };
         match self {
+            Self::AnswerSupport { id, universe_id, .. } => owned("support_case", id.to_string(),
+                client.query_opt("SELECT user_id AS owner_id, universe_id FROM support_cases WHERE id=$1 AND universe_id=$2", &[id,universe_id]).await?),
             Self::LeaderboardVisibility {
                 user_id,
                 universe_id,
@@ -884,6 +897,12 @@ impl StaffChange {
                 universe_id,
                 hidden,
             } => players::set_leaderboard_visibility(work, *user_id, *universe_id, *hidden).await,
+            Self::AnswerSupport {
+                id,
+                universe_id,
+                status,
+                response,
+            } => support::answer(work, *id, *universe_id, status, response).await,
             Self::VerifyEmail { user_id, address } => address.apply(work, *user_id).await,
             Self::Unban { user_id } => bans::unban(work, *user_id).await,
             Self::Warn { user_id, case_id } => cases::warn(work, *user_id, *case_id).await,

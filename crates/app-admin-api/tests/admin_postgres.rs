@@ -3787,3 +3787,186 @@ async fn universe_notices_are_scoped_bounded_and_audited() {
         "409 notice_limit"
     );
 }
+
+#[tokio::test]
+async fn support_cases_have_private_receipts_and_audited_replies() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let customer = site.player("Pilot").await;
+    let other = site.player("Second").await;
+    site.run(&format!("UPDATE users SET email_verified=TRUE WHERE id={0};
+        INSERT INTO payment_orders (reference,universe_id,shard_id,user_id,command_id,pack_code,dark_matter,amount_minor,currency,provider,mode,status,record)
+        SELECT 'support-test',universe_id,'test',id,'support-paid','test',100,100,'EUR','stripe','live','paid','{{}}' FROM users WHERE id={0}",customer.id)).await;
+    let order = site
+        .number("SELECT id FROM payment_orders WHERE reference='support-test'")
+        .await;
+    let universe = site
+        .number(&format!(
+            "SELECT universe_id FROM users WHERE id={}",
+            customer.id
+        ))
+        .await;
+    let send = "POST /api/support/cases";
+    let declaration = json!({"category":"withdrawal","orderId":order,"fullName":"Alex Pilot","confirmationEmail":"pilot@example.test","details":"I withdraw.\nPlease confirm."});
+    for (who, body) in [
+        (&other, declaration.clone()),
+        (
+            &customer,
+            json!({"category":"withdrawal","fullName":"Alex","confirmationEmail":"pilot@example.test"}),
+        ),
+        (&customer, json!({"category":"unknown"})),
+    ] {
+        assert_eq!(
+            Site::request(&site.game, send, &who.token, Some(body))
+                .await
+                .0,
+            400
+        );
+    }
+    let (status, _, bytes) =
+        Site::request(&site.game, send, &customer.token, Some(declaration.clone())).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+    let case = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"].clone();
+    assert_eq!(case["details"], declaration["details"]);
+    assert_eq!(case["acknowledgedAt"], case["submittedAt"]);
+    assert_eq!(
+        case["dueAt"].as_i64().unwrap() - case["submittedAt"].as_i64().unwrap(),
+        14 * 86400
+    );
+    let id = case["id"].as_i64().unwrap();
+    let (_, _, bytes) = Site::request(&site.game, send, &customer.token, Some(declaration)).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"],
+        case
+    );
+    let mail_count = site
+        .number("SELECT count(*) FROM communication_outbox WHERE template_key='withdrawal_receipt'")
+        .await;
+    assert_eq!(
+        mail_count,
+        i64::from(platform_db::CommunicationEvidenceKey::from_env().is_ok())
+    );
+    assert_eq!(case["emailQueued"], mail_count == 1);
+    if let Ok(evidence) = platform_db::CommunicationEvidenceKey::from_env() {
+        use platform_db::{
+            CommunicationActor, CommunicationChannel, DeliveryContent, DeliveryDecision,
+            COMMUNICATION_SCOPE_DISPATCH,
+        };
+        let actor = CommunicationActor::authenticated_service(
+            "service:email-test",
+            universe,
+            [COMMUNICATION_SCOPE_DISPATCH],
+        )
+        .unwrap();
+        let jobs = site
+            .database
+            .claim_communications(
+                universe,
+                CommunicationChannel::Email,
+                "receipt-test",
+                20,
+                60,
+                &actor,
+                &evidence,
+            )
+            .await
+            .unwrap();
+        let job = jobs
+            .iter()
+            .find(|job| job.template_key == "withdrawal_receipt")
+            .unwrap();
+        let DeliveryDecision::Send(mail) = site
+            .database
+            .prepare_delivery(job, &actor, &evidence)
+            .await
+            .unwrap()
+        else {
+            panic!("missing receipt")
+        };
+        assert!(
+            matches!(mail.content,DeliveryContent::Withdrawal { id: receipt, order: Some(payment), .. } if receipt==id && payment==order)
+        );
+        site.run(&format!(
+            "BEGIN;
+             SELECT set_config('app.communication_actor_subject_hmac',repeat('a',64),TRUE);
+             SELECT set_config('app.communication_change_reason','test.email',TRUE);
+             UPDATE users SET email='moved@example.test' WHERE id={0};
+             UPDATE users SET email_verified=TRUE WHERE id={0};
+             COMMIT;",
+            customer.id
+        ))
+        .await;
+        assert!(matches!(
+            site.database
+                .prepare_delivery(job, &actor, &evidence)
+                .await
+                .unwrap(),
+            DeliveryDecision::Suppress("receipt_missing")
+        ));
+    }
+    let inbox = format!("/api/admin/support/cases?universeId={universe}&status=open");
+    assert_eq!(
+        site.call(&format!("GET {inbox}"), &helper, None).await.0,
+        403
+    );
+    assert_eq!(site.read(&inbox, &boss).await["cases"][0]["id"], id);
+    let path = format!("POST /api/admin/support/cases/{id}");
+    let update = json!({"universeId":universe,"status":"resolved","response":"Your declaration is on file."});
+    assert_eq!(
+        site.call(&path, &helper, Some(command(update.clone())))
+            .await
+            .0,
+        403
+    );
+    assert_ne!(
+        site.call(
+            &path,
+            &boss,
+            Some(command(
+                json!({"universeId":universe,"status":"resolved","response":""})
+            ))
+        )
+        .await
+        .0,
+        200
+    );
+    let result = site.change(&path, &boss, update.clone()).await;
+    assert_eq!(result["case"]["response"], update["response"]);
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "support.answer");
+    assert_eq!(audit.before["status"], "open");
+    assert_eq!(audit.after["status"], "resolved");
+    assert!(!audit.after.to_string().contains("declaration"));
+    assert_eq!(
+        site.number(
+            "SELECT count(*) FROM payment_orders WHERE status='paid' AND reference='support-test'"
+        )
+        .await,
+        1
+    );
+    for who in [&customer, &other] {
+        let (status, _, bytes) =
+            Site::request(&site.game, "GET /api/support/cases", &who.token, None).await;
+        assert_eq!(status, 200);
+        let rows = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["cases"].clone();
+        if who.id == other.id {
+            assert_eq!(rows, json!([]));
+        } else {
+            assert_eq!(rows[0]["details"], case["details"]);
+            assert_eq!(rows[0]["response"], update["response"]);
+        }
+    }
+    for kind in ["privacy", "nonconformity", "refund", "other"] {
+        let (status, _, bytes) = Site::request(
+            &site.game,
+            send,
+            &customer.token,
+            Some(json!({"category":kind})),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let case = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"].clone();
+        assert_eq!(case["dueAt"].is_null(), kind == "other");
+    }
+}

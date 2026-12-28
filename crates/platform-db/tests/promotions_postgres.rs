@@ -1247,6 +1247,7 @@ async fn money_order(
             &PaymentOrderDiscount {
                 promo_code: code.map(str::to_string),
                 shown_minor,
+                shown_terms_version: None,
             },
         )
         .await

@@ -79,6 +79,7 @@ const SIGNED_IN: [(&str, &str); 51] = [
     ("/account/email", "Email address"),
     ("/account/password", "Password"),
     ("/account/privacy", "Privacy and data"),
+    ("/support", "Support"),
     ("/account/notifications", "Notifications"),
     ("/account/appearance", "Appearance"),
     ("/account/phone", "Phone number"),

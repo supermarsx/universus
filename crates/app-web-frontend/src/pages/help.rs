@@ -152,7 +152,7 @@ fn chapter_for(path: &str) -> Option<&'static str> {
         "/alliance/treasury" => "alliances#treasury",
         "/alliance/wars" | "/alliance/diplomacy" => "alliances#diplomacy",
         "/shop" | "/matrix-shop" => "dark-matter",
-        "/account/privacy" => "privacy",
+        "/account/privacy" | "/support" => "privacy",
         "/account/assistants" => "assistants",
         "/account/2fa" => "account#two-step",
         path if path.starts_with("/alliance") => "alliances",

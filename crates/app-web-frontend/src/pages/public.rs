@@ -511,7 +511,20 @@ pub(crate) async fn legal_page(
     let reader = uri
         .query()
         .is_some_and(|query| query.split('&').any(|pair| pair == "reader=1"));
-    let render = |fragment: String| {
+    let render = |mut fragment: String| {
+        if path == "/returns" {
+            fragment.insert_str(0, &locale.render(
+                r#"<p class="button-row"><a class="button" href="/support?category=withdrawal">{{social.support.withdrawal}}</a>
+                <a href="/support?category=refund">{{social.support.refund}}</a>
+                <a href="/support?category=nonconformity">{{social.support.nonconformity}}</a></p>
+                <p>{{public.returns.online}}</p>
+                <details><summary>{{public.returns.model}}</summary><p>{{public.returns.statement}}</p></details>"#,
+            ));
+        } else if path == "/privacy-policy" {
+            fragment.insert_str(0, &locale.render(
+                r#"<p><a href="/support?category=privacy">{{social.support.privacy}}</a></p>"#,
+            ));
+        }
         // The fragment is already translated and escaped. Insert it only after
         // the document templating pass so text such as {{shell.login}} survives.
         let body = if reader {
@@ -1092,6 +1105,11 @@ mod tests {
             assert!(!html.contains("Placeholder"));
             let (_, draft) = page(Request::get(format!("{path}?reader=1"))).await;
             if path == "/returns" {
+                for content in [&draft, &fragment] {
+                    assert!(content.contains("Withdraw from contract here"));
+                    assert!(content.contains("/support?category=refund"));
+                    assert!(content.contains("Optional withdrawal form"));
+                }
                 assert!(draft.contains("14 days") && draft.contains("gift recipient"));
                 assert!(draft.contains(r#"href="/impressum""#));
             } else {

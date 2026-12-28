@@ -172,6 +172,44 @@ fn page(
                 notes: vec![texts.text("mail.footer.why").to_string()],
             }
         }
+        DeliveryContent::Withdrawal {
+            id,
+            order,
+            full_name,
+            contract,
+            details,
+            submitted_at,
+        } => {
+            let mut paragraphs = vec![
+                texts.format(
+                    "mail.withdrawal.received",
+                    &[
+                        ("case", &id.to_string()),
+                        ("date", &local_time(texts, *submitted_at)),
+                    ],
+                ),
+                texts.format("mail.withdrawal.name", &[("name", &player_line(full_name))]),
+            ];
+            if let Some(order) = order {
+                paragraphs
+                    .push(texts.format("mail.receipt.order", &[("value", &order.to_string())]));
+            }
+            if !contract.is_empty() {
+                paragraphs.push(texts.format(
+                    "mail.withdrawal.contract",
+                    &[("contract", &player_line(contract))],
+                ));
+            }
+            if !details.is_empty() {
+                paragraphs.push(texts.text("mail.withdrawal.details").to_string());
+                paragraphs.extend(details.lines().map(player_line));
+            }
+            Page {
+                subject: texts.text("mail.withdrawal.subject").to_string(),
+                paragraphs,
+                ..Page::default()
+            }
+        }
         DeliveryContent::Receipt { facts } => {
             let fact = |name: &str| facts[name].as_str().filter(|value| !value.is_empty());
             let (Some(order), Some(item), Some(amount), Some(currency), Some(paid_at)) = (
@@ -193,15 +231,27 @@ fn page(
             );
             let amount = format!("{}\u{a0}{currency}", texts.number(amount));
             let line = |key: &str, value: &str| texts.format(key, &[("value", value)]);
+            let mut paragraphs = vec![
+                texts.text("mail.receipt.text").to_string(),
+                line("mail.receipt.order", &player_text(order)),
+                line("mail.receipt.item", &item),
+                line("mail.receipt.amount", &amount),
+                line("mail.receipt.date", &local_time(texts, paid_at)),
+            ];
+            if facts["acceptedTerms"].as_bool() == Some(true)
+                && facts["immediateDelivery"].as_bool() == Some(true)
+            {
+                paragraphs.push(texts.text("mail.receipt.immediate").to_string());
+                if let Some(at) = facts["acceptedAt"].as_i64() {
+                    paragraphs.push(line("mail.receipt.accepted", &local_time(texts, at)));
+                }
+                if let Some(version) = fact("termsVersion") {
+                    paragraphs.push(line("mail.receipt.version", &player_text(version)));
+                }
+            }
             Page {
                 subject: texts.text("mail.receipt.subject").to_string(),
-                paragraphs: vec![
-                    texts.text("mail.receipt.text").to_string(),
-                    line("mail.receipt.order", &player_text(order)),
-                    line("mail.receipt.item", &item),
-                    line("mail.receipt.amount", &amount),
-                    line("mail.receipt.date", &local_time(texts, paid_at)),
-                ],
+                paragraphs,
                 ..Page::default()
             }
         }
@@ -333,16 +383,18 @@ fn civil(unix: i64) -> (i64, i64, i64, i64) {
 /// Text that a player chose. Mail programs turn `example.com` into a link, so
 /// a name could advertise a site in our name; an invisible joiner prevents it.
 fn player_text(text: &str) -> String {
+    player_line(&text.chars().take(80).collect::<String>())
+}
+
+// Long submitted declarations are already size-limited at intake. Preserve
+// their full content while preventing mail clients turning words into links.
+fn player_line(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
-    for letter in text
-        .chars()
-        .filter(|letter| {
-            !letter.is_control()
-                && !matches!(letter, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+    for letter in text.chars().filter(|letter| {
+        !letter.is_control()
+            && !matches!(letter, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
                                    | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-        })
-        .take(80)
-    {
+    }) {
         result.push(letter);
         if matches!(letter, '.' | ':' | '/' | '@') {
             result.push('\u{2060}');
@@ -514,6 +566,14 @@ mod tests {
         }
         all.push(DeliveryContent::VerificationReminder { due_at_unix: 0 });
         all.push(attack("Home"));
+        all.push(DeliveryContent::Withdrawal {
+            id: 42,
+            order: Some(9),
+            full_name: "Ann".into(),
+            contract: "Pack".into(),
+            details: "Submitted".into(),
+            submitted_at: 0,
+        });
         all.push(DeliveryContent::Summary {
             notice_type: "combat_report".into(),
             count: 12,
@@ -547,6 +607,36 @@ mod tests {
             }
             let sms = write_sms(&delivery(tag, "Ann", attack("Home")), &key()).unwrap();
             assert!(sms.contains("[1:23:4]") && !sms.contains("sms."), "{sms}");
+        }
+    }
+
+    #[test]
+    fn withdrawal_mail_includes_the_declaration_without_markup_or_truncation() {
+        let details = format!(
+            "{}\n<img src=x> https://external.example End",
+            "A".repeat(1900)
+        );
+        for locale in LANGUAGES {
+            let content = DeliveryContent::Withdrawal {
+                id: 234,
+                order: Some(567),
+                full_name: "Player".into(),
+                contract: "Dark Matter".into(),
+                details: details.clone(),
+                submitted_at: 1_798_000_000,
+            };
+            let mail = write_email(
+                &delivery(locale, "Pilot", content),
+                ("source", 1),
+                SITE,
+                &key(),
+            )
+            .unwrap();
+            assert!(mail.text.contains("234") && mail.text.contains("567"));
+            assert!(mail.text.contains("Dark Matter") && mail.text.contains(" End"));
+            assert!(mail.html.contains("&lt;img src=x&gt;") && !mail.html.contains("<img"));
+            assert!(!mail.text.contains("https://external.example"));
+            assert!(mail.unsubscribe_url.is_none());
         }
     }
 
@@ -612,9 +702,28 @@ mod tests {
             "ON CONFLICT",
         );
         assert_eq!((achievements.len(), badges.len()), (32, 16));
+        // Locked achievements are translated on the server only. Publishing
+        // their strings in social.json would reveal their unlock conditions.
+        let private = include_str!("../../../database/sql/steps/388_secret_achievements.sql");
+        let (translations, _) = private
+            .split_once("SET translations = '")
+            .unwrap()
+            .1
+            .split_once("'::jsonb")
+            .unwrap();
+        let hidden: serde_json::Value = serde_json::from_str(translations).unwrap();
         for tag in LANGUAGES {
             let texts = language(Some(tag));
             for code in &achievements {
+                if code == "secret_expedition" {
+                    for part in ["name", "description"] {
+                        assert!(texts.achievement(code, part).is_none());
+                        let label = hidden[tag][part].as_str().unwrap();
+                        assert!(!label.is_empty());
+                        assert!(tag == "en-US" || label != hidden["en-US"][part]);
+                    }
+                    continue;
+                }
                 assert!(texts.achievement(code, "name").is_some(), "{tag}: {code}");
                 let about = texts.achievement(code, "description").unwrap();
                 let english = language(None).achievement(code, "description").unwrap();
@@ -766,6 +875,33 @@ mod tests {
             ("de-DE", "23. Dezember 2026, 14:21 UTC"),
         ] {
             assert_eq!(local_time(language(Some(tag)), 1_798_035_719), date);
+        }
+    }
+
+    #[test]
+    fn receipt_confirms_only_recorded_checkout_consent_in_every_language() {
+        for tag in LANGUAGES {
+            let texts = language(Some(tag));
+            let statement = texts.text("mail.receipt.immediate");
+            for flag in [json!(true), json!(false), json!(null), json!("true")] {
+                let show = flag == json!(true);
+                let facts = json!({"order":"A-1", "item":"500 Dark Matter", "amount":"2.99",
+                    "currency":"USD", "paidAt":7200, "acceptedAt":3600,
+                    "acceptedTerms":true, "immediateDelivery":flag, "termsVersion":"Sale-12"});
+                let mail = write_email(
+                    &delivery(tag, "Ann", DeliveryContent::Receipt { facts }),
+                    ("shard-1", 9),
+                    SITE,
+                    &key(),
+                )
+                .unwrap();
+                assert_eq!(mail.text.contains(statement), show);
+                for body in [&*mail.text, &*mail.html] {
+                    assert_eq!(body.contains("Sale-12"), show);
+                    assert_eq!(body.contains("01:00"), show);
+                    assert!(body.contains("02:00"));
+                }
+            }
         }
     }
 

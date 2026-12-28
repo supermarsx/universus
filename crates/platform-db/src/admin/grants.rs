@@ -212,7 +212,8 @@ impl StaffChange {
             | Self::CreateUniverse { .. }
             | Self::ChangeUniverse { .. }
             | Self::EndMaintenance { .. } => Worth::Everybody,
-            Self::PasswordRecovery { .. }
+            Self::AnswerSupport { .. }
+            | Self::PasswordRecovery { .. }
             | Self::VerifyEmail { .. }
             | Self::Ban { .. }
             | Self::Unban { .. }

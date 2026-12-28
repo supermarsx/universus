@@ -428,11 +428,12 @@ pub(crate) fn pack_answer(
     is_json: bool,
     bytes: &[u8],
 ) -> Option<Vec<u8>> {
-    const SENSITIVE: [&str; 5] = [
+    const SENSITIVE: [&str; 6] = [
         "api/auth/",
         "api/privacy/",
         "api/mcp/",
         "api/payments/",
+        "api/support/",
         "api/account/",
     ];
     let sensitive = SENSITIVE.iter().any(|start| path.starts_with(start));
@@ -642,6 +643,7 @@ mod tests {
             "api/privacy/requests",
             "api/mcp/tokens",
             "api/payments/orders",
+            "api/support/cases",
             "api/account/profile",
         ] {
             assert!(pack_answer(path, &asked, true, &long).is_none(), "{path}");

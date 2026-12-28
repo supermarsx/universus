@@ -103,6 +103,8 @@ async fn records_cannot_be_rewritten_by_a_service() {
         "DELETE FROM admin_audit_logs",
         "DELETE FROM security_audit_logs",
         "UPDATE staff_audit_log SET action = action",
+        "UPDATE support_cases SET details = 'rewritten'",
+        "UPDATE support_cases SET submitted_at = now()",
         "TRUNCATE staff_audit_log",
         "UPDATE dark_matter_ledger SET amount = 1",
         "DELETE FROM dark_matter_ledger",

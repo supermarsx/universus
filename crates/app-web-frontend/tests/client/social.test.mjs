@@ -583,7 +583,7 @@ test('older servers cannot sell a gift as an ordinary order and enabled checkout
     window: { location: { assign: (url) => assert.equal(url, '/shop?order=8') } }
   });
   const pack = { code: 'dm-500', darkMatter: 500, prices: [{ currency: 'USD', amount: '2.99', amountMinor: 299 }] };
-  const offer = { providers: [{ provider: 'stripe' }], seller: {}, allowedCountries: ['US'] };
+  const offer = { termsVersion: 'Sale-12', providers: [{ provider: 'stripe' }], seller: {}, allowedCountries: ['US'] };
   const fields = { code: { value: '' }, delivery: { value: 'player' }, recipient: { value: 'Nina' }, currency: { value: 'USD' },
     provider: { value: 'stripe' }, country: { value: 'US' }, terms: { checked: true }, now: { checked: true } };
   openCheckout(offer, pack);
@@ -596,6 +596,19 @@ test('older servers cannot sell a gift as an ordinary order and enabled checkout
   assert.equal(sent[0].body.giftTo, 'Nina');
   assert.equal(sent[0].body.giftCode, undefined);
   assert.equal(sent[0].body.shownAmountMinor, 299);
+  assert.equal(sent[0].body.termsVersion, 'Sale-12');
+});
+
+test('checkout receipts keep the original declaration after refunds without inventing legacy consent', () => {
+  const { receiptConsent } = functions(['commerce/checkout.js'], ['receiptConsent'], { momentOf: time => 'at ' + time });
+  const order = { acceptedTerms: true, immediateDelivery: true, acceptedAt: 123, termsVersion: '<b>v7', status: 'refunded' };
+  const confirmation = receiptConsent(order);
+  assert.match(confirmation, /immediate delivery/);
+  assert.match(confirmation, /at 123/);
+  assert.match(confirmation, /&lt;b>v7/);
+  assert.equal(receiptConsent({ status: 'paid', credited: true }), '');
+  assert.equal(receiptConsent({ ...order, immediateDelivery: 'true' }), '');
+  assert.equal(receiptConsent({ ...order, acceptedTerms: false }), '');
 });
 
 test('Positions shows rank, player and points in this universe and preserves existing links', async () => {

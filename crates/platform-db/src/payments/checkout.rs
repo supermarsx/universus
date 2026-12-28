@@ -79,6 +79,8 @@ pub struct PaymentOrderDiscount {
     /// The price that the buyer saw. It decides nothing; if the real one is
     /// another, the order is refused with `price_changed`.
     pub shown_minor: Option<i64>,
+    /// Optional for older clients. A retry of an existing order keeps its original terms.
+    pub shown_terms_version: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -593,6 +595,13 @@ async fn insert_order(
     let gateway = usable(gateways, input.provider, &settings)?;
     if !input.accepts_terms {
         return Err(PurchaseError::Refused("terms_not_accepted"));
+    }
+    if discount
+        .shown_terms_version
+        .as_ref()
+        .is_some_and(|shown| settings.terms_version.as_ref() != Some(shown))
+    {
+        return Err(PurchaseError::Refused("terms_changed"));
     }
     if !input.accepts_immediate_delivery {
         return Err(PurchaseError::Refused("delivery_not_accepted"));

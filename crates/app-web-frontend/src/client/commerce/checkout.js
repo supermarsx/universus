@@ -46,6 +46,7 @@
         ${choiceHtml({ fieldId: 'buy-provider', name: 'provider', label: t('commerce.checkout.provider'), empty: t('social.choose'), options: offer.providers.map((provider) => [provider.provider, provider.isTest ? t('commerce.checkout.provider_test', { name: providerName(provider.provider) }) : providerName(provider.provider)]) })}
         ${choiceHtml({ fieldId: 'buy-country', name: 'country', label: t('commerce.checkout.country'), empty: t('social.choose'), options: countries(offer.allowedCountries) })}
         <div class="rename-form">${fieldHtml({ fieldId: 'buy-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>
+        <p class="field-hint">${escapeHtml(t('public.returns.rights'))}</p>
         <fieldset class="consents"><legend>${escapeHtml(t('commerce.checkout.consents'))}</legend>${consent('terms', t('commerce.checkout.terms', { version: offer.termsVersion ?? '' }), ` <a href="/terms" target="_blank" rel="noopener">${escapeHtml(t('commerce.checkout.read_terms'))}</a>`)}${consent('now', t('commerce.checkout.now'), ` <a href="/returns" target="_blank" rel="noopener">${escapeHtml(t('page.returns'))}</a>`)}${offer.minimumAge ? consent('age', t('commerce.checkout.age', { age: numeric(offer.minimumAge) })) : ''}</fieldset>
         <p class="field-hint">${escapeHtml(t('commerce.checkout.next'))}</p>`,
       opened: (form) => {
@@ -90,7 +91,7 @@
         if (code && found?.code !== code) throw new Error(t('commerce.code.try_first'));
         const answer = await send('/api/payments/orders', keys.sign({
           ...(offer.supportsGifts ? packDelivery(fields) : {}), pack: pack.code, currency: fields.currency.value, provider: fields.provider.value, country: fields.country.value,
-          acceptTerms: fields.terms.checked, acceptImmediateDelivery: fields.now.checked, confirmAge: Boolean(fields.age?.checked),
+          acceptTerms: fields.terms.checked, termsVersion: offer.termsVersion, acceptImmediateDelivery: fields.now.checked, confirmAge: Boolean(fields.age?.checked),
           locale: language, ...(code ? { promoCode: code } : {}), shownAmountMinor: total.minor
         }));
         keys.done();
@@ -169,10 +170,15 @@
     return '';
   }
 
+  function orderSupport(order) {
+    return `<a href="/support?order=${id(order.id)}">${escapeHtml(t('page.support'))}</a>
+      <a href="/support?category=withdrawal&amp;order=${id(order.id)}">${escapeHtml(t('social.support.withdrawal'))}</a>`;
+  }
+
   function orderTable(orders) {
     return dataTable({
       caption: t('commerce.orders_caption'), rows: orders, empty: t('commerce.orders_empty'), columns: [
-        { label: t('commerce.checkout.what'), html: (order) => `<a href="/shop?order=${id(order.id)}">${shopLine(shopArt(order.pack, 'pack'), escapeHtml(darkMatterText(order.darkMatter)))}</a>${deliveryNote(order) ? `<small>${deliveryNote(order)}</small>` : ''}${order.isTest ? ` <span class="status-chip">${escapeHtml(t('commerce.test'))}</span>` : ''}` },
+        { label: t('commerce.checkout.what'), html: (order) => `<a href="/shop?order=${id(order.id)}">${shopLine(shopArt(order.pack, 'pack'), escapeHtml(darkMatterText(order.darkMatter)))}</a><small class="button-row">${orderSupport(order)}</small>${deliveryNote(order) ? `<small>${deliveryNote(order)}</small>` : ''}${order.isTest ? ` <span class="status-chip">${escapeHtml(t('commerce.test'))}</span>` : ''}` },
         { label: t('commerce.price'), number: true, value: (order) => money(order.price) },
         { label: t('commerce.order.date'), html: (order) => momentOf(order.createdAt) },
         { label: t('commerce.order.state'), html: (order) => statusChip(orderStatus(order), orderTone(order)) }
@@ -216,6 +222,17 @@
       openDialog(dialog);
       field.select();
     } catch (error) { tellRefusal(error); }
+  }
+
+  // This is the original checkout declaration, independent of later refunds,
+  // disputes and gift redemption. Never infer it from status or credit.
+  function receiptConsent(order) {
+    if (order.acceptedTerms !== true || order.immediateDelivery !== true) return '';
+    const when = Number.isSafeInteger(order.acceptedAt)
+      ? escapeHtml(t('commerce.receipt.accepted')) + ' ' + momentOf(order.acceptedAt) : '';
+    const terms = order.termsVersion ? escapeHtml(t('commerce.receipt.version', { value: order.termsVersion })) : '';
+    return `<p class="field-hint" data-receipt-consent>${escapeHtml(t('commerce.receipt.immediate'))}
+      <small>${[when, terms].filter(Boolean).join(' · ')}</small></p>`;
   }
 
   async function showOrder(root, wanted) {
@@ -262,8 +279,9 @@
         ${delivery ? `<p data-gift-delivery>${delivery}</p>` : ''}
         ${canIssue || (canPay && isWaiting) ? purchaseNotice(shop) : ''}
         <dl class="checkout-facts"><div><dt>${escapeHtml(t('commerce.checkout.what'))}</dt><dd>${shopLine(shopArt(order.pack, 'pack'), darkMatterNamed(order.darkMatter))}</dd></div><div><dt>${escapeHtml(t('commerce.price'))}</dt><dd>${escapeHtml(money(order.price))}</dd></div><div><dt>${escapeHtml(t('commerce.checkout.provider'))}</dt><dd>${escapeHtml(providerName(order.provider))}</dd></div><div><dt>${escapeHtml(t('commerce.order.date'))}</dt><dd>${momentOf(order.createdAt)}</dd></div><div><dt>${escapeHtml(t('commerce.order.number'))}</dt><dd><code>${escapeHtml(order.reference)}</code></dd></div></dl>
+        ${receiptConsent(order)}
         ${topUpReturn(order)}
-        <p><a href="/returns">${escapeHtml(t('page.returns'))}</a></p>
+        <p class="button-row">${orderSupport(order)} <a href="/returns">${escapeHtml(t('page.returns'))}</a></p>
         <div class="button-row">${canIssue ? `<button type="button" data-issue-pack${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.pack_gift.issue'))}</button>` : ''}${['created', 'pending'].includes(state) && canPay ? `<button type="button" data-pay${blocked ? ' disabled' : ''}>${escapeHtml(t('commerce.order.pay'))}</button><button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${state === 'review' ? `<button type="button" class="secondary" data-stop>${escapeHtml(t('commerce.order.cancel'))}</button>` : ''}${ORDER_OVER.includes(order.status) ? `<a class="button" href="/shop">${escapeHtml(t('commerce.order.to_shop'))}</a>` : ''}</div></section>`;
       const issue = $('[data-issue-pack]', root);
       issue?.addEventListener('click', () => withButtonLock(issue, () => issueGiftCode(root, order)));

@@ -1493,6 +1493,13 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         ])
         .months_if(Category::Moderation, "closed_at", "status = 'closed'")
         .codes(&["subject_kind", "subject_id", "status", "decision"]),
+    table("support_cases", "Private support requests, declarations and staff replies.")
+        .people(&["user_id"])
+        .personal(&["order_id", "full_name", "confirmation_email", "contract", "details", "response"])
+        .rows("supportCases", MINE, &[])
+        .erase(&[Erase::Delete(MINE)])
+        .account()
+        .codes(&["category", "status"]),
     table("player_relationships", "Player friendship requests, friendships and declarations of war.")
         .people(&["user_id", "other_id"])
         .rows("relationships", "user_id = $1 OR other_id = $1", &["user_public", "other_public"])
@@ -2149,7 +2156,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .not_exported("No person is behind a bot.")
         .erase(&[Erase::Delete(MINE)])
         .account()
-        .codes(&["personality", "state", "last_error"]),
+        .codes(&["personality", "state", "last_error", "capabilities"]),
     table("bot_targets", NOT_IN_USE)
         .people(&["target_user_id"])
         .not_exported("What a bot thinks of a planet.")

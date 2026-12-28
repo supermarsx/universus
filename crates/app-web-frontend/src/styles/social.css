@@ -1055,3 +1055,22 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
   .feed-rules dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
   .feed-rules .signup-rules dl div:nth-child(2) { border-block-start: 0; }
 }
+.support-types, .support-contact {
+  display: grid; gap: .55rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  min-width: 0;
+}
+.support-types { padding: 0; border: 0; margin: 0; }
+.support-types legend { margin-bottom: .65rem; font-weight: 700; }
+.stacked-form .support-types label {
+  grid-template-columns: auto 1fr; gap: .6rem; align-items: center;
+  border: 1px solid var(--line); background: var(--tint);
+  color: var(--text); border-radius: var(--radius); padding: .8rem; cursor: pointer;
+}
+.support-types label:first-of-type { color: var(--sun-bright); font-weight: 700; }
+.support-types label:has(:checked) { background: var(--glow); border-color: var(--sun); }
+.support-commerce { display: grid; gap: .8rem; }
+.support-panel :is(input, label, textarea, form) { min-width: 0; }
+.support-panel nav, .support-history details { border-top: 1px solid var(--line); padding-block: .8rem; }
+.support-copy, body:has(.support-panel) #confirm-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.support-history summary { cursor: pointer; line-height: 1.8; }

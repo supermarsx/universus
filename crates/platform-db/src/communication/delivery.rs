@@ -51,6 +51,14 @@ pub enum DeliveryContent {
         notice_type: String,
         count: i64,
     },
+    Withdrawal {
+        id: i64,
+        order: Option<i64>,
+        full_name: String,
+        contract: String,
+        details: String,
+        submitted_at: i64,
+    },
     Receipt {
         facts: Value,
     },
@@ -300,6 +308,31 @@ impl Database {
                     account_email()
                 };
                 (content, destination)
+            }
+            "withdrawal_receipt"
+                if !sms && job.category == CommunicationCategory::Transactional =>
+            {
+                let Ok(id) = event_id.parse::<i64>() else {
+                    return Ok(DeliveryDecision::Suppress("receipt_missing"));
+                };
+                // A later address change cannot redirect a confidential receipt.
+                let Some(row)=client.query_opt("SELECT c.full_name,c.order_id,c.contract,c.details,unix_seconds(c.submitted_at)
+                    FROM support_cases c JOIN users u ON u.id=c.user_id
+                    WHERE c.id=$1 AND c.user_id=$2 AND c.universe_id=$3 AND c.category='withdrawal'
+                    AND c.email_queued AND u.email_verified AND lower(c.confirmation_email)=lower(u.email)
+                    AND lower(u.email)=lower($4)", &[&id,&job.user_id,&job.universe_id,&account_email()]).await.map_err(database_error)?
+                else {return Ok(DeliveryDecision::Suppress("receipt_missing"));};
+                (
+                    DeliveryContent::Withdrawal {
+                        id,
+                        full_name: row.get(0),
+                        order: row.get(1),
+                        contract: row.get(2),
+                        details: row.get(3),
+                        submitted_at: row.get(4),
+                    },
+                    account_email(),
+                )
             }
             "verification_reminder" if !sms => {
                 if facts.get("email_verified") {

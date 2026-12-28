@@ -218,6 +218,7 @@ player_leaderboard_snapshots SIUD
 player_placement_rules SIUD
 player_placements SIUD
 player_ranking_history SIUD
+player_relationships SIUD
 player_scores SIUD
 player_statistics SIUD
 player_status SIUD
@@ -272,6 +273,7 @@ salvage_statistics SIUD
 scheduled_tasks SIUD
 score_check_differences SIUD
 score_checks SIUD
+season_passes SIUD
 sector_configurations SIUD
 security_audit_logs SIU
 server_monitoring SIUD
@@ -321,6 +323,8 @@ sms_verifications SIUD
 space_dock_wrecks SIUD
 staff_activation_codes SIUD
 staff_audit_log SID
+staff_chat_channels SIUD
+staff_chat_lines SIUD
 staff_commands SIUD
 staff_factor_approvals SIUD
 staff_grants SIU
@@ -332,6 +336,8 @@ staff_sessions SIUD
 staff_views SIUD
 status_incidents SIUD
 status_maintenance_windows SIUD
+# Support replies can update status, response and updated_at only.
+support_cases SID
 system_logs SIUD
 territory_control_log SIUD
 theme_activations SIUD
@@ -340,12 +346,14 @@ theme_configurations SIUD
 theme_preferences SIUD
 theme_schedules SIUD
 themes SIUD
+timed_player_events SIUD
 trade_offers SIUD
 trade_transactions SIUD
 two_factor_auth SIUD
 universe_analytics SIUD
 universe_changes SIUD
 universe_departures S
+universe_invitations SIUD
 universe_maintenance_tasks SIUD
 universe_merges SIUD
 universe_move_exceptions S

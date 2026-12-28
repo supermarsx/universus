@@ -287,6 +287,42 @@ async fn paid_gifts_keep_bearer_codes_out_of_order_history() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn checkout_consent_is_bound_to_the_original_order() {
+    let db = TestDatabase::create().await;
+    let sql = db.client().await;
+    let (_fake, gateways) = stripe().await;
+    let app = router(&db).layer(Extension(gateways));
+    let buyer = sign_in(&db, "Buyer", "player").await;
+    let path = "/api/payments/orders";
+    sql.batch_execute("UPDATE payment_settings SET terms_version='Sale-2'")
+        .await
+        .unwrap();
+    let mut request = order("consent-1");
+    request["termsVersion"] = json!("Sale-1");
+    let (status, error) = call(&app, "POST", path, &buyer, Some(request.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error["code"], "terms_changed");
+    request["termsVersion"] = json!("Sale-2");
+    let (status, placed) = call(&app, "POST", path, &buyer, Some(request.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{placed}");
+    let original = &placed["data"]["order"];
+    assert_eq!(original["termsVersion"], "Sale-2");
+    assert_eq!(original["immediateDelivery"], true);
+    assert_eq!(original["acceptedTerms"], true);
+    assert!(original["acceptedAt"].as_i64().unwrap() > 0);
+    sql.batch_execute("UPDATE payment_settings SET terms_version='Sale-3'")
+        .await
+        .unwrap();
+    let (status, replay) = call(&app, "POST", path, &buyer, Some(request)).await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["data"]["order"]["id"], original["id"]);
+    assert_eq!(replay["data"]["order"]["termsVersion"], "Sale-2");
+    let (_, history) = call(&app, "GET", path, &buyer, None).await;
+    assert_eq!(history["data"].as_array().unwrap().len(), 1);
+    assert_eq!(history["data"][0]["acceptedAt"], original["acceptedAt"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn from_the_order_to_the_booster() {
     let db = TestDatabase::create().await;
     let (fake, gateways) = stripe().await;
