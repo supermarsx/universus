@@ -289,8 +289,11 @@ html:has(body.app.admin) { scroll-padding-block-end: calc(var(--admin-bottom, 3r
 .bot-choices [aria-pressed=true] { border-color: var(--good); background: color-mix(in srgb, var(--good) 14%, var(--surface)); }
 .bot-window { padding: .8rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
 .bot-clock { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin-block: .6rem .25rem; }
-.bot-clock i { height: .7rem; border-radius: 2px; background: var(--line); }
-.bot-clock .on { background: var(--good); }
+.bot-clock { touch-action: none; user-select: none; cursor: crosshair; min-width: 0; }
+.bot-clock:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.bot-clock .also { background: color-mix(in srgb, var(--good) 42%, var(--line)); }
+.bot-clock i { height: 2.75rem; border-radius: 2px; background: var(--line); }
+.bot-clock .on { background: var(--good); border-bottom: 4px solid currentColor; }
 .bot-ticks { display: flex; justify-content: space-between; font-size: var(--text-s); color: var(--muted); }
 
 #find-page kbd { font: inherit; font-size: .75rem; border: 1px solid var(--line); padding-inline: .35rem; border-radius: .25rem; }

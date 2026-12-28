@@ -425,7 +425,7 @@
   }
 
   /** Fields that are only kept by the page. Resolves to their values or `null`. */
-  function askFields({ title, text = '', fields, values, confirm, check = () => '' }) {
+  function askFields({ title, text = '', fields, values, confirm, wire, check = () => '' }) {
     return new Promise((resolve) => {
       const dialog = document.createElement('dialog');
       dialog.className = 'editor';
@@ -444,6 +444,7 @@
       });
       dialog.addEventListener('close', () => { dialog.remove(); resolve(result); }, { once: true });
       wireRows(dialog, fields);
+      wire?.(dialog);
       openDialog(dialog);
       $('input, select, textarea', dialog)?.focus();
     });

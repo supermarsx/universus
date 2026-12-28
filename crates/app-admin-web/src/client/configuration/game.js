@@ -1374,16 +1374,16 @@
     form.classList.add('bot-plan');
     form.insertAdjacentHTML('afterbegin', `<div class="bot-choices" role="group" aria-label="${label('presets')}">${choices(Object.keys(presets), 'preset')}</div>`);
     input('count')?.insertAdjacentHTML('afterend', `<div class="bot-choices" role="group" aria-label="${label('count')}">${choices([1, 5, 10, 25, 50], 'size')}</div>`);
-    $('.form-feedback', form).insertAdjacentHTML('beforebegin', `<div class="bot-window">
+    const anchor = input('actionsPerHour').closest?.('.field');
+    (anchor || $('.form-feedback', form)).insertAdjacentHTML(anchor ? 'afterend' : 'beforebegin', `<div class="bot-window">
       <div class="bot-choices"><button type="button" class="secondary" data-roll-window>${botDie}${escapeHtml(t('configuration.bots.roll_window'))}</button></div>
-      <div class="bot-summary" role="status"></div>
-      <div class="bot-clock" aria-hidden="true">${'<i></i>'.repeat(24)}</div>
-      <div class="bot-ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      ${input('count') ? `<div class="bot-choices"><button type="button" class="secondary" data-distribute>${label('spread')}</button></div><p class="field-hint">${label('spread_hint')}</p>` : ''}
+      ${botTimeline()}
     </div>`);
+    const draw = wireBotTimeline(form);
     const renderNames = wireBotNames(form);
     const names = $('[data-bot-pairs]', form);
     if (names) $('.bot-window', form).insertAdjacentHTML('beforeend', `<details><summary>${label('preview')}</summary><ol data-bot-preview></ol></details>`);
-    const hour = n => String(n % 24).padStart(2, '0') + ':00';
     const render = () => {
       const count = input('count')?.valueAsNumber ?? 1;
       const values = settings.map(key => input(key).valueAsNumber);
@@ -1395,8 +1395,8 @@
         const list = renderNames(count);
         $('[data-bot-preview]', form).replaceChildren(...starts.map((from, i) => {
           const item = document.createElement('li');
-          const window = hours === 24 ? '00:00 - 24:00' : hour(from) + ' - ' + hour(from + hours);
-          item.textContent = (list[i] || t('configuration.bots.auto_name')) + (input('showBadge').checked ? ' [BOT]  ' : '  ') + window + ' UTC';
+          const window = botPeriod(from, hours);
+          item.textContent = (list[i] || t('configuration.bots.auto_name')) + (input('showBadge').checked ? ' [BOT]  ' : '  ') + window;
           return item;
         }));
       }
@@ -1406,9 +1406,11 @@
           hours >= profile.min && hours <= profile.max));
       });
       $$('[data-size]', form).forEach(button => button.setAttribute('aria-pressed', String(count === Number(button.dataset.size))));
-      $$('.bot-clock i', form).forEach((bar, h) => bar.classList.toggle('on', starts.some(from => (h - from + 24) % 24 < hours)));
+      draw(starts, hours);
+      const spread = form.querySelector?.('[data-distribute]');
+      if (spread) spread.disabled = !Number.isInteger(count) || count < 2 || count > 50;
       $('.bot-summary', form).textContent = valid
-        ? (step && count > 1 && hours < 24 ? t('configuration.bots.varied') : hours === 24 ? '00:00 – 24:00' : hour(start) + ' – ' + hour(start + hours)) + ' UTC · ' +
+        ? (step && count > 1 && hours < 24 ? t('configuration.bots.varied') + ' · ' : '') + botPeriod(start, hours) + ' · ' +
           t('configuration.bots.daily', { total: formatNumber(count * hours * rate) }) : '–';
     };
     form.addEventListener('click', event => {
@@ -1419,6 +1421,9 @@
         input('difficulty').value = profile.difficulty;
         input('actionsPerHour').value = profile.rate;
         rollWindow(profile);
+      } else if (event.target.closest('[data-distribute]')) {
+        input('staggerHours').value = botStagger(input('count').valueAsNumber);
+        if (input('activeHours').valueAsNumber === 24) input('activeHours').value = 8;
       } else if (event.target.closest('[data-roll-window]')) {
         const level = input('difficulty').valueAsNumber;
         rollWindow(level <= 3 ? presets.casual : level >= 8 ? presets.veteran : presets.regular);
@@ -1429,6 +1434,93 @@
     render();
   }
 
+
+  function botTimeline() {
+    const label = key => escapeHtml(t('configuration.bots.' + key));
+    return `<div class="bot-summary" role="status"></div>
+      <p class="field-hint" id="bot-clock-help">${label('drag')}</p>
+      <div class="bot-clock" role="slider" tabindex="0" aria-label="${label('from_hour')}" aria-describedby="bot-clock-help"
+        aria-valuemin="0" aria-valuemax="23" aria-valuenow="0">${'<i aria-hidden="true"></i>'.repeat(24)}</div>
+      <div class="bot-ticks" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>`;
+  }
+
+  function botPeriod(start, hours) {
+    const hour = n => String(n % 24).padStart(2, '0') + ':00';
+    return (hours === 24 ? '00:00 – 24:00' : hour(start) + ' – ' + hour(start + hours)) + ' UTC';
+  }
+
+  // Creation accepts a constant integer stagger. Try every permitted interval
+  // and prefer a spread with the smallest sum of squared circular gaps.
+  function botStagger(count) {
+    if (count < 2) return 0;
+    let best = 1, cost = Infinity;
+    for (let step = 1; step <= 23; step++) {
+      const starts = Array.from({ length: count }, (_, i) => i * step % 24).sort((a,b) => a - b);
+      const score = starts.reduce((total, from, i) => total + ((starts[i + 1] ?? 24) - from) ** 2, 0);
+      if (score < cost) { best = step; cost = score; }
+    }
+    return best;
+  }
+
+  function wireBotTimeline(form) {
+    const track = form.querySelector?.('.bot-clock');
+    if (!track) return () => {};
+    const start = form.elements.namedItem('activeFromHour'), duration = form.elements.namedItem('activeHours');
+    const change = (hour, hours) => {
+      start.value = (24 + hour) % 24;
+      duration.value = Math.max(1, Math.min(24, hours));
+      form.dispatchEvent(new Event('input'));
+    };
+    const position = event => {
+      const box = track.getBoundingClientRect();
+      return Math.max(0, Math.min(23, Math.floor(24 * (event.clientX - box.left) / box.width)));
+    };
+    let drag;
+    const move = event => {
+      if (drag?.id === event.pointerId) change(drag.from, 1 + (position(event) - drag.from + 24) % 24);
+    };
+    track.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || drag) return;
+      track.focus({ preventScroll: true });
+      track.setPointerCapture(event.pointerId);
+      drag = { id: event.pointerId, from: position(event), before: [start.value, duration.value] };
+      move(event);
+    });
+    track.addEventListener('pointermove', move);
+    track.addEventListener('pointerup', event => {
+      if (drag?.id !== event.pointerId) return;
+      move(event);
+      drag = null;
+    });
+    const cancel = event => {
+      if (drag?.id !== event.pointerId) return;
+      [start.value, duration.value] = drag.before;
+      drag = null;
+      form.dispatchEvent(new Event('input'));
+    };
+    track.addEventListener('pointercancel', cancel);
+    track.addEventListener('lostpointercapture', cancel);
+    track.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || drag) return;
+      const delta = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+      if (!delta && !['Home','End'].includes(event.key)) return;
+      event.preventDefault();
+      const from = start.valueAsNumber || 0, hours = duration.valueAsNumber || 1;
+      const next = value => delta ? value + delta : event.key === 'Home' ? 0 : 23;
+      if (event.shiftKey) change(from, next(hours - 1) + 1);
+      else change(next(from), hours);
+    });
+    return (starts, hours) => {
+      const first = starts[0] ?? 0;
+      track.setAttribute('aria-valuenow', first);
+      track.setAttribute('aria-valuetext', starts.length ? botPeriod(first, hours) : '–');
+      Array.from(track.children).forEach((bar, hour) => {
+        const active = from => (hour - from + 24) % 24 < hours;
+        bar.classList.toggle('on', starts.length > 0 && active(first));
+        bar.classList.toggle('also', starts.some(active));
+      });
+    };
+  }
 
   const botNameText = key => t('configuration.bots.' + key);
   const botAuto = () => botNameText('auto_name');
@@ -1612,13 +1704,42 @@
     return () => { selected.clear(); refresh(); all.focus(); };
   }
 
+  // A PATCH per reviewed bot can space starts exactly to the nearest hour.
+  async function distributeBots(title, bots) {
+    const starts = from => bots.map((_, i) => (from + Math.floor(i * 24 / bots.length)) % 24);
+    const fields = botFields().filter(field => ['activeFromHour','activeHours'].includes(field.name));
+    const values = await askFields({
+      title, text: batchLabel('schedule_hint') + ' ' + t('configuration.bots.spread_hint'), fields, confirm: t('configuration.review'),
+      values: { activeFromHour: bots[0].activeFromHour, activeHours: bots[0].activeHours === 24 ? 8 : bots[0].activeHours },
+      wire: dialog => {
+        const form = $('form', dialog);
+        $('.form-feedback', form).insertAdjacentHTML('beforebegin', `<div class="bot-window">${botTimeline()}</div>`);
+        const draw = wireBotTimeline(form);
+        const update = () => {
+          const from = form.elements.activeFromHour, hours = form.elements.activeHours;
+          const schedule = from.validity.valid && hours.validity.valid ? starts(from.valueAsNumber) : [];
+          draw(schedule, hours.valueAsNumber);
+          $('.bot-summary', form).textContent = schedule.length ? botPeriod(schedule[0], hours.valueAsNumber) : '–';
+        };
+        form.addEventListener('input', update);
+        update();
+      }
+    });
+    if (!values) return;
+    const schedule = starts(values.activeFromHour);
+    const changesFor = index => ({ activeFromHour: schedule[index], activeHours: values.activeHours });
+    return { title, bots, action: 'edit', changesFor,
+      describe: (bot, i) => [botPeriod(bot.activeFromHour, bot.activeHours), botPeriod(schedule[i], values.activeHours)] };
+  }
+
   // Only the fields explicitly entered are sent. In particular false and midnight are choices.
   async function botBatchPlan(action, selected) {
     const title = batchLabel(action);
-    if (!['edit', 'pause', 'resume'].includes(action)) return;
+    if (!['edit', 'schedule', 'pause', 'resume'].includes(action)) return;
     const bots = [...selected.values()].filter(bot => manageableBot(bot) &&
-      (action === 'edit' || bot.state === (action === 'pause' ? 'active' : 'paused')));
+      (['edit', 'schedule'].includes(action) || bot.state === (action === 'pause' ? 'active' : 'paused')));
     if (!bots.length) return;
+    if (action === 'schedule') return can('bot:config') ? distributeBots(title, bots) : undefined;
     if (action !== 'edit') {
       const state = action === 'pause' ? 'paused' : 'active';
       return { title, bots, action, changes: {}, describe: bot => [
@@ -1643,19 +1764,20 @@
     for (const [index, bot] of plan.bots.entries()) {
       progress(index + 1);
       const shard = shardOf(bot);
+      const changes = plan.changesFor?.(index) ?? plan.changes;
       try {
         // Each write can advance its shard revision. Check the reviewed values again before using a new one.
         const revision = await readRevision(shard);
         const { bots: [now] } = await staffApi(`/api/admin/bots?limit=1&after=${bot.id - 1}`, { headers: shard });
         if (!now || now.id !== bot.id || now.universeId !== bot.universeId || now.state !== bot.state ||
-            now.username !== bot.username || Object.keys(plan.changes).some(key => (now.capabilities?.[key] ?? now[key]) !== (bot.capabilities?.[key] ?? bot[key]))) {
+            now.username !== bot.username || Object.keys(changes).some(key => (now.capabilities?.[key] ?? now[key]) !== (bot.capabilities?.[key] ?? bot[key]))) {
           throw new Error(t('configuration.conflict.title'));
         }
         const editing = plan.action === 'edit';
         const result = await staffApi(`/api/admin/bots/${bot.id}${editing ? '' : '/' + plan.action}`, {
           method: editing ? 'PATCH' : 'POST',
           headers: { ...shard, 'X-Universus-Seen-Revision': revision },
-          body: jsonBody({ ...botPayload(plan.changes), reason, commandId: crypto.randomUUID() })
+          body: jsonBody({ ...botPayload(changes), reason, commandId: crypto.randomUUID() })
         });
         if (result.waiting) throw new Error(t('shell.grant_waiting'));
         selected.delete(botKey(bot));
@@ -1681,7 +1803,7 @@
     dialog.setAttribute('aria-labelledby', 'batch-title');
     const review = comparison(t('configuration.compare.caption'),
       [t('configuration.name'), t('configuration.compare.old'), t('configuration.compare.new')],
-      bots.map(bot => [identify(bot), ...describe(bot)]));
+      bots.map((bot, i) => [identify(bot), ...describe(bot, i)]));
     dialog.innerHTML = `<h2 id="batch-title">${escapeHtml(title)}</h2><p>${escapeHtml(batchLabel('review', { count: bots.length, total: selected.size }))}</p>
       <form class="stacked-form" method="post" novalidate>${review}${reasonField('batch-reason')}<p class="form-feedback" role="status"></p>
         <div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>
@@ -1807,7 +1929,8 @@
         const controls = `<div class="toolbar"><label><input type="checkbox" data-bot-page> ${escapeHtml(batchLabel('page'))}</label>
           <span role="status" data-bot-count></span><div data-bot-tools hidden>${actions(
             actButton('batch-pause', '', batchLabel('pause')), actButton('batch-resume', '', batchLabel('resume')),
-            can('bot:config') && actButton('batch-edit', '', batchLabel('edit')), actButton('batch-clear', '', batchLabel('clear'))
+            can('bot:config') && actButton('batch-edit', '', batchLabel('edit')),
+            can('bot:config') && actButton('batch-schedule', '', batchLabel('schedule')), actButton('batch-clear', '', batchLabel('clear'))
           )}</div></div>`;
         const select = (name, label, options) => `<label for="bots-${name}">${escapeHtml(label)}<select id="bots-${name}" data-filter="${name}"><option value="">${escapeHtml(t('configuration.all'))}</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${String(value) === filter[name] ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
         list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}</div>${controls}${dataTable({
@@ -1841,6 +1964,7 @@
           'batch-pause': () => manageBots('pause', selected, both),
           'batch-resume': () => manageBots('resume', selected, both),
           'batch-edit': () => manageBots('edit', selected, both),
+          'batch-schedule': () => manageBots('schedule', selected, both),
           first: () => bots(),
           next: () => { number += 1; return show(); },
           inspect: (index) => {

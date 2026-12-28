@@ -6,6 +6,7 @@ const read = file => readFileSync(new URL('../src/client/configuration/' + file,
 const game = read('game.js'), shared = read('common.js');
 const script = shared.slice(shared.indexOf('  const shardOf'), shared.indexOf('  const universeOf'))
   + game.slice(game.indexOf('  const PERSONALITIES'), game.indexOf('  const BOT_TONES'))
+  + game.slice(game.indexOf('  function botPeriod('), game.indexOf('  function botStagger('))
   + game.slice(game.indexOf('  const botKey'), game.indexOf("  registerView('bots'"))
   + 'return { botSelection, botKey, botIdentity, botAction, botBatchPlan, submitBotBatch };';
 function load(options = {}) {
@@ -92,4 +93,45 @@ test('only eligible state transitions, no batch removal, no editing without conf
   assert.deepEqual((await botBatchPlan('resume', selected)).bots, [two]);
   assert.equal(await botBatchPlan('edit', selected), undefined);
   assert.equal(await botBatchPlan('remove', selected), undefined);
+});
+
+test('batch schedule previews the exact UTC range saved on each shard and skips stale changes', async () => {
+  const found = [one,two,three].map(bot => ({ ...bot, activeFromHour: 0, activeHours:24 }));
+  const selected = roster(...found);
+  const writes = [];
+  const { botBatchPlan, submitBotBatch } = load({
+    askFields: async ({ fields,values }) => {
+      assert.deepEqual(fields.map(field => field.name), ['activeFromHour','activeHours']);
+      assert.deepEqual(values, { activeFromHour:0, activeHours:8 });
+      return { activeFromHour:22, activeHours:5 };
+    },
+    staffApi: async (path, { method, headers, body }) => {
+      const shard = headers['X-Universus-Shard'];
+      if (!method) return { bots: [path.endsWith('after=9') ? { ...found[2], activeHours:6 } :
+        shard === 'west' ? found[0] : found[1]] };
+      assert.equal(method,'PATCH');
+      const sent = JSON.parse(body);
+      assert.equal(sent.reason,'UTC plan');
+      writes.push([shard,sent.activeFromHour,sent.activeHours]);
+      return {};
+    }
+  });
+  assert.equal(await load({can:()=>false}).botBatchPlan('schedule',selected),undefined);
+  const plan = await botBatchPlan('schedule',selected);
+  assert.deepEqual(plan.bots.map((bot,i) => plan.describe(bot,i)[1]), [
+    '22:00 – 03:00 UTC','06:00 – 11:00 UTC','14:00 – 19:00 UTC'
+  ]);
+  const failures = await submitBotBatch(plan,'UTC plan',selected,()=>{});
+  assert.deepEqual(writes, [['west',22,5],['east',6,5]]);
+  assert.equal(failures[0].bot.id,10);
+  assert.deepEqual([...selected.values()],[found[2]]);
+});
+
+test('each admin locale explains the timeline and distribution controls', () => {
+  for (const locale of ['en-US','de-DE','es-ES','fr-FR','it-IT','pt-PT']) {
+    const words = JSON.parse(readFileSync(new URL('../locales/' + locale + '/configuration.json',import.meta.url),'utf8'));
+    for (const key of ['drag','spread','spread_hint','batch.schedule','batch.schedule_hint']) {
+      assert.ok(words['configuration.bots.' + key], locale + '/' + key);
+    }
+  }
 });
