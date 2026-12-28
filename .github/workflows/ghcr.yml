@@ -119,6 +119,8 @@ jobs:
         shell: bash
         run: |
           python3 scripts/deploy/ghcr.py --resolve --repository "$GITHUB_REPOSITORY"
-          docker compose --env-file .env.example --profile '*' -f docker-compose.yml \
-            -f .deploy.local/docker-compose.ghcr.yml config --no-env-resolution --format json \
+          # Check only the merged service definitions. Runtime credentials are
+          # supplied by the deployment host and intentionally absent from CI.
+          docker compose --profile '*' -f docker-compose.yml \
+            -f .deploy.local/docker-compose.ghcr.yml config --no-interpolate --no-env-resolution --format json \
             | jq -e 'all(.services[]; has("build") | not)'
