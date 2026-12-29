@@ -1,4 +1,6 @@
 #practice-bar{display:flex;gap:.8rem;align-items:center;justify-content:center;flex-wrap:wrap;background:var(--deck);color:var(--muted);font-size:.8rem;padding:.4rem;border-bottom:1px solid var(--edge)}
+.practice-notice{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.6rem .85rem;margin-block-end:.8rem;background:var(--deck);border:1px solid var(--edge);border-inline-start:3px solid var(--sun);font-size:.85rem;line-height:1.45}
+.practice-notice button{min-height:1.9rem;padding:.2rem .55rem;font-size:inherit}
 #practice-bar b{color:var(--sun)}
 #practice-bar button{min-height:1.75rem;padding:.15rem .55rem;font-size:inherit}
 body.app #practice-bar{margin-bottom:5rem}

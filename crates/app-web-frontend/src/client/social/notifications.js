@@ -317,8 +317,10 @@
     }, { rootMargin: '280px 0px' });
     root._stopNotices?.();
     const unwatch = watchNotices(load);
+    root._refreshNotices = () => load('reload');
     root._stopNotices = () => {
       stopped = true;
+      delete root._refreshNotices;
       clearTimeout(debounce);
       observer?.disconnect();
       unwatch();
@@ -556,12 +558,13 @@
   function wireNoticePreview() {
     const bell = $('#alerts-link');
     if (!bell) return;
-    let dialog;
+    let dismiss;
+    const leave = () => dismiss?.();
     function sync() {
-      if (keyboardNavigation.notificationPopup()) bell.setAttribute('aria-haspopup', 'dialog');
+      if (keyboardNavigation.notificationPopup()) bell.setAttribute('aria-expanded', String(!!dismiss));
       else {
-        bell.removeAttribute('aria-haspopup');
-        dialog?.close();
+        dismiss?.(true);
+        bell.removeAttribute('aria-expanded');
       }
     }
     sync();
@@ -570,65 +573,110 @@
       if (!keyboardNavigation.notificationPopup() || event.defaultPrevented || event.button ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      if (dialog?.open) return;
-      const panel = document.createElement('dialog');
-      dialog = panel;
+      if (dismiss) return dismiss(true);
+      const panel = document.createElement('section');
       panel.className = 'notice-preview';
+      panel.id = 'notice-preview';
       panel.setAttribute('aria-labelledby', 'notice-preview-title');
       panel.innerHTML = `<div class="dialog-heading"><h2 id="notice-preview-title">${escapeHtml(t('shell.alerts'))}</h2>
-        <button type="button" class="tool" data-close autofocus aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
+        <button type="button" class="tool" data-close aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
         <div data-preview-list>${escapeHtml(t('gameplay.loading'))}</div>
         <div role="status"></div>
-        <div class="notice-preview-links"><a class="button" href="/notifications">${escapeHtml(t('shell.all_notifications'))}</a></div>`;
-      document.body.append(panel);
+        <div class="notice-preview-links">
+          <button type="button" class="secondary" data-preview-read-all disabled>${escapeHtml(t('social.notices.read_all'))}</button>
+          <a class="button" href="/notifications">${escapeHtml(t('shell.all_notifications'))}</a></div>`;
+      // Keep Tab order continuous from the bell, through the list to the account menu.
+      bell.after(panel);
+      bell.setAttribute('aria-expanded', 'true');
+      bell.setAttribute('aria-controls', panel.id);
       const list = $('[data-preview-list]', panel);
       const status = $('[role="status"]', panel);
+      const all = $('[data-preview-read-all]', panel);
+      const close = $('[data-close]', panel);
       let revision = 0, last;
       async function refresh() {
         const mine = ++revision;
         try {
           const page = await api('/api/notifications?paged=true&limit=5', { fresh: true });
-          if (revision !== mine || !panel.open) return;
+          if (revision !== mine || !panel.isConnected) return;
           const html = previewNotices(page.items);
+          if (status.contains(document.activeElement)) close.focus({ preventScroll: true });
           status.textContent = '';
           if (html !== last) {
             const focused = document.activeElement;
-            const key = focused?.dataset.read || focused?.dataset.visit;
+            const key = list.contains(focused) && (focused.dataset.read || focused.dataset.visit);
             const field = focused?.dataset.read ? 'read' : 'visit';
             list.innerHTML = last = html;
-            if (key) ($(`[data-${field}="${CSS.escape(key)}"]`, list) || $('[data-close]', panel)).focus({ preventScroll: true });
+            if (key) ($(`[data-${field}="${CSS.escape(key)}"]`, list) || $(`[data-visit="${CSS.escape(key)}"]`, list) || close).focus({ preventScroll: true });
           }
+          // Older unread items can exist outside the five displayed here.
+          let unread = page.items.some(item => !item.isRead);
+          if (!unread && page.nextCursor) {
+            const count = await api('/api/notifications/unread-count', { fresh: true });
+            if (revision !== mine || !panel.isConnected) return;
+            unread = Number(count?.unreadCount ?? count?.count ?? count) > 0;
+          }
+          if (!unread && document.activeElement === all) $('.notice-preview-links a', panel).focus({ preventScroll: true });
+          all.disabled = !unread;
         } catch (_) {
-          if (revision !== mine || !panel.open) return;
+          if (revision !== mine || !panel.isConnected) return;
           if (!last) list.textContent = '';
+          all.disabled = true;
           status.innerHTML = `${escapeHtml(t('shell.view.failed'))} <button type="button" class="link-button" data-retry>${escapeHtml(t('shell.view.retry'))}</button>`;
         }
       }
+      const stop = watchNotices(refresh);
+      const listeners = new AbortController();
+      const { signal } = listeners;
+      dismiss = restore => {
+        listeners.abort();
+        stop();
+        panel.remove();
+        bell.removeAttribute('aria-controls');
+        bell.setAttribute('aria-expanded', 'false');
+        dismiss = null;
+        if (restore) bell.focus({ preventScroll: true });
+      };
+      const outside = e => {
+        if (!panel.contains(e.target) && !bell.contains(e.target)) leave();
+      };
+      document.addEventListener('pointerdown', outside, { signal, capture: true });
+      document.addEventListener('focusin', outside, { signal });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
+          e.preventDefault();
+          dismiss(true);
+        }
+      }, { signal });
+      window.addEventListener('pagehide', leave, { signal });
+      whenLeft(bell, leave);
       panel.addEventListener('click', e => {
+        if (e.target.closest('[data-close]')) return dismiss(true);
         if (e.target.closest('[data-retry]')) return refresh();
-        const button = e.target.closest('[data-read]');
-        const link = e.target.closest('[data-visit]');
+        const button = e.target.closest('[data-read], [data-preview-read-all]');
+        const link = e.target.closest('a[href]');
+        if (link) {
+          // Let the page router handle the link before removing it.
+          setTimeout(() => { if (panel.isConnected) leave(); }, 0);
+          if (!link.dataset.visit) return;
+        }
         if (!link && !button) return;
         const mark = async () => {
           try {
-            await send(`/api/notifications/${id(button?.dataset.read || link.dataset.visit)}/read`);
+            if (button === all) await send('/api/notifications/read-all');
+            else await send(`/api/notifications/${id(button?.dataset.read || link.dataset.visit)}/read`);
             shell.refresh();
-            if (panel.open) await refresh();
+            $('[data-view="notifications"]')?._refreshNotices?.();
+            if (panel.isConnected) await refresh();
           } catch (error) {
-            if (panel.open) status.textContent = t('shell.error.request_refused');
+            if (panel.isConnected) status.textContent = t('shell.error.request_refused');
             else tellRefusal(error, 'notices');
           }
         };
         if (button) withButtonLock(button, mark);
         else mark();
       });
-      const stop = watchNotices(refresh);
-      panel.addEventListener('close', () => {
-        stop();
-        panel.remove();
-        if (dialog === panel) dialog = null;
-      }, { once: true });
-      openDialog(panel);
+      if (!event.detail) close.focus({ preventScroll: true });
       refresh();
     });
   }

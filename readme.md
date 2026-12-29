@@ -14,7 +14,7 @@ You play in a browser and install nothing. Whoever runs the game hosts it on the
 
 Explore the game as Vela, a top-ranked player in Aurora. Switch between eight planets and two moons, queue upgrades, inspect fleets and try the combat simulator. The staff demo opens the administration dashboard for the same fictional universe. Search for Vela, investigate a report or try a warning and check the audit log.
 
-Both demos use the game’s own interface with a snapshot of a disposable universe. Orders run on accelerated timers. Selected actions work in memory and reset on reload. Live multiplayer, payments and identity changes are unavailable.
+> **Both demos are interactive samples with limited functionality.** Some actions may fail or show errors. This is expected because the demos use fictional data and simulate only selected features. Orders run on accelerated timers and changes reset on reload. Live multiplayer, payments and identity changes are unavailable.
 
 [![Universus gameplay showing a colony and its resources](docs/images/gameplay.webp)](https://supermarsx.github.io/universus/)
 

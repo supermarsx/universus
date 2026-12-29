@@ -482,6 +482,52 @@
     ]);
   });
 
+  registerView('player-notices', root => {
+    const wanted = new URLSearchParams(location.search).get('universe');
+    return loadPanel(root, readUniverses, (worlds, seen, reload) => {
+      const rows = worlds.filter(row => !row.mergedInto);
+      const selected = wanted === null && rows.length === 1 ? rows[0] : rows.find(row => String(row.id) === wanted);
+      if (!selected) {
+        root.innerHTML = (wanted === null ? '' : `<p class="callout" role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`) + noticeDirectory(rows);
+        return;
+      }
+      const id = String(selected.id);
+      const find = key => key === id ? selected : undefined;
+      const now = key => async () => (await readUniverses()).find(row => String(row.id) === key && !row.mergedInto);
+      const change = (key, options) => {
+        if (!find(key)) return;
+        return changeSomething({ seen, shard: shardOf(selected), command: true, reload, ...options,
+          title: `${options.title}: ${selected.name} (#${id})`,
+          request: values => ({ path: `/api/admin/universes/${id}`, method: 'PATCH', body: options.body(values) }) });
+      };
+      root.innerHTML = noticeWorkspace(selected, rows.length > 1);
+      wireActions(root, {
+        publish: id => {
+          const row = find(id);
+          if (row && !row.mergedInto && (row.notices?.length || 0) < 20) return change(id, publishNotice(row));
+        },
+        withdraw: key => {
+          const [id, noticeId] = key.split(':');
+          const row = find(id);
+          const notice = row?.notices?.find(item => String(item.id) === noticeId);
+          if (!notice || row.mergedInto) return;
+          return change(id, {
+            title: t('configuration.notices.withdraw'), confirm: t('configuration.notices.withdraw'), danger: true,
+            rows: [[`#${noticeId}`, notice.text[language] || notice.text['en-US'], t('configuration.none')]],
+            body: () => ({ change: 'withdraw', noticeId: notice.id })
+          });
+        },
+        announce: (id) => find(id) && change(id, {
+          title: t('configuration.universes.announce'), text: t('configuration.universes.announce_text'),
+          fields: [{ name: 'text', label: t('configuration.universes.announcement'), type: 'texts', optional: true, hint: t('configuration.universes.notice_hint') }],
+          values: { text: find(id).announcement || {} },
+          current: async () => ({ text: (await now(id)())?.announcement || {} }),
+          body: ({ text }) => ({ change: 'announcement', text })
+        }),
+      });
+    });
+  });
+
   // Registration decisions belong to a single universe and its current shard.
   registerView('registrations', (root) => {
     const wanted = new URLSearchParams(location.search).get('universe');
@@ -716,20 +762,55 @@
     ['fixed', t('configuration.notices.fixed')]
   ];
 
+  const noticeAddress = id => escapeHtml(`${apiPrefix}/player-notices?universe=${encodeURIComponent(id)}`);
+
+  function noticeDirectory(rows) {
+    const title = t('configuration.universes.title');
+    return section(title, dataTable({ caption: title, rows, empty: t('configuration.none'), columns: [
+      { label: t('configuration.name'), html: row => `<a class="row-title" href="${noticeAddress(row.id)}"><bdi>${escapeHtml(row.name)}</bdi></a>
+        <span class="row-note">#${Number(row.id)}${row.shardId ? ' · ' + escapeHtml(row.shardId) : ''}</span>` },
+      { label: t('configuration.universes.state'), html: universeState },
+      { label: t('configuration.notices.feed'), number: true, value: row => formatNumber((row.notices || []).filter(n => n.mode === 'feed').length) },
+      { label: t('configuration.notices.pinned'), number: true, value: row => formatNumber((row.notices || []).filter(n => n.mode !== 'feed').length) },
+      { label: t('configuration.universes.announcement'), html: row => noticeTranslations(row.announcement) },
+      { label: t('configuration.actions'), html: row => `<a class="button secondary compact-button" href="${noticeAddress(row.id)}">${escapeHtml(t('configuration.open'))}<span class="sr-only"> ${escapeHtml(row.name)}</span></a>` }
+    ] }), { text: t('configuration.notices.directory') });
+  }
+
+  function noticeTranslations(texts) {
+    const entries = Object.entries(texts || {}).filter(([, text]) => text);
+    if (!entries.length) return escapeHtml(t('configuration.none'));
+    const first = entries.find(([lang]) => lang === language) || entries.find(([lang]) => lang === 'en-US') || entries[0];
+    const line = ([lang, text]) => `<p class="long-text" dir="auto" lang="${escapeHtml(lang)}">${escapeHtml(text)}</p>`;
+    return entries.length === 1 ? line(first)
+      : `<details><summary class="long-text" dir="auto" lang="${escapeHtml(first[0])}">${escapeHtml(first[1])}</summary>${entries.filter(entry => entry !== first).map(line).join('')}</details>`;
+  }
+
+  function noticeWorkspace(row, several) {
+    const id = Number(row.id);
+    const link = (path, label) => `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix + path)}">${escapeHtml(t(label))}</a>`;
+    const related = [
+      link(`/registrations?universe=${id}`, 'configuration.access.notice'),
+      canManagePlayerEvents() ? link(`/seasons?universe=${id}&tab=events`, 'configuration.timed.open') : '',
+      can('*') ? link('/universes?tab=merge', 'configuration.merge.title') : ''
+    ];
+    return `<div class="toolbar">${several ? link('/player-notices', 'configuration.universes.title') : ''}
+      <a class="row-title" href="${universeAddress(id)}"><bdi>${escapeHtml(row.name)}</bdi> · #${id}</a>${universeState(row)}</div>`
+      + universeNotices(row)
+      + section(t('configuration.universes.announcement'), noticeTranslations(row.announcement), {
+        text: t('configuration.universes.announce_text'),
+        action: actButton('announce', id, t('configuration.universes.announce'), row.name)
+      }) + `<div class="button-row">${related.join('')}</div>`;
+  }
+
   function universeNotices(row) {
     if (row.mergedInto) return '';
     const rows = row.notices || [];
     const caption = t('configuration.notices.title');
     const modes = new Map(noticeModes());
-    return section(caption, dataTable({ caption, rows, empty: t('configuration.notices.empty'), columns: [
+    return section(`${caption} · ${formatNumber(rows.length)} / 20`, dataTable({ caption, rows, empty: t('configuration.notices.empty'), columns: [
       { label: t('configuration.when'), value: notice => formatDateTime(notice.createdAt * 1000) },
-      { label: t('configuration.universes.notice'), html: notice => {
-        const first = notice.text[language] ? language : 'en-US';
-        const translations = Object.entries(notice.text).filter(([lang]) => lang !== first);
-        const line = ([lang, text]) => `<p class="long-text" dir="auto" lang="${escapeHtml(lang)}">${escapeHtml(text)}</p>`;
-        const main = line([first, notice.text[first]]);
-        return translations.length ? `<details><summary>${escapeHtml(notice.text[first])}</summary>${translations.map(line).join('')}</details>` : main;
-      } },
+      { label: t('configuration.universes.notice'), html: notice => noticeTranslations(notice.text) },
       { label: t('configuration.notices.mode'), value: notice => modes.get(notice.mode) },
       { label: t('configuration.timed.audience'), html: notice => notice.playerIds.length
         ? `<details><summary>${escapeHtml(t('configuration.timed.ids'))} (${notice.playerIds.length})</summary><span class="long-text">${escapeHtml(notice.playerIds.join(', '))}</span></details>`
@@ -829,7 +910,7 @@
       ...(row.shardId ? [[t('configuration.universes.database'), escapeHtml(row.shardId)]] : [])
     ]) + (mergedInto ? `<p>${escapeHtml(t('configuration.universes.merged_into', { id: mergedInto }))}</p>` : tools(
       ...NEXT_STATES[state].map((next) => button(`state-${next}`, `configuration.universes.to.${next}`, next === 'closed' ? 'danger' : 'secondary')),
-      button('announce', 'configuration.universes.announce')
+      `<a class="button secondary compact-button" href="${noticeAddress(id)}">${escapeHtml(t('configuration.notices.title'))}</a>`
     )) + [row.maintenanceNotice, row.announcement].map(message).filter(Boolean).map((text) => `<p class="callout long-text">${text}</p>`).join(''), {
       text: `#${id}`, action: mergedInto ? '' : button('rename', 'configuration.universes.rename')
     });
@@ -853,7 +934,7 @@
       can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
     ));
     const events = !mergedInto && canManagePlayerEvents() ? section(t('configuration.timed.title'), `<a class="button secondary" href="${escapeHtml(apiPrefix)}/seasons?universe=${Number(id)}&amp;tab=events">${escapeHtml(t('configuration.timed.open'))}</a>`, { text: t('configuration.timed.help') }) : '';
-    return back + identity + universeNotices(row) + description + events + access + settings + universeSeason(row, button);
+    return back + identity + description + events + access + settings + universeSeason(row, button);
   }
 
   // Keep the shared editor's comparison, confirmation, reason and command ID.
@@ -1026,28 +1107,6 @@
             body: () => ({ change: 'revokeInvitation', id: Number(invite) })
           });
         },
-        publish: id => {
-          const row = find(id);
-          if (row && !row.mergedInto && (row.notices?.length || 0) < 20) return change(id, publishNotice(row));
-        },
-        withdraw: key => {
-          const [id, noticeId] = key.split(':');
-          const row = find(id);
-          const notice = row?.notices?.find(item => String(item.id) === noticeId);
-          if (!notice || row.mergedInto) return;
-          return change(id, {
-            title: t('configuration.notices.withdraw'), confirm: t('configuration.notices.withdraw'), danger: true,
-            rows: [[`#${noticeId}`, notice.text[language] || notice.text['en-US'], t('configuration.none')]],
-            body: () => ({ change: 'withdraw', noticeId: notice.id })
-          });
-        },
-        announce: (id) => change(id, {
-          title: t('configuration.universes.announce'), text: t('configuration.universes.announce_text'),
-          fields: [{ name: 'text', label: t('configuration.universes.announcement'), type: 'texts', optional: true, hint: t('configuration.universes.notice_hint') }],
-          values: { text: find(id).announcement || {} },
-          current: async () => ({ text: (await now(id)()).announcement || {} }),
-          body: ({ text }) => ({ change: 'announcement', text })
-        }),
         seed: (id) => change(id, {
           title: t('configuration.universes.change_seed'), text: t('configuration.universes.seed_text'),
           fields: [{ name: 'seed', label: t('configuration.universes.seed'), type: 'whole', min: 0, max: Number.MAX_SAFE_INTEGER }],

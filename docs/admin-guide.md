@@ -12,7 +12,7 @@ When enforcement is active, matching requests receive a 404. By default three ma
 
 ## Universe announcements
 
-Open **Universes**, choose a universe and edit its announcement. Each publication appears in **Announcements** on the player sidebar. That page also has a **Rules** tab for the current universe. Players can mark individual items or all displayed items read. Read status stays with the account across devices.
+Open **Game → Player notices**, choose a universe and edit its public announcement. Each publication appears in **Announcements** on the player sidebar. That page also has a **Rules** tab for the current universe. Players can mark individual items or all displayed items read. Read status stays with the account across devices.
 
 The feed keeps the latest 100 public announcements, including previous wording after an edit. Clearing the announcement retracts the entire bulletin history. Only publish information intended for every player in that universe. Active event messages are restricted to eligible recipients. Maintenance, merge and signup notices appear while configured.
 
@@ -103,7 +103,7 @@ Keep at least **two Superadmins** so another person can review grants. The sole-
 
 **Moderate a public room.** In Chat log, select the universe and the global, trade or help room. Adjust the minimum interval between messages or clear messages through the last message you reviewed. Clearing hides the messages from players and preserves staff evidence. New arrivals stay visible. A player mute can cover one room or all channels.
 
-**Player notices.** In Universes, open a universe and choose Player notices. Select everyone in that universe or up to 100 eligible accounts. Publish to the announcement feed alone, pin a dismissible bar below the resources, or keep it pinned until staff withdraw it. Marking a notice as read leaves the bar in place. Dismissing a bar affects only that account. Withdraw old notices before reaching the limit of 20 active publications. These messages stay off the public signup page.
+**Player notices.** Open **Game → Player notices** and choose a universe. Select everyone in that universe or up to 100 eligible accounts. Publish to the announcement feed alone, pin a dismissible bar below the resources, or keep it pinned until staff withdraw it. Marking a notice as read leaves the bar in place. Dismissing a bar affects only that account. Withdraw old notices before reaching the limit of 20 active publications. These messages stay off the public signup page.
 
 **Leaderboard visibility.** Staff with universe management permission can open a player in Players and choose Hide from leaderboard or Show on leaderboard. The change requires confirmation and a reason. Hiding removes that account from ordinary player rankings and universe position totals. Season standings omit the name while preserving scores, prize eligibility and placement. Alliance totals still include the account. Restoring visibility respects the normal rules for that universe, including the bot setting.
 

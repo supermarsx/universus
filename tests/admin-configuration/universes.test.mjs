@@ -72,10 +72,28 @@ function render(search, language = 'en-US', viewName = 'universes', overrides = 
 }
 
 for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
+  test(`${language} notices directory excludes merged worlds and scopes public announcements`, () => {
+    const list = render('', language, 'player-notices');
+    assert.match(list.innerHTML, /staff\/player-notices\?universe=8/);
+    assert.doesNotMatch(list.innerHTML, /universe=9|Second <b>/);
+    const unknown = render('?universe=9', language, 'player-notices');
+    assert.match(unknown.innerHTML, /role="alert"/);
+    assert.doesNotMatch(unknown.innerHTML, /action:/);
+    const world = render('?universe=8', language, 'player-notices');
+    assert.match(world.innerHTML, /action:announce:8/);
+    assert.equal(world.actions.announce('3'), undefined);
+    assert.equal(world.actions.publish('3'), undefined);
+    const change = world.actions.announce('8');
+    assert.equal(change.shard, 'west');
+    assert.deepEqual(change.request({text:{}}), {path:'/api/admin/universes/8',method:'PATCH',body:{change:'announcement',text:{}}});
+    const editor = render('?id=8', language);
+    assert.match(editor.innerHTML, /player-notices\?universe=8/);
+    assert.doesNotMatch(editor.innerHTML, /action:(publish|announce)/);
+  });
   test(`${language} private notices use a deliberate audience and the selected universe only`, () => {
     const text = { 'en-US': 'Reserved <script>', 'fr-FR': 'Réservé <i>' };
     const notice = { id: 17, text, playerIds: [9,20], mode: 'fixed', createdAt: 123 };
-    const setup = notices => render('?id=8', language, 'universes', {
+    const setup = notices => render('?universe=8', language, 'player-notices', {
       loadPanel: (_, read, show) => show([{ ...rows[1], notices }])
     });
     const page = setup([notice]);

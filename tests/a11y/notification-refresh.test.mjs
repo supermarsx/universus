@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withFonts } from '../browser-fonts.mjs';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
@@ -81,22 +82,39 @@ test('a live arrival and a read from another tab update the open notification li
   assert.deepEqual(page.errors,[]);
 });
 
-test('bell preview follows live policy, marks a single item and releases listeners', async t => {
+test('nonmodal bell dropdown stays anchored, marks one or all, and closes on navigation, focus exit or policy changes', async t => {
   const chrome = await browser();
   t.after(() => chrome.close());
   const page = await chrome.tab();
   await page.size(360,780);
+  const css = withFonts(['tokens','base','components','shell','social'].map(file => readFileSync(new URL('../../crates/app-web-frontend/src/styles/'+file+'.css', import.meta.url), 'utf8')).join('\n'));
   const source = readFileSync(new URL('../../crates/app-web-frontend/src/client/social/notifications.js', import.meta.url), 'utf8');
   await page.js(`(() => {
     const $ = (s,r=document) => r.querySelector(s);
-    document.body.innerHTML='<a href="#inbox" id="alerts-link">Alerts</a>';
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    document.body.innerHTML='<header class="deck"><div class="deck-tools"><a href="#inbox" class="tool" id="alerts-link">Alerts</a><button class="tool" id="account">User</button></div></header><main data-view="notifications"><button id="outside">Outside</button></main>';
+    window.q=$;
+    window.reads=0;
+    window.paints=0;
+    $('#account').addEventListener('click',()=>window.outsideClick=true);
+    document.addEventListener('click',e=>{
+      const a=e.target.closest('.notice-preview-links a');
+      if(!a)return;
+      e.preventDefault();
+      window.followed=a.isConnected && a.getAttribute('href');
+    });
+    $('main')._refreshNotices=()=>window.paints++;
+    const whenLeft=(root,fn)=>window.leave=fn;
     const keyboardNavigation={notificationPopup:()=>window.enabled};
     const realtime = {on: f => {window.push = f; return () => {window.push = null;};}};
     const texts={}, t=String, shortOf=String, escapeHtml=String, icon=()=>'', id=String;
-    const shell={refresh(){}}, withButtonLock=(b,fn)=>fn(), openDialog=d=>d.showModal();
+    const shell={refresh(){window.reads++}}, withButtonLock=(b,fn)=>fn();
     const rows = window.rows = Array.from({length:6},(_,id)=>({id,title:'Arrival '+id,type:'fleet_arrived',createdAt:100}));
-    const api=async path=>{window.path=path;return {items:rows}};
-    const send=async path=>{window.sent=path;rows[0].isRead=true};
+    const api=async path=>{
+      if(path.endsWith('/unread-count'))return {unreadCount: rows.filter(r=>!r.isRead).length};
+      window.path=path;return {items:rows.slice(0,5),nextCursor:'5'};
+    };
+    const send=async path=>{window.sent=path;if(path.endsWith('/read-all'))rows.forEach(r=>r.isRead=true);else rows[0].isRead=true};
     ${source}
     wireNoticePreview();
   })()`);
@@ -107,10 +125,44 @@ test('bell preview follows live policy, marks a single item and releases listene
   assert.ok(await page.until("document.querySelectorAll('.notice-preview li').length===5"));
   assert.equal(await page.js('window.path'),'/api/notifications?paged=true&limit=5');
   assert.equal(await page.js("document.querySelector('.notice-preview-links a').getAttribute('href')"),'/notifications');
+  const anchored='(()=>{const a=q("#alerts-link").getBoundingClientRect(),b=q(".notice-preview").getBoundingClientRect();return b.top>=a.bottom && b.top-a.bottom<24 && a.right<=b.right && b.right<=innerWidth && b.left>=0 && b.bottom<=innerHeight})()';
+  assert(await page.js(anchored));
+  assert.equal(await page.js('!!q("dialog:modal") || !!q("[aria-modal]")'),false);
+  assert.equal(await page.js('q("#alerts-link").getAttribute("aria-expanded")'),'true');
   await page.click('.notice-preview [data-read]');
   assert.equal(await page.js('window.sent'),'/api/notifications/0/read');
   await page.js("rows[1].title='New fleet',push({data:{eventType:'notification.created'}})");
   assert.ok(await page.until("document.querySelector('.notice-preview').innerText.includes('New fleet')"));
+  await page.js('rows.slice(0,5).forEach(r=>r.isRead=true),push({data:{eventType:"notification.read"}})');
+  assert.ok(await page.until("!q('.notice-preview [data-read]')"));
+  assert.equal(await page.js('q("[data-preview-read-all]").disabled'),false);
+  await page.click('[data-preview-read-all]');
+  assert.equal(await page.js('window.sent'),'/api/notifications/read-all');
+  assert.equal(await page.js('q("[data-preview-read-all]").disabled'),true);
+  assert.deepEqual(await page.js('[reads,paints]'),[2,2]);
+  await page.click('#account');
+  assert.equal(await page.js('window.outsideClick && !q(".notice-preview") && push===null'),true);
+  await page.size(1440,900);
+  await page.click('#alerts-link');
+  assert(await page.js(anchored));
+  await page.click('#alerts-link');
+  assert.equal(await page.js('q("#alerts-link").getAttribute("aria-expanded")'),'false');
+  await page.key('Enter');
+  assert.equal(await page.js('document.activeElement===q(".notice-preview [data-close]")'),true);
+  await page.key('Escape');
+  assert.equal(await page.js('document.activeElement===q("#alerts-link") && !q(".notice-preview")'),true);
+  await page.key('Enter');
+  await page.js('q(".notice-preview-links a").focus()');
+  await page.key('Tab');
+  assert.equal(await page.js('document.activeElement===q("#account") && !q(".notice-preview")'),true);
+  await page.click('#alerts-link');
+  await page.click('.notice-preview-links a');
+  assert.equal(await page.js('window.followed'),'/notifications');
+  assert.ok(await page.until('!q(".notice-preview") && push===null'));
+  await page.click('#alerts-link');
+  await page.js('leave()');
+  assert.equal(await page.js('push===null && !q(".notice-preview")'),true);
+  await page.click('#alerts-link');
   await page.js("window.enabled=false,document.dispatchEvent(new Event('notificationpopupchange'))");
   assert.ok(await page.until("window.push===null && !document.querySelector('.notice-preview')"));
   assert.deepEqual(page.errors,[]);

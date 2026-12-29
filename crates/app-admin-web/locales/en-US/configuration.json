@@ -384,6 +384,8 @@
   "configuration.universes.seed_text": "It changes only planets that are found from now on.",
   "configuration.universes.change_speed": "Change speed",
   "configuration.universes.change_seed": "Change seed",
+  "configuration.notices.pinned": "Pinned",
+  "configuration.notices.directory": "Choose a universe to publish feed messages, manage pinned notices or change its public announcement.",
   "configuration.notices.title": "Player notices",
   "configuration.notices.help": "Send a message to this universe’s feed. A pinned message also appears on game pages. The public announcement stays separate.",
   "configuration.notices.publish": "Publish notice",

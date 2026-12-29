@@ -369,6 +369,8 @@
   "configuration.universes.seed_text": "Cambia solo i pianeti trovati da ora in poi.",
   "configuration.universes.change_speed": "Cambia velocità",
   "configuration.universes.change_seed": "Cambia seme",
+  "configuration.notices.pinned": "In evidenza",
+  "configuration.notices.directory": "Scegli un universo per pubblicare messaggi, gestire gli avvisi in evidenza o modificare l’annuncio pubblico.",
   "configuration.notices.title": "Avvisi ai giocatori",
   "configuration.notices.help": "Invia un messaggio al feed di questo universo. Gli avvisi fissati appaiono anche nelle pagine di gioco. L’annuncio pubblico resta separato.",
   "configuration.notices.publish": "Pubblica avviso",

@@ -38,6 +38,13 @@ pub(crate) const PAGES: &[AdminPage] = &[
         r#"<div data-view="universes" aria-busy="true"></div>"#,
     ),
     page(
+        "/player-notices",
+        "configuration.notices.title",
+        "alerts",
+        &[Permission::UniverseManage],
+        r#"<div data-view="player-notices" aria-busy="true"></div>"#,
+    ),
+    page(
         "/registrations",
         "configuration.access.registrations",
         "account",

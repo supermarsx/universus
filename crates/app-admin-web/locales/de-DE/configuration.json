@@ -384,6 +384,8 @@
   "configuration.universes.seed_text": "Das ändert nur Planeten, die ab jetzt gefunden werden.",
   "configuration.universes.change_speed": "Geschwindigkeit ändern",
   "configuration.universes.change_seed": "Startwert ändern",
+  "configuration.notices.pinned": "Angeheftet",
+  "configuration.notices.directory": "Wähle ein Universum, um Beiträge zu veröffentlichen, angeheftete Hinweise zu verwalten oder die öffentliche Ankündigung zu ändern.",
   "configuration.notices.title": "Spielermitteilungen",
   "configuration.notices.help": "Sende eine Nachricht an den Feed dieses Universums. Angeheftete Nachrichten erscheinen auch auf den Spielseiten. Die öffentliche Ankündigung bleibt davon unabhängig.",
   "configuration.notices.publish": "Mitteilung veröffentlichen",

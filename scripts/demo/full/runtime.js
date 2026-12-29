@@ -99,6 +99,15 @@
     if(!a||e.defaultPrevented||a.hasAttribute('data-practice-switch')||a.getAttribute('href').startsWith('#'))return;
     e.preventDefault();jump(a.href);
   });
+  const notice=document.createElement('aside');
+  notice.className='practice-notice';
+  notice.textContent='This '+(admin?'admin':'player')+' demo is a sample with limited functionality. Some actions may fail as expected. Reloading resets your changes.';
+  const dismiss=document.createElement('button');
+  dismiss.type='button';
+  dismiss.textContent='Dismiss';
+  dismiss.addEventListener('click',()=>notice.remove());
+  notice.append(dismiss);
+  document.querySelector('main')?.prepend(notice);
   const indicator=document.querySelector('#link-state');
   if(indicator){
     const mark=document.createElement('a');

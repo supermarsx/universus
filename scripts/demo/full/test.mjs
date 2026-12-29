@@ -27,6 +27,9 @@ test('signed-in demo shells work below the Pages project path',async t=>{
     await p.size(1440,940);
     await p.go(base+(role==='admin'?'admin/':''));
     await new Promise(r=>setTimeout(r,450));
+    assert.match(await p.js("document.querySelector('.practice-notice')?.innerText||''"),/limited functionality/);
+    await p.click('.practice-notice button');
+    assert.equal(await p.js("!!document.querySelector('.practice-notice')"),false);
     const links=await p.js("[...new Set([...document.querySelectorAll('.rail a.nav-link')].map(a=>a.pathname))]");
     assert.ok(links.length>=(role==='player'?25:34), role+' navigation');
     console.log(role,links.length);
@@ -36,9 +39,10 @@ test('signed-in demo shells work below the Pages project path',async t=>{
       writeFileSync('docs/images/gameplay.webp',Buffer.from(shot.data,'base64'));
     }
     if(role==='player'){
-      assert.ok(await p.until("!!document.querySelector('#alerts-link[aria-haspopup=dialog]')",3000));
+      assert.ok(await p.until("!!document.querySelector('#alerts-link[aria-expanded=false]')",3000));
       await p.click('#alerts-link');
       assert.ok(await p.until("document.querySelectorAll('.notice-preview li').length===5",2500));
+      assert.equal(await p.js("!!document.querySelector('dialog:modal')"),false);
       await p.click('.notice-preview-links a');
       assert.ok(await p.until("!!document.querySelector('[data-notice-search]')",3000));
       await p.js(`(()=>{const q=document.querySelector('[data-notice-search]');q.value='Lyra';q.dispatchEvent(new Event('input',{bubbles:true}))})()`);

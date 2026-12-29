@@ -389,6 +389,8 @@
   "configuration.universes.seed_text": "Só muda os planetas encontrados a partir de agora.",
   "configuration.universes.change_speed": "Alterar velocidade",
   "configuration.universes.change_seed": "Alterar semente",
+  "configuration.notices.pinned": "Afixados",
+  "configuration.notices.directory": "Escolhe um universo para publicar mensagens no mural, gerir avisos afixados ou alterar o anúncio público.",
   "configuration.notices.title": "Avisos aos jogadores",
   "configuration.notices.help": "Envia uma mensagem para o mural deste universo. Os avisos afixados também aparecem nas páginas do jogo. O anúncio público é independente.",
   "configuration.notices.publish": "Publicar aviso",
