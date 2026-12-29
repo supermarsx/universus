@@ -1,4 +1,13 @@
 /* Account pages. */
+.browser-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem 1rem;
+  margin-block: .75rem;
+}
+.browser-options > label:not(.switch-row) { display: grid; align-content: end; gap: .35rem; min-width: 0; }
+.browser-options :is(input[type="number"], select) { width: 100%; min-width: 0; }
+#browser-notifications .field-hint { overflow-wrap: anywhere; }
 .settings-frame {
   container-type: inline-size;
   min-width: 0;

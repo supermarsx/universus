@@ -318,6 +318,12 @@
   };
   window.practiceRead=(key,get)=>{
     const [path,query]=key.split('?');
+    // A public practice session must never ask for desktop access.
+    if(path===inbox+'/browser') return {
+      allowed:false,enabled:false,promptAllowed:false,promptDismissed:false,
+      backgroundOnly:true,previewAllowed:false,showPreview:false,silent:true,
+      minPriority:1,priorityFloor:1,cooldownSeconds:0,minCooldownSeconds:0
+    };
     if(path===inbox+'/unread-count') {
       return {unreadCount:noticeRows(get).filter(n=>!n.isRead&&!archived.has(n.id)).length};
     }

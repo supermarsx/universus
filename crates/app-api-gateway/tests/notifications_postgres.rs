@@ -372,3 +372,113 @@ async fn notification_folders_search_and_delete_are_personal() {
         }
     }
 }
+
+#[tokio::test]
+async fn browser_notifications_are_personal_and_respect_universe_policy() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Player", "player").await;
+    let other = sign_in(&db, "Other", "player").await;
+    let path = "/api/notifications/browser";
+    let defaults = json!({"allowed":true,"enabled":false,"backgroundOnly":true,"showPreview":false,
+        "previewAllowed":true,"silent":true,"minPriority":1,"cooldownSeconds":0,
+        "minCooldownSeconds":0,"priorityFloor":1,"promptAllowed":true,"promptDismissed":false});
+    let channel = "/api/notifications/preferences/fleet_returned";
+    let (status, _) = call(&app, "PUT", channel, &player, Some(json!({"browser":true}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        call(&app, "GET", path, &player, None).await.1["data"],
+        defaults
+    );
+    for invalid in [
+        json!({}),
+        json!({"allowed":true}),
+        json!({"enabled":null}),
+        json!({"userId":other.id,"enabled":true}),
+        json!({"minPriority":0}),
+        json!({"minPriority":6}),
+        json!({"cooldownSeconds":3601}),
+        json!({"cooldownSeconds":-1}),
+        json!({"cooldownSeconds":0.1}),
+    ] {
+        assert_eq!(
+            call(&app, "PUT", path, &player, Some(invalid)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let options = json!({"enabled":true,"backgroundOnly":false,"showPreview":true,"silent":false,
+        "minPriority":2,"cooldownSeconds":8});
+    let (status, result) = call(&app, "PUT", path, &player, Some(options)).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["data"]["showPreview"], true);
+    let (_, response) = call(
+        &app,
+        "PUT",
+        path,
+        &player,
+        Some(json!({"promptDismissed":true})),
+    )
+    .await;
+    let saved = &response["data"];
+    assert_eq!(saved["promptDismissed"], true);
+    assert_eq!(saved["enabled"], true);
+    assert_eq!(saved["backgroundOnly"], false);
+    assert_eq!(saved["silent"], false);
+    assert_eq!(
+        call(&app, "GET", path, &other, None).await.1["data"],
+        defaults
+    );
+    let sql = db.client().await;
+    sql.execute("UPDATE config_parameters SET current_value='false' WHERE parameter_key='notifications.browser_enabled'",&[]).await.unwrap();
+    let app = router(&db);
+    let (_, blocked) = call(&app, "GET", path, &player, None).await;
+    for key in [
+        "allowed",
+        "enabled",
+        "previewAllowed",
+        "showPreview",
+        "promptAllowed",
+    ] {
+        assert_eq!(blocked["data"][key], false, "{key}");
+    }
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            path,
+            &player,
+            Some(json!({"enabled":true,"silent":true}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    sql.execute(
+        "UPDATE universes SET game_settings=jsonb_build_object(
+        'notifications.browser_enabled','true','notifications.browser_preview_allowed','false',
+        'notifications.browser_prompt_enabled','false','notifications.browser_min_priority','4',
+        'notifications.browser_min_cooldown_seconds','60') WHERE id=1",
+        &[],
+    )
+    .await
+    .unwrap();
+    let (_, limited) = call(&app, "GET", path, &player, None).await;
+    assert_eq!(limited["data"]["enabled"], true);
+    assert_eq!(limited["data"]["showPreview"], false);
+    assert_eq!(limited["data"]["promptAllowed"], false);
+    assert_eq!(limited["data"]["priorityFloor"], 4);
+    assert_eq!(limited["data"]["minPriority"], 4);
+    assert_eq!(limited["data"]["minCooldownSeconds"], 60);
+    assert_eq!(limited["data"]["cooldownSeconds"], 60);
+    sql.execute("UPDATE universes SET game_settings=jsonb_build_object('notifications.browser_enabled','true') WHERE id=1",&[]).await.unwrap();
+    assert_eq!(
+        &call(&app, "GET", path, &player, None).await.1["data"],
+        saved
+    );
+    assert_eq!(
+        call(&app, "PUT", channel, &player, Some(json!({"sound":true})))
+            .await
+            .1["data"]["browser"],
+        true
+    );
+}

@@ -20,6 +20,7 @@ pub(super) const STANDINGS_AND_MESSAGES: &str = concat!(
 );
 
 pub(super) const NOTIFICATIONS_AND_ALLIANCE: &str = concat!(
+    include_str!("browser_alerts.js"),
     include_str!("notifications.js"),
     include_str!("announcements.js"),
     include_str!("support.js"),

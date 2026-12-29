@@ -217,6 +217,7 @@
             ${incomingPanel(attacks)}
             <div data-check-in data-daily-shortcut hidden></div>
             <div class="daily-signal" data-daily-shortcut hidden></div>
+            <div class="browser-suggestion" data-daily-shortcut hidden></div>
             <section class="panel" data-player-events hidden tabindex="-1"><h2>${escapeHtml(t('social.events.title'))}</h2><div data-event-list></div></section>
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.fleets'))}</h2><a href="/fleet">${escapeHtml(t('gameplay.overview.send_fleet'))}</a></div>${under.length ? movementList(under.slice(0, 6), rules) : emptyState(t('gameplay.overview.no_fleets'))}</section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.work'))}</h2>${workList(builds, research, units)}</section>
@@ -241,6 +242,7 @@
         watchPlayerEvents(root);
         showCheckIn(root);
         showDailySignal(root);
+        browserAlerts.invite($('.browser-suggestion', root));
       }
       root._overview = { planet: planet.id, controller };
       $('[data-season-pass]',root)?.addEventListener('click', event => withButtonLock(event.currentTarget, async () => {

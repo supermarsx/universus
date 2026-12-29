@@ -498,10 +498,10 @@
     const reload = () => showNoticeChoices(target);
     loading(target, t('gameplay.loading'));
     try {
-      const choices = await api('/api/notifications/preferences');
+      const [choices, browser] = await Promise.all([api('/api/notifications/preferences', { fresh: true }), browserAlerts.policy()]);
       const groups = [...new Set(choices.map((choice) => choice.group))];
-      const box = (choice, way) => `<input type="checkbox" data-type="${escapeHtml(choice.type)}" data-way="${way}" aria-label="${escapeHtml(t('social.notices.way_of', { way: t(`social.notices.way_${way}`), type: noticeType(choice.type) }))}"${choice[way] ? ' checked' : ''}${way === 'inApp' && choice.mandatory ? refusal(t('tooltips.notice_fixed')) : ''}>`;
-      target.innerHTML = `${panelHead(t('social.notices.choices'))}<p><a href="/account/notifications">${escapeHtml(t('account.notify.preset.title'))}</a></p><p>${escapeHtml(t('social.notices.choices_text'))}</p>${groups.map((group) => dataTable({
+      const box = (choice, way) => `<input type="checkbox" data-type="${escapeHtml(choice.type)}" data-way="${way}"${way === 'browser' && !browser?.allowed ? ' disabled' : ''} aria-label="${escapeHtml(t('social.notices.way_of', { way: t(`social.notices.way_${way}`), type: noticeType(choice.type) }))}"${choice[way] ? ' checked' : ''}${way === 'inApp' && choice.mandatory ? refusal(t('tooltips.notice_fixed')) : ''}>`;
+      target.innerHTML = `${panelHead(t('social.notices.choices'))}<p><a href="/account/notifications">${escapeHtml(t('account.notify.preset.title'))}</a> · <a href="/account/notifications#browser-notifications">${escapeHtml(t('account.browser.title'))}</a></p><p>${escapeHtml(t('social.notices.choices_text'))}</p>${groups.map((group) => dataTable({
         caption: named(`social.notice_group.${group}`, group), rows: choices.filter((choice) => choice.group === group), empty: '', columns: [
           { label: t('social.notices.kind'), html: (choice) => `${escapeHtml(noticeType(choice.type))}${choice.mandatory ? ` <small>${escapeHtml(t('social.notices.always'))}</small>` : ''}` },
           ...NOTICE_WAYS.map((way) => ({ label: t(`social.notices.way_${way}`), html: (choice) => box(choice, way) })),
@@ -513,11 +513,6 @@
         const isBox = input.type === 'checkbox';
         const before = choices.find((choice) => choice.type === type);
         const undo = () => { if (isBox) input.checked = Boolean(before[way]); else input.value = before[way]; };
-        // Browsers ask only now, when the player wants it.
-        if (way === 'browser' && input.checked) {
-          const allowed = globalThis.Notification && (Notification.permission === 'granted' || await Notification.requestPermission() === 'granted');
-          if (!allowed) { undo(); return feedback(target, t('social.notices.browser_refused'), true); }
-        }
         const value = isBox ? input.checked : numeric(input.value);
         input.disabled = true;
         try {
@@ -682,17 +677,12 @@
   }
 
   const noticeAlerts = (() => {
-    let choices = null;
     let last = null;
     let timer = 0;
-    const newest = async () => { const answer = await captureApi('/api/notifications?limit=20&unreadOnly=true'); return answer.ok ? answer.value : null; };
-    /** Asked once a page, and only when the first notice comes. */
+    const newest = async () => { const answer = await captureApi('/api/notifications?limit=20&unreadOnly=true', { fresh: true }); return answer.ok ? answer.value : null; };
     const load = async () => {
-      if (!choices) {
-        const answer = await captureApi('/api/notifications/preferences');
-        if (answer.ok) choices = new Map(answer.value.map((choice) => [choice.type, choice]));
-      }
-      return choices;
+      const answer = await captureApi('/api/notifications/preferences', { fresh: true });
+      return answer.ok ? new Map(answer.value.map(choice => [choice.type, choice])) : null;
     };
     /**
      * A11-008: an attack is announced at once, on whatever page the player is.
@@ -710,17 +700,14 @@
       if (!list) return;
       // By time: a universe that moves to another database gets numbers from another range there.
       const from = last;
-      last = { at: Math.max(from?.at ?? 0, ...list.map((notice) => unixOf(notice.createdAt))), told: new Set([...from?.told ?? [], ...list.map((notice) => notice.id)]) };
+      last = { at: Math.max(from?.at ?? 0, ...list.map((notice) => unixOf(notice.createdAt))), told: new Set([...from?.told ?? [], ...list.map((notice) => notice.id)].slice(-100)) };
       const recent = list.filter((notice) => (from ? unixOf(notice.createdAt) >= from.at && !from.told.has(notice.id) : serverNow() / 1000 - unixOf(notice.createdAt) < 30));
       recent.filter((notice) => ['incoming_attack', 'incoming_missiles'].includes(notice.metadata?.event)).forEach(announceAttack);
       if (!wanted) return;
       const fresh = recent.filter((notice) => notice.priority >= numeric(wanted.get(notice.type)?.minPriority));
       if (fresh.some((notice) => wanted.get(notice.type)?.sound)) { try { playTone(); } catch (_) { /* no audio device */ } }
       const alerts = fresh.filter((notice) => wanted.get(notice.type)?.browser);
-      if (!alerts.length || document.visibilityState === 'visible' || globalThis.Notification?.permission !== 'granted') return;
-      const [first] = alerts;
-      const alert = new Notification(alerts.length === 1 ? noticeTitle(first) : t('social.notices.several', { count: alerts.length }), { body: alerts.length === 1 ? noticeText(first) : '', tag: `universus-${first.id}` });
-      alert.onclick = () => { window.focus(); openPage(alerts.length === 1 ? noticeAddress(first) || '/notifications' : '/notifications'); };
+      if (alerts.length) await browserAlerts.deliver(alerts);
     }
     return {
       start() {

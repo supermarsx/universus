@@ -166,3 +166,9 @@ test('missile orders reserve silo space and daily check-in is idempotent', () =>
   assert.equal(planet.accountDarkMatter,410);
   assert.equal(act('/api/unknown'),undefined);
 });
+
+test('the public sample never prompts for browser notification permission', () => {
+  const policy = practice().read('/api/notifications/browser');
+  assert.equal(policy.allowed, false);
+  assert.equal(policy.promptAllowed, false);
+});

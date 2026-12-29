@@ -119,5 +119,15 @@ self.addEventListener('message', (event) => {
   })()));
 });
 
-// Messages that arrive while no page is open would get their two listeners
-// here: `push` to show one, `notificationclick` to open its page.
+// A notification never supplies an external URL. Use a fresh authenticated
+// navigation so expired sessions take the normal login path.
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const address = event.notification.data?.address;
+  const url = new URL('/notifications', self.location.origin);
+  if (typeof address === 'string' && /^\/[a-z][a-z0-9/-]*(?:[?#].*)?$/.test(address)) {
+    const candidate = new URL(address, url);
+    if (candidate.origin === url.origin && PAGES.includes(candidate.pathname)) url.href = candidate.href;
+  }
+  event.waitUntil(self.clients.openWindow(url.href));
+});

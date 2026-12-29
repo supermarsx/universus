@@ -13,6 +13,9 @@
   const mayChangeSetting = (setting) => setting.editable && mayChangeCategory(setting.category)
     && (!(setting.secret || PROTECTIVE_SETTING.test(setting.key)) || can('security:manage'));
 
+  const browserSettings = ['notifications.browser_enabled', 'notifications.browser_prompt_enabled',
+    'notifications.browser_preview_allowed', 'notifications.browser_min_priority', 'notifications.browser_min_cooldown_seconds'];
+  const browserPriorities = ['1', '2', '3', '4', '5'];
   const boostPolicies = ['none', 'officers', 'boosters', 'no_packs', 'all'];
   const boostPolicyLabel = (value) => boostPolicies.includes(value) ? t(`configuration.boosts.${value}`) : '–';
 
@@ -25,6 +28,9 @@
     if (['chat.filter_action', 'chat.floating_position'].includes(setting?.key) && ['hide','refuse','report','left','right'].includes(value)) return t('configuration.settings.chat_' + value);
     if (setting?.key === 'gameplay.paid_boosts') return boostPolicyLabel(value);
     if (value === null || value === undefined) return t('configuration.settings.hidden_value');
+    if (setting?.key === 'notifications.browser_min_priority' && browserPriorities.includes(String(value))) {
+      return `${value} · ${t('configuration.browser.priority_' + value)}`;
+    }
     if (setting?.key === 'navigation.keyboard_keys') return keyboardSummary(value);
     if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
@@ -71,6 +77,8 @@
     if (setting.key === 'navigation.keyboard_keys') return { ...base, type: 'keyboard', hint, original: setting.value };
     if (setting.key === 'gameplay.paid_boosts') return { ...base, type: 'choice', hint,
       options: boostPolicies.map(value => [value, boostPolicyLabel(value)]) };
+    if (setting.key === 'notifications.browser_min_priority') return { ...base, type: 'choice', hint,
+      options: browserPriorities.map(value => [value, settingValue(setting, value)]) };
     if (setting.key === 'notifications.default_preset') return { ...base, type: 'choice', hint,
       options: ['standard', 'balanced', 'essentials', 'everything', 'quiet'].map(value => [value, settingValue(setting, value)]) };
     if (setting.dataType === 'boolean') return { ...base, type: 'choice', hint, options: [['true', t('configuration.on')], ['false', t('configuration.off')]] };
@@ -101,7 +109,7 @@
       throw new Error(t('configuration.settings.unavailable'));
     }
     for (const group of answer.categories || []) {
-      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding'].includes(group.category)) continue;
+      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding', 'notifications'].includes(group.category)) continue;
       group.displayName = t(`configuration.settings.${group.category}`);
       group.description = t(`configuration.settings.${group.category}_hint`);
     }
@@ -111,7 +119,7 @@
         setting.name = t(label);
         setting.description = t(label + '_hint');
       }
-      if (['acs', 'account_age', 'inactivity', 'navigation'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
+      if (browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);
@@ -191,9 +199,8 @@
         ? `<p class="field-hint">${escapeHtml(t('configuration.settings.unavailable'))}</p>`
         : `<dl class="facts">${['path','agent','anonymous','blocks','denied'].map(key =>
           `<div><dt>${escapeHtml(t(`configuration.guard.${key}`))}</dt><dd>${formatNumber(scanner[key])}</dd></div>`).join('')}</dl>`;
-      target.innerHTML = section(category.displayName, counts + dataTable({
-        caption: t('configuration.settings.caption'),
-        rows: settings,
+      const table = (rows, caption = t('configuration.settings.caption')) => dataTable({
+        caption, rows,
         empty: t('configuration.settings.none'),
         columns: [
           { label: t('configuration.settings.setting'), html: (setting) => `<span class="row-title">${escapeHtml(setting.name)}</span><span class="row-note">${escapeHtml(setting.description)}</span><code>${escapeHtml(setting.key)}</code>` },
@@ -206,7 +213,21 @@
             !universe && actButton('history', setting.key, t('configuration.history'), setting.name)
           ) }
         ]
-      }), {
+      });
+      const browser = browserSettings.map(find).filter(Boolean);
+      let body;
+      if (browser.length) {
+        const heading = t('configuration.browser.title');
+        const intro = t(universe ? 'configuration.browser.universe' : 'configuration.browser.global');
+        const other = settings.filter(row => !browser.includes(row));
+        body = `<h3>${escapeHtml(heading)}</h3><p class="field-hint">${escapeHtml(intro)}</p>`
+          + table(browser, heading);
+        if (other.length) {
+          const title = t('configuration.browser.other');
+          body += `<h3>${escapeHtml(title)}</h3>` + table(other, title);
+        }
+      } else body = table(settings);
+      target.innerHTML = section(category.displayName, counts + body, {
         text: category.description,
         action: modified.length && mayChangeCategory(category.category) ? `<button type="button" class="secondary compact-button" data-act="reset-all">${escapeHtml(resetAll)}</button>` : ''
       });
@@ -324,7 +345,8 @@
     for (const group of groups) for (const area of group.areas) {
       for (const { category, key, name, description } of settings) {
         if (category !== area.category) continue;
-        const terms = settingTerms([name, key, description, area.displayName].join(' '));
+        const topic = browserSettings.includes(key) ? t('configuration.browser.title') : '';
+        const terms = settingTerms([name, key, description, topic, area.displayName].join(' '));
         index.push({ group, area, name, key, terms, label: settingTerms(name) });
       }
     }

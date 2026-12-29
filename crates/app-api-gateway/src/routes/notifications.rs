@@ -79,6 +79,8 @@ pub const POLICIES: &[RouteAuthorization] = &[
         "/api/notifications/:notification_id/read",
         ActorPolicy::Player
     ),
+    rule!("GET", "/api/notifications/browser", ActorPolicy::Player),
+    rule!("PUT", "/api/notifications/browser", ActorPolicy::Player),
     rule!("GET", "/api/notifications/preferences", ActorPolicy::Player),
     rule!("PUT", "/api/notifications/preferences", ActorPolicy::Player),
     rule!(
@@ -121,6 +123,11 @@ pub fn router() -> Router {
         .route("/api/notifications", get(list_notifications_handler))
         .route("/api/notifications", post(create_notification_handler))
         .route("/api/notifications/unread-count", get(unread_count_handler))
+        .route(
+            "/api/notifications/browser",
+            get(|user, places| browser_preferences(user, places, None))
+                .put(update_browser_preferences),
+        )
         .route(
             "/api/notifications/preferences",
             get(list_preferences_handler).put(preset_handler),
@@ -389,6 +396,34 @@ async fn mark_all_read_handler(
         Err(error) => return unavailable(&error),
     };
     success(serde_json::json!({ "updated": updated }))
+}
+
+async fn update_browser_preferences(
+    user: AuthUser,
+    places: Places,
+    payload: Result<Json<serde_json::Value>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid notification preference");
+    };
+    browser_preferences(user, places, Some(input)).await
+}
+
+async fn browser_preferences(
+    AuthUser(user): AuthUser,
+    places: Places,
+    patch: Option<serde_json::Value>,
+) -> Response {
+    let (user_id, database) = match target(&user, None, &places).await {
+        Ok(target) => target,
+        Err(rejection) => return rejection.into_response(),
+    };
+    match database.browser_notifications(user_id, patch).await {
+        Ok(Some(data)) => success(data),
+        Ok(None) => crate::response::refused(axum::http::StatusCode::FORBIDDEN, "Forbidden"),
+        Err(error @ NotificationPreferenceError::Invalid(_)) => bad_request(&error.to_string()),
+        Err(error) => unavailable(&error),
+    }
 }
 
 async fn list_preferences_handler(

@@ -27,6 +27,14 @@ Open **Game → Player notices**, choose a universe and edit its public announce
 
 The feed keeps the latest 100 public announcements, including previous wording after an edit. Clearing the announcement retracts the entire bulletin history. Only publish information intended for every player in that universe. Active event messages are restricted to eligible recipients. Maintenance, merge and signup notices appear while configured.
 
+## Browser notifications
+
+In **Game settings → Notifications**, search for **Browser notifications**. Each universe inherits the global values until you set an override. You can turn browser alerts off, hide the Overview invitation, forbid previews, set a minimum priority from 1 to 5 and set a minimum interval from 0 to 3,600 seconds. Disabling the invitation still lets players opt in from Settings. Re-enabling a policy restores personal choices.
+
+Players can use **Settings → Notifications** to grant permission on this device, send a test, change previews and sound, choose background-only delivery, and select a stricter priority or interval. Select both the in-game and browser columns for the desired types. New accounts start with browser alerts off. The Overview invitation offers incoming attacks when no types are selected. Players who previously enabled browser alerts keep their selection.
+
+Keep a signed-in tab open on HTTPS. Alerts use the live game connection. Closing every game tab stops delivery. Intervals apply per open page and skipped alerts remain in the inbox. Browser or operating system settings can block or silence delivery. Staff viewing a player cannot grant permission or receive their alerts.
+
 ## Temporary universe rules
 
 Open **Universes → Manage events** for the universe, choose **Player events** and expand **Temporary rules**. Set a start and end, then select up to 32 settings. Choose the entire universe as the audience. Targeted events can offer rewards and messages only.

@@ -138,6 +138,116 @@
     reset.addEventListener('click', () => save(null));
   }
 
+  async function browserPreference(panel, policyChanged = () => {}) {
+    if (meta('staff-view')) return;
+    const result = await captureApi('/api/notifications/browser', { fresh: true });
+    if (!panel.isConnected || signedOut) return;
+    panel.hidden = false;
+    if (!result.ok) return failure(panel, new Error(result.error), () => browserPreference(panel, policyChanged));
+    let current = result.value;
+    const text = key => escapeHtml(t(key));
+    const toggle = (name, label) => switchRow({ label: t(label), data: { alert: name } });
+    panel.innerHTML = `<h2>${text('account.browser.title')}</h2>
+      <p>${text('account.browser.hint')} <a href="/notifications?tab=choices">${text('account.browser.types')}</a></p>
+      <p class="field-hint" data-device-status role="status"></p>
+      ${toggle('enabled', 'account.browser.enable')}
+      <div class="browser-options">
+        ${toggle('backgroundOnly', 'account.browser.background')}
+        ${toggle('showPreview', 'account.browser.preview')}
+        ${toggle('silent', 'account.browser.silent')}
+        <label>${text('account.notify.priority')}<select data-alert="minPriority">
+          ${[1,2,3,4,5].map(n => `<option value="${n}">${text('account.notify.priority_' + n)}</option>`).join('')}
+        </select></label>
+        <label>${text('account.browser.cooldown')}<input data-alert="cooldownSeconds" type="number" max="3600" step="1" required></label>
+      </div>
+      <p class="field-hint" data-alert-policy></p>
+      <div class="button-row">
+        <button type="button" class="secondary compact-button" data-device-request>${text('account.browser.request')}</button>
+        <button type="button" class="secondary compact-button" data-device-test>${text('account.browser.test')}</button>
+        <button type="button" class="secondary compact-button" data-prompt-reset>${text('account.browser.reset')}</button>
+      </div>${FORM_FEEDBACK}`;
+    const controls = $$('[data-alert]', panel);
+    const request = $('[data-device-request]', panel);
+    const test = $('[data-device-test]', panel);
+    const reset = $('[data-prompt-reset]', panel);
+    let busy = false;
+    function paint() {
+      const permission = browserAlerts.permission();
+      $('[data-device-status]', panel).textContent = t(`account.browser.${permission}`);
+      const policy = current.allowed ? [t('account.browser.policy', {
+        priority: t('account.notify.priority_' + current.priorityFloor), seconds: current.minCooldownSeconds
+      }), !current.previewAllowed && t('account.browser.private'), !current.promptAllowed && t('account.browser.no_prompt')] : [t('account.browser.disabled')];
+      $('[data-alert-policy]', panel).textContent = policy.filter(Boolean).join(' ');
+      for (const control of controls) {
+        const name = control.dataset.alert;
+        control.disabled = busy || !current.allowed;
+        if (name === 'cooldownSeconds') {
+          control.min = current.minCooldownSeconds;
+          control.value = Math.max(current.minCooldownSeconds, current.cooldownSeconds);
+        } else if (name === 'minPriority') {
+          for (const option of control.options) option.disabled = Number(option.value) < current.priorityFloor;
+          control.value = Math.max(current.priorityFloor, current.minPriority);
+        } else {
+          control.checked = current[name];
+          if (name === 'enabled' && !current.enabled && ['denied','unsupported'].includes(permission)) control.disabled = true;
+          if (name === 'showPreview' && !current.previewAllowed) {
+            control.disabled = true;
+            control.checked = false;
+          }
+        }
+      }
+      request.hidden = !current.enabled || permission !== 'default';
+      reset.hidden = !current.promptDismissed;
+      request.disabled = busy || !current.allowed;
+      reset.disabled = busy || !current.allowed || !current.promptAllowed;
+      test.disabled = busy || !current.allowed || !current.enabled || permission !== 'granted';
+    }
+    function apply(settings) {
+      current = settings;
+      browserAlerts.apply(settings);
+      policyChanged(settings.allowed);
+      paint();
+    }
+    apply(current);
+    async function change(control, body) {
+      if (busy || control.disabled || signedOut) return;
+      const focused = document.activeElement;
+      busy = true;
+      for (const input of [...controls, request, reset, test]) input.disabled = true;
+      try {
+        if (control === test) {
+          const sent = await browserAlerts.test();
+          return feedback(panel, t(sent ? 'account.browser.sent' : 'account.browser.failed'), !sent);
+        }
+        if (control === request || (body.enabled && browserAlerts.permission() !== 'granted')) {
+          const allowed = await browserAlerts.request();
+          if (!allowed || signedOut || !panel.isConnected) return feedback(panel, t('account.browser.failed'), true);
+          if (control === request) return feedback(panel, t('account.browser.granted'));
+        }
+        if (body.enabled === false) body.promptDismissed = true;
+        const saved = await api('/api/notifications/browser', { method: 'PUT', body: jsonBody(body) });
+        if (signedOut) return;
+        apply(saved);
+        feedback(panel, t('account.saved'));
+      } catch (error) {
+        feedback(panel, error.message, true);
+      } finally {
+        busy = false;
+        paint();
+        if (document.activeElement === document.body && panel.contains(focused)) {
+          (focused.hidden || focused.disabled ? panel : focused).focus({ preventScroll: true });
+        }
+      }
+    }
+    for (const input of controls) input.addEventListener('change', () => {
+      if (!input.reportValidity()) return;
+      change(input, { [input.dataset.alert]: input.type === 'checkbox' ? input.checked : Number(input.value) });
+    });
+    reset.addEventListener('click', () => change(reset, { promptDismissed: false }));
+    request.addEventListener('click', () => change(request, {}));
+    test.addEventListener('click', () => change(test, {}));
+  }
+
   async function loadChannels(root) {
     loading(root, t('account.loading'));
     let types;
@@ -156,6 +266,7 @@
     const presetLabel = (key) => key === 'default' ? `${presetName(key)} · ${presetName(types[0]?.defaultPreset || 'standard')}` : presetName(key);
     root.innerHTML = `<p class="lead">${text('account.notify.text')}</p>
       <section class="panel" id="notification-popup" tabindex="-1" hidden></section>
+      <section class="panel" id="browser-notifications" tabindex="-1" hidden></section>
       <section class="panel">
         <fieldset aria-describedby="preset-hint">
           <legend>${text('account.notify.preset.title')}</legend>
@@ -178,6 +289,17 @@
     $$('table', root).forEach((table) => table.classList.add('channel-table'));
     finish(root);
     popupPreference($('#notification-popup', root));
+    let savingType = false;
+    let browserAllowed = false;
+    const browserTypes = $$('input[data-channel="browser"]', root);
+    function syncBrowserTypes() {
+      for (const input of browserTypes) input.disabled = !browserAllowed || savingType;
+    }
+    syncBrowserTypes();
+    browserPreference($('#browser-notifications', root), allowed => {
+      browserAllowed = allowed;
+      syncBrowserTypes();
+    });
     const picker = $('#notice-preset', root);
     const apply = $('[data-apply-preset]', root);
     let active;
@@ -192,7 +314,8 @@
     picker.addEventListener('change', () => { apply.disabled = selected() === active; });
     // Serialize bulk and individual edits. Keep the existing controls and focus.
     const save = async (type, change) => {
-      const controls = $$('input, select', root).filter((control) => !control.disabled && !control.hasAttribute('data-popup'));
+      const controls = $$('input, select', root).filter((control) => !control.disabled && !control.hasAttribute('data-popup') && !control.hasAttribute('data-alert'));
+      savingType = true;
       controls.forEach((control) => { control.disabled = true; });
       apply.disabled = true;
       try {
@@ -207,6 +330,8 @@
         refresh();
       } finally {
         controls.forEach((control) => { control.disabled = false; });
+        savingType = false;
+        syncBrowserTypes();
         apply.disabled = !selected() || selected() === active;
       }
     };

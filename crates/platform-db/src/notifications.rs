@@ -767,6 +767,91 @@ impl Database {
             .map_err(|error| error.to_string())
     }
 
+    /// None reads the preferences. A patch merges only explicit fields, so a
+    /// simultaneous update from another tab cannot reset unrelated choices.
+    /// Ok(None) refuses an attempted opt-in while the universe blocks it.
+    pub async fn browser_notifications(
+        &self,
+        user_id: i32,
+        patch: Option<serde_json::Value>,
+    ) -> Result<Option<serde_json::Value>, NotificationPreferenceError> {
+        if let Some(input) = &patch {
+            let valid = input.as_object().is_some_and(|fields| {
+                !fields.is_empty()
+                    && fields.iter().all(|(name, value)| match name.as_str() {
+                        "enabled" | "backgroundOnly" | "showPreview" | "silent"
+                        | "promptDismissed" => value.is_boolean(),
+                        "minPriority" => value.as_i64().is_some_and(|v| (1..=5).contains(&v)),
+                        "cooldownSeconds" => {
+                            value.as_i64().is_some_and(|v| (0..=3600).contains(&v))
+                        }
+                        _ => false,
+                    })
+            });
+            if !valid {
+                return Err(NotificationPreferenceError::Invalid(
+                    "invalid browser preferences",
+                ));
+            }
+        }
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| NotificationPreferenceError::Database(e.to_string()))?;
+        // Use the same snapshot to gate opt-in and compute effective values.
+        // Narrower server policy never overwrites the player's choices.
+        let row=client.query_one(
+            "WITH policy AS MATERIALIZED (
+                SELECT person.id, COALESCE((SELECT jsonb_object_agg(parameter_key, current_value)
+                    FROM config_parameters WHERE retired_at IS NULL AND parameter_key IN (
+                        'notifications.browser_enabled', 'notifications.browser_preview_allowed',
+                        'notifications.browser_prompt_enabled', 'notifications.browser_min_priority',
+                        'notifications.browser_min_cooldown_seconds')), '{}'::jsonb) || world.game_settings AS rules
+                FROM users person JOIN universes world ON world.id=person.universe_id WHERE person.id=$1
+             ), saved AS (
+                INSERT INTO theme_preferences AS prefs (user_id,browser_notifications)
+                SELECT id,$2::jsonb FROM policy WHERE $2::jsonb IS NOT NULL AND
+                   (NOT ($2::jsonb @> jsonb_build_object('enabled',true)) OR rules->>'notifications.browser_enabled'='true')
+                ON CONFLICT (user_id) DO UPDATE SET
+                    browser_notifications=prefs.browser_notifications || EXCLUDED.browser_notifications,
+                    updated_at=now()
+                RETURNING browser_notifications
+             )
+             SELECT COALESCE(saved.browser_notifications, prefs.browser_notifications, '{}'::jsonb),
+                    COALESCE(rules->>'notifications.browser_enabled'='true',false),
+                    COALESCE(rules->>'notifications.browser_preview_allowed'='true',false),
+                    COALESCE(rules->>'notifications.browser_prompt_enabled'='true',false),
+                    COALESCE((rules->>'notifications.browser_min_priority')::int,1),
+                    COALESCE((rules->>'notifications.browser_min_cooldown_seconds')::int,0),
+                    saved.browser_notifications IS NOT NULL
+             FROM policy LEFT JOIN saved ON TRUE LEFT JOIN theme_preferences prefs ON prefs.user_id=policy.id",
+             &[&user_id,&patch]).await.map_err(|e| NotificationPreferenceError::Database(e.to_string()))?;
+        if patch.is_some() && !row.get::<_, bool>(6) {
+            return Ok(None);
+        }
+        let values: serde_json::Value = row.get(0);
+        let allowed: bool = row.get(1);
+        let preview = allowed && row.get::<_, bool>(2);
+        let prompt = allowed && row.get::<_, bool>(3);
+        let priority = row.get::<_, i32>(4) as i64;
+        let cooldown = row.get::<_, i32>(5) as i64;
+        Ok(Some(serde_json::json!({
+            "allowed":allowed,
+            "enabled":allowed && values["enabled"] == true,
+            "backgroundOnly":values["backgroundOnly"] != false,
+            "previewAllowed":preview,
+            "showPreview":preview && values["showPreview"] == true,
+            "silent":values["silent"] != false,
+            "minPriority":priority.max(values["minPriority"].as_i64().unwrap_or(1)),
+            "priorityFloor":priority,
+            "cooldownSeconds":cooldown.max(values["cooldownSeconds"].as_i64().unwrap_or(0)),
+            "minCooldownSeconds":cooldown,
+            "promptAllowed":prompt,
+            "promptDismissed":values["promptDismissed"] == true,
+        })))
+    }
+
     /// Every active type, with the defaults where the player changed nothing.
     pub async fn list_notification_preferences(
         &self,

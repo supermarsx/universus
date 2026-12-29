@@ -2226,9 +2226,9 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("research", MINE, &[])
         .erase(&[Erase::Kept("Numbers of the game, under the number of the emptied account.")])
         .account(),
-    table("theme_preferences", "Appearance, notification bell, chat, message privacy and staff badge preferences.")
+    table("theme_preferences", "Appearance, notification bell, browser notifications, chat, message privacy and staff badge preferences.")
         .people(&["user_id"])
-        .personal(&["custom_css", "keyboard_keys"])
+        .personal(&["custom_css", "keyboard_keys", "browser_notifications"])
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()

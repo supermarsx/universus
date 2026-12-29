@@ -30,6 +30,8 @@ async fn call(method: &str, uri: &str, token: Option<&str>, body: &str) -> Statu
 const ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/notifications", ""),
     ("GET", "/api/notifications/unread-count", ""),
+    ("GET", "/api/notifications/browser", ""),
+    ("PUT", "/api/notifications/browser", r#"{"enabled":true}"#),
     ("GET", "/api/notifications/preferences", ""),
     (
         "PUT",
