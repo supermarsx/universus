@@ -601,6 +601,23 @@ dialog.shop-details { width: min(39rem, 100% - 1.5rem); overflow-wrap: anywhere;
 .matrix-head .fact-list button { width: 100%; font-weight: 500; }
 .matrix-meter { display: grid; grid-template-columns: 1fr; width: 100%; margin-block-end: var(--space-3); }
 .matrix-meter progress, .matrix-details progress { width: 100%; min-width: 0; height: .5rem; }
+.matrix-meter { font-variant-numeric: tabular-nums; gap: .45rem; }
+.matrix-meter progress { accent-color: var(--good); block-size: .65rem; }
+:root[data-motion="full"] .matrix-meter.matrix-reveal progress { animation: signal-charge 1.15s ease-out; }
+:root[data-motion="full"] .matrix-reveal .rank-badge,
+:root[data-motion="full"] .matrix-reveal [data-claim] { animation: signal-unlock .65s ease-out both; }
+:root[data-motion="full"] .matrix-reveal .shop-art { animation: signal-charge .85s ease-out both; }
+:root[data-motion="full"] .matrix-reveal:nth-child(2n) .rank-badge { animation-delay: .08s; }
+:root[data-motion="full"] .matrix-reveal:nth-child(3n) .rank-badge { animation-delay: .16s; }
+@keyframes signal-charge {
+  0%, 100% { filter: none; }
+  60% { filter: brightness(1.15) drop-shadow(0 0 .22rem var(--good)); }
+}
+@keyframes signal-unlock {
+  0% { transform: translateY(.15rem) scale(.96); }
+  45% { transform: translateY(0) scale(1.04); box-shadow: 0 0 .5rem color-mix(in srgb, var(--good) 45%, transparent); }
+  100% { transform: none; }
+}
 .matrix-track > li { display: flex; align-items: center; gap: var(--space-2); padding: .35rem 0; min-height: 3.5rem; }
 .matrix-track .matrix-link { flex: 1; display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) auto; gap: var(--space-3); }
 .matrix-track strong { color: var(--ice); }

@@ -14,6 +14,8 @@
   padding: .65rem var(--pad); background: var(--deck); color: inherit;
   border: 1px solid var(--edge); border-radius: var(--radius); text-decoration: none;
 }
+.daily-signal a { display: inline-flex; align-items: center; gap: .45rem; color: var(--ice); }
+.daily-signal small { flex-basis: 100%; margin: 0; }
 .daily-link:hover, .daily-link:focus-visible { border-color: var(--sun); text-decoration: none; }
 .daily-link .daily-state { margin-inline-start: auto; display: inline-flex; align-items: center; gap: .35rem; font-size: var(--text-s); color: var(--sun); }
 .daily-link.is-claimed .daily-state { color: var(--good); }

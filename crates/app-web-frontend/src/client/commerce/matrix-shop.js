@@ -161,11 +161,12 @@
 
   async function loadMatrixShop(root) {
     const reload = () => loadMatrixShop(root);
+    root._stopMatrixMotion?.();
     loading(root, t('gameplay.loading'));
     const at = '/api/shop-enhanced';
     try {
       const [cosmetics, mine, promotions, sales, progress, account, policy] = await Promise.all([
-        api(`${at}/cosmetics`), api(`${at}/my-cosmetics`), api(`${at}/promotions`), api(`${at}/flash-sales`), api(`${at}/matrix/progress`), api('/api/account/resources'), captureApi('/api/shop')
+        api(`${at}/cosmetics`), api(`${at}/my-cosmetics`), api(`${at}/promotions`), api(`${at}/flash-sales`), api(`${at}/matrix/progress`, { fresh: true }), api('/api/account/resources'), captureApi('/api/shop')
       ]);
       const claimable = progress.levels.filter((level) => level.reached && !level.claimed && level.reward).length;
       const tabs = [['cosmetics', t('commerce.tab.cosmetics')], ['mine', t('commerce.tab.mine'), mine.length], ['matrix', t('commerce.tab.matrix'), claimable], ['codes', t('commerce.tab.codes')]];
@@ -194,6 +195,7 @@
       resumeShopItem(root, 'data-cosmetic');
       wireMatrixSort(root, cosmetics);
       wireWearControls(root, mine, reload);
+      animateMatrix(root, progress);
       wireMatrixDetails(root, progress, [...cosmetics, ...mine, ...(policy.value?.items || [])]);
       wireDeeds(root, '[data-claim]', async ({ dataset }) => { await send(`${at}/matrix/claim`, { level: numeric(dataset.claim) }); return t('commerce.matrix.claimed'); }, reload);
       wireDeeds(root, '[data-visit-matrix]', async () => { await send(`${at}/matrix/visit`); return t('commerce.matrix.visited'); }, reload);
@@ -238,6 +240,57 @@
   const matrixLevel = (level) => t('commerce.matrix.level', { level: numeric(level) });
   const matrixBar = (points, total) => total ? `<progress max="${total}" value="${Math.min(points, total)}" aria-label="${escapeHtml(t('commerce.matrix.points_of', { points, total }))}"></progress>` : '';
 
+  // Observe the actual meter and reward rows. The shop opens on Cosmetics,
+  // and a long list of unlocks can extend several screens below the meter.
+  function animateMatrix(root, progress) {
+    const meter = $('.matrix-meter', root);
+    if (!meter || !moves() || !window.IntersectionObserver) return;
+    const label = $('[data-matrix-count]', meter);
+    const bar = $('progress', meter);
+    const total = numeric(progress.points), target = numeric(progress.nextLevelAt);
+    const finalText = label.textContent;
+    let frame;
+    function finish() {
+      cancelAnimationFrame(frame);
+      label.textContent = finalText;
+      if (bar) bar.value = Math.min(total, bar.max);
+    }
+    function fill() {
+      if (!bar || !total) return;
+      const start = performance.now();
+      function tick(now) {
+        if (!meter.isConnected || !moves()) return finish();
+        const ratio = Math.min(1, Math.max(0, now - start) / 850);
+        if (ratio === 1) return finish();
+        const value = total * (1 - (1 - ratio) ** 3);
+        bar.value = value;
+        const points = Math.floor(value);
+        label.textContent = target ? t('commerce.matrix.points_of', { points, total: target })
+          : t('commerce.matrix.points', { points });
+        frame = requestAnimationFrame(tick);
+      }
+      tick(start);
+    }
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || !entry.target.isConnected) continue;
+        observer.unobserve(entry.target);
+        if (!moves()) continue;
+        entry.target.classList.add('matrix-reveal');
+        if (entry.target === meter) fill();
+      }
+    });
+    observer.observe(meter);
+    $$('.matrix-track .is-reached', root).forEach(row => observer.observe(row));
+    const stop = root._stopMatrixMotion = () => {
+      observer.disconnect();
+      finish();
+      document.removeEventListener('motionchange', stop);
+    };
+    document.addEventListener('motionchange', stop);
+    whenLeft(root, stop);
+  }
+
   function matrixPanel(progress) {
     const next = numeric(progress.nextLevelAt);
     const points = numeric(progress.points);
@@ -256,7 +309,9 @@
     };
     return `<section class="panel matrix-head">
       <div class="panel-heading"><h2><button type="button" class="matrix-link" data-matrix-points aria-haspopup="dialog">${escapeHtml(matrixLevel(progress.level))} ${icon('info')}</button></h2>${progress.visitedToday ? statusChip(t('commerce.matrix.visited_today'), 'good') : `<button type="button" data-visit-matrix>${escapeHtml(t('commerce.matrix.visit'))}</button>`}</div>
-      <button type="button" class="matrix-link matrix-meter" data-matrix-points aria-haspopup="dialog">${escapeHtml(total)}${matrixBar(points, next)}</button>
+      <button type="button" class="matrix-link matrix-meter" data-matrix-points aria-haspopup="dialog" aria-label="${escapeHtml(total)}">
+        <span data-matrix-count aria-hidden="true">${escapeHtml(total)}</span>
+        ${matrixBar(points, next || points)}</button>
       <h3>${escapeHtml(t('commerce.matrix.sources'))}</h3>
       <ul class="fact-list">${progress.sources.map((item) => `<li><button type="button" class="matrix-link" data-matrix-source="${escapeHtml(item.source)}" aria-haspopup="dialog">${icon('matrix')}${matrixSource(item)}</button></li>`).join('')}</ul></section>
       <section class="panel">${panelHead(t('commerce.matrix.track'))}<ol class="matrix-track">${progress.levels.map(row).join('')}</ol></section>`;

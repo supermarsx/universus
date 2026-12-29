@@ -20,6 +20,51 @@
        <a href="/shop?tab=buy">${escapeHtml(t('commerce.tab.buy'))}</a></div>` : ''}</section>`;
   }
 
+  function showDailySignal(root) {
+    root._stopSignal?.();
+    const target = $('.daily-signal', root);
+    if (!target || meta('staff-view')) return;
+    const at = '/api/shop-enhanced/matrix/';
+    let timer, stopped = false, busy = false;
+    const live = () => !stopped && target.isConnected;
+    async function update(claim = false) {
+      if (!live() || busy) return;
+      clearTimeout(timer);
+      busy = true;
+      let retry = false;
+      try {
+        const progress = claim ? await send(at + 'visit') : await api(at + 'progress', { fresh: true });
+        if (!live()) return;
+        const visit = progress.sources.find(item => item.source === 'visit');
+        target.hidden = !visit;
+        if (!visit) return;
+        const done = progress.visitedToday;
+        const action = done ? icon('check') + escapeHtml(t('commerce.matrix.visited_today'))
+          : `<button type="button" class="compact-button" data-claim-signal>${escapeHtml(t('social.check_in.claim'))}</button>`;
+        target.innerHTML = `<div class="daily-link${done ? ' is-claimed' : ''}">
+          <a href="/matrix-shop?tab=matrix">${icon('matrix')}<strong>${escapeHtml(t('commerce.matrix.visit'))}</strong></a>
+          <span>+${escapeHtml(t('commerce.matrix.points', { points: visit.points }))}</span>
+          <span class="daily-state">${action}</span>
+          <small class="field-hint">${escapeHtml(t('commerce.matrix.visit_rule'))}</small></div>`;
+        const button = $('[data-claim-signal]', target);
+        if (button) button.addEventListener('click', () => withButtonLock(button, () => update(true)));
+        if (claim && done) {
+          $('a', target).focus({ preventScroll: true });
+          notify({ tone: 'good', id: 'order', text: t('commerce.matrix.visited') });
+        }
+      } catch (error) {
+        retry = true;
+        if (claim && live()) tellRefusal(error);
+      } finally {
+        busy = false;
+        if (live()) timer = setTimeout(update, retry ? 60000 : 86401000 - serverNow() % 86400000);
+      }
+    }
+    const stop = root._stopSignal = () => { stopped = true; clearTimeout(timer); };
+    whenLeft(root, stop);
+    update();
+  }
+
   function eventOverview(events, now, readOnly) {
     return events.map(event => {
       const starts = event.startsAt * 1000, ends = event.endsAt * 1000;
@@ -171,6 +216,7 @@
           <div class="play-main">
             ${incomingPanel(attacks)}
             <div data-check-in data-daily-shortcut hidden></div>
+            <div class="daily-signal" data-daily-shortcut hidden></div>
             <section class="panel" data-player-events hidden tabindex="-1"><h2>${escapeHtml(t('social.events.title'))}</h2><div data-event-list></div></section>
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.fleets'))}</h2><a href="/fleet">${escapeHtml(t('gameplay.overview.send_fleet'))}</a></div>${under.length ? movementList(under.slice(0, 6), rules) : emptyState(t('gameplay.overview.no_fleets'))}</section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.overview.work'))}</h2>${workList(builds, research, units)}</section>
@@ -194,6 +240,7 @@
         root.innerHTML = html;
         watchPlayerEvents(root);
         showCheckIn(root);
+        showDailySignal(root);
       }
       root._overview = { planet: planet.id, controller };
       $('[data-season-pass]',root)?.addEventListener('click', event => withButtonLock(event.currentTarget, async () => {

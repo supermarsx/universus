@@ -149,7 +149,7 @@ fn chapter_for(path: &str) -> Option<&'static str> {
         "/alliance/depot" => "joint-attacks#depot",
         "/alliance/treasury" => "alliances#treasury",
         "/alliance/wars" | "/alliance/diplomacy" => "alliances#diplomacy",
-        "/shop" | "/matrix-shop" => "dark-matter",
+        "/shop" | "/matrix-shop" | "/funding" => "dark-matter",
         "/account/privacy" | "/support" => "privacy",
         "/account/assistants" => "assistants",
         "/account/2fa" => "account#two-step",

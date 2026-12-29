@@ -503,6 +503,7 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "/alliance/wars" => return "wars",
         "/alliance/manage" => return "manage",
         "/alliance/find" => return "find",
+        "/funding" => return "shop",
         "/matrix-shop" => return "matrix-shop",
         "/account/notifications" => return "settings-notifications",
         "/account/appearance" => return "settings-appearance",
