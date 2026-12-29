@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
+const account = ['fields','profile'].map(name=>readFileSync(new URL('../../crates/app-web-frontend/src/client/account/'+name+'.js', import.meta.url),'utf8')).join('\n');
 const script = readFileSync(new URL('../../crates/app-web-frontend/src/client/social/notifications.js', import.meta.url), 'utf8').split('  // --- How a player')[0];
 
 test('a live arrival and a read from another tab update the open notification list without losing its sort or filters', async t => {
@@ -19,6 +20,13 @@ test('a live arrival and a read from another tab update the open notification li
     const named=String, escapeHtml=String, icon=()=>'', pageHead={fill(){}}, describeFocus=()=>null;
     const wantedTab=()=> 'list', tabStrip=()=>'',tabPanel=(k,c,html)=>html,keepTab=()=>{};
     const wireDeeds=()=>{}, showNoticeChoices=()=>{}, finish=()=>{}, emptyState=String;
+    const meta=()=>'',signedOut=false,jsonBody=JSON.stringify,registerView=()=>{},feedback=()=>{};
+    window.device={allowed:true,enabled:false,priorityFloor:1,minPriority:1,minCooldownSeconds:0,cooldownSeconds:60,
+      backgroundOnly:true,showPreview:false,previewAllowed:true,silent:false,promptAllowed:true,promptDismissed:false};
+    const captureApi=async path=>({ok:path==='/api/notifications/browser',value:structuredClone(device)});
+    window.tested=0;
+    const browserAlerts={apply(){},permission:()=>'granted',test:async()=>++window.tested>0};
+    ${account}
     const failure=(_,e)=>{throw e;};
     const rows = window.rows = [{id:1,title:'Arrival',type:'fleet_arrived',createdAt:100}];
     const id=encodeURIComponent, shell={refresh(){}}, withButtonLock=(b,fn)=>fn();
@@ -33,6 +41,7 @@ test('a live arrival and a read from another tab update the open notification li
       else {row.archived=path.endsWith('/archive');row.isRead=true;}
     };
     const api = async (path,options) => {
+      if(path==='/api/notifications/browser' && options.method==='PUT')return structuredClone(Object.assign(device,JSON.parse(options.body)));
       if (!options?.fresh) throw Error('stale request');
       requests.push(path);
       const params = new URL(path,'https://example.test/').searchParams;
@@ -45,10 +54,17 @@ test('a live arrival and a read from another tab update the open notification li
   })()`);
   const count = 'document.querySelectorAll("[data-notice-id]").length';
   assert.equal(await page.js(count), 1);
+  assert.equal(await page.js('document.querySelector("main").firstElementChild.id'),'browser-notifications');
+  await page.click('[data-alert=enabled]');
+  await page.click('.browser-details summary');
+  await page.click('[data-alert=silent]');
+  await page.click('[data-device-test]');
+  assert.equal(await page.js('device.enabled && device.silent && tested===1'),true);
   await page.click('#only-unread');
   await page.click('[data-notice-sort="subject"]');
   await page.js('rows.unshift({id:2,title:"Zeta",type:"combat_report",createdAt:202}) && push({data:{eventType:"notification.created"}})');
   assert(await page.until(count + ' === 2'));
+  assert.equal(await page.js('document.querySelector(".browser-details").open && document.querySelector("[data-alert=silent]").checked'),true);
   assert.equal(await page.js('document.querySelector("[data-notice-id]").dataset.noticeId'), '1');
   await page.js('(rows[1].isRead=true, push({data:{eventType:"notification.read"}}))');
   assert(await page.until(count + ' === 1'));

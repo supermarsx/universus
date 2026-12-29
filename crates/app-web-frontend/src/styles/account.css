@@ -1,4 +1,10 @@
 /* Account pages. */
+.browser-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; justify-content: space-between; }
+.browser-bar .field-hint, [data-browser-compact] > .field-hint { margin-block: .2rem; }
+.browser-details summary { cursor: pointer; color: var(--text); font-weight: 600; padding-block: .4rem; }
+.browser-details summary:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
+[data-browser-compact] { margin-block-end: .75rem; }
+[data-browser-compact] > .form-feedback:empty { display: none; }
 .browser-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));

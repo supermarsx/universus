@@ -188,6 +188,7 @@
   "account.household.withdraw_name": "Rimuovi {name}",
   "account.notify.text": "Scegli che cosa comunicarti e come.",
   "account.notify.email_hint": "Per e-mail e SMS serve anche il tuo permesso per quel canale.",
+  "account.browser.options": "Impostazioni e prova degli avvisi",
   "account.browser.title": "Notifiche del browser",
   "account.browser.hint": "Lascia aperta una scheda del gioco. Attiva le notifiche nel gioco e nel browser per ogni tipo che vuoi ricevere.",
   "account.browser.types": "Scegli i tipi di notifica",

@@ -147,10 +147,13 @@
     let current = result.value;
     const text = key => escapeHtml(t(key));
     const toggle = (name, label) => switchRow({ label: t(label), data: { alert: name } });
-    panel.innerHTML = `<h2>${text('account.browser.title')}</h2>
-      <p>${text('account.browser.hint')} <a href="/notifications?tab=choices">${text('account.browser.types')}</a></p>
-      <p class="field-hint" data-device-status role="status"></p>
-      ${toggle('enabled', 'account.browser.enable')}
+    const compact = panel.hasAttribute('data-browser-compact');
+    const master = toggle('enabled', 'account.browser.enable');
+    const status = '<p class="field-hint" data-device-status role="status"></p>';
+    const heading = compact ? `<div class="browser-bar">${master}${status}</div>` : `<h2>${text('account.browser.title')}</h2>`;
+    panel.innerHTML = `${heading}
+      <p class="field-hint">${text('account.browser.hint')} <a href="/notifications?tab=choices">${text('account.browser.types')}</a></p>
+      ${compact ? `<details class="browser-details"><summary>${text('account.browser.options')}</summary>` : status + master}
       <div class="browser-options">
         ${toggle('backgroundOnly', 'account.browser.background')}
         ${toggle('showPreview', 'account.browser.preview')}
@@ -165,7 +168,7 @@
         <button type="button" class="secondary compact-button" data-device-request>${text('account.browser.request')}</button>
         <button type="button" class="secondary compact-button" data-device-test>${text('account.browser.test')}</button>
         <button type="button" class="secondary compact-button" data-prompt-reset>${text('account.browser.reset')}</button>
-      </div>${FORM_FEEDBACK}`;
+      </div>${compact ? '</details>' : ''}${FORM_FEEDBACK}`;
     const controls = $$('[data-alert]', panel);
     const request = $('[data-device-request]', panel);
     const test = $('[data-device-test]', panel);
@@ -173,7 +176,7 @@
     let busy = false;
     function paint() {
       const permission = browserAlerts.permission();
-      $('[data-device-status]', panel).textContent = t(`account.browser.${permission}`);
+      $('[data-device-status]', panel).textContent = current.allowed ? t(`account.browser.${permission}`) : t('account.browser.disabled');
       const policy = current.allowed ? [t('account.browser.policy', {
         priority: t('account.notify.priority_' + current.priorityFloor), seconds: current.minCooldownSeconds
       }), !current.previewAllowed && t('account.browser.private'), !current.promptAllowed && t('account.browser.no_prompt')] : [t('account.browser.disabled')];
@@ -197,6 +200,7 @@
         }
       }
       request.hidden = !current.enabled || permission !== 'default';
+      if (compact && !request.hidden) $('.browser-details', panel).open = true;
       reset.hidden = !current.promptDismissed;
       request.disabled = busy || !current.allowed;
       reset.disabled = busy || !current.allowed || !current.promptAllowed;

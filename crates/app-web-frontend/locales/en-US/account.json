@@ -187,6 +187,7 @@
   "account.household.withdraw_name": "Remove {name}",
   "account.notify.text": "Choose what we tell you about and how.",
   "account.notify.email_hint": "Emails and SMS also need your permission for that channel.",
+  "account.browser.options": "Alert settings and test",
   "account.browser.title": "Browser notifications",
   "account.browser.hint": "Keep a game tab open. Select both In the game and Browser for each type you want to receive.",
   "account.browser.types": "Choose notification types",

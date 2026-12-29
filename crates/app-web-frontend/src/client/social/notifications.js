@@ -286,7 +286,8 @@
   async function loadNotifications(root) {
     const tabs = [['list', t('page.notifications')], ['choices', t('social.notices.choices')]];
     const chosen = wantedTab(root, tabs);
-    root.innerHTML = `${tabStrip(t('page.notifications'), tabs, chosen)}${tabPanel('list', chosen, `<section class="panel"><div class="mail-tools">
+    root.innerHTML = `<section class="panel" id="browser-notifications" aria-label="${escapeHtml(t('account.browser.title'))}" data-browser-compact tabindex="-1" hidden></section>
+      ${tabStrip(t('page.notifications'), tabs, chosen)}${tabPanel('list', chosen, `<section class="panel"><div class="mail-tools">
         <label class="notice-search">${escapeHtml(t('social.notices.search'))}<input type="search" data-notice-search maxlength="160" aria-controls="notification-list"></label>
         <label class="check-line"><input type="checkbox" data-notice-archive><span>${escapeHtml(t('social.notices.archived'))}</span></label>
         <label class="check-line"><input type="checkbox" id="only-unread"><span>${escapeHtml(t('social.notices.only_unread'))}</span></label><button type="button" class="secondary compact-button" data-read-all>${escapeHtml(t('social.notices.read_all'))}</button></div><div id="notification-list"></div><div class="notice-pager"><span role="status" aria-atomic="true" tabindex="-1"></span><button type="button" class="secondary" data-older aria-controls="notification-list" hidden>${escapeHtml(t('social.older'))}</button></div><div data-page-error></div></section>`)}${tabPanel('choices', chosen, '<section class="panel" id="notice-choices"></section>')}`;
@@ -485,7 +486,14 @@
       if (event.key === 'Enter' && !event.isComposing) filter();
     });
     wireDeeds(root, '[data-read-all]', async () => { await send('/api/notifications/read-all'); shell.refresh(); return t('social.notices.all_read'); }, () => load('reload'));
-    showNoticeChoices($('#notice-choices', root));
+    const choices = $('#notice-choices', root);
+    browserPreference($('#browser-notifications', root), allowed => {
+      choices.dataset.browserAllowed = String(allowed);
+      for (const input of $$('[data-way="browser"]', choices)) {
+        input.disabled = !allowed || input.hasAttribute('data-saving');
+      }
+    });
+    showNoticeChoices(choices);
     await load('initial');
     root.setAttribute('aria-busy', 'false');
   }
@@ -498,9 +506,9 @@
     const reload = () => showNoticeChoices(target);
     loading(target, t('gameplay.loading'));
     try {
-      const [choices, browser] = await Promise.all([api('/api/notifications/preferences', { fresh: true }), browserAlerts.policy()]);
+      const choices = await api('/api/notifications/preferences', { fresh: true });
       const groups = [...new Set(choices.map((choice) => choice.group))];
-      const box = (choice, way) => `<input type="checkbox" data-type="${escapeHtml(choice.type)}" data-way="${way}"${way === 'browser' && !browser?.allowed ? ' disabled' : ''} aria-label="${escapeHtml(t('social.notices.way_of', { way: t(`social.notices.way_${way}`), type: noticeType(choice.type) }))}"${choice[way] ? ' checked' : ''}${way === 'inApp' && choice.mandatory ? refusal(t('tooltips.notice_fixed')) : ''}>`;
+      const box = (choice, way) => `<input type="checkbox" data-type="${escapeHtml(choice.type)}" data-way="${way}"${way === 'browser' && target.dataset.browserAllowed !== 'true' ? ' disabled' : ''} aria-label="${escapeHtml(t('social.notices.way_of', { way: t(`social.notices.way_${way}`), type: noticeType(choice.type) }))}"${choice[way] ? ' checked' : ''}${way === 'inApp' && choice.mandatory ? refusal(t('tooltips.notice_fixed')) : ''}>`;
       target.innerHTML = `${panelHead(t('social.notices.choices'))}<p><a href="/account/notifications">${escapeHtml(t('account.notify.preset.title'))}</a> · <a href="/account/notifications#browser-notifications">${escapeHtml(t('account.browser.title'))}</a></p><p>${escapeHtml(t('social.notices.choices_text'))}</p>${groups.map((group) => dataTable({
         caption: named(`social.notice_group.${group}`, group), rows: choices.filter((choice) => choice.group === group), empty: '', columns: [
           { label: t('social.notices.kind'), html: (choice) => `${escapeHtml(noticeType(choice.type))}${choice.mandatory ? ` <small>${escapeHtml(t('social.notices.always'))}</small>` : ''}` },
@@ -515,12 +523,14 @@
         const undo = () => { if (isBox) input.checked = Boolean(before[way]); else input.value = before[way]; };
         const value = isBox ? input.checked : numeric(input.value);
         input.disabled = true;
+        input.dataset.saving = '';
         try {
           await api(`/api/notifications/preferences/${id(type)}`, { method: 'PUT', body: jsonBody({ [way]: value }) });
           before[way] = value;
           feedback(target, t('social.notices.saved'));
         } catch (error) { undo(); feedback(target, reasonOf(error), true); }
-        input.disabled = false;
+        delete input.dataset.saving;
+        input.disabled = way === 'browser' && target.dataset.browserAllowed !== 'true';
       }));
       finish(target);
     } catch (error) { failure(target, error, reload); }

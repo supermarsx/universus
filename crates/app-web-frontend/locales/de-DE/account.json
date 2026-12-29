@@ -187,6 +187,7 @@
   "account.household.withdraw_name": "{name} entfernen",
   "account.notify.text": "Wähle, was wir dir melden und auf welchem Weg.",
   "account.notify.email_hint": "E-Mails und SMS brauchen außerdem deine Erlaubnis für diesen Weg.",
+  "account.browser.options": "Benachrichtigungen einstellen und testen",
   "account.browser.title": "Browser-Benachrichtigungen",
   "account.browser.hint": "Lass einen Spieltab geöffnet. Aktiviere für jede gewünschte Meldungsart die Benachrichtigung im Spiel und im Browser.",
   "account.browser.types": "Benachrichtigungsarten auswählen",
