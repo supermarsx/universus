@@ -2,6 +2,7 @@
 
   /** Answers of the API while the universe of the player cannot be played. */
   const UNIVERSE_SHUT = {
+    universe_outside_hours: next => [t('refusals.universe_outside_hours'), t('shell.hours.next', { time: formatDateTime(next * 1000) })],
     universe_maintenance: () => [t('shell.maintenance.title'), t('shell.maintenance.text')],
     universe_not_open: () => [t('shell.not_open.title'), t('shell.not_open.text')],
     universe_closed: () => [t('shell.universe_closed.title'), t('shell.universe_closed.text')]
@@ -15,10 +16,16 @@
    * so the page opens by itself once the universe is back. Account pages keep
    * working: signing in and privacy do not depend on the universe.
    */
-  function showUniverseShut({ code, notice }) {
+  function showUniverseShut({ code, notice, nextOpenAt }) {
     const main = $('#main');
-    if (!main || $('.universe-shut', main) || window.location.pathname.startsWith('/account/')) return;
-    const [title, text] = UNIVERSE_SHUT[code]();
+    if (!main || window.location.pathname.startsWith('/account/')) return;
+    const [title, text] = UNIVERSE_SHUT[code](nextOpenAt);
+    const current = $('.universe-shut', main);
+    if (current) {
+      $('h1', current).textContent = title;
+      $('p', current).textContent = text;
+      return;
+    }
     const announcement = localText(notice);
     realtime.stop();
     $('#resource-bar')?.classList.add('is-stale');
@@ -32,7 +39,7 @@
     if (incident) page.append(incident);
     page.focus({ preventScroll: true });
     const check = async () => {
-      const answer = await captureApi('/api/planets');
+      const answer = await captureApi('/api/planets', { fresh: true });
       if (answer.ok) window.location.reload();
       return answer;
     };
@@ -43,7 +50,7 @@
     const button = $('[data-check]', page);
     button.addEventListener('click', () => withButtonLock(button, async () => {
       const answer = await check();
-      if (!answer.ok) feedback(page, UNIVERSE_SHUT[answer.code] ? t('shell.maintenance.still') : answer.error, true);
+      if (!answer.ok) feedback(page, answer.code !== 'universe_outside_hours' && UNIVERSE_SHUT[answer.code] ? t('shell.maintenance.still') : answer.error, true);
     }));
   }
 

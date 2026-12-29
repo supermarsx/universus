@@ -11,7 +11,7 @@ use axum::{Extension, Json, Router};
 use platform_auth::Permission;
 use platform_db::{
     GameplayCompletionKind, PlayerFilter, PlayerParts, PlayerSummary, StaffChange, StaffError,
-    StaffPlace, StaffScope,
+    StaffPlace, StaffPlanetMetadata, StaffScope,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -77,6 +77,7 @@ pub const POLICIES: &[RoutePolicy] = &[
         "/api/admin/views/:id/end",
         AdminPolicy::requires(Permission::UserImpersonate),
     ),
+    RoutePolicy::new("POST", "/api/admin/planets/:id/edit", HOLDINGS),
     RoutePolicy::new(
         "POST",
         "/api/admin/planets/:id/move",
@@ -121,6 +122,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/users/:id/dark-matter", post(dark_matter))
         .route("/api/admin/users/:id/view", post(start_view))
         .route("/api/admin/views/:id/end", post(end_view))
+        .route("/api/admin/planets/:id/edit", post(edit_planet))
         .route("/api/admin/planets/:id/move", post(move_planet))
         .route("/api/admin/fleets/stuck", get(stuck_fleets))
         .route("/api/admin/fleets/:id/recall", post(recall_fleet))
@@ -723,6 +725,36 @@ struct MoveBody {
     galaxy: i32,
     system: i32,
     position: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EditPlanetBody {
+    user_id: i32,
+    expected: StaffPlanetMetadata,
+    metadata: StaffPlanetMetadata,
+}
+
+async fn edit_planet(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    Path(planet_id): Path<i32>,
+    Json(body): Json<Value>,
+) -> Response {
+    run(
+        &state.database,
+        &staff.actor,
+        body,
+        |body: EditPlanetBody| {
+            Ok(StaffChange::SetPlanet {
+                user_id: body.user_id,
+                planet_id,
+                expected: body.expected,
+                metadata: body.metadata,
+            })
+        },
+    )
+    .await
 }
 
 async fn move_planet(

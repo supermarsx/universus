@@ -682,6 +682,12 @@
       row('speed', amount('speed', item.speed, 'x')),
       Number.isFinite(item.fleetFactor) && row('local_fleet', amount('local_fleet', item.fleetFactor, 'x')),
       row('conditions', item.registrationOpen === false ? t('public.intro.closed') : conditions || label('open')),
+      item.playHours && row('play_hours', item.playHours.timeZone + ' · ' + item.playHours.windows.map(slot => {
+        const weekday = new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' });
+        return slot.days.map(day => weekday.format(Date.UTC(2024, 0, day))).join(', ') + ' ' + slot.start + '–' + slot.end;
+      }).join(' · ')),
+      item.playHours && row('progression', label(item.playHours.pauseGameplay ? 'paused' : 'running')),
+      item.nextOpenAt && row('next_open', formatDateTime(item.nextOpenAt * 1000)),
       item.launchAt && row('launch', formatDateTime(item.launchAt * 1000)),
       item.launchAt == null && item.createdAt && row('created', formatDateTime(item.createdAt * 1000)),
       item.paidBoosts && row('payments', t(`shell.boosts_${item.paidBoosts}`))
@@ -734,6 +740,7 @@
       ${item.description ? `<p class="world-description" dir="auto">${escapeHtml(item.description)}</p>` : ''}
       <dl><div><dt>${label('players')}</dt><dd>${escapeHtml(number.format(item.playerCount))}</dd></div>
         ${date ? `<div><dt>${item.launchAt == null ? escapeHtml(t('public.intro.created')) : label('launch')}</dt><dd>${escapeHtml(date)}</dd></div>` : ''}
+        ${item.nextOpenAt && !item.launchPending ? `<div><dt>${label('next_open')}</dt><dd>${escapeHtml(formatDateTime(item.nextOpenAt * 1000))}</dd></div>` : ''}
       </dl></header>
       <dl class="intro-rates">${stats.map(([key, value]) => `<div><dt>${label(key)}</dt><dd>${escapeHtml(number.format(value))}×</dd></div>`).join('')}</dl>
       <div class="intro-entry">
@@ -820,8 +827,9 @@
         token = null;
       }
       const pending = $('[data-launch]', form);
-      pending.hidden = !item.launchPending;
-      pending.textContent = item.launchPending ? launchText(item.launchAt) : '';
+      pending.hidden = !item.launchPending && !item.nextOpenAt;
+      pending.textContent = item.launchPending ? launchText(item.launchAt)
+        : item.nextOpenAt ? t('shell.hours.next', { time: formatDateTime(item.nextOpenAt * 1000) }) : '';
     }
     const launchText = at => t('public.register.launch', { date: new Date(Number(at) * 1000).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'long' }) });
     universe.addEventListener?.('change', () => { if (invite) invite.value = ''; showOffer(); });
@@ -892,6 +900,7 @@
         try {
           const created = await postForm(form, withProvider ? '/api/auth/oauth/register' : '/api/auth/register', body);
           if (created?.approvalPending) return showResult(form, t('public.register.requested'), signInLink());
+          if (created?.registered && created.nextOpenAt) return showResult(form, t('public.register.scheduled') + ' ' + t('shell.hours.next', { time: formatDateTime(created.nextOpenAt * 1000) }), signInLink());
           if (created?.preregistered) return showResult(form, t('public.register.reserved') + ' ' + launchText(created.launchAt), signInLink());
         } catch (error) {
           if (error.code === 'invitation_invalid') throw new Error(t('public.register.invite_invalid'));

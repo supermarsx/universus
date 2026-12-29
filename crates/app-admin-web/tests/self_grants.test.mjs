@@ -7,7 +7,7 @@ const source = name => read('src/client/people/' + name + '.js');
 const site = { id: 8, name:'Luna', shipyard:5, small_cargo:2 };
 const self = { id:7, username:'Ada', canSelfGrant:true, roles:['superadmin'], shardId:'alpha',
   researchOptions:['laser'], research:{ laser:3 }, canViewGame:true, canVerifyEmail:true, personal:{ email:'test' } };
-const permissions = ['resources','units','research','building','gift','shop-grant','dark-matter','refresh-presence','queue-building','cancel-building','move','recall'];
+const permissions = ['planet-detail','planet-list','planet-metadata','resources','units','research','building','gift','shop-grant','dark-matter','refresh-presence','queue-building','cancel-building','move','recall'];
 const actions = Object.fromEntries([...permissions,'queue-building','cancel-building','warn','mute','ban','unmute','unban','move','view','verify-email','recall','refund','role'].map(k => [k, true]));
 const sent = values => ({ values:Object.fromEntries(Object.entries(values).map(([k,value]) => [k,{value}])) });
 

@@ -149,7 +149,7 @@ pub(crate) async fn launch_delivery(
     );
     let fingerprint: [u8; 32] = Sha256::digest(command_id.as_bytes()).into();
     let arrival = delivery.departure + delivery.plan.travel_time_seconds;
-    let fleet_id = store_fleet(
+    let (fleet_id, arrival) = store_fleet(
         transaction,
         &NewFleet {
             user_id: delivery.account.user_id,

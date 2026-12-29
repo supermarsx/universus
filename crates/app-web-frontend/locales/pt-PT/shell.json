@@ -1,4 +1,5 @@
 {
+  "shell.hours.next": "Este universo reabre a {time} (hora local).",
   "shell.queueSlots": "Lugares ocupados {used} de {limit} · Livres {free}",
   "shell.queueBonus": "Inclui bónus de Comandante +{bonus}",
   "shell.season": "Temporada",
@@ -6,7 +7,7 @@
   "shell.pass": "Passe único · {amount} Matéria Negra",
   "shell.purchase": "Obter passe",
   "shell.ended": "A temporada terminou. Consulta a classificação e os prémios.",
-  "shell.terms": "O passe só é válido nesta temporada e não se renova automaticamente.",
+  "shell.season_pass_terms": "O passe só é válido nesta temporada e não se renova automaticamente.",
   "shell.boosts_all": "Todas as vantagens pagas",
   "shell.boosts_none": "Sem vantagens pagas · só cosméticos",
   "shell.boosts_officers": "Só oficiais",

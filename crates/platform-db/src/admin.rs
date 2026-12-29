@@ -18,6 +18,7 @@ mod grants;
 mod holdings;
 mod mutes;
 mod payments;
+mod planet_metadata;
 mod platform;
 mod players;
 mod promotions;
@@ -47,6 +48,7 @@ pub use figures::*;
 pub(crate) use grants::is_own_price;
 pub use grants::{StaffGrantRow, Worth};
 pub use payments::*;
+pub use planet_metadata::StaffPlanetMetadata;
 pub use platform::*;
 pub use players::*;
 pub use promotions::*;
@@ -183,6 +185,12 @@ pub enum StaffChange {
         expected_level: i32,
         level: i32,
     },
+    SetPlanet {
+        user_id: i32,
+        planet_id: i32,
+        expected: StaffPlanetMetadata,
+        metadata: StaffPlanetMetadata,
+    },
     SetBuilding {
         user_id: i32,
         place: StaffPlace,
@@ -285,6 +293,7 @@ pub enum StaffChange {
     CreateUniverse {
         name: String,
         description: String,
+        play_hours: Value,
         speed: i64,
         registration_open: bool,
         seed: Option<i64>,
@@ -428,6 +437,7 @@ impl StaffChange {
             Self::AdjustResources { .. } => "player.resources",
             Self::AdjustUnits { .. } => "player.units",
             Self::SetResearch { .. } => "player.research",
+            Self::SetPlanet { .. } => "player.planet",
             Self::SetBuilding { .. } => "player.building",
             Self::QueueBuilding { .. } => "player.building.queue",
             Self::CancelBuilding { .. } => "player.building.cancel",
@@ -454,6 +464,7 @@ impl StaffChange {
             Self::ChangeUniverse { change, .. } => match change {
                 UniverseChange::Rename(_) => "universe.rename",
                 UniverseChange::Description(_) => "universe.description",
+                UniverseChange::PlayHours(_) => "universe.play_hours",
                 UniverseChange::Seed(_) => "universe.seed",
                 UniverseChange::Speed { .. } => "universe.speed",
                 UniverseChange::SignupPolicy { .. } | UniverseChange::Registration(_) => {
@@ -511,6 +522,7 @@ impl StaffChange {
             Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
             | Self::SetResearch { .. }
+            | Self::SetPlanet { .. }
             | Self::SetBuilding { .. }
             | Self::QueueBuilding { .. }
             | Self::CancelBuilding { .. }
@@ -580,6 +592,7 @@ impl StaffChange {
             | Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
             | Self::SetResearch { .. }
+            | Self::SetPlanet { .. }
             | Self::SetBuilding { .. }
             | Self::QueueBuilding { .. }
             | Self::CancelBuilding { .. }
@@ -714,6 +727,14 @@ impl StaffChange {
                     owned("moon", id.to_string(), row)
                 }
             },
+            Self::SetPlanet { user_id, planet_id, .. } => {
+                let row = client.query_opt(
+                    "SELECT universe_id, user_id AS owner_id FROM planets
+                     WHERE id = $1 AND user_id = $2",
+                    &[planet_id, user_id],
+                ).await?;
+                owned("planet", planet_id.to_string(), row)
+            }
             Self::MovePlanet { planet_id, .. } => {
                 let row = client
                     .query_opt(
@@ -942,6 +963,12 @@ impl StaffChange {
                 expected_level,
                 level,
             } => holdings::set_research(work, *user_id, technology, *expected_level, *level).await,
+            Self::SetPlanet {
+                user_id,
+                planet_id,
+                expected,
+                metadata,
+            } => planet_metadata::apply(work, *user_id, *planet_id, expected, metadata).await,
             Self::SetBuilding {
                 place,
                 building,
@@ -1040,6 +1067,7 @@ impl StaffChange {
             Self::CreateUniverse {
                 name,
                 description,
+                play_hours,
                 speed,
                 registration_open,
                 seed,
@@ -1050,7 +1078,7 @@ impl StaffChange {
                     registration_open: *registration_open,
                     seed: *seed,
                 };
-                settings::create_universe(work, &input, description).await
+                settings::create_universe(work, &input, description, play_hours).await
             }
             Self::ChangeUniverse {
                 universe_id,

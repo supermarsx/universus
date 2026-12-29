@@ -426,6 +426,30 @@ async fn scoped_bot_raid_limits_apply_to_preview_and_launch() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn play_hours_stop_bot_claims_and_recheck_existing_turns() {
+    let yard = Yard::create().await;
+    yard.bots(1, None, 5).await;
+    yard.run("UPDATE bots SET next_turn_at=now()").await;
+    let turn = claim(&yard.database).await;
+    yard.run(
+        "UPDATE universes SET play_hours=jsonb_build_object('timeZone','UTC','windows',
+              jsonb_build_array(jsonb_build_object('days',jsonb_build_array(
+                 extract(isodow FROM (now() AT TIME ZONE 'UTC')::date + 3)::integer),
+                 'start','00:00','end','24:00'))) WHERE id=1",
+    )
+    .await;
+    let order = plan("build", json!({"building":"metal_mine"}));
+    assert!(!yard.database.plan_bot_turn(&turn, &order).await.unwrap());
+    turn.finish(None).await.unwrap();
+    yard.run("UPDATE bots SET next_turn_at=now()").await;
+    assert_eq!(yard.database.due_bots().await.unwrap(), 0);
+    assert!(yard.database.claim_bot_turn().await.unwrap().is_none());
+    yard.run("UPDATE universes SET play_hours=NULL WHERE id=1")
+        .await;
+    assert_eq!(yard.database.due_bots().await.unwrap(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pausing_stops_bots_at_their_next_decision() {
     let yard = Yard::create().await;
     let bot = yard.bots(1, None, 5).await[0];

@@ -102,8 +102,8 @@ impl Database {
             .query(
                 "SELECT fleet.id, fleet.user_id, fleet.target_kind = 'moon' AS at_moon,
                         CASE WHEN player.privacy_erased_at IS NULL THEN player.username END AS name,
-                        unix_seconds(fleet.returns_at) - fleet.duration_seconds AS holds_until,
-                        unix_seconds(fleet.arrives_at) AS arrived
+                        unix_seconds(fleet.phase_due_at) AS holds_until,
+                        extract(epoch FROM play_elapsed(fleet.universe_id,fleet.arrives_at,fleet.phase_due_at))::bigint AS active_hold
                  FROM fleets AS fleet JOIN users AS player ON player.id = fleet.user_id
                  WHERE fleet.target_planet_id = $1 AND fleet.status = 'holding'
                    AND fleet.mission_type = 'acs_defend' AND fleet.user_id <> $2
@@ -123,7 +123,7 @@ impl Database {
                     .acs_ally(&**client, user_id, row.get("user_id"))
                     .await?
             {
-                (row.get::<_, i64>("arrived") + settings.acs_max_hold_seconds - holds_until).max(0)
+                (settings.acs_max_hold_seconds - row.get::<_, i64>("active_hold")).max(0)
             } else {
                 0
             };
@@ -175,8 +175,8 @@ impl Database {
                 "SELECT user_id, phase_generation, target_kind, target_galaxy, target_system,
                         target_position,
                         status = 'holding' AND mission_type = 'acs_defend' AS holds,
-                        unix_seconds(returns_at) - duration_seconds AS holds_until,
-                        unix_seconds(arrives_at) AS arrived,
+                        unix_seconds(phase_due_at) AS holds_until,
+                        extract(epoch FROM play_elapsed(universe_id,arrives_at,phase_due_at))::bigint AS active_hold,
                         unix_seconds(clock_timestamp()) AS now
                  FROM fleets
                  WHERE id = $1 AND universe_id = $2 AND target_planet_id = $3
@@ -230,11 +230,11 @@ impl Database {
         if guest == user_id || !rules.acs_ally(&*transaction, user_id, guest).await? {
             return refuse("the depot supplies fleets of allies");
         }
-        let holds_until = holds_until + input.hold_seconds;
-        if holds_until - fleet.get::<_, i64>("arrived") > MAX_HOLD_SECONDS {
+        let total_hold = fleet.get::<_, i64>("active_hold") + input.hold_seconds;
+        if total_hold > MAX_HOLD_SECONDS {
             return refuse("a fleet can hold for 48 hours in all");
         }
-        rules.require_joint_defence(holds_until - fleet.get::<_, i64>("arrived"))?;
+        rules.require_joint_defence(total_hold)?;
         if rules.depot_deuterium_per_hour == 0 {
             return refuse("alliance depot supply is disabled");
         }
@@ -254,7 +254,7 @@ impl Database {
         if planet.deuterium < deuterium {
             return Err(FleetWriteError::InsufficientResources);
         }
-        extend_stay(&transaction, input, fleet_id, planet_id, deuterium).await?;
+        let holds_until = extend_stay(&transaction, input, fleet_id, planet_id, deuterium).await?;
         transaction
             .execute(
                 "INSERT INTO alliance_depot_supplies
@@ -324,7 +324,7 @@ async fn extend_stay(
     fleet_id: i32,
     planet_id: i32,
     deuterium: i64,
-) -> Result<(), FleetWriteError> {
+) -> Result<i64, FleetWriteError> {
     let paid = transaction
         .execute(
             "UPDATE planets SET deuterium = deuterium - $2 WHERE id = $1 AND deuterium >= $2",
@@ -336,19 +336,19 @@ async fn extend_stay(
         return Err(FleetWriteError::InsufficientResources);
     }
     transaction
-        .execute(
-            "UPDATE fleets
-             SET returns_at = later.home,
-                 return_time = later.home AT TIME ZONE 'UTC',
-                 phase_due_at = later.home
-                     - make_interval(secs => duration_seconds::DOUBLE PRECISION)
-             FROM (SELECT returns_at + $2::BIGINT * INTERVAL '1 second' AS home
-                   FROM fleets WHERE id = $1) AS later
-             WHERE id = $1",
+        .query_one(
+            "UPDATE fleets f SET phase_due_at=later.end_hold, returns_at=later.home,
+                 return_time=later.home AT TIME ZONE 'UTC'
+             FROM (SELECT play_deadline(play_hours,phase_due_at,
+                         phase_due_at+$2::bigint*interval '1 second') AS end_hold,
+                     play_deadline(play_hours,phase_due_at,
+                         phase_due_at+($2::bigint+duration_seconds)*interval '1 second') AS home
+                   FROM fleets JOIN universes ON universes.id=fleets.universe_id WHERE fleets.id=$1) AS later
+             WHERE f.id=$1 RETURNING unix_seconds(f.phase_due_at)",
             &[&fleet_id, &input.hold_seconds],
         )
         .await
-        .map(|_| ())
+        .map(|row| row.get(0))
         .map_err(map_fleet_db_error)
 }
 

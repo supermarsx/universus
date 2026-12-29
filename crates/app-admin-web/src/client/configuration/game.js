@@ -676,12 +676,116 @@
     statusChip(t(`configuration.universes.state.${state}`), UNIVERSE_TONES[state]),
     ['maintenance', 'closed'].includes(state) && tipText(t(`configuration.universes.to.${state}_text`))
   );
+  FIELD_TYPES.playHours = {
+    group:true,
+    input: (_, value) => playEditor(value),
+    read: (_, node) => readPlayHours(node),
+    problem: (_, node, value) => playHoursProblem(value),
+    show: (_, value) => displayPlayHours(value)
+  };
   const universeNameField = () => ({ name: 'name', label: t('configuration.name'), min: 3, max: 100,
     check: (name) => [...name.trim()].length < 3 || [...name.trim()].length > 50 ? t('configuration.universes.name_length') : '' });
   const universeDescriptionField = () => ({
     name: 'description', label: t('configuration.description'), type: 'area', max: 1000,
     optional: true, hint: t('configuration.universes.description_hint')
   });
+  // A window belongs to the day it starts, including when it spans midnight.
+  const playDays = [1,2,3,4,5,6,7];
+  const playHoursField = () => ({
+    name:'playHours', type:'playHours', label:t('configuration.play_hours.title'),
+    hint:t('configuration.play_hours.hint'), none:t('configuration.play_hours.always')
+  });
+  const playDay = (day, length = 'short') => new Intl.DateTimeFormat(language, { weekday:length, timeZone:'UTC' })
+    .format(Date.UTC(2024, 0, day));
+  function displayPlayHours(value) {
+    if (!value) return t('configuration.play_hours.always');
+    const lines = value.windows.map(({ days, start, end }) => {
+      const names = days.length === 7 ? t('configuration.play_hours.daily') : days.map(day => playDay(day)).join(', ');
+      return names + ' · ' + start + '–' + end + (end < start ? ' ' + t('configuration.play_hours.overnight') : '');
+    });
+    return [value.timeZone, ...lines, t(value.pauseGameplay ? 'configuration.play_hours.paused' : 'configuration.play_hours.running')].join('\n');
+  }
+  function playHoursProblem(value) {
+    if (!value) return '';
+    if (!value.timeZone || !value.windows.length || value.windows.length > 32) return t('configuration.play_hours.invalid');
+    const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
+    for (const { days, start, end } of value.windows) {
+      if (!days.length || !clock.test(start) || !(clock.test(end) || end === '24:00') || start === end) return t('configuration.play_hours.invalid');
+    }
+    return '';
+  }
+  function playWindow({ days, start, end }) {
+    const label = key => escapeHtml(t(key));
+    return `<fieldset class="play-window"><legend>${label('configuration.play_hours.window')}</legend>
+      <div class="play-days">${playDays.map(day => `<label><input type="checkbox" value="${day}" data-day${days.includes(day) ? ' checked' : ''}><span aria-hidden="true">${escapeHtml(playDay(day))}</span><span class="sr-only">${escapeHtml(playDay(day,'long'))}</span></label>`).join('')}</div>
+      <div class="button-row">${[['week',t('configuration.play_hours.week')],['weekend',t('configuration.play_hours.weekend')],['all',t('configuration.play_hours.daily')]].map(([key,text]) =>
+        `<button type="button" class="link-button" data-day-group="${key}">${escapeHtml(text)}</button>`).join('')}</div>
+      <div class="play-times">
+        <label>${label('configuration.play_hours.start')}<input data-start value="${escapeHtml(start)}" type="time" required></label>
+        <label>${label('configuration.play_hours.end')}<input data-end value="${escapeHtml(end)}" type="text" maxlength="5" placeholder="23:00" required></label>
+        <button type="button" class="secondary compact-button" data-drop-window>${label('configuration.field.remove_row')}</button>
+      </div>
+    </fieldset>`;
+  }
+  function playEditor(value) {
+    const zone = value?.timeZone || 'UTC';
+    const zones = [...new Set(['UTC', zone, ...(Intl.supportedValuesOf?.('timeZone') || [])])];
+    return `<label class="play-enabled"><input type="checkbox" data-limit-hours${value ? ' checked' : ''}>${escapeHtml(t('configuration.play_hours.enable'))}</label>
+      <div class="play-editor"${value ? '' : ' hidden'}>
+        <label>${escapeHtml(t('configuration.play_hours.zone'))}<input type="text" data-zone list="play-zones" autocomplete="off" value="${escapeHtml(zone)}" required></label>
+        <datalist id="play-zones">${zones.map(name => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist>
+        <label class="play-enabled"><input type="checkbox" data-pause-gameplay${value?.pauseGameplay ? ' checked' : ''}>${escapeHtml(t('configuration.play_hours.pause'))}</label>
+        <div data-windows>${(value?.windows || []).map(playWindow).join('')}</div>
+        <div class="button-row">${[['lunch',t('configuration.play_hours.lunch')],['evening',t('configuration.play_hours.evening')],['custom',t('configuration.play_hours.add')]].map(([key,text]) =>
+          `<button type="button" class="secondary compact-button" data-add-window="${key}">${escapeHtml(text)}</button>`).join('')}</div>
+        <p data-hours-preview class="callout long-text" role="status"></p>
+      </div>`;
+  }
+  function readPlayHours(node) {
+    if (!$('[data-limit-hours]', node).checked) return null;
+    return {
+      timeZone: $('[data-zone]', node).value.trim(),
+      pauseGameplay: $('[data-pause-gameplay]', node).checked,
+      windows: $$('.play-window', node).map(row => ({
+        days: $$('[data-day]:checked', row).map(input => Number(input.value)),
+        start: $('[data-start]', row).value, end: $('[data-end]', row).value.trim()
+      }))
+    };
+  }
+  function wirePlayHours(dialog) {
+    const node = $('#edit-playHours', dialog);
+    const list = $('[data-windows]', node);
+    const update = () => {
+      const value = readPlayHours(node);
+      $('.play-editor', node).hidden = !value;
+      for (const button of $$('[data-add-window]', node)) button.disabled = list.childElementCount >= 32;
+      $('[data-hours-preview]', node).textContent = playHoursProblem(value) || displayPlayHours(value);
+      fieldError(node, '');
+    };
+    node.addEventListener('change', update);
+    node.addEventListener('input', update);
+    node.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const row = button.closest('.play-window');
+      if (button.dataset.addWindow && list.childElementCount < 32) {
+        const [start,end] = { lunch:['12:00','14:00'], evening:['18:00','23:00'], custom:['00:00','24:00'] }[button.dataset.addWindow];
+        list.insertAdjacentHTML('beforeend', playWindow({ days:playDays, start, end }));
+        $('[data-day]', list.lastElementChild).focus();
+      } else if (button.hasAttribute('data-drop-window')) {
+        row.remove();
+        $('[data-add-window]', node).disabled = false;
+        $('[data-add-window]', node).focus();
+      } else if (button.dataset.dayGroup) {
+        for (const input of $$('[data-day]', row)) {
+          input.checked = button.dataset.dayGroup === 'all' || (button.dataset.dayGroup === 'week' ? Number(input.value) <= 5 : Number(input.value) > 5);
+        }
+      }
+      update();
+    });
+    update();
+  }
+
   const universeAddress = (id) => escapeHtml(`${apiPrefix}/universes?id=${encodeURIComponent(id)}`);
   const universeRegistration = (open) => t(open ? 'configuration.universes.registration_open' : 'configuration.universes.registration_closed');
   const fleetSpeed = (row) => fromUnits(row.fleetSpeedMultiplierMilli, 3, true);
@@ -934,7 +1038,11 @@
       can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
     ));
     const events = !mergedInto && canManagePlayerEvents() ? section(t('configuration.timed.title'), `<a class="button secondary" href="${escapeHtml(apiPrefix)}/seasons?universe=${Number(id)}&amp;tab=events">${escapeHtml(t('configuration.timed.open'))}</a>`, { text: t('configuration.timed.help') }) : '';
-    return back + identity + description + events + access + settings + universeSeason(row, button);
+    const hours = section(t('configuration.play_hours.title'),
+      `<p class="long-text">${escapeHtml(displayPlayHours(row.playHours))}</p>` +
+      (row.nextOpenAt ? `<p>${escapeHtml(t('configuration.play_hours.next', { date:formatDateTime(row.nextOpenAt * 1000) }))}</p>` : ''),
+      { action:mergedInto ? '' : button('play-hours','configuration.change') });
+    return back + identity + description + events + access + hours + settings + universeSeason(row, button);
   }
 
   // Keep the shared editor's comparison, confirmation, reason and command ID.
@@ -961,7 +1069,7 @@
       header.innerHTML = stepHeader(number + 1, step.title) + `<p class="field-hint">${escapeHtml(step.text)}</p>`;
       for (const group of steps) {
         for (const field of group.fields) {
-          $(`#edit-${field.name}`, form).closest('.field').hidden = group !== step;
+          $(`#edit-${field.name}`, form).closest('.field, .field-group').hidden = group !== step;
         }
       }
       previous.hidden = index === 0;
@@ -996,14 +1104,15 @@
           optional: true, hint: t('configuration.universes.seed_hint') }
       ] },
       { title: t('configuration.universes.access'), text: t('configuration.universes.before_open'), fields: [
-        { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' }
+        { name: 'registrationOpen', label: t('configuration.universes.registration_field'), type: 'check' },
+        playHoursField()
       ] }
     ];
     return {
       title: t('configuration.universes.create'), confirm: t('configuration.universes.create'),
       isNew: true, command: true, reload, fields: steps.flatMap(step => step.fields),
       values: { speed: 1, registrationOpen: false, ...(several ? { shardId: suggestedShard(shards) } : {}) },
-      wire: dialog => guideUniverseCreation(dialog, steps),
+      wire: dialog => { wirePlayHours(dialog); guideUniverseCreation(dialog, steps); },
       preview: () => `<p class="callout">${escapeHtml(t('configuration.universes.create_text'))}</p>`,
       request: ({ seed, shardId, description, ...values }) => ({ path: '/api/admin/universes',
         body: { ...values, ...(description ? { description } : {}), ...(seed === null ? {} : { seed }) }, ...(several ? { on: shardOf({ shardId }) } : {}) })
@@ -1081,6 +1190,15 @@
           return change(id, { title: name, rows: [[name, word(!open), word(open)]], current: async () => ({ [name]: word((await now(id)()).registrationOpen) }), body: () => ({ change: 'registration', open }) });
         },
         season: (id) => publishSeason(find(id), change),
+        'play-hours': (id) => {
+          const row = find(id);
+          if (!row || row.mergedInto) return;
+          return change(id, {
+            title:t('configuration.play_hours.title'), fields:[playHoursField()], wire:wirePlayHours,
+            values:{playHours:row.playHours || null}, current:now(id),
+            body: ({ playHours }) => ({ change:'play_hours', playHours })
+          });
+        },
         access: (id) => change(id, {
           title: t('configuration.universes.access'), text: t('configuration.universes.access_text'),
           fields: accessFields().map(field => field.name === 'launchAt' && find(id).season ? { ...field, fixed: true } : field), values: find(id), current: now(id),

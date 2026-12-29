@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = file => readFileSync(new URL(`../../crates/app-admin-web/${file}`, import.meta.url), 'utf8');
-const source = read('src/client/configuration/game.js');
+const source = 'const FIELD_TYPES = {};\n' + read('src/client/configuration/game.js');
 const create = new Function('registerView', 't', `${source}
   return { accessFields, invitationLink, invitationStatus };`);
 

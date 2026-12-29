@@ -184,6 +184,19 @@ pub(crate) async fn forward(
     } else {
         with_code(&bytes)
     };
+    // Only a pending second factor needs a browser binding. A refusal
+    // such as not_staff must not leave a login cookie.
+    let challenge = challenge.filter(|_| {
+        status == StatusCode::FORBIDDEN
+            && serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .is_some_and(|body| {
+                    matches!(
+                        body["code"].as_str(),
+                        Some("second_factor_required" | "email_login_sent")
+                    )
+                })
+    });
     let mut response = (status, bytes).into_response();
     response.headers_mut().remove(CONTENT_TYPE);
     for name in [
@@ -200,7 +213,7 @@ pub(crate) async fn forward(
             response.headers_mut().insert(name, value);
         }
     }
-    if let Some(binding) = challenge.filter(|_| status == StatusCode::FORBIDDEN) {
+    if let Some(binding) = challenge {
         let secure = if https { "; Secure" } else { "" };
         let mut value = HeaderValue::from_str(&format!(
             "{LOGIN_COOKIE}={binding}; Path={}; HttpOnly; SameSite=Strict; Max-Age=600{secure}",

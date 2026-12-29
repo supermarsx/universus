@@ -182,7 +182,8 @@
 
   function requestError(status, code, serverText, retryAfter, payload) {
     let message;
-    if (code === 'account_banned') message = banText(payload || {});
+    if (code === 'universe_outside_hours' && payload?.nextOpenAt) message = t('shell.hours.next', { time: formatDateTime(payload.nextOpenAt * 1000) });
+    else if (code === 'account_banned') message = banText(payload || {});
     else if (texts[`shell.error.${code}`]) message = t(`shell.error.${code}`);
     else if (texts[`refusals.${code}`]) message = refusalText(code, payload || {});
     else if (code === 'attack_due' && serverText) message = serverText;
@@ -283,7 +284,7 @@
     // Other pages than those of the account make no sense until it opens.
     const updating = status === 503 && code === 'universe_maintenance' &&
       typeof playerUpdates !== 'undefined' && document.body.classList.contains('app');
-    if (UNIVERSE_SHUT[code] && !updating) showUniverseShut(payload);
+    if (UNIVERSE_SHUT[code] && !updating && (code !== 'universe_outside_hours' || document.body.classList.contains('app'))) showUniverseShut(payload);
     if (CONDITION_CODES.includes(code)) openConditions();
     const error = requestError(status, code, payload?.error, wait, payload);
     error.challenge = payload?.challenge;

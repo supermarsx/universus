@@ -54,9 +54,9 @@ pub(crate) async fn turn_fleet_round(
     let row = transaction
         .query_opt(
             "SELECT id, status, mission_type, duration_seconds,
-                    unix_seconds(departed_at) AS departed_at_unix,
+                    unix_seconds(statement_timestamp() - play_elapsed(universe_id,departed_at,statement_timestamp())) AS departed_at_unix,
                     unix_seconds(arrives_at) AS arrives_at_unix,
-                    unix_seconds(clock_timestamp()) AS now_unix,
+                    unix_seconds(statement_timestamp()) AS now_unix,
                     phase_generation
              FROM fleets
              WHERE universe_id = $1 AND user_id = $2 AND id = $3
@@ -94,8 +94,8 @@ pub(crate) async fn turn_fleet_round(
         .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?;
     settle_recalled_delivery(transaction, fleet_id).await?;
     let generation = row.get::<_, i32>("phase_generation") + 1;
-    transaction
-        .execute(
+    let return_at = transaction
+        .query_one(
             "UPDATE fleets
              SET status = 'returning',
                  hold_resolved_at = CASE WHEN status = 'holding' THEN clock_timestamp() END,
@@ -107,7 +107,8 @@ pub(crate) async fn turn_fleet_round(
                  phase_generation = $6,
                  resolution_owner = NULL, resolution_expires_at = NULL
              WHERE universe_id = $1 AND user_id = $2 AND id = $3
-               AND status IN ('outbound', 'holding')",
+               AND status IN ('outbound', 'holding')
+             RETURNING unix_seconds(returns_at)",
             &[
                 &universe_id,
                 &user_id,
@@ -118,7 +119,8 @@ pub(crate) async fn turn_fleet_round(
             ],
         )
         .await
-        .map_err(map_fleet_db_error)?;
+        .map_err(map_fleet_db_error)?
+        .get::<_, i64>(0);
     append_fleet_event(
         transaction,
         universe_id,

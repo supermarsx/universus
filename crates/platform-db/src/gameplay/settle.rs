@@ -23,7 +23,7 @@ use crate::config::{balance_settings_of, BALANCE_KEYS, BALANCE_SETTINGS};
 use crate::{Database, DbResult, EconomySettings, SettingsError};
 
 /// Longest name a player can give a planet (PLN-008).
-const MAX_PLANET_NAME: usize = 32;
+pub(crate) const MAX_PLANET_NAME: usize = 32;
 
 /// Hourly income of a planet without mines, at universe speed 1 (PLN-004).
 pub const BASE_METAL_PER_HOUR: f64 = 30.0;
@@ -1032,13 +1032,16 @@ async fn planet_accrual(
                         COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellites,
                         COALESCE(p.excavator, 0)::BIGINT AS excavators,
                         p.temperature AS max_temperature,
+                        GREATEST(0, FLOOR(EXTRACT(EPOCH FROM play_elapsed(
+                            p.universe_id, p.last_resource_update, statement_timestamp()
+                        ))))::BIGINT AS active_seconds,
                         GREATEST(
                             0,
                             FLOOR(EXTRACT(EPOCH FROM (
-                                clock_timestamp()
+                                statement_timestamp()
                                 - COALESCE(
                                     p.last_resource_update,
-                                    clock_timestamp()
+                                    statement_timestamp()
                                 )
                             )))
                         )::BIGINT AS elapsed_seconds
@@ -1082,7 +1085,7 @@ async fn planet_accrual(
             elapsed_seconds: if on_vacation {
                 0.0
             } else {
-                elapsed_seconds as f64
+                row.get::<_, i64>("active_seconds") as f64
             },
             metal: row.get("metal"),
             crystal: row.get("crystal"),

@@ -1,4 +1,10 @@
 {
+  "public.rules.play_hours": "Horaires de jeu",
+  "public.rules.progression": "Pendant la fermeture",
+  "public.rules.paused": "Production, files et vols en pause",
+  "public.rules.running": "La production, les files et les vols continuent",
+  "public.rules.next_open": "Réouverture (heure locale)",
+  "public.register.scheduled": "Compte créé.",
   "public.intro.upcoming": "Prochaines ouvertures",
   "public.intro.latest": "Dernier univers",
   "public.intro.created": "Création",

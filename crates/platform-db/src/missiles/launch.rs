@@ -60,15 +60,16 @@ impl Database {
         let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
         lock_both_players(&transaction, &input, &order).await?;
         let launch = prepare(&transaction, &input, &order).await?;
-        let now_unix = transaction
-            .query_one("SELECT unix_seconds(clock_timestamp()) AS now", &[])
+        let times = transaction
+            .query_one("SELECT unix_seconds(statement_timestamp()), unix_seconds(play_deadline(play_hours,
+                        statement_timestamp(), statement_timestamp()+$2::bigint*interval '1 second'))
+                        FROM universes WHERE id=$1", &[&input.universe_id,&launch.duration_seconds])
             .await
-            .map_err(map_fleet_db_error)?
-            .get::<_, i64>("now");
+            .map_err(map_fleet_db_error)?;
         transaction.rollback().await.map_err(map_fleet_db_error)?;
         Ok(MissilePreview {
-            now_unix,
-            arrives_at_unix: now_unix + launch.duration_seconds,
+            now_unix: times.get(0),
+            arrives_at_unix: times.get(1),
             duration_seconds: launch.duration_seconds,
             distance_systems: launch.systems,
             range_systems: launch.range,

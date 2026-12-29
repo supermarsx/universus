@@ -534,9 +534,9 @@ impl AccountRepository {
         &self,
         id: i64,
         user: &str,
-    ) -> Result<(Option<i64>, Option<String>), AuthSessionError> {
+    ) -> Result<(Option<i64>, Option<String>, Option<i64>), AuthSessionError> {
         if matches!(self.backend, AccountBackend::Memory(_)) {
-            return Ok((None, None));
+            return Ok((None, None, None));
         }
         self.durable()?
             .pending_universe_launch(id, user)

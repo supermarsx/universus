@@ -1,4 +1,5 @@
 {
+  "shell.hours.next": "This universe opens again on {time} (your local time).",
   "shell.queueSlots": "Construction slots used {used} of {limit} · {free} free",
   "shell.queueBonus": "Includes Commander bonus +{bonus}",
   "shell.season": "Season",
@@ -6,7 +7,7 @@
   "shell.pass": "One-time pass · {amount} Dark Matter",
   "shell.purchase": "Get season pass",
   "shell.ended": "Play has ended. Check your final standing and prizes.",
-  "shell.terms": "The pass covers this season only. It never renews automatically.",
+  "shell.season_pass_terms": "The pass covers this season only. It never renews automatically.",
   "shell.boosts_all": "All paid boosts",
   "shell.boosts_none": "No paid boosts · cosmetics only",
   "shell.boosts_officers": "Officers only",

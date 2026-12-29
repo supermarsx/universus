@@ -10,6 +10,17 @@ Start with **Monitor only** when adding a comma-separated list of scanner identi
 
 When enforcement is active, matching requests receive a 404. By default three matches from the same public address in 90 seconds trigger a ten-minute block. If the web process sees only a private proxy address, matching requests are still rejected but that address is never quarantined. Review the trusted proxy settings if repeated matches never produce a block. Changing scanner rules clears temporary blocks when the web process picks up the new settings, normally within 30 seconds.
 
+## Weekly play hours
+
+In **Universes**, set **Weekly play hours** in the creation wizard or edit an existing universe. Without a schedule, access stays open all week. Use the same time zone for everyone in a universe. A local zone such as Europe/Lisbon follows daylight saving changes. Choose UTC for fixed times.
+
+Add up to 32 windows. Select the days on which each window starts. For example, set Monday to Friday from 12:00 to 14:00 and 19:00 to 23:00, then add a separate weekend window. Friday 22:00 to 02:00 ends on Saturday. Use 00:00 to 24:00 for a full day. Overlapping windows count once.
+
+- **Access only** blocks player sign-in and gameplay between windows. Existing sessions cannot issue game orders, and bots cannot take turns. Production, orders and flights continue, so attacks can land while players cannot react.
+- **Pause gameplay** counts only open time for production, construction, research, shipbuilding, flights and missiles. This is the fairer choice for players who work the same hours. An order due exactly at closing resumes at the next opening. Editing a schedule changes the remaining time on active orders and flights. Account security, billing, vacation dates, scheduled events and season dates still follow real time.
+
+Players can check the schedule before joining. Registration follows the universe’s own admission rules. A player registering outside hours can sign in when the universe opens. Staff can still use Admin.
+
 ## Universe announcements
 
 Open **Game → Player notices**, choose a universe and edit its public announcement. Each publication appears in **Announcements** on the player sidebar. That page also has a **Rules** tab for the current universe. Players can mark individual items or all displayed items read. Read status stays with the account across devices.
@@ -39,6 +50,8 @@ You sign in with the account you play with. The site also asks for the code of y
 Check the universe and player number before taking action. The row beneath the name shows account status, staff roles and the badges the player chose to display. **Player actions** groups the controls available to you by account access, moderation and payments.
 
 **Verifications** is available to staff who may open personal data. It shows the current email and phone verification dates, authenticator enrollment and latest passkey enrollment. These dates describe setup. They do not establish when someone last used a factor. A verified contact with no historical timestamp shows **Date unavailable**. For a manual email verification, a superadmin must confirm control of the current address independently and record the reason.
+
+Under **Players → Colonies**, select **Edit planet** on the planet you want to change. Check its coordinates and owner. You can correct its name, type, diameter, base building fields and minimum and maximum temperatures. Give a reason the player can read. The server checks the current values before saving, so if another staff member has edited the planet, reopen it and review their changes. Relocation, resource adjustments, units and construction have separate controls and checks.
 
 Use **Research** to correct a technology level. Choosing zero removes that research. Check the current level and the intended result before confirming. Corrections wait until the research queue is clear. A reduction can also be refused if fleets or production are active, or if the new astrophysics level would leave the player with too many colonies.
 

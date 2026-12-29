@@ -443,7 +443,8 @@ async fn target_owner_of_claim(
                AND status = $4 AND phase_generation = $5
                AND claim_attempt = $6 AND resolution_owner = $7
                AND resolution_expires_at > clock_timestamp()
-               AND phase_due_at <= clock_timestamp()",
+               AND phase_due_at <= clock_timestamp()
+               AND NOT universe_is_held(universe_id)",
             &[
                 &claim.fleet_id,
                 &claim.universe_id,
@@ -910,7 +911,7 @@ async fn resolve_fleet_arrival(
             {
                 return turn_back(transaction, mission, TurnBack::Restricted).await;
             }
-            let orbit_ends_at = mission.returns_at_unix - mission.duration_seconds;
+            let orbit_ends_at = mission.holds_until_unix;
             if target.owner_id != mission.user_id {
                 // The host can supply the guests from an alliance depot.
                 try_notify_player(

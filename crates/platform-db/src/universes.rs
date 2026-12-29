@@ -119,6 +119,8 @@ pub struct UniverseRow {
     pub created_at: i64,
     pub launch_at: Option<i64>,
     pub launch_pending: bool,
+    pub play_hours: Value,
+    pub next_open_at: Option<i64>,
     pub preregistration_open: bool,
     pub invitation_only: bool,
     pub show_selector_when_single: bool,
@@ -179,6 +181,7 @@ impl UniverseActor {
 pub enum UniverseChange {
     Rename(String),
     Description(String),
+    PlayHours(Value),
     /// Only before the universe has planets.
     Seed(i64),
     /// Production until now is credited at the old speed when a planet is next
@@ -443,6 +446,7 @@ where
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UniversePlayAccess {
     Open,
+    OutsideHours { next_open_at: i64 },
     Maintenance { notice: Option<Value> },
     NotOpenYet,
     Closed,
@@ -467,7 +471,9 @@ impl Database {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let row = client
             .query_opt(
-                "SELECT state, maintenance_notice, (launch_at > statement_timestamp()) IS TRUE AS pending FROM universes WHERE id = $1",
+                "SELECT state, maintenance_notice, (launch_at > statement_timestamp()) IS TRUE AS pending,
+                        universe_next_open_at(play_hours, statement_timestamp()) AS next_open_at
+                 FROM universes WHERE id = $1",
                 &[&universe_id],
             )
             .await
@@ -475,7 +481,13 @@ impl Database {
         let Some(row) = row else {
             return Ok(UniversePlayAccess::Unknown);
         };
-        Ok(play_access(state_of(&row)?, &row))
+        let access = play_access(state_of(&row)?, &row);
+        if access == UniversePlayAccess::Open {
+            if let Some(next_open_at) = row.get("next_open_at") {
+                return Ok(UniversePlayAccess::OutsideHours { next_open_at });
+            }
+        }
+        Ok(access)
     }
 
     pub async fn list_universes(&self) -> DbResult<Vec<UniverseRow>> {
@@ -500,7 +512,7 @@ impl Database {
             .await
             .map_err(|error| UniverseWriteError::Database(error.to_string()))?;
         let transaction = client.transaction().await?;
-        let row = apply_universe_creation(&transaction, &input, "", actor).await?;
+        let row = apply_universe_creation(&transaction, &input, "", &Value::Null, actor).await?;
         transaction.commit().await?;
         Ok(row)
     }
@@ -615,31 +627,102 @@ fn public_description(description: &str) -> Result<String, UniverseWriteError> {
     Ok(text.trim().to_owned())
 }
 
+/// Validate the same document for creation and edits. The database supplies
+/// the timezone list as well as the clock used to evaluate the schedule.
+async fn validate_play_hours(
+    tx: &Transaction<'_>,
+    value: &Value,
+) -> Result<(), UniverseWriteError> {
+    if value.is_null() {
+        return Ok(());
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Schedule {
+        time_zone: String,
+        windows: Vec<Window>,
+        #[serde(default, rename = "pauseGameplay")]
+        _pause_gameplay: bool,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Window {
+        days: Vec<u8>,
+        start: String,
+        end: String,
+    }
+    fn valid_time(s: &str) -> bool {
+        matches!(
+            s.as_bytes(),
+            [b'0'..=b'1', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
+                | [b'2', b'0'..=b'3', b':', b'0'..=b'5', b'0'..=b'9']
+        )
+    }
+    let invalid = || UniverseWriteError::Invalid("play_hours".into());
+    let schedule: Schedule = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+    if !(1..=32).contains(&schedule.windows.len())
+        || !(1..=100).contains(&schedule.time_zone.len())
+        || !schedule
+            .time_zone
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/_+-".contains(&c))
+    {
+        return Err(invalid());
+    }
+    for window in schedule.windows {
+        if !(1..=7).contains(&window.days.len())
+            || window
+                .days
+                .iter()
+                .enumerate()
+                .any(|(i, day)| !(1..=7).contains(day) || window.days[..i].contains(day))
+            || !valid_time(&window.start)
+            || (!valid_time(&window.end) && window.end != "24:00")
+            || window.start == window.end
+        {
+            return Err(invalid());
+        }
+    }
+    if tx
+        .query_opt(
+            "SELECT 1 FROM pg_timezone_names WHERE name=$1 LIMIT 1",
+            &[&schedule.time_zone],
+        )
+        .await?
+        .is_none()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Creates a universe as part of the caller's transaction, and records it.
 pub(crate) async fn apply_universe_creation(
     transaction: &Transaction<'_>,
     input: &UniverseCreateInput,
     description: &str,
+    play_hours: &Value,
     actor: UniverseActor,
 ) -> Result<UniverseRow, UniverseWriteError> {
     let description = public_description(description)?;
+    validate_play_hours(transaction, play_hours).await?;
     let name = available_name(transaction, &input.name, None).await?;
     let speed = validate_speed(input.speed)?;
     let seed = input.seed.map(validate_seed).transpose()?;
     let id = transaction
         .query_one(
-            "INSERT INTO universes (name, speed, registration_open, state, seed, description)
+            "INSERT INTO universes (name, speed, registration_open, state, seed, description, play_hours)
              VALUES ($1, $2, $3, 'creating',
-                     COALESCE($4, floor(random() * 9007199254740991)::BIGINT), $5)
+                     COALESCE($4, floor(random() * 9007199254740991)::BIGINT), $5, NULLIF($6::JSONB, 'null'::JSONB))
              RETURNING id",
-            &[&name, &speed, &input.registration_open, &seed, &description],
+            &[&name, &speed, &input.registration_open, &seed, &description, play_hours],
         )
         .await?
         .get::<_, i64>("id");
     let row = one_universe(transaction, id).await?;
     let after = json!({
         "name": row.name, "description": row.description, "speed": row.speed, "seed": row.seed,
-        "registrationOpen": row.registration_open,
+        "registrationOpen": row.registration_open, "playHours": row.play_hours,
     });
     record_change(transaction, id, "created", actor, None, Some(after)).await?;
     Ok(row)
@@ -733,6 +816,17 @@ pub(crate) async fn apply_universe_change(
                 Value::Null,
                 json!({"ladderId":ladder_id,"price":price,"launchAt":start,"paidBoosts":current.paid_boosts}),
             )
+        }
+        UniverseChange::PlayHours(schedule) => {
+            validate_play_hours(transaction, schedule).await?;
+            transaction.execute(
+                "UPDATE universes SET play_hours=NULLIF($2::JSONB, 'null'::JSONB), updated_at=now() WHERE id=$1",
+                &[&id,schedule],
+            ).await?;
+            transaction
+                .query_one("SELECT live_universe_changed($1)", &[&id])
+                .await?;
+            ("play_hours", current.play_hours, schedule.clone())
         }
         UniverseChange::Description(proposed) => {
             let description = public_description(proposed)?;
@@ -896,6 +990,8 @@ async fn universe_rows<C: GenericClient + Sync>(
                     ), '{}'::jsonb) AS public_rules,
                     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at,
                     EXTRACT(EPOCH FROM launch_at)::BIGINT AS launch_at,
+                    COALESCE(play_hours, 'null'::jsonb) AS play_hours,
+                    universe_next_open_at(play_hours,statement_timestamp()) AS next_open_at,
                     (launch_at > statement_timestamp()) IS TRUE AS launch_pending,
                     preregistration_open, invitation_only, show_selector_when_single,
                     fleet_speed_multiplier_milli, announcement, maintenance_notice,
@@ -928,6 +1024,8 @@ async fn universe_rows<C: GenericClient + Sync>(
                 created_at: row.get("created_at"),
                 launch_at: row.get("launch_at"),
                 launch_pending: row.get("launch_pending"),
+                play_hours: row.get("play_hours"),
+                next_open_at: row.get("next_open_at"),
                 preregistration_open: row.get("preregistration_open"),
                 invitation_only: row.get("invitation_only"),
                 show_selector_when_single: row.get("show_selector_when_single"),

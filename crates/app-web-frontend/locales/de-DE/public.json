@@ -1,4 +1,10 @@
 {
+  "public.rules.play_hours": "Spielzeiten",
+  "public.rules.progression": "Außerhalb der Spielzeiten",
+  "public.rules.paused": "Produktion, Aufträge und Flüge pausieren",
+  "public.rules.running": "Produktion, Aufträge und Flüge laufen weiter",
+  "public.rules.next_open": "Nächste Öffnung (Ortszeit)",
+  "public.register.scheduled": "Konto erstellt.",
   "public.intro.upcoming": "Bevorstehende Starts",
   "public.intro.latest": "Neuestes Universum",
   "public.intro.created": "Erstellt",

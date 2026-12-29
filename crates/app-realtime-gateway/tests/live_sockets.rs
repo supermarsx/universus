@@ -655,6 +655,38 @@ async fn nothing_arrives_before_the_current_terms_are_accepted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn play_hours_close_sockets_without_revoking_the_session() {
+    let world = World::new().await;
+    let player = world.player("Nova").await;
+    let gateway = Gateway::start(world.database.clone(), None).await;
+    let mut socket = gateway.open(&player).await;
+    world
+        .run(
+            "UPDATE universes SET play_hours=jsonb_build_object('timeZone','UTC','windows',
+              jsonb_build_array(jsonb_build_object('days',jsonb_build_array(
+                 extract(isodow FROM (now() AT TIME ZONE 'UTC')::date + 3)::integer),
+                 'start','00:00','end','24:00'))) WHERE id=1;
+              SELECT live_universe_changed(1)",
+        )
+        .await;
+    assert_eq!(socket.next(SOON).await, Some(Err(1013)));
+    assert!(
+        matches!(gateway.try_open(&player).await,Err(Error::Http(reply)) if reply.status().as_u16()==403)
+    );
+    world
+        .run("UPDATE universes SET play_hours=NULL WHERE id=1; SELECT live_universe_changed(1)")
+        .await;
+    timeout(SOON, async {
+        while gateway.try_open(&player).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    gateway.open(&player).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn one_event_checks_every_session_of_a_universe() {
     let world = World::new().await;
     let (anna, ben) = (world.player("Anna").await, world.player("Ben").await);

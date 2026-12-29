@@ -82,14 +82,22 @@ impl Database {
             now_unix + plan.travel_time_seconds,
         )
         .await?;
+        let deadlines = transaction.query_one(
+            "SELECT unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($3::bigint))),
+                    unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($4::bigint))),
+                    unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($5::bigint)))
+             FROM universes WHERE id=$1",
+            &[&account.universe_id, &now_unix, &schedule.arrival,
+              &(schedule.arrival + plan.applied_hold_seconds + plan.travel_time_seconds), &schedule.latest_departure],
+        ).await.map_err(map_fleet_db_error)?;
         transaction.rollback().await.map_err(map_fleet_db_error)?;
-        let arrives_at_unix = schedule.arrival;
+        let arrives_at_unix = deadlines.get(0);
         Ok(FleetPreview {
             now_unix,
             arrives_at_unix,
             returns_at_unix: (launch.mission_type != FleetMissionType::Deploy)
-                .then(|| arrives_at_unix + plan.applied_hold_seconds + plan.travel_time_seconds),
-            latest_departure_unix: schedule.latest_departure,
+                .then(|| deadlines.get(1)),
+            latest_departure_unix: deadlines.get(2),
             distance: plan.distance,
             fleet_speed: plan.fleet_speed,
             duration_seconds: plan.travel_time_seconds,
@@ -192,7 +200,7 @@ impl Database {
                 .checked_add(plan.travel_time_seconds)
                 .ok_or_else(|| FleetWriteError::Invalid("fleet return overflow".to_string()))?
         };
-        let fleet_id = store_fleet(
+        let (fleet_id, arrival) = store_fleet(
             &transaction,
             &NewFleet {
                 user_id: account.user_id,
@@ -294,7 +302,7 @@ pub(crate) struct NewFleet<'a> {
 pub(crate) async fn store_fleet(
     transaction: &Transaction<'_>,
     fleet: &NewFleet<'_>,
-) -> Result<i32, FleetWriteError> {
+) -> Result<(i32, i64), FleetWriteError> {
     let mut resolution_seed = [0_u8; 32];
     OsRng.fill_bytes(&mut resolution_seed);
     let ships_json = serde_json::to_value(fleet.ships)
@@ -336,7 +344,7 @@ pub(crate) async fn store_fleet(
                  $32, $33, $34, $35, $33, $34, $35,
                  $36, $37, $38, $39, $40, $41, $42, $43, $44,
                  'outbound', '{}'::jsonb)
-             RETURNING id",
+             RETURNING id, unix_seconds(arrives_at) AS actual_arrival",
             &[
                 &fleet.user_id,
                 &fleet.universe_id,
@@ -444,7 +452,7 @@ pub(crate) async fn store_fleet(
         )
         .await
         .map_err(map_fleet_db_error)?;
-    Ok(fleet_id)
+    Ok((fleet_id, inserted.get("actual_arrival")))
 }
 
 pub(crate) async fn launch_time(transaction: &Transaction<'_>) -> Result<i64, FleetWriteError> {

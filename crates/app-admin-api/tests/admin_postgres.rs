@@ -707,6 +707,40 @@ async fn futures<F: std::future::Future>(calls: impl Iterator<Item = F>) -> Vec<
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn editing_planet_metadata_is_audited_and_rejects_stale_or_mismatched_updates() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let ada = site.player("Ada").await;
+    let bob = site.player("Bob").await;
+    let route = format!("POST /api/admin/planets/{}/edit", ada.planet_id);
+    let read = || async {
+        site.sql.query_one(
+            "SELECT jsonb_build_object('name',name,'diameter',diameter,'fieldsBase',fields_base,
+             'temperatureMin',temperature_min,'temperature',temperature,'planetType',planet_type)
+             FROM planets WHERE id = $1", &[&ada.planet_id]
+        ).await.unwrap().get::<_, Value>(0)
+    };
+    let expected = read().await;
+    let mut metadata = expected.clone();
+    metadata["name"] = json!("Nova Vale");
+    metadata["fieldsBase"] = json!(180);
+    let mut body = json!({"userId":bob.id,"expected":expected,"metadata":metadata});
+    site.refused(&route, &boss, body.clone()).await;
+    assert_eq!(read().await, expected);
+    body["userId"] = json!(ada.id);
+    site.refused(&route, &bob, body.clone()).await;
+    site.change(&route, &boss, body.clone()).await;
+    assert_eq!(site.audited().await.action, "player.planet");
+    assert_eq!(read().await, metadata);
+    body["metadata"]["name"] = json!("Old Tab");
+    site.refused(&route, &boss, body).await;
+    body = json!({"userId":ada.id,"expected":metadata,"metadata":metadata});
+    body["metadata"]["fieldsBase"] = json!(-1);
+    site.refused(&route, &boss, body).await;
+    assert_eq!(read().await, metadata);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn act_008_and_009_fleets_come_back_and_planets_move() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;
@@ -1679,6 +1713,82 @@ async fn act_014_and_015_universes_are_created_maintained_and_closed() {
         site.refused(&route, &boss, close).await,
         "403 step_up_required"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn universe_play_hours_are_opt_in_validated_and_audited() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let helper = site.staff("Helper", "mod").await;
+    let before = site.read("/api/admin/universes", &boss).await;
+    assert_eq!(before["universes"][0]["playHours"], Value::Null);
+    let schedule = json!({"timeZone":"Europe/Lisbon","windows":[
+        {"days":[1,2,3,4,5],"start":"12:00","end":"14:00"},
+        {"days":[5,7],"start":"21:30","end":"02:00"}
+    ]});
+    let created = site
+        .change(
+            "POST /api/admin/universes",
+            &boss,
+            json!({
+                "name":"Chronos","speed":2,"registrationOpen":true,"playHours":schedule
+            }),
+        )
+        .await;
+    let id = created["createdUniverseId"].as_i64().unwrap();
+    assert_eq!(created["playHours"], schedule);
+    let route = format!("PATCH /api/admin/universes/{id}");
+    let update = |value: Value| json!({"change":"play_hours","playHours":value});
+    assert_eq!(
+        site.call(&route, &helper, Some(command(update(Value::Null))))
+            .await
+            .0,
+        403
+    );
+    for (field, invalid) in [
+        ("timeZone", json!("Unknown/City")),
+        ("pauseGameplay", json!("yes")),
+        ("windows", json!([])),
+        ("windows", json!(vec![schedule["windows"][0].clone(); 33])),
+        ("unknown", json!(true)),
+    ] {
+        let mut bad = schedule.clone();
+        bad[field] = invalid;
+        site.refused(&route, &boss, update(bad)).await;
+    }
+    for (field, invalid) in [
+        ("days", json!([0])),
+        ("days", json!([1, 1])),
+        ("days", json!([8])),
+        ("days", json!([])),
+        ("start", json!("24:00")),
+        ("start", json!("1:00")),
+        ("end", json!("12:00")),
+        ("end", json!("12:60")),
+    ] {
+        let mut bad = schedule.clone();
+        bad["windows"][0][field] = invalid;
+        site.refused(&route, &boss, update(bad)).await;
+    }
+    let edited = json!({"timeZone":"UTC","pauseGameplay":true,"windows":[{"days":[1,2,3,4,5,6,7],"start":"00:00","end":"24:00"}]});
+    let changed = site.change(&route, &boss, update(edited.clone())).await;
+    assert_eq!(changed["playHours"], edited);
+    let audit = site.audited().await;
+    assert_eq!(audit.action, "universe.play_hours");
+    assert_eq!(audit.before["playHours"], schedule);
+    assert_eq!(audit.after["playHours"], edited);
+    let list = site.read("/api/admin/universes", &boss).await;
+    let row = list["universes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap();
+    assert_eq!(row["playHours"], edited);
+    assert_eq!(row.get("nextOpenAt"), Some(&Value::Null));
+    let cleared = site.change(&route, &boss, update(Value::Null)).await;
+    assert_eq!(cleared["playHours"], Value::Null);
+    assert_eq!(cleared["registrationOpen"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]

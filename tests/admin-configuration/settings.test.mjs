@@ -23,6 +23,7 @@ function view(language, universe) {
   const location = new URL('https://game.test/settings?tab=acs' + (universe ? '&universe=3' : ''));
   const root = {};
   const helpers = {
+    FIELD_TYPES: {},
     registerView() {}, $: element, location, finish() {},
     t: key => { assert.ok(texts[key], key); return texts[key]; },
     escapeHtml: text => String(text).replaceAll('<', '&lt;'),

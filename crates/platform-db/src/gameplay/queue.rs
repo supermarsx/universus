@@ -1021,8 +1021,10 @@ async fn lock_order_since(
                         q.end_time <= {CLOCK_SINCE_FOUND} AS finished,
                         CASE WHEN q.end_time <= {CLOCK_SINCE_FOUND} THEN {quantity}
                              ELSE LEAST({quantity}, GREATEST({delivered}, FLOOR(
-                                 {quantity} * EXTRACT(EPOCH FROM {CLOCK_SINCE_FOUND} - q.start_time)
-                                 / NULLIF(EXTRACT(EPOCH FROM q.end_time - q.start_time), 0)
+                                 {quantity} * EXTRACT(EPOCH FROM play_elapsed(
+                                     play_queue_world(to_jsonb(q)), q.start_time, {CLOCK_SINCE_FOUND}))
+                                 / NULLIF(EXTRACT(EPOCH FROM play_elapsed(
+                                     play_queue_world(to_jsonb(q)), q.start_time, q.end_time)), 0)
                              )::BIGINT))
                         END AS due
                  FROM {} q WHERE q.id = $1 FOR UPDATE OF q",

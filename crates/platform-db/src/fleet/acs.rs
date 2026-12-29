@@ -199,9 +199,10 @@ pub(crate) async fn join_schedule(
         .acs_max_delay_percent;
     let group = transaction
         .query_one(
-            "SELECT unix_seconds(rendezvous_at) AS rendezvous, schedule_generation
-             FROM acs_groups WHERE id = $1",
-            &[&group_id],
+            "SELECT unix_seconds(play_unpaused_deadline(u.play_hours, to_timestamp($2::bigint),
+                        g.rendezvous_at)) AS rendezvous, g.schedule_generation
+             FROM acs_groups g JOIN universes u ON u.id=g.universe_id WHERE g.id = $1",
+            &[&group_id, &departure],
         )
         .await
         .map_err(map_fleet_db_error)?;
@@ -225,18 +226,21 @@ pub(crate) async fn join_schedule(
         });
     }
     let generation = generation + 1;
-    transaction
-        .execute(
-            "UPDATE acs_groups
-             SET rendezvous_at = to_timestamp(($2::BIGINT)::DOUBLE PRECISION),
-                 departure_window_end = to_timestamp(($2::BIGINT)::DOUBLE PRECISION)
-                                        AT TIME ZONE 'UTC',
+    let projected = transaction
+        .query_one(
+            "UPDATE acs_groups g
+             SET rendezvous_at = moved.arrival,
+                 departure_window_end = moved.arrival AT TIME ZONE 'UTC',
                  schedule_generation = $3
-             WHERE id = $1",
-            &[&group_id, &own_arrival, &generation],
+             FROM (SELECT id, play_deadline(play_hours,to_timestamp($4::bigint),
+                         to_timestamp($2::bigint)) AS arrival FROM universes) moved
+             WHERE g.id = $1 AND g.universe_id=moved.id
+             RETURNING unix_seconds(g.rendezvous_at)",
+            &[&group_id, &own_arrival, &generation, &departure],
         )
         .await
-        .map_err(map_fleet_db_error)?;
+        .map_err(map_fleet_db_error)?
+        .get::<_, i64>(0);
     transaction
         .execute(
             "UPDATE fleets
@@ -251,7 +255,7 @@ pub(crate) async fn join_schedule(
                  acs_schedule_generation = $3
              FROM (SELECT to_timestamp(($2::BIGINT)::DOUBLE PRECISION) AS arrival) AS moved
              WHERE acs_group_id = $1 AND status = 'outbound'",
-            &[&group_id, &own_arrival, &generation],
+            &[&group_id, &projected, &generation],
         )
         .await
         .map_err(map_fleet_db_error)?;
@@ -402,9 +406,7 @@ pub(crate) async fn holding_fleets(
              LEFT JOIN moons AS stand
                ON stand.id = guest.target_moon_id AND stand.destroyed_at IS NULL
              WHERE attack.id = $1 AND stand.id IS NOT DISTINCT FROM aim.id
-               AND guest.returns_at
-                   - make_interval(secs => guest.duration_seconds::DOUBLE PRECISION)
-                   > attack.arrives_at",
+               AND guest.phase_due_at > attack.arrives_at",
             &[&fleet_id],
         )
         .await
@@ -426,10 +428,13 @@ pub(crate) async fn lock_missions(
                     target_kind, target_planet_id, target_moon_id, target_owner_id,
                     origin_galaxy, origin_system, origin_position,
                     target_galaxy, target_system, target_position, acs_group_id,
-                    duration_seconds, hold_seconds,
+                    hold_seconds,
                     applied_cargo_multiplier_milli,
                     cargo_metal, cargo_crystal, cargo_deuterium,
-                    EXTRACT(EPOCH FROM returns_at)::BIGINT AS returns_at_unix,
+                    CASE WHEN mission_type='acs_defend' THEN unix_seconds(CASE WHEN status='holding' THEN phase_due_at
+                        ELSE play_deadline((SELECT play_hours FROM universes WHERE id=fleets.universe_id),
+                             arrives_at,arrives_at+hold_seconds * interval '1 second') END)
+                        ELSE 0::bigint END AS holds_until_unix,
                     phase_generation, claim_attempt, resolution_seed
              FROM fleets
              WHERE id = ANY($1) AND status IN ('outbound', 'holding', 'returning')
@@ -477,13 +482,12 @@ pub(crate) async fn lock_missions(
             target_system: row.get("target_system"),
             target_position: row.get("target_position"),
             acs_group_id: row.get("acs_group_id"),
-            duration_seconds: row.get("duration_seconds"),
             hold_seconds: row.get("hold_seconds"),
             cargo_multiplier_milli: row.get("applied_cargo_multiplier_milli"),
             cargo_metal: row.get("cargo_metal"),
             cargo_crystal: row.get("cargo_crystal"),
             cargo_deuterium: row.get("cargo_deuterium"),
-            returns_at_unix: row.get("returns_at_unix"),
+            holds_until_unix: row.get("holds_until_unix"),
             generation: row.get("phase_generation"),
             claim_attempt: row.get("claim_attempt"),
             resolution_seed,

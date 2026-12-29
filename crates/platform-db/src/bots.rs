@@ -275,7 +275,8 @@ const MAY_PLAY: &str = "EXISTS (
         WHERE parameter_key = 'bots.enabled' AND current_value = 'true'
     ) AND COALESCE(universe.game_settings ->> 'bots.enabled', 'true') = 'true'
       AND NOT universe.bots_paused AND universe.state = 'online'
-      AND (universe.launch_at IS NULL OR universe.launch_at <= statement_timestamp())";
+      AND (universe.launch_at IS NULL OR universe.launch_at <= statement_timestamp())
+      AND universe_next_open_at(universe.play_hours,statement_timestamp()) IS NULL";
 
 // Only public warnings at a bot's own planet, never probes, attacks
 // on a moon or the attacker's strength. Vary response latency by fleet and

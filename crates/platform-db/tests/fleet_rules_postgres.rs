@@ -111,6 +111,44 @@ async fn flights_take_the_documented_time() {
     assert_eq!(returning.duration_seconds, first.duration_seconds);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn play_hours_move_both_legs_without_changing_travel_time_or_fuel() {
+    let world = World::create().await;
+    world
+        .stock(world.attacker.planet_id, "small_cargo = 5")
+        .await;
+    let input = world.mission("clock", "transport", "planet", &[("small_cargo", 5)]);
+    let fleet = world.launch(input).await.unwrap();
+    world.client.execute(
+        "UPDATE universes SET play_hours=jsonb_build_object('timeZone','UTC','pauseGameplay',true,
+           'windows',jsonb_build_array(jsonb_build_object('days',jsonb_build_array(
+                 extract(isodow FROM (now() AT TIME ZONE 'UTC')::date + 3)::integer),
+                 'start','00:00','end','24:00'))) WHERE id=$1", &[&world.universe_id]
+    ).await.unwrap();
+    let later = world.fleet(&fleet.id).await;
+    assert!(later.arrives_at_unix >= fleet.arrives_at_unix + 86_400);
+    assert_eq!(later.phase_due_at_unix, later.arrives_at_unix);
+    assert!(later.returns_at_unix >= fleet.returns_at_unix + 86_400);
+    assert_eq!(later.duration_seconds, fleet.duration_seconds);
+    assert_eq!(later.fuel_consumed, fleet.fuel_consumed);
+    world
+        .client
+        .execute(
+            "UPDATE universes SET play_hours=NULL WHERE id=$1",
+            &[&world.universe_id],
+        )
+        .await
+        .unwrap();
+    let restored = world.fleet(&fleet.id).await;
+    assert_eq!(restored.phase_due_at_unix, restored.arrives_at_unix);
+    assert!(restored.arrives_at_unix >= fleet.arrives_at_unix);
+    assert!(restored.arrives_at_unix < later.arrives_at_unix);
+    assert_eq!(
+        restored.returns_at_unix - restored.arrives_at_unix,
+        fleet.duration_seconds
+    );
+}
+
 /// FLT-024: the preview is the launch, without the launch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_preview_matches_the_launch_and_changes_nothing() {

@@ -149,6 +149,7 @@ test('a notice says what happened in the language of the player', () => {
   assert.equal(told({ event: 'war_ended', tag: 'ABC', facts: { result: 'won' } }), 'Your alliance won.');
   assert.equal(told({ event: 'rank_changed', tag: 'ABC', facts: { rank: 'officer' } }), 'Your rank in [ABC] is now Officer.');
   assert.equal(told({ event: 'resources_adjusted', facts: { metal: 5, crystal: -3, deuterium: 0, reason: 'Fault' } }), '+5 metal, -3 crystal. Reason: Fault');
+  assert.equal(told({ event: 'planet_adjusted', facts: { name: 'Nova Vale', reason: 'Correction' } }), 'Nova Vale · Reason: Correction');
   assert.equal(told({ event: 'planet_moved', facts: { from: { galaxy: 1, system: 2, position: 3 }, to: { galaxy: 1, system: 2, position: 4 }, reason: 'Fault' } }), 'From [1:2:3] to [1:2:4]. Reason: Fault');
   assert.equal(told({ event: 'building_adjusted', facts: { building: 'metal_mine', from: 4, to: 0, reason: 'Fault' } }), 'Metal mine: level 0 instead of 4. Reason: Fault');
   assert.equal(told({ event: 'report_decided', facts: { actionTaken: false } }), 'Thank you. We found no breach of the rules.');

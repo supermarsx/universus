@@ -141,6 +141,7 @@ impl StaffChange {
                 | Self::AdjustUnits { .. }
                 | Self::AdjustDarkMatter { .. }
                 | Self::SetResearch { .. }
+                | Self::SetPlanet { .. }
                 | Self::SetBuilding { .. }
                 | Self::QueueBuilding { .. }
                 | Self::CancelBuilding { .. }
@@ -160,6 +161,7 @@ impl StaffChange {
             | Self::AdjustResources { .. }
             | Self::AdjustUnits { .. }
             | Self::SetResearch { .. }
+            | Self::SetPlanet { .. }
             | Self::SetBuilding { .. }
             | Self::QueueBuilding { .. }
             | Self::CancelBuilding { .. }

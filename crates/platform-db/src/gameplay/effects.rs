@@ -256,7 +256,7 @@ pub(crate) const HISTORY_LIMIT: i64 = 10_000;
 /// Before a merge brought the planet to its universe, the speed of the old one
 /// applied; the merge itself is a change of speed.
 pub(crate) const RATE_CHANGES: &str = "SELECT change.rate, change.value_before, change.value_after,
-            EXTRACT(EPOCH FROM change.changed_at - planet.last_resource_update)
+            EXTRACT(EPOCH FROM play_elapsed(planet.universe_id, planet.last_resource_update, change.changed_at))
                 ::DOUBLE PRECISION AS at_seconds
      FROM planets AS planet
      LEFT JOIN universe_merges AS came
@@ -281,9 +281,9 @@ pub(crate) const RATE_CHANGES: &str = "SELECT change.rate, change.value_before, 
 /// Modifiers that touch the time since the planet's last update. Those of a
 /// universe end or begin for a planet with its merge.
 pub(crate) const TIMED_BONUSES: &str = "SELECT modifier.effect, modifier.bonus_percent,
-            EXTRACT(EPOCH FROM period.starts_at - planet.last_resource_update)
+            EXTRACT(EPOCH FROM play_elapsed(planet.universe_id, planet.last_resource_update, period.starts_at))
                 ::DOUBLE PRECISION AS from_seconds,
-            EXTRACT(EPOCH FROM period.ends_at - planet.last_resource_update)
+            EXTRACT(EPOCH FROM play_elapsed(planet.universe_id, planet.last_resource_update, period.ends_at))
                 ::DOUBLE PRECISION AS to_seconds,
             (period.ends_at IS NULL OR period.ends_at > clock_timestamp()) AS active
      FROM planets AS planet

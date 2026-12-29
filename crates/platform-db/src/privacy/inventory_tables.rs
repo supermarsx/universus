@@ -2275,7 +2275,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("resource_distribution_patterns", NOT_IN_USE)
         .codes(&["pattern_name", "pattern_type", "resource_type", "configuration"]),
     table("universes", "Universes.")
-        .codes(&["name", "state", "announcement", "announcement_history", "player_notices", "maintenance_notice", "landing_notice", "description", "signup_announcement", "game_settings"]),
+        .codes(&["name", "state", "announcement", "announcement_history", "player_notices", "play_hours", "play_history", "maintenance_notice", "landing_notice", "description", "signup_announcement", "game_settings"]),
     table("universe_invitations", "Limited invitations for joining a universe. No recipient is recorded.")
         .codes(&["token_hash", "max_uses", "uses", "revoked"]),
     table("universe_changes", "Changes of a universe by staff.")

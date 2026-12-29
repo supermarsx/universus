@@ -23,6 +23,26 @@ function intro(language, captureApi) {
     s => String(s).replaceAll('<', '&lt;'), ms => new Date(ms).toISOString(), captureApi);
 }
 
+test('players see weekly windows, the clock policy and the next opening before joining', () => {
+  for (const language of ['en-US','de-DE','es-ES','fr-FR','it-IT','pt-PT']) {
+    const { universeSpotlight, registrationRules } = intro(language);
+    const texts = JSON.parse(read('locales/' + language + '/public.json'));
+    const nextOpenAt = 1900000600;
+    const time = new Date(nextOpenAt * 1000).toISOString();
+    const item = { ...world, launchPending:false, nextOpenAt, playHours:{
+      timeZone:'Europe/Lisbon', pauseGameplay:true, windows:[
+        {days:[1,3], start:'12:00', end:'13:00'}, {days:[5], start:'19:00', end:'01:00'}
+      ]
+    }};
+    const rules = registrationRules(item);
+    for (const label of [time,'Europe/Lisbon','12:00–13:00','19:00–01:00',texts['public.rules.paused']]) assert.ok(rules.includes(label), label);
+    assert.ok(universeSpotlight(item).includes(time));
+    item.playHours.pauseGameplay = false;
+    assert.ok(registrationRules(item).includes(texts['public.rules.running']));
+    assert.ok(!registrationRules(world).includes(texts['public.rules.play_hours']));
+  }
+});
+
 test('the same universe description appears once as plain text in each public view', () => {
   const { universeSpotlight, registrationRules } = intro('en-US');
   for (const render of [universeSpotlight, registrationRules]) {

@@ -181,6 +181,31 @@ impl Database {
         purge.await.map_err(|error| error.to_string())
     }
 
+    /// Only realtime player sockets use this. A database clock determines
+    /// the minute boundary, including across offset changes in civil time.
+    pub async fn realtime_play_window(
+        &self,
+        universe_id: i64,
+    ) -> DbResult<(bool, std::time::Duration)> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let start = std::time::Instant::now();
+        let row = client
+            .query_one(
+                "SELECT universe_next_open_at(play_hours,statement_timestamp()) IS NULL,
+                    (EXTRACT(EPOCH FROM date_trunc('minute',statement_timestamp()) +
+                        interval '1 minute' - statement_timestamp()) * 1000000)::BIGINT
+             FROM universes WHERE id=$1",
+                &[&universe_id],
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        let micros: i64 = row.get(1);
+        Ok((
+            row.get(0),
+            std::time::Duration::from_micros(micros.max(0) as u64).saturating_sub(start.elapsed()),
+        ))
+    }
+
     /// Seconds until a session ends by itself. `None` if it is over.
     pub async fn auth_session_seconds_left(&self, session_id: &str) -> DbResult<Option<u64>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;

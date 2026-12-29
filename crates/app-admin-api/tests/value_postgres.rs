@@ -29,6 +29,7 @@ const TO_A_PLAYER: &[&str] = &[
     "POST /api/admin/orders/:kind/:id/refund",
     "POST /api/admin/payments/orders/:id/refund",
     "POST /api/admin/payments/orders/:id/review",
+    "POST /api/admin/planets/:id/edit",
     "POST /api/admin/planets/:id/move",
     "POST /api/admin/shop/purchases/:id/refund",
     "POST /api/admin/users/:id/achievements/:entry",
@@ -51,6 +52,7 @@ const DIRECT_GIFTS: &[&str] = &[
     "POST /api/admin/fleets/:id/recall",
     "POST /api/admin/fleets/:id/retry",
     "POST /api/admin/fleets/:id/send-home",
+    "POST /api/admin/planets/:id/edit",
     "POST /api/admin/planets/:id/move",
     "POST /api/admin/users/:id/buildings/cancel",
     "POST /api/admin/users/:id/buildings/queue",
@@ -535,6 +537,13 @@ impl Office {
             of("premium_purchases").await,
         );
         let planet = player.planet;
+        let expected: Value = self.sql.query_one(
+            "SELECT jsonb_build_object('name',name,'diameter',diameter,'fieldsBase',fields_base,
+             'temperatureMin',temperature_min,'temperature',temperature,'planetType',planet_type)
+             FROM planets WHERE id = $1", &[&planet]
+        ).await.unwrap().get(0);
+        let mut metadata = expected.clone();
+        metadata["name"] = json!("Nova Vale");
         TO_A_PLAYER
             .iter()
             .map(|route| {
@@ -551,6 +560,7 @@ impl Office {
                         json!({"code":"officer-commander","cosmetic":false,"expectedPrice":5000})
                     }
                     "dark-matter" => json!({"amount": 5}),
+                    "edit" => json!({"userId":id,"expected":expected,"metadata":metadata}),
                     "move" => json!({"galaxy": 7, "system": 300, "position": 9}),
                     "review" => json!({"approve": true}),
                     "refund" if route.contains("payments") => json!({"amountMinor": 1}),

@@ -528,6 +528,7 @@ fn codes_written_by_the_routes_have_an_english_text() {
                 "universe_maintenance",
                 "universe_merging",
                 "universe_not_open",
+                "universe_outside_hours",
             ],
         ),
     ] {

@@ -225,6 +225,161 @@ async fn uni_006_due_fleets_wait_for_the_end_of_maintenance() {
 }
 
 #[tokio::test]
+async fn weekly_play_hours_preserve_progress_across_closures_and_edits() {
+    let site = TestDatabase::create().await;
+    let db = site.database();
+    let sql = site.client().await;
+    let ada = db
+        .register_account_with_starting_state(account("Ada"))
+        .await
+        .unwrap();
+    let schedule = serde_json::json!({"timeZone":"UTC","pauseGameplay":true,"windows":[
+        {"days":[1,2,3,4,5],"start":"12:00","end":"13:00"},
+        {"days":[1,2,3,4,5],"start":"12:30","end":"13:00"},
+        {"days":[1,2,3,4,5],"start":"19:00","end":"23:00"}]});
+    let row = sql
+        .query_one(
+            "SELECT
+        play_deadline($1,'2026-03-20 22:30Z','2026-03-20 23:30Z')='2026-03-23 12:30Z',
+        play_unpaused_deadline($1,'2026-03-23 12:15Z','2026-03-23 19:15Z')='2026-03-23 13:15Z',
+        play_deadline($1,'2026-03-23 12:45Z','2026-03-23 13:00Z')='2026-03-23 19:00Z'",
+            &[&schedule],
+        )
+        .await
+        .unwrap();
+    for i in 0..3 {
+        assert!(row.get::<_, bool>(i));
+    }
+    sql.execute(
+        "INSERT INTO construction_queue (planet_id,building_type,level,metal_cost,
+        crystal_cost,deuterium_cost,start_time,end_time)
+        SELECT id,'metal_mine',1,1,1,0,now(),now()+interval '1 day' FROM planets WHERE user_id=$1",
+        &[&ada.id.parse::<i32>().unwrap()],
+    )
+    .await
+    .unwrap();
+    change(&db, UniverseChange::PlayHours(schedule)).await;
+    assert!(sql
+        .query_one(
+            "SELECT end_time-start_time>interval '2 days' FROM construction_queue",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, bool>(0));
+    change(&db, UniverseChange::PlayHours(serde_json::Value::Null)).await;
+    assert!(sql
+        .query_one(
+            "SELECT abs(extract(epoch FROM end_time-start_time)-86400)<10 FROM construction_queue",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, bool>(0));
+}
+
+#[tokio::test]
+async fn weekly_play_hours_follow_civil_time_and_gate_login_without_closing_registration() {
+    use platform_db::UniversePlayAccess;
+    use serde_json::{json, Value};
+    let site = TestDatabase::create().await;
+    let database = site.database();
+    let sql = site.client().await;
+    for (now, day, start, end, expected) in [
+        ("2026-03-16 12:00Z", 1, "12:00", "14:00", None),
+        (
+            "2026-03-16 14:00Z",
+            1,
+            "12:00",
+            "14:00",
+            Some("2026-03-23 12:00Z"),
+        ),
+        ("2026-03-16 00:01Z", 7, "22:00", "01:00", None),
+        ("2026-03-16 23:59Z", 1, "22:00", "24:00", None),
+        (
+            "2026-03-29 00:59Z",
+            7,
+            "01:30",
+            "02:40",
+            Some("2026-03-29 01:00Z"),
+        ),
+        (
+            "2026-03-29 00:59Z",
+            7,
+            "01:30",
+            "01:45",
+            Some("2026-04-05 00:30Z"),
+        ),
+        (
+            "2026-10-25 00:45Z",
+            7,
+            "01:00",
+            "01:30",
+            Some("2026-10-25 01:00Z"),
+        ),
+        (
+            "2026-10-25 00:45Z",
+            7,
+            "00:00",
+            "01:30",
+            Some("2026-10-25 01:00Z"),
+        ),
+        ("2026-10-25 01:10Z", 7, "01:00", "01:30", None),
+    ] {
+        let schedule =
+            json!({"timeZone":"Europe/Lisbon","windows":[{"days":[day],"start":start,"end":end}]});
+        let row=sql.query_one("SELECT universe_next_open_at($1,$2::text::timestamptz),extract(epoch FROM $3::text::timestamptz)::bigint", &[&schedule,&now,&expected]).await.unwrap();
+        assert_eq!(
+            row.get::<_, Option<i64>>(0),
+            row.get::<_, Option<i64>>(1),
+            "{now} {start}"
+        );
+    }
+    let day: i32 = sql
+        .query_one(
+            "SELECT extract(isodow FROM (statement_timestamp() AT TIME ZONE 'UTC')::date + 3)::int",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let rules = json!({"timeZone":"UTC","windows":[{"days":[day],"start":"08:00","end":"10:00"},{"days":[day],"start":"06:00","end":"07:00"}]});
+    change(&database, UniverseChange::PlayHours(rules.clone())).await;
+    let row = database.get_universe(1).await.unwrap().unwrap();
+    let next_open_at = row.next_open_at.unwrap();
+    assert_eq!(row.play_hours, rules);
+    assert_eq!(next_open_at % 86400, 6 * 3600);
+    assert!(row.accepts_registrations());
+    assert_eq!(
+        database.universe_play_access(1).await.unwrap(),
+        UniversePlayAccess::OutsideHours { next_open_at }
+    );
+    let account = database
+        .register_account_with_starting_state(account("Clock"))
+        .await
+        .unwrap();
+    assert_eq!(
+        database
+            .pending_universe_launch(1, &account.id)
+            .await
+            .unwrap()
+            .2,
+        Some(next_open_at)
+    );
+    change(&database, state(UniverseState::Maintenance)).await;
+    assert!(matches!(
+        database.universe_play_access(1).await.unwrap(),
+        UniversePlayAccess::Maintenance { .. }
+    ));
+    change(&database, state(UniverseState::Online)).await;
+    change(&database, UniverseChange::PlayHours(Value::Null)).await;
+    assert_eq!(
+        database.universe_play_access(1).await.unwrap(),
+        UniversePlayAccess::Open
+    );
+}
+
+#[tokio::test]
 async fn invitations_are_atomic_scoped_and_honour_the_launch_clock() {
     use platform_db::{RegistrationDetails, UniversePlayAccess};
     let db = TestDatabase::create().await;

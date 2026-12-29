@@ -277,8 +277,14 @@ impl Database {
         )
         .await?;
         let created = async {
-            let row = apply_universe_creation(action.transaction(), input, "", UniverseActor::HOST)
-                .await?;
+            let row = apply_universe_creation(
+                action.transaction(),
+                input,
+                "",
+                &serde_json::Value::Null,
+                UniverseActor::HOST,
+            )
+            .await?;
             if !online {
                 return Ok(row);
             }

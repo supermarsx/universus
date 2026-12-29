@@ -15,7 +15,7 @@
       ${statusChip('×' + formatNumber(season.speed))} ${escapeHtml(formatDateTime(season.startsAtUnix*1000))} – ${escapeHtml(formatDateTime(season.endsAtUnix*1000))}</p>
       ${awards ? `<details><summary>${escapeHtml(t('shell.prizes'))}</summary><ul class="plain-list">${awards}</ul></details>` : ''}
       <p><strong>${escapeHtml(label)}</strong></p>
-      ${needsPass ? `<p>${escapeHtml(t('shell.terms'))}</p><div class="button-row">${darkMatter(season.balance)}
+      ${needsPass ? `<p>${escapeHtml(t('shell.season_pass_terms'))}</p><div class="button-row">${darkMatter(season.balance)}
        <button type="button" data-season-pass${season.balance < season.price ? ' disabled' : ''}>${escapeHtml(t('shell.purchase'))}</button>
        <a href="/shop?tab=buy">${escapeHtml(t('commerce.tab.buy'))}</a></div>` : ''}</section>`;
   }
@@ -196,7 +196,7 @@
       }
       root._overview = { planet: planet.id, controller };
       $('[data-season-pass]',root)?.addEventListener('click', event => withButtonLock(event.currentTarget, async () => {
-        if (!await confirmAction({title: season.name, text: t('shell.pass', {amount: formatNumber(season.price)}) + ' · ' + t('shell.terms'), confirm: t('shell.purchase')})) return;
+        if (!await confirmAction({title: season.name, text: t('shell.pass', {amount: formatNumber(season.price)}) + ' · ' + t('shell.season_pass_terms'), confirm: t('shell.purchase')})) return;
         try {
           await send('/api/season-pass', { ladderId: season.id, price: season.price });
           notify({tone:'good',text:t('shell.active')});

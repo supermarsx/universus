@@ -62,18 +62,19 @@ impl Database {
         &self,
         universe_id: i64,
         user: &str,
-    ) -> DbResult<(Option<i64>, Option<String>)> {
+    ) -> DbResult<(Option<i64>, Option<String>, Option<i64>)> {
         let client = self.pool.get().await.map_err(|e| e.to_string())?;
         client
             .query_one(
                 "SELECT CASE WHEN launch_at > statement_timestamp()
-                        THEN EXTRACT(EPOCH FROM launch_at)::BIGINT END, registration_review
+                        THEN EXTRACT(EPOCH FROM launch_at)::BIGINT END, registration_review,
+                        universe_next_open_at(universes.play_hours,statement_timestamp())
                  FROM universes JOIN users ON users.universe_id=universes.id
                  WHERE universes.id=$1 AND users.id=$2::TEXT::INTEGER",
                 &[&universe_id, &user],
             )
             .await
-            .map(|row| (row.get(0), row.get(1)))
+            .map(|row| (row.get(0), row.get(1), row.get(2)))
             .map_err(|e| e.to_string())
     }
 }

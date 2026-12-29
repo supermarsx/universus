@@ -96,6 +96,8 @@ async fn list(State(state): State<AppState>, Extension(staff): Extension<Staff>)
             "season": universe.season,
             "paidBoosts": universe.paid_boosts,
             "launchAt": universe.launch_at,
+            "playHours": universe.play_hours,
+            "nextOpenAt": universe.next_open_at,
             "preregistrationOpen": universe.preregistration_open,
             "invitationOnly": universe.invitation_only,
             "showSelectorWhenSingle": universe.show_selector_when_single,
@@ -126,6 +128,8 @@ struct CreateBody {
     name: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    play_hours: Value,
     speed: i64,
     registration_open: bool,
     seed: Option<i64>,
@@ -143,6 +147,7 @@ async fn create(
         Ok(StaffChange::CreateUniverse {
             name: body.name,
             description: body.description,
+            play_hours: body.play_hours,
             speed: body.speed,
             registration_open: body.registration_open,
             seed: body.seed,
@@ -178,6 +183,10 @@ enum UpdateBody {
     },
     Rename {
         name: String,
+    },
+    #[serde(rename = "play_hours", alias = "playHours")]
+    PlayHours {
+        play_hours: Value,
     },
     Description {
         description: String,
@@ -238,6 +247,7 @@ async fn update(
                     UniverseChange::Season { ladder_id, price }
                 }
                 UpdateBody::Rename { name } => UniverseChange::Rename(name),
+                UpdateBody::PlayHours { play_hours } => UniverseChange::PlayHours(play_hours),
                 UpdateBody::Description { description } => UniverseChange::Description(description),
                 UpdateBody::Seed { seed } => UniverseChange::Seed(seed),
                 UpdateBody::Speed {

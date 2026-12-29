@@ -102,6 +102,7 @@ pub const NOTICE_EVENTS: &[&str] = &[
     "pact_proposed",
     "pact_started",
     "peace_proposed",
+    "planet_adjusted",
     "planet_moved",
     "planets_relocated",
     "player_friend_request",

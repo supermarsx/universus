@@ -1581,7 +1581,7 @@ pub(super) async fn create_session_payload(
     origin: SessionOrigin,
 ) -> Response {
     if let Some(id) = account.universe_id.filter(|_| account.role == "player") {
-        let (launch, review) = match accounts.pending_launch(id, &account.id).await {
+        let (launch, review, next_open) = match accounts.pending_launch(id, &account.id).await {
             Ok(state) => state,
             Err(error) => return session_repository_error(error),
         };
@@ -1618,6 +1618,17 @@ pub(super) async fn create_session_payload(
                 return super::universe::not_playable(platform_db::UniversePlayAccess::NotOpenYet)
             }
             None => {}
+        }
+        if let Some(next_open_at) = next_open {
+            if origin.registering {
+                return success(serde_json::json!({
+                    "registered":true, "universeId":id, "nextOpenAt":next_open_at,
+                    "verificationQueued":origin.verification_queued
+                }));
+            }
+            return super::universe::not_playable(platform_db::UniversePlayAccess::OutsideHours {
+                next_open_at,
+            });
         }
     }
     let config = platform_auth::AuthConfig::from_env();

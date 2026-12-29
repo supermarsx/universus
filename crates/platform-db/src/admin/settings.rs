@@ -29,6 +29,9 @@ impl From<UniverseWriteError> for StaffError {
     fn from(error: UniverseWriteError) -> Self {
         match error {
             UniverseWriteError::NotFound => Self::NotFound,
+            UniverseWriteError::Invalid(ref key) if key == "play_hours" => {
+                Self::Invalid("play_hours")
+            }
             UniverseWriteError::Invalid(_) => Self::Invalid("input"),
             UniverseWriteError::Conflict(_) => Self::Conflict("universe_state"),
             UniverseWriteError::Busy => Self::Busy("universe".to_string()),
@@ -178,6 +181,7 @@ fn describe(row: &UniverseRow) -> Value {
         "registrationOpen": row.registration_open,
         "preregistrationOpen":row.preregistration_open,
         "launchAt":row.launch_at,
+        "playHours":row.play_hours,
         "signupAnnouncement":row.signup_announcement,
         "approvalRequired":row.approval_required,
         "invitationOnly":row.invitation_only,
@@ -206,9 +210,11 @@ pub(super) async fn create_universe(
     work: &Work<'_>,
     input: &UniverseCreateInput,
     description: &str,
+    play_hours: &Value,
 ) -> Result<Done, StaffError> {
     let actor = universe_actor(work).await?;
-    let row = apply_universe_creation(work.transaction, input, description, actor).await?;
+    let row =
+        apply_universe_creation(work.transaction, input, description, play_hours, actor).await?;
     let mut after = describe(&row);
     after["createdUniverseId"] = row.id.into();
     Ok(Done::new(json!({}), after))

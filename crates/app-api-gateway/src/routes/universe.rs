@@ -137,7 +137,7 @@ const ALWAYS_OPEN: &[&str] = &[
 ];
 
 /// Refuses a player while the universe of the session is not online (UNI-006).
-/// Staff pass. `database` is the one that holds this universe. The map routes
+/// Staff retain maintenance access, but scheduled play hours apply to all gameplay. `database` is the one that holds this universe. The map routes
 /// call it themselves; the gateway middleware does it for all others.
 pub(crate) async fn check_universe_is_playable(
     database: &Database,
@@ -148,11 +148,14 @@ pub(crate) async fn check_universe_is_playable(
     let Some(universe_id) = universe_id else {
         return Ok(());
     };
-    if role != "player" || ALWAYS_OPEN.iter().any(|prefix| path.starts_with(prefix)) {
+    if ALWAYS_OPEN.iter().any(|prefix| path.starts_with(prefix)) || path.starts_with("/api/admin/")
+    {
         return Ok(());
     }
     match database.universe_play_access(universe_id).await {
         Ok(UniversePlayAccess::Open) => Ok(()),
+        Ok(access @ UniversePlayAccess::OutsideHours { .. }) => Err(not_playable(access).into()),
+        Ok(_) if role != "player" => Ok(()),
         Ok(access) => Err(not_playable(access).into()),
         Err(error) => Err(fault(error).into()),
     }
@@ -175,6 +178,17 @@ pub(super) fn not_playable(access: UniversePlayAccess) -> Response {
             "The universe is in maintenance",
             notice,
         ),
+        UniversePlayAccess::OutsideHours { next_open_at } => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "success": false, "code": "universe_outside_hours",
+                    "error": "This universe is outside its scheduled play hours.",
+                    "nextOpenAt": next_open_at
+                })),
+            )
+                .into_response()
+        }
         UniversePlayAccess::NotOpenYet => (
             StatusCode::FORBIDDEN,
             "universe_not_open",
@@ -217,6 +231,10 @@ struct UniverseSummary {
     created_at: i64,
     launch_at: Option<i64>,
     launch_pending: bool,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    play_hours: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_open_at: Option<i64>,
     preregistration_open: bool,
     invitation_only: bool,
     show_selector_when_single: bool,
@@ -257,6 +275,8 @@ impl From<UniverseRow> for UniverseSummary {
             created_at: row.created_at,
             launch_at: row.launch_at,
             launch_pending: row.launch_pending,
+            play_hours: row.play_hours.clone(),
+            next_open_at: row.next_open_at,
             preregistration_open: row.preregistration_open,
             invitation_only: row.invitation_only,
             show_selector_when_single: row.show_selector_when_single,

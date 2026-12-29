@@ -3,6 +3,7 @@
 //! Every instance reads for itself, so instances need neither each other nor a
 //! broker. Every shard has a reader of its own.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,9 @@ const LONGEST_SILENCE: Duration = Duration::from_secs(10);
 #[derive(Clone, Default)]
 pub(crate) struct Journal {
     last_read: Arc<Mutex<Option<Instant>>>,
+    // One schedule read per active universe per wall-clock minute, even
+    // when thousands of windows reach their deadline together.
+    access: Arc<tokio::sync::Mutex<HashMap<i64, (Instant, bool)>>>,
 }
 
 impl Journal {
@@ -29,6 +33,23 @@ impl Journal {
             .lock()
             .expect("journal lock poisoned")
             .is_some_and(|read| read.elapsed() < LONGEST_SILENCE)
+    }
+
+    pub(crate) async fn player_deadline(
+        &self,
+        database: &Database,
+        universe: i64,
+    ) -> Result<Option<Instant>, String> {
+        let mut access = self.access.lock().await;
+        if let Some(&(until, open)) = access.get(&universe) {
+            if Instant::now() < until {
+                return Ok(open.then_some(until));
+            }
+        }
+        let (open, remaining) = database.realtime_play_window(universe).await?;
+        let until = Instant::now() + remaining;
+        access.insert(universe, (until, open));
+        Ok(open.then_some(until))
     }
 
     fn mark(&self) {
@@ -57,6 +78,12 @@ pub(crate) async fn read_journal(
                 }
                 failing = false;
                 if !events.is_empty() {
+                    for event in &events {
+                        if let platform_db::LiveAudience::Universe { universe_id } = &event.audience
+                        {
+                            journal.access.lock().await.remove(universe_id);
+                        }
+                    }
                     hub.deliver(events, queue_capacity);
                 }
             }

@@ -141,9 +141,11 @@ const VISIBLE_GROUPS: &str =
     "SELECT acs.id, acs.universe_id, acs.status, acs.target_kind, acs.target_galaxy,
         acs.target_system, acs.target_position, acs.max_participants,
         unix_seconds(acs.rendezvous_at) AS arrives_at,
-        unix_seconds(clock_timestamp()) AS now,
+        unix_seconds(statement_timestamp()) AS now,
+        unix_seconds(play_unpaused_deadline(u.play_hours,statement_timestamp(),acs.rendezvous_at)) AS virtual_arrival,
+        (u.play_hours->>'pauseGameplay') IS NOT DISTINCT FROM 'true' AS paused_clock,
         own.id IS NOT NULL AS is_member
-    FROM acs_groups AS acs
+    FROM acs_groups AS acs JOIN universes u ON u.id=acs.universe_id
     LEFT JOIN acs_group_members AS own ON own.group_id = acs.id AND own.user_id = $2
     WHERE acs.universe_id = $1 AND acs.rendezvous_at IS NOT NULL
       AND (own.id IS NOT NULL OR EXISTS (
@@ -618,6 +620,20 @@ async fn view_group(
     } else {
         Vec::new()
     };
+    let latest = latest_arrival(row.get("virtual_arrival"), now, percent);
+    let latest_arrival_unix = if row.get::<_, bool>("paused_clock") {
+        client
+            .query_one(
+                "SELECT unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),
+             to_timestamp($3::bigint))) FROM universes WHERE id=$1",
+                &[&row.get::<_, i64>("universe_id"), &now, &latest],
+            )
+            .await
+            .map_err(map_fleet_db_error)?
+            .get(0)
+    } else {
+        latest
+    };
     Ok(AcsGroupView {
         id,
         status: row.get("status"),
@@ -635,7 +651,7 @@ async fn view_group(
         position: row.get("target_position"),
         now_unix: now,
         arrives_at_unix: arrives_at,
-        latest_arrival_unix: latest_arrival(arrives_at, now, percent),
+        latest_arrival_unix,
         max_participants: row.get("max_participants"),
         members,
         invitations,

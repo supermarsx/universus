@@ -81,6 +81,17 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .field-row > strong { grid-column: 1 / -1; }
 .field-row > button { justify-self: end; min-height: 2.5rem; }
 .field-group > button { justify-self: start; }
+#edit-playHours, .play-window { min-inline-size: 0; }
+.play-editor, [data-windows], .play-window { display: grid; gap: .75rem; min-inline-size: 0; }
+.play-editor input:not([type="checkbox"]) { display: block; min-inline-size: 0; max-inline-size: 100%; }
+.play-window { padding: .8rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--deck); }
+.play-days, .play-times { display: flex; flex-wrap: wrap; gap: .4rem; align-items: end; }
+.play-times label { flex: 1 1 7rem; min-inline-size: 0; }
+.play-times input { width: 100%; }
+.play-days label, .stacked-form .play-enabled { display: flex; align-items: center; gap: .45rem; color: var(--text); cursor: pointer; }
+.play-days label { flex: 1 0 auto; justify-content: center; padding: .42rem; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); }
+.play-days label:has(:checked) { border-color: var(--ice); }
+[data-hours-preview] { white-space: pre-line; overflow-wrap: anywhere; }
 .comparison { width: 100%; }
 .comparison th[scope="row"] { text-align: start; font-weight: 550; }
 .comparison :is(td, th) { vertical-align: top; overflow-wrap: anywhere; }
@@ -149,6 +160,13 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .facts > div { border-bottom: 1px solid var(--line); }
 .facts dd { font-size: var(--text-m); text-align: end; overflow-wrap: anywhere; min-width: 0; }
 /* Keep the stock and inventory columns aligned as details open. */
+.planet-editor { display: grid; gap: var(--space-3); min-width: 0; }
+.planet-editor-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.planet-editor-heading h3 { margin: 0; overflow-wrap: anywhere; scroll-margin-block-start: 6rem; }
+.planet-editor-heading .icon { color: var(--ice); vertical-align: middle; }
+.planet-editor .facts { margin: 0; padding: var(--space-3); border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); }
+.planet-editor .colonies { min-width: 0; }
+.colonies [data-act="planet-detail"] { display: block; margin-block-start: .55rem; color: var(--ice); }
 .colonies { container-type: inline-size; }
 .colonies table { table-layout: fixed; }
 .colonies table caption { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }

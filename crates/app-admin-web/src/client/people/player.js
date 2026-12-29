@@ -27,7 +27,79 @@
     return tools ? `<div class="button-row">${tools}</div>` : nothing;
   }
 
-  function colonyTable(row, own) {
+  const PLANET_TYPES = ['rocky','lava','sulfur','clouded','desert','carbon','temperate','eyeball','city','ocean','ice','exotic','ice-giant','gas-giant'];
+  const planetLabel = type => texts[`people.world.${type}`] || pretty(type);
+  function planetMetadata(site) {
+    return { name: site.name, diameter: site.diameter, fieldsBase: site.fields_base,
+      temperatureMin: site.temperature_min, temperature: site.temperature, planetType: site.planet_type };
+  }
+
+  function editPlanet(row, site) {
+    if (!site || !row.planets.includes(site) || !can('game:resources') || (row.id === ownId && !mayGrantSelf(row))) return null;
+    const expected = planetMetadata(site);
+    const numberField = (name, label, min, max) => ({ name, label, required:true, type:'number', value:String(expected[name]),
+      attributes: `min="${min}" max="${max}" step="1"` });
+    const read = values => ({ name: values.name.value.trim(), diameter: Number(values.diameter.value),
+      fieldsBase: Number(values.fieldsBase.value), temperatureMin: Number(values.temperatureMin.value),
+      temperature: Number(values.temperature.value), planetType: values.planetType.value });
+    const fields = [
+      { name: 'name', label:t('people.editor.name'), value:expected.name, required:true, attributes:'maxlength="32"' },
+      { name: 'planetType', label:t('people.editor.type'), value:expected.planetType, required:true,
+        options: [['', t('people.editor.choose')], ...PLANET_TYPES.map(type => [type, planetLabel(type)])] },
+      numberField('diameter', t('people.editor.diameter'), 1000, 200000),
+      numberField('fieldsBase', t('people.editor.fields'), 1, 1000),
+      numberField('temperatureMin', t('people.editor.min'), -273, 500),
+      numberField('temperature', t('people.editor.max'), -273, 500)
+    ];
+    return change(`/api/admin/planets/${site.id}/edit`, {
+      title:t('people.editor.properties'), confirm:t('people.editor.save'), fields, shardId:row.shardId,
+      target:`${player(row.id, row.username)} &middot; ${siteName(site)}`,
+      effect(form) {
+        const values = read(form.elements);
+        const label = (name, value) => name === 'planetType' && value ? planetLabel(value) : value;
+        const changes = fields.filter(f => values[f.name] !== expected[f.name]).map(({ name, label: title }) =>
+          `${title} · ${label(name, expected[name])} → ${label(name, values[name])}`);
+        return [t('people.editor.effect'), ...changes].join(' · ');
+      },
+      wire(form) {
+        const controls = form.elements;
+        const validate = () => {
+          const values = read(controls);
+          controls.name.setCustomValidity(values.name ? '' : t('people.editor.name'));
+          controls.temperature.setCustomValidity(values.temperatureMin > values.temperature ? t('people.editor.range') : '');
+          $('button[type="submit"]', form).disabled = !fields.some(({name}) => values[name] !== expected[name]);
+        };
+        form.addEventListener('input', validate);
+        form.addEventListener('change', validate);
+        validate();
+      },
+      body: ({ values }) => ({ userId: row.id, expected, metadata: read(values) })
+    });
+  }
+
+  function planetDetail(row, site) {
+    const moons = row.moons.filter(moon => moon.planet_id === site.id);
+    const orders = (row.orders || []).filter(order => order.moonId ? moons.some(moon => moon.id === order.moonId) : order.planetId === site.id);
+    const metadata = planetMetadata(site);
+    const action = can('game:resources') ? button('planet-metadata', t('people.editor.properties'), { id:site.id, about:site.name, tone:'primary' }) : '';
+    const display = value => value == null ? nothing : escapeHtml(formatNumber(value));
+    const details = facts([
+      [t('people.editor.type'), metadata.planetType ? escapeHtml(planetLabel(metadata.planetType)) : nothing],
+      [t('people.editor.diameter'), display(metadata.diameter)], [t('people.editor.fields'), display(metadata.fieldsBase)],
+      [t('people.editor.min'), display(metadata.temperatureMin)], [t('people.editor.max'), display(metadata.temperature)]
+    ]);
+    const local = { ...row, planets:[site], moons, orders };
+    return `<section class="planet-editor" aria-labelledby="planet-editor-title">
+      <div class="planet-editor-heading"><h3 id="planet-editor-title" tabindex="-1">${icon('planet')} ${siteName(site)}</h3>
+        ${button('planet-list',t('people.editor.back'),{id:site.id})}</div>
+      ${details}
+      <div class="button-row">${action}</div>
+      ${colonyTable(local, false, true)}
+      ${orders.length ? playerOrders(local, false) : ''}
+    </section>`;
+  }
+
+  function colonyTable(row, own, detail = false) {
     const { planets, moons } = row;
     // Keep each moon under its parent. A partial response still shows unpaired moons.
     const rows = [];
@@ -45,7 +117,8 @@
       { label: t('people.colonies.site'), html: ({ site, moon, planet }) => {
         const type = moon ? 'people.moon' : 'people.planet';
         return `<span class="colony-name${moon ? ' is-moon' : ''}">${icon(moon ? 'moons' : 'planet')} ${written(site.name || t(type))}</span>
-          <span class="row-note">${say(type)} #${escapeHtml(String(site.id))}</span>${planet ? `<span class="colony-place">${place(planet)}</span>` : ''}`;
+          <span class="row-note">${say(type)} #${escapeHtml(String(site.id))}</span>${planet ? `<span class="colony-place">${place(planet)}</span>` : ''}
+          ${!detail && !own && !moon && (can('game:resources') || can('user:write')) ? button('planet-detail', t('people.editor.edit'), { id:site.id, about:site.name }) : ''}`;
       } },
       { label: t('people.resources'), html: ({ site }) => `<ul class="colony-stock">${[...RESOURCES, ...(site.energy != null ? ['energy'] : [])].map(key =>
         `<li class="resource-${key}">${icon(key)}<span class="sr-only">${say('shell.resource.' + key)}</span>${escapeHtml(formatNumber(Math.floor(numeric(site[key]))))}</li>`
@@ -263,7 +336,11 @@
       if (can('payments:refund')) allowed.push('dark-matter', 'gift');
       if (mayGiveShopItem()) allowed.push('shop-grant');
     }
-    return Object.fromEntries(allowed.map(name => [name, actions[name]]));
+    if (mayGrantSelf(row) && (can('game:resources') || can('user:write'))) {
+      allowed.push('planet-detail', 'planet-list');
+      if (can('game:resources')) allowed.push('planet-metadata');
+    }
+    return Object.fromEntries(allowed.filter(name => actions[name]).map(name => [name, actions[name]]));
   }
 
   // The same limits, review steps and audit reason apply to both directions.
@@ -386,7 +463,7 @@
   });
 
   async function showPlayer(root, id) {
-    let tab = 'colonies';
+    let tab = 'colonies', selectedPlanet;
     async function load() {
       loading(root, t('people.loading'));
       let row;
@@ -414,7 +491,7 @@
         ${row.isBot && !own && can('bot:manage') ? '<div data-player-bot></div>' : ''}
         ${tools}${playerChecks(row)}
         <section class="panel">${tabbed(t('people.parts'), [
-          ['colonies', t('people.colonies'), colonyTable(row, readOnly)],
+          ['colonies', t('people.colonies'), '<div data-colony-view></div>'],
           ['work', t('people.work'), `${dataTable({
             caption: t('people.fleets'), rows: row.fleets, empty: t('people.fleets.none'), columns: [
               { label: t('people.fleet'), value: (item) => `${pretty(item.missionType)} ${item.fleetId}` },
@@ -431,6 +508,17 @@
           can('security:manage') && ['tokens', t('watch.tokens.title'), '<div data-tokens></div>']
         ], tab)}</section>`;
       wireTabs($('[role="tablist"]', root), (chosen) => { tab = chosen.dataset.tab; });
+      function showColonies(target, focus) {
+        const host = $('[data-colony-view]', root);
+        const chosen = !readOnly && (can('game:resources') || can('user:write')) && row.planets.find(item => item.id === target);
+        selectedPlanet = chosen?.id;
+        host.innerHTML = chosen ? planetDetail(row, chosen) : colonyTable(row, readOnly);
+        if (focus) {
+          const destination = chosen ? $('#planet-editor-title', host) : $(`[data-act="planet-detail"][data-id="${focus}"]`, host);
+          destination?.focus();
+        }
+      }
+      showColonies(selectedPlanet, selectedPlanet && tab === 'colonies' ? selectedPlanet : null);
       const site = (pressed) => (pressed.dataset.value === 'moon' ? row.moons : row.planets).find((item) => String(item.id) === pressed.dataset.id);
       const after = async (changed, text) => {
         if (!changed) return;
@@ -475,6 +563,9 @@
           else done(t('people.gift.done'));
           await load();
         },
+        'planet-detail': pressed => showColonies(Number(pressed.dataset.id), true),
+        'planet-list': () => showColonies(null, selectedPlanet),
+        'planet-metadata': async pressed => after(await editPlanet(row, site(pressed)), t('people.editor.done')),
         resources: async (pressed) => after(await changeResources(row, site(pressed), pressed.dataset.value), t('people.changed')),
         units: async (pressed) => after(await changeUnits(row, site(pressed), pressed.dataset.value), t('people.changed')),
         'queue-building': async (pressed) => after(await queueBuilding(row, site(pressed), pressed.dataset.value), t('people.changed')),

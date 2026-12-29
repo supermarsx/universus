@@ -1,4 +1,10 @@
 {
+  "public.rules.play_hours": "Play hours",
+  "public.rules.progression": "While closed",
+  "public.rules.paused": "Production, queues and flights pause",
+  "public.rules.running": "Production, queues and flights continue",
+  "public.rules.next_open": "Next opening (local time)",
+  "public.register.scheduled": "Account created.",
   "public.intro.upcoming": "Upcoming launches",
   "public.intro.latest": "Newest universe",
   "public.intro.created": "Created",

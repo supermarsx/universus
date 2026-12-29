@@ -228,10 +228,11 @@ async fn no_route_of_play_is_open_while_the_universe_is_not() {
                 || matches!(rule.policy, ActorPolicy::SelfOrAdminPath { .. })
         })
         // Signing in and out, privacy requests, the list that shows the state,
-        // the access of apps and the account itself.
+        // the access of apps, membership billing and the account itself.
         .filter(|rule| {
             ![
                 "/api/auth/",
+                "/api/funding",
                 "/api/mcp/tokens",
                 "/api/privacy/",
                 "/api/universe",
@@ -326,6 +327,100 @@ async fn registration_rules_are_effective_public_gameplay_values_only() {
         assert!(world.get("seed").is_none());
         assert!(!world.to_string().contains("hidden-token"));
     }
+}
+
+#[tokio::test]
+async fn weekly_play_hours_gate_login_and_sessions_but_leave_account_rights_open() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let staff = sign_in(&db, "Boss", "superadmin").await;
+    let actor = visitor();
+    let sql = db.client().await;
+    let row = sql
+        .query_one(
+            "SELECT extract(isodow FROM day)::int,
+                extract(epoch FROM (day + time '08:15') AT TIME ZONE 'UTC')::bigint
+         FROM (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date + 3 AS day) d",
+            &[],
+        )
+        .await
+        .unwrap();
+    let day: i32 = row.get(0);
+    let next: i64 = row.get(1);
+    let schedule =
+        json!({"timeZone":"UTC","windows":[{"days":[day],"start":"08:15","end":"10:30"}]});
+    sql.execute(
+        "UPDATE universes SET play_hours=$1 WHERE id=1",
+        &[&schedule],
+    )
+    .await
+    .unwrap();
+    let (status, summary) = call(&app, "GET", "/api/universe", &actor, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let world = &summary["data"][0];
+    assert_eq!(world["playHours"], schedule);
+    assert_eq!(world["nextOpenAt"], next);
+    assert_eq!(world["registrationOpen"], true);
+
+    let send = |body| call(&app, "POST", "/api/auth/register", &actor, Some(body));
+    let (status, answer) =
+        platform_testkit::solving_challenges(registration("Orbit", Some(1)), send).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["data"]["registered"], true);
+    assert!(answer["data"].get("sessionId").is_none());
+    assert_eq!(answer["data"]["nextOpenAt"], next);
+    assert!(answer["data"].get("token").is_none());
+    assert!(answer["data"].get("refreshToken").is_none());
+    let login = json!({"email":"orbit@example.com","password":PASSWORD});
+    for (method, path, user, body) in [
+        ("POST", "/api/auth/login", &actor, Some(login.clone())),
+        ("GET", "/api/planets", &ada, None),
+        ("GET", "/api/galaxy", &ada, None),
+        ("POST", "/api/fleet/send", &ada, Some(json!({}))),
+    ] {
+        let (status, answer) = call(&app, method, path, user, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(answer["code"], "universe_outside_hours", "{path}");
+        assert_eq!(answer["nextOpenAt"], next, "{path}");
+    }
+    let count: i64 = sql
+        .query_one(
+            "SELECT COUNT(*) FROM auth_sessions AS s JOIN users AS u ON u.id=s.user_id
+             WHERE u.username='Orbit'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 0);
+    for path in [
+        "/api/auth/me",
+        "/api/auth/sessions",
+        "/api/privacy/requests",
+        "/api/privacy/consents",
+        "/api/funding",
+    ] {
+        let (status, _) = call(&app, "GET", path, &ada, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+    assert_eq!(
+        call(&app, "GET", "/api/planets", &staff, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    // Reopen with an active schedule, keeping the original session alive.
+    let all_day = json!({"timeZone":"UTC","windows":[{"days":[1,2,3,4,5,6,7],"start":"00:00","end":"24:00"}]});
+    sql.execute("UPDATE universes SET play_hours=$1 WHERE id=1", &[&all_day])
+        .await
+        .unwrap();
+    assert_eq!(
+        call(&app, "GET", "/api/planets", &ada, None).await.0,
+        StatusCode::OK
+    );
+    let (status, answer) = call(&app, "POST", "/api/auth/login", &actor, Some(login)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(answer["data"]["sessionId"].is_string());
 }
 
 #[tokio::test]

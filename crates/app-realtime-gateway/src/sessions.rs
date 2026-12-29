@@ -91,6 +91,16 @@ pub(crate) async fn upgrade(
     if !upgrade_origin_allowed(&headers, source) {
         return auth_failure(StatusCode::FORBIDDEN, "Forbidden origin");
     }
+    if let Err(denial) = play_deadline(&state, &shard_id, &user).await {
+        return if denial == Some(OUTSIDE_HOURS) {
+            auth_failure(StatusCode::FORBIDDEN, "Outside universe play hours")
+        } else {
+            auth_failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Live updates are unavailable",
+            )
+        };
+    }
     websocket
         .max_message_size(MAX_INBOUND_MESSAGE_BYTES)
         .max_frame_size(MAX_INBOUND_MESSAGE_BYTES)
@@ -263,6 +273,7 @@ type CloseReason = (u16, &'static str);
 /// The window checks its session and signs out if that is over.
 const SESSION_ENDED: CloseReason = (close_code::POLICY, "session ended");
 /// The others make the window connect again.
+const OUTSIDE_HOURS: CloseReason = (close_code::AGAIN, "outside universe play hours");
 const SESSION_UNKNOWN: CloseReason = (close_code::AGAIN, "session cannot be checked");
 const TOO_SLOW: CloseReason = (close_code::AGAIN, "outbound backpressure");
 const EVENTS_UNAVAILABLE: CloseReason = (close_code::AGAIN, "live updates unavailable");
@@ -273,6 +284,36 @@ const MALFORMED: CloseReason = (close_code::POLICY, "too many malformed frames")
 
 /// Why a connection ends: with a reason for the client, or because it is gone.
 type Ending = Option<CloseReason>;
+
+async fn play_deadline(
+    state: &AppState,
+    shard_id: &str,
+    user: &platform_auth::AuthUser,
+) -> Result<Option<Instant>, Ending> {
+    if user.role != "player" || state.shards.is_none() {
+        return Ok(None);
+    }
+    let universe = user.universe_id.ok_or(Some(EVENTS_UNAVAILABLE))?;
+    let journal = state
+        .journals
+        .get(shard_id)
+        .ok_or(Some(EVENTS_UNAVAILABLE))?;
+    let shard = state
+        .shards
+        .as_ref()
+        .and_then(|shards| shards.shards().iter().find(|s| s.shard_id() == shard_id))
+        .ok_or(Some(EVENTS_UNAVAILABLE))?;
+    match tokio::time::timeout(
+        CHECK_LIMIT,
+        journal.player_deadline(shard.database(), universe),
+    )
+    .await
+    {
+        Ok(Ok(Some(until))) => Ok(Some(until)),
+        Ok(Ok(None)) => Err(Some(OUTSIDE_HOURS)),
+        _ => Err(Some(EVENTS_UNAVAILABLE)),
+    }
+}
 
 struct Outgoing(SplitSink<WebSocket, Message>);
 
@@ -356,6 +397,7 @@ impl Connection<'_> {
         // What ended the session after the first check, but before this
         // connection was known, asked nobody to look again.
         self.check().await?;
+        let mut play_until = play_deadline(self.state, self.shard_id, self.user).await?;
         outgoing
             .frame(&ServerFrame::Ready {
                 connection_id: handle.id,
@@ -391,6 +433,9 @@ impl Connection<'_> {
                     }
                     if control.spread_checks != spread_checks {
                         spread_checks = control.spread_checks;
+                        // Pause deliveries until a changed weekly policy has
+                        // been checked. The heavier session checks stay spread.
+                        play_until = play_deadline(self.state,self.shard_id,self.user).await?;
                         let turn = Instant::now()
                             + Duration::from_millis(self.id.wrapping_mul(619) % SPREAD_MILLIS);
                         ends_at = Some(ends_at.map_or(turn, |end| end.min(turn)));
@@ -400,6 +445,9 @@ impl Connection<'_> {
                         self.check().await?;
                         ends_at = session_end(self.state, self.claims).await;
                     }
+                }
+                () = reached(play_until) => {
+                    play_until=play_deadline(self.state,self.shard_id,self.user).await?;
                 }
                 () = reached(ends_at) => {
                     self.check().await?;
