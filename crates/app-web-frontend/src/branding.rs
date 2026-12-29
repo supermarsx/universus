@@ -32,8 +32,10 @@ struct Style {
     js: String,
 }
 
+type CachedStyle = Option<(Instant, Arc<Style>)>;
+
 #[derive(Clone, Default)]
-pub(crate) struct Cache(Arc<Mutex<Option<(Instant, Arc<Style>)>>>);
+pub(crate) struct Cache(Arc<Mutex<CachedStyle>>);
 impl Cache {
     async fn load(&self, state: &AppState) -> Arc<Style> {
         let mut slot = self.0.lock().await;

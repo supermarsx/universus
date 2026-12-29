@@ -214,7 +214,8 @@ try {
         ) | Out-Null
         $ready = $false
         for ($attempt = 0; $attempt -lt 60; $attempt++) {
-            & docker exec $seedContainer pg_isready -U $postgresUser -d $postgresDb *> $null
+            # The temporary server for initdb accepts Unix sockets only. Wait for the final server.
+            & docker exec $seedContainer pg_isready -h 127.0.0.1 -U $postgresUser -d $postgresDb *> $null
             if ($LASTEXITCODE -eq 0) {
                 $ready = $true
                 break

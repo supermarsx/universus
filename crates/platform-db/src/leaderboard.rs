@@ -140,6 +140,7 @@ pub struct PlayerProfileRow {
 /// The player's own account, for `/api/users/me`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnAccountRow {
+    pub galaxy_shape: String,
     pub quick_start: serde_json::Value,
     pub review_mode: String,
     pub can_review_player: bool,
@@ -525,6 +526,8 @@ impl Database {
         let row = client
             .query_opt(
                 "SELECT account.id, account.universe_id, account.username, account.email, account.badge_visibility,
+                    COALESCE(scope.game_settings->>'gameplay.galaxy_shape',
+                        (SELECT current_value FROM config_parameters WHERE parameter_key='gameplay.galaxy_shape' AND retired_at IS NULL),'flocculent') AS galaxy_shape,
                     jsonb_build_object('seen',account.quick_start_seen,
                         'enabled',COALESCE(scope.game_settings->>'navigation.quick_start_enabled',
                             (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.quick_start_enabled' AND retired_at IS NULL),'false')='true',
@@ -553,6 +556,7 @@ impl Database {
         Ok(row.map(|row| {
             let held: Vec<String> = row.get("own_permissions");
             OwnAccountRow {
+                galaxy_shape: row.get("galaxy_shape"),
                 quick_start: row.get("quick_start"),
                 review_mode: row.get("review_mode"),
                 can_review_player: platform_auth::Permission::UserRead.granted_by(&held),

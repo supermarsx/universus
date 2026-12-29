@@ -22,6 +22,27 @@ async fn admin(database: &Database) -> i32 {
 }
 
 #[tokio::test]
+async fn galaxy_shape_inherits_until_overridden() {
+    let site = TestDatabase::create().await;
+    let db = site.database();
+    let editor = admin(&db).await;
+    let key = "gameplay.galaxy_shape";
+    assert!(db
+        .universe_settings(1)
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| r.key == key));
+    let shape = || async { db.own_account(editor).await.unwrap().unwrap().galaxy_shape };
+    assert_eq!(shape().await, "flocculent");
+    assert!(db.set_setting(key, "unknown", editor, None).await.is_err());
+    db.set_setting(key, "observed", editor, None).await.unwrap();
+    assert_eq!(shape().await, "observed");
+    site.client().await.execute("UPDATE universes SET game_settings=jsonb_set(game_settings, '{gameplay.galaxy_shape}', to_jsonb('barred'::text)) WHERE id=1", &[]).await.unwrap();
+    assert_eq!(shape().await, "barred");
+}
+
+#[tokio::test]
 async fn funding_controls_are_explicit_and_validated() {
     let site = TestDatabase::create().await;
     let db = site.database();

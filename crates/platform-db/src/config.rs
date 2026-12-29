@@ -17,6 +17,19 @@ mod funding;
 pub(crate) use funding::load as load_funding_settings;
 pub use funding::{FundingLink, FundingSettings};
 mod universe;
+
+const GALAXY_SHAPES: &[&str] = &[
+    "flocculent",
+    "spiral",
+    "barred",
+    "elliptical",
+    "irregular",
+    "lenticular",
+    "ring",
+    "interacting",
+    "polar",
+    "observed",
+];
 pub use universe::event_eligible;
 pub(crate) use universe::{apply_universe_setting, validate_event_rules};
 
@@ -1188,6 +1201,9 @@ async fn change_one(
         return Err(refused(
             "use comma-separated two-letter country codes".into(),
         ));
+    }
+    if key == "gameplay.galaxy_shape" && !GALAXY_SHAPES.contains(&new_value.as_str()) {
+        return Err(refused("unknown galaxy shape".into()));
     }
     if key == "chat.floating_position" && !crate::CHAT_POSITIONS.contains(&new_value.as_str()) {
         return Err(refused("must be left or right".into()));

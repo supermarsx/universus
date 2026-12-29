@@ -38,7 +38,22 @@
 .play-note.is-good { color: var(--good); }
 .big-number { font-size: 1.5rem; font-stretch: var(--wide); font-weight: 560; line-height: 1.3; }
 .field-share { font-size: .82em; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fields-panel .field-share { font-size: .65em; }
+.play-top > :is(.fields-panel, .production-summary) {
+  min-width: 0; align-self: start; padding: .8rem 1rem; overflow-wrap: anywhere;
+}
+.play-top > :is(.fields-panel, .production-summary) > h2 {
+  margin: 0; font-size: 1rem; line-height: 1.3;
+}
+.fields-panel { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .75rem; }
+.fields-panel .big-number {
+  margin: 0 0 0 auto; font-size: 1rem; font-weight: 650;
+  font-variant-numeric: tabular-nums; color: var(--ice);
+}
+.fields-panel .field-share { font-size: .8125rem; }
+.fields-panel .big-number + progress { flex-basis: 100%; margin: 0; height: .3rem; border-radius: .2rem; }
+.fields-panel .field-hint { margin: 0; line-height: 1.35; }
+.fields-panel.is-full .big-number, .fields-panel.is-full .field-hint { color: var(--warn); }
+.fields-panel.is-full progress { --tone: var(--warn); }
 .big-number + progress { height: .375rem; margin-block: var(--space-2); }
 .idle { color: var(--muted); }
 .panel h3 { margin-block: var(--space-4) var(--space-2); }
@@ -704,17 +719,23 @@ td .storage-line { min-width: 6.5rem; }
 }
 /* Independent controls share an edge. Price hints belong only to Build. */
 .building-actions { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: 2.75rem; }
-.production-summary dl { display: grid; gap: .45rem; margin-block: .75rem; }
-.production-summary dl div, .production-summary dt { display: flex; gap: .5rem; align-items: center; }
+.production-summary dl {
+  display: grid; gap: .3rem; margin-block: .6rem;
+  font-size: .875rem; line-height: 1.35;
+}
+.production-summary dl div, .production-summary dt { display: flex; gap: .45rem; align-items: center; }
+.production-summary dt { min-width: 0; }
+.production-summary dt .icon { width: 1rem; height: 1rem; flex: none; }
 .production-summary dl div { justify-content: space-between; }
-.production-summary dd { margin: 0; font-variant-numeric: tabular-nums; }
-.production-summary button { width: 100%; }
+.production-summary dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; color: var(--ice); }
+.production-summary button { width: 100%; white-space: normal; }
+@media (pointer: coarse) { .production-summary button.compact-button { min-height: 2.75rem; } }
 @media (min-width: 48rem) {
   .building-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .building-summary > :first-child { grid-column: 1 / -1; }
 }
 @media (min-width: 68rem) {
-  .building-summary { grid-template-columns: minmax(0, 1.3fr) minmax(14rem, 1fr) minmax(13rem, 1fr); }
+  .building-summary { grid-template-columns: minmax(0, 1.55fr) minmax(14rem, 1.05fr) minmax(12rem, .9fr); }
   .building-summary > :first-child { grid-column: auto; }
 }
 dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
@@ -855,6 +876,16 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
   .building-window > h3 { clear: both; padding-block-start: .5rem; }
 }
 
+.defence-board { align-items: start; }
+.defence-inventory { min-width: 0; padding: .8rem; }
+.defence-inventory ul { list-style: none; padding: 0; margin: .4rem 0; }
+.defence-inventory li { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: .55rem; padding: .2rem 0; font-size: var(--text-s); overflow-wrap: anywhere; }
+.defence-inventory li + li { border-top: 1px solid var(--line); }
+.defence-inventory .queue-portrait { width: 1.8rem; height: 1.8rem; margin: 0; }
+.defence-inventory strong, .defence-inventory dd { font-variant-numeric: tabular-nums; color: var(--ice); }
+.defence-inventory .unit-summary { margin: 0; padding-bottom: 0; border-bottom: 0; grid-template-columns: 1fr; }
+.defence-inventory .unit-summary > div { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.defence-inventory .unit-summary dd { margin: 0; }
 .unit-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4rem; border-block: 1px solid var(--line); padding-block: .45rem; }
 .unit-summary dt { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
 .unit-summary dd { margin: .15rem 0 0; font-variant-numeric: tabular-nums; font-size: var(--text-s); }

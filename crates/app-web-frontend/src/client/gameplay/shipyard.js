@@ -7,13 +7,27 @@
     action: () => ({ path: '/fleet', label: t('gameplay.overview.send_fleet') })
   });
   const loadDefences = (root) => loadUnits(root, {
-    show: DEFENCES, held: (planet) => planet.defences,
+    inventory: defenceInventory, show: DEFENCES, held: (planet) => planet.defences,
     title: () => t('gameplay.shipyard.defences'), empty: () => t('gameplay.shipyard.defence_queue_empty'),
     note: () => `<aside class="forecast-notice" data-silo-notice role="note">${icon('missiles')}
       <p>${escapeHtml(t('gameplay.shipyard.silo_note'))} <a href="/missiles">${escapeHtml(t('page.missiles'))}</a></p>
       <div><button type="button" class="secondary compact-button" data-dismiss="once">${escapeHtml(t('forecast.build.once'))}</button>
       ${meta('staff-view') ? '' : `<button type="button" class="link-button" data-dismiss="always">${escapeHtml(t('forecast.build.always'))}</button>`}</div></aside>`
   });
+
+  function defenceInventory(held, options) {
+    const keys = DEFENCES.filter(key => held.get(key) > 0);
+    const count = keys.reduce((n, key) => n + held.get(key), 0);
+    const rows = keys.map(key => `<li>${queuePortrait({ shipType: key })}<span>${thingLink('u-' + key, unitName(key))}</span><strong>${formatNumber(held.get(key))}</strong></li>`);
+    const totals = keys.length && combatFields.map(([field, name]) => {
+      const total = keys.reduce((n, key) => n + held.get(key) * options.get(key)?.stats?.[field], 0);
+      return `<div><dt>${statLabel(field, name)}</dt><dd>${Number.isFinite(total) ? statNumber(total) : '–'}</dd></div>`;
+    });
+    return `<section class="panel defence-inventory">
+      <div class="panel-heading"><h2>${escapeHtml(t('gameplay.shipyard.installed'))}</h2><span class="count-badge">${formatNumber(count)}</span></div>
+      ${keys.length ? `<ul>${rows.join('')}</ul><dl class="unit-summary">${totals.join('')}</dl>` : emptyState(t('gameplay.shipyard.no_defences'))}
+    </section>`;
+  }
 
   async function loadUnits(root, view) {
     const reload = () => loadUnits(root, view);
@@ -42,8 +56,9 @@
       const locked = view.show.filter((key) => byKey.get(key)?.available === false && nodes.has(key));
       const tabs = [['units', view.title()], ['bulk', t('social.bulk.title')]];
       const chosen = wantedTab(root, tabs);
+      const orders = queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) });
       orderBoard(root, planet.id, `
-        ${queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) })}
+        ${view.inventory ? `<div class="play-top defence-board">${orders}${view.inventory(held, byKey)}</div>` : orders}
         ${preferences && preferences.value?.showSiloNotice !== false ? view.note() : ''}
         ${tabStrip(view.title(), tabs, chosen)}
         ${tabPanel('units', chosen, `        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0, { queue, builds })).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>

@@ -58,7 +58,7 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
   await page.size(1024, 800);
   await page.js(`(async () => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    document.body.innerHTML = '<select id="galaxy-shape"></select><form id="galaxy-controls"><input name="galaxy"><input name="system"></form>' +
+    document.body.innerHTML = '<output id="galaxy-shape"></output><form id="galaxy-controls"><input name="galaxy"><input name="system"></form>' +
       '<div class="map-frame">${map.match(/<canvas id="system-map".*?<\/button>/)[0]}</div>' +
       ['galaxy-prev','galaxy-next','galaxy-own','star-choice','panel-colonies','galaxy-status','system-list','slot-choice'].map(id => '<div id="'+id+'"></div>').join('');
     const texts = ${read('locales/en-US/gameplay.json')};
@@ -67,6 +67,7 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
     const $=(key,root=document)=>root.querySelector(key), $$=(key,root=document)=>[...root.querySelectorAll(key)];
     const wireTabs=()=>{}, playerName=String, daytime={ look:()=> 'day' }, safeAssetPath=()=>null;
     const tipText=()=>'';
+    ${read('src/client/social/shared.js').match(/  function reportFlag[^]*?\n  }/)[0]}
     const dataTable=({rows,columns})=>rows.map(r=>columns.map(c=>c.html(r)).join('')).join('');
     const realtime={on(fn){window.news=fn; return ()=>{};}}, windowHistory={replaceState(){}};
     const galaxies=[{galaxy:1,systems:3,stars:'GGG'}];

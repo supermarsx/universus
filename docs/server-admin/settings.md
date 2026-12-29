@@ -39,6 +39,14 @@ Open **Game settings → Security / scanner protection** for probe, client, unus
 
 **Game settings → AI assistants** separates guide questions from optional staff opinions. Configure provider connections on the host. Select model identifiers and lower timeouts or budgets in Admin. HelpBot returns published guide passages and staff remain responsible for reviewing suspected cheating. Computer players use a separate strategy engine.
 
+## Galaxy shape
+
+In **Game settings → Gameplay → Galaxy shape**, choose the server default or edit a universe to override it. Reset the universe value to inherit future server changes. The default is **Flocculent spiral** for every galaxy. A fixed shape uses the selected type throughout that universe. The shape only changes the map. System numbers, distances and flight times stay the same.
+
+**Observed mix** assigns a shape from the universe ID and galaxy number. Everyone sees the same map, even after a restart. The percentage beside the shape is its probability across many maps. A small universe may contain several similar galaxies.
+
+The mix uses the 5,836 nearby galaxies in [Ann et al., Table 2](https://iopscience.iop.org/article/10.1088/0067-0049/217/2/27). Elliptical and dwarf elliptical galaxies share a renderer. The nine visual styles subdivide those broad groups for gameplay. In particular, the weights for rings, interacting pairs and flocculent spirals are design choices.
+
 ## Flexible shop and limited editions
 
 In Game settings, choose **Flexible shop and limited editions**. Each universe inherits the server defaults until you override them. Reset an override to follow the defaults again.

@@ -385,6 +385,8 @@
   "gameplay.research.unlocked": "Disponível",
   "gameplay.research.no_needs": "Não tem requisitos. Podes começar por aqui.",
   "gameplay.shipyard.ships": "Naves",
+  "gameplay.shipyard.installed": "Defesas do planeta",
+  "gameplay.shipyard.no_defences": "Ainda não há defesas neste planeta.",
   "gameplay.shipyard.defences": "Defesas",
   "gameplay.shipyard.queue": "Ordens do estaleiro",
   "gameplay.shipyard.queue_empty": "O estaleiro está livre. Encomenda naves abaixo.",

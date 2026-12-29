@@ -379,6 +379,8 @@
   "gameplay.research.unlocked": "Verfügbar",
   "gameplay.research.no_needs": "Dafür brauchst du nichts. Du kannst damit anfangen.",
   "gameplay.shipyard.ships": "Schiffe",
+  "gameplay.shipyard.installed": "Planetenverteidigung",
+  "gameplay.shipyard.no_defences": "Hier gibt es noch keine Verteidigungsanlagen.",
   "gameplay.shipyard.defences": "Verteidigung",
   "gameplay.shipyard.queue": "Werftaufträge",
   "gameplay.shipyard.queue_empty": "Die Werft ist frei. Gib unten Schiffe in Auftrag.",

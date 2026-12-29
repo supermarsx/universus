@@ -385,6 +385,8 @@
   "gameplay.research.unlocked": "Disponibile",
   "gameplay.research.no_needs": "Non richiede nulla. Puoi iniziare da qui.",
   "gameplay.shipyard.ships": "Navi",
+  "gameplay.shipyard.installed": "Difese planetarie",
+  "gameplay.shipyard.no_defences": "Nessuna difesa su questo pianeta.",
   "gameplay.shipyard.defences": "Difese",
   "gameplay.shipyard.queue": "Ordini del cantiere",
   "gameplay.shipyard.queue_empty": "Il cantiere è libero. Ordina navi qui sotto.",

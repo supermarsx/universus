@@ -12,7 +12,7 @@ const { forms, galaxyForm, galaxySystems } = new Function(
 test('map shapes keep distinct, stable system targets within the canvas', () => {
   const layouts = new Set();
   for (const [i, shape] of forms.entries()) {
-    assert.equal(galaxyForm(i + 1), shape);
+    assert.equal(galaxyForm(i + 1, 2, shape), shape);
     const points = galaxySystems(1, shape, 499);
     assert.deepEqual(points, galaxySystems(1, shape, 499));
     assert.notDeepEqual(points, galaxySystems(2, shape, 499));
@@ -21,5 +21,21 @@ test('map shapes keep distinct, stable system targets within the canvas', () => 
     layouts.add(JSON.stringify(points));
   }
   assert.equal(layouts.size, 9);
-  assert.equal(galaxyForm(10), galaxyForm(1));
+  assert.equal(galaxyForm(10), 'flocculent');
+  assert.equal(galaxyForm(1, 5, 'bad'), 'flocculent');
+  assert.doesNotMatch(src, /<select id="galaxy-shape"/);
+});
+
+test('observed maps are repeatable and vary across universes with the intended frequencies', () => {
+  const counts = Object.fromEntries(forms.map(key => [key, 0]));
+  const total = 100000;
+  for (let i = 1; i <= total; ++i) {
+    const shape = galaxyForm(1, i, 'observed');
+    assert.equal(shape, galaxyForm(1, i, 'observed'));
+    counts[shape]++;
+  }
+  assert.ok(forms.every(key => counts[key] > 0));
+  assert.ok(Math.abs(counts.barred / total - 1162 / 5836) < .005);
+  assert.ok(Math.abs(counts.irregular / total - 2440 / 5836) < .005);
+  assert.ok(counts.polar < 50);
 });

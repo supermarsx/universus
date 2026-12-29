@@ -193,6 +193,7 @@ mod tests {
             active: true,
         };
         PremiumShopView {
+            flex_shop: Default::default(),
             travel: None,
             paid_boosts: "all".into(),
             requires_two_factor: false,

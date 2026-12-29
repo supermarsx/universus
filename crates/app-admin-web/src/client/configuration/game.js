@@ -19,6 +19,7 @@
   const boostPolicies = ['none', 'officers', 'boosters', 'no_packs', 'all'];
   const boostPolicyLabel = (value) => boostPolicies.includes(value) ? t(`configuration.boosts.${value}`) : '–';
 
+  const galaxyChoices = ['flocculent','spiral','barred','elliptical','irregular','lenticular','ring','interacting','polar','observed'];
   const fundingChoices = {
     'funding.profile': ['standard', 'personal', 'nonprofit'],
     'funding.membership_mode': ['off', 'optional', 'required']
@@ -26,6 +27,7 @@
   const fundingDate = key => ['funding.starts_at', 'funding.ends_at'].includes(key);
   const settingValue = (setting, value) => {
     if (['chat.filter_action', 'chat.floating_position'].includes(setting?.key) && ['hide','refuse','report','left','right'].includes(value)) return t('configuration.settings.chat_' + value);
+    if (setting?.key === 'gameplay.galaxy_shape' && galaxyChoices.includes(value)) return t('configuration.galaxy.' + value);
     if (setting?.key === 'gameplay.paid_boosts') return boostPolicyLabel(value);
     if (value === null || value === undefined) return t('configuration.settings.hidden_value');
     if (setting?.key === 'notifications.browser_min_priority' && browserPriorities.includes(String(value))) {
@@ -77,6 +79,8 @@
       ...base, type: 'text', max: 120, optional: true, hint: setting.description,
       check: value => /^[A-Za-z0-9._:/-]{0,120}$/.test(value) ? '' : t('configuration.ai.identifier')
     };
+    if (setting.key === 'gameplay.galaxy_shape') return { ...base, type: 'choice', hint,
+      options: galaxyChoices.map(value => [value, settingValue(setting, value)]) };
     if (setting.category === 'branding') return brandField(setting, base, hint);
     if (['chat.filter_action', 'chat.floating_position'].includes(setting.key)) return { ...base, type: 'choice', hint,
       options: (setting.key === 'chat.filter_action' ? ['hide', 'refuse', 'report'] : ['left', 'right']).map(value => [value, settingValue(setting, value)]) };
@@ -143,7 +147,7 @@
         setting.name = t(label);
         setting.description = t(label + '_hint');
       }
-      if (browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
+      if (setting.key === 'gameplay.galaxy_shape' || browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);

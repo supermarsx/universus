@@ -86,7 +86,7 @@
     loading(root, t('gameplay.loading'));
     try {
       const { planet, planets } = await chosenPlanet(root);
-      const [galaxies, moons, rules] = await Promise.all([api('/api/galaxy'), api('/api/moons'), jointRules()]);
+      const [galaxies, moons, rules, me] = await Promise.all([api('/api/galaxy'), api('/api/moons'), jointRules(), api('/api/users/me')]);
       pageHead.fill({
         place: planet, action: { path: '/fleet', label: t('gameplay.overview.send_fleet') },
         facts: [['planet', t('gameplay.overview.colonies'), formatNumber(planets.length)], ['moons', t('page.moons'), formatNumber(moons.length)]]
@@ -110,13 +110,13 @@
         <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p>
           <div class="inline-form">
             <label>${escapeHtml(t('gameplay.galaxy.system'))}<select id="star-system" required></select></label>
-            <label>${escapeHtml(t('gameplay.galaxy.shape'))}<select id="galaxy-shape">${GALAXY_FORMS.map(key => `<option value="${key}">${escapeHtml(t(`gameplay.galaxy.form.${key}`))}</option>`).join('')}</select></label>
+            <div class="field"><span>${escapeHtml(t('gameplay.galaxy.shape'))}</span><output id="galaxy-shape"></output></div>
             <div><button type="button" id="star-choice">${escapeHtml(t('gameplay.galaxy.go'))}</button></div>
           </div>
           <div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
         <div id="panel-colonies" role="tabpanel" aria-labelledby="tab-colonies" hidden></div>
         <div id="panel-debris" role="tabpanel" aria-labelledby="tab-debris" hidden></div>`;
-      const map = galaxyPage(root, { planet, planets, moons, galaxies, rules, here: { ...here } });
+      const map = galaxyPage(root, { planet, planets, moons, galaxies, rules, universeId: me.universeId, policy: me.galaxyShape, here: { ...here } });
       root._map = map;
       whenLeft(root, () => map.stop());
       await map.open();
@@ -126,10 +126,34 @@
   }
 
   const GALAXY_FORMS = ['spiral', 'barred', 'elliptical', 'ring', 'irregular', 'lenticular', 'flocculent', 'interacting', 'polar'];
-  const galaxyForm = galaxy => GALAXY_FORMS[(galaxy - 1) % GALAXY_FORMS.length];
+  // Ann et al. (2015), table 2, doi:10.1088/0067-0049/217/2/27.
+  // Keep the 5,836-object sample totals. Dwarf ellipticals share the elliptical
+  // renderer. Reserve rare visual subtypes within spiral and irregular families.
+  const GALAXY_WEIGHTS = {
+    elliptical: 85 + 1093, lenticular: 286,
+    spiral: 489, barred: 1162, flocculent: 210, ring: 12, polar: 1,
+    irregular: 2440, interacting: 58
+  };
+  const GALAXY_TOTAL = Object.values(GALAXY_WEIGHTS).reduce((a, b) => a + b, 0);
+
+  function galaxyForm(galaxy, universeId = 1, policy = 'flocculent') {
+    if (policy !== 'observed') return GALAXY_FORMS.includes(policy) ? policy : 'flocculent';
+    // Stable across sessions, players, language changes and new system discovery.
+    let hash = 2166136261;
+    for (const char of String(universeId) + '/' + galaxy) {
+      hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    }
+    hash = Math.imul(hash ^ (hash >>> 16), 0x7feb352d);
+    hash = Math.imul(hash ^ (hash >>> 15), 0x846ca68b);
+    let draw = ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32 * GALAXY_TOTAL;
+    for (const form of GALAXY_FORMS) {
+      draw -= GALAXY_WEIGHTS[form];
+      if (draw < 0) return form;
+    }
+  }
 
 
-  function galaxyPage(root, { planet, planets, moons, galaxies, rules, here }) {
+  function galaxyPage(root, { planet, planets, moons, galaxies, rules, universeId, policy, here }) {
     let relocation;
     let tags;
     const stopProfile = galaxyProfile(root);
@@ -137,18 +161,15 @@
     const { galaxy: galaxyField, system: systemField } = form.elements;
     const systemMap = systemCanvas($('#system-map', root), (position) => choose(position, true));
     const starMap = starCanvas($('#galaxy-map', root), planets, (system) => { here.system = system; here.position = 0; open(); });
-    const shapes = new Map();
-    const shapeSelect = $('#galaxy-shape', root);
+    const shapeLabel = $('#galaxy-shape', root);
     function drawGalaxy() {
       const about = galaxies.find((item) => item.galaxy === here.galaxy);
-      const shape = shapes.get(here.galaxy) || galaxyForm(here.galaxy);
-      shapeSelect.value = shape;
+      const shape = galaxyForm(here.galaxy, universeId, policy);
+      const frequency = (GALAXY_WEIGHTS[shape] / GALAXY_TOTAL).toLocaleString(document.documentElement.lang || undefined,
+        { style: 'percent', maximumSignificantDigits: 3 });
+      shapeLabel.textContent = t(`gameplay.galaxy.form.${shape}`) + (policy === 'observed' ? ' · ' + frequency : '');
       starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '', shape });
     }
-    shapeSelect.addEventListener('change', () => {
-      shapes.set(here.galaxy, shapeSelect.value);
-      drawGalaxy();
-    });
     const phalanxes = moons.filter((moon) => numeric(moon.buildings?.sensorPhalanx) > 0);
     let view = null;
     let tab = 'system';

@@ -17,6 +17,7 @@ fn keys() -> Vec<&'static str> {
         .filter(|key| !key.starts_with("universe."))
         .chain(super::RELOCATION_KEYS)
         .chain([
+            "gameplay.galaxy_shape",
             "flex_shop.officers",
             "flex_shop.boosters",
             "flex_shop.packs",
@@ -312,6 +313,11 @@ pub(crate) async fn apply_universe_setting(
                 let normalized = SettingRule::from_row(row)
                     .and_then(|rule| rule.accept(value))
                     .map_err(SettingChangeError::Invalid)?;
+                if name == "gameplay.galaxy_shape"
+                    && !super::GALAXY_SHAPES.contains(&normalized.as_str())
+                {
+                    return Err(StaffError::Invalid("value_not_accepted"));
+                }
                 if name == "chat.floating_position"
                     && !crate::CHAT_POSITIONS.contains(&normalized.as_str())
                 {

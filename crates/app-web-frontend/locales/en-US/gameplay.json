@@ -379,6 +379,8 @@
   "gameplay.research.unlocked": "Available",
   "gameplay.research.no_needs": "This needs nothing. You can start with it.",
   "gameplay.shipyard.ships": "Ships",
+  "gameplay.shipyard.installed": "Planetary defenses",
+  "gameplay.shipyard.no_defences": "No defenses built here yet.",
   "gameplay.shipyard.defences": "Defenses",
   "gameplay.shipyard.queue": "Shipyard orders",
   "gameplay.shipyard.queue_empty": "The shipyard is free. Order ships below.",

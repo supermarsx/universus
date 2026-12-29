@@ -126,6 +126,7 @@ async fn me_handler(
     let mut identity = json!({
         "id": account.id,
         "universeId": account.universe_id,
+        "galaxyShape": account.galaxy_shape,
         "badgeVisibility": account.badge_visibility,
         "combatStyles": account.combat_styles,
         "visualStyles": account.visual_styles,
@@ -149,6 +150,7 @@ async fn me_handler(
     let mut answer = json!({
         "id": account.id,
         "universeId": account.universe_id,
+        "galaxyShape": account.galaxy_shape,
         "badgeVisibility": account.badge_visibility,
         "combatStyles": account.combat_styles,
         "visualStyles": account.visual_styles,
