@@ -21,6 +21,57 @@ pub(crate) use universe::{apply_universe_setting, validate_event_rules};
 use crate::cached::Cached;
 use crate::{Database, ExpeditionWeights};
 
+const RELOCATION_KEYS: [&str; 5] = [
+    "planets.relocation_enabled",
+    "planets.relocation_cost",
+    "planets.relocation_hours",
+    "planets.relocation_limit",
+    "planets.relocation_cooldown_hours",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelocationSettings {
+    pub enabled: bool,
+    pub cost: i32,
+    pub hours: i32,
+    pub limit: i32,
+    pub cooldown_hours: i32,
+}
+
+/// Read all five values in one snapshot inside the caller's transaction.
+/// An incomplete or invalid catalogue must never result in a free move.
+pub async fn relocation_settings(
+    transaction: &Transaction<'_>,
+    universe_id: i64,
+) -> crate::DbResult<RelocationSettings> {
+    let rows = transaction.query(
+        "SELECT parameter_key, data_type, min_value::text AS min_value, max_value::text AS max_value,
+                COALESCE((validation_rules->>'integer')::boolean,FALSE) AS is_integer,
+                COALESCE(world.game_settings ->> parameter_key, current_value) AS value
+         FROM universes world CROSS JOIN config_parameters
+         WHERE world.id=$1 AND parameter_key=ANY($2) AND retired_at IS NULL",
+        &[&universe_id,&RELOCATION_KEYS.as_slice()]).await.map_err(|error| error.to_string())?;
+    let mut values = BTreeMap::new();
+    for row in &rows {
+        let key: &str = row.get("parameter_key");
+        let value = SettingRule::from_row(row)?.accept(row.get("value"))?;
+        values.insert(key, value);
+    }
+    let get = |key: &str| values.get(key).ok_or_else(|| format!("missing {key}"));
+    let number = |key: &str| {
+        get(key)?
+            .parse::<i32>()
+            .map_err(|_| format!("invalid {key}"))
+    };
+    Ok(RelocationSettings {
+        enabled: get("planets.relocation_enabled")? == "true",
+        cost: number("planets.relocation_cost")?,
+        hours: number("planets.relocation_hours")?,
+        limit: number("planets.relocation_limit")?,
+        cooldown_hours: number("planets.relocation_cooldown_hours")?,
+    })
+}
+
 /// Decimal settings have at most this many places, so they are exact in
 /// thousandths.
 const DECIMAL_PLACES: usize = 3;

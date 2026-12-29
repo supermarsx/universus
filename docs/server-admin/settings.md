@@ -12,6 +12,20 @@ Only what is in this chapter up to [Not passed on by Compose](#not-passed-on-by-
 
 `node scripts/check-documents.mjs` compares these tables with the Compose files and the programs: a name that is missing here, a name that nothing reads, and a wrong default all fail.
 
+## Planet relocation
+
+In **Game settings → Planets**, turn on relocation only if players should be able to move their own planets. Each universe inherits the server settings until you override individual values.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Allow planet relocation | Off | Hides player controls and rejects new moves on the server. |
+| Relocation cost | 0 | Free at zero, otherwise charged in Dark Matter per successful move. |
+| Relocation window | 48 hours | Starts at account creation. Zero removes the age limit. Enabling the feature later does not restart this clock. |
+| Moves per account | 1 | Counts successful moves across all colonies. Zero removes the limit. |
+| Relocation cooldown | 0 hours | Minimum time between moves across all colonies. Zero allows consecutive moves. |
+
+Players can choose a vacant slot in Galaxy or enter coordinates from Overview. They review the price and destination before confirming. The planet moves immediately with its moon and queues. Fleets, missiles, open trades and vacation mode can block a move. Paid moves require a verified email and follow the server's purchase verification policy.
+
 ## Address, terms and age
 
 | Setting | Default | What it does |

@@ -54,7 +54,7 @@ pub(super) fn category_permission(category: &str) -> Permission {
     match category {
         "economy" | "resources" | "buildings" | "research" => Permission::GameConfigEconomy,
         "combat" | "defense" | "ships" | "acs" => Permission::GameConfigCombat,
-        "universe" => Permission::GameConfigUniverse,
+        "universe" | "planets" => Permission::GameConfigUniverse,
         "alliances" | "events" | "gameplay" | "leaderboards" | "moderation" => {
             Permission::GameConfigFeatures
         }

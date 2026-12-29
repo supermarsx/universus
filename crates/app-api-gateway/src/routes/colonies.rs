@@ -28,6 +28,16 @@ use crate::response::{
 pub(super) const POLICIES: &[RouteAuthorization] = &[
     rule!(
         "GET",
+        "/api/planets/:planet_id/relocate",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "POST",
+        "/api/planets/:planet_id/relocate",
+        ActorPolicy::Player
+    ),
+    rule!(
+        "GET",
         "/api/planets/:planet_id/abandon",
         ActorPolicy::Player
     ),
@@ -40,6 +50,12 @@ pub(super) const POLICIES: &[RouteAuthorization] = &[
 
 pub(super) fn router() -> Router {
     Router::new()
+        .route(
+            "/api/planets/:planet_id/relocate",
+            get(relocation_preview)
+                .post(relocate)
+                .route_layer(axum::middleware::from_fn(super::shop::purchase_session)),
+        )
         .route("/api/planets/:planet_id/abandon", get(preview_handler))
         .route("/api/planets/:planet_id/abandon", post(abandon_handler))
 }
@@ -102,6 +118,52 @@ struct FleetPayload {
     galaxy: i32,
     system: i32,
     position: i32,
+}
+
+async fn relocation_preview(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Path(planet): Path<i32>,
+) -> Response {
+    relocation_response(db, &user.user_id, planet, None).await
+}
+
+async fn relocate(
+    AuthUser(user): AuthUser,
+    Extension(db): Extension<Option<Database>>,
+    Path(planet): Path<i32>,
+    payload: Result<Json<platform_db::PlanetRelocation>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid relocation payload");
+    };
+    relocation_response(db, &user.user_id, planet, Some(&input)).await
+}
+
+async fn relocation_response(
+    db: Option<Database>,
+    user: &str,
+    planet: i32,
+    input: Option<&platform_db::PlanetRelocation>,
+) -> Response {
+    use platform_db::PremiumShopError as Error;
+    let Some(db) = db else {
+        return repository_unavailable();
+    };
+    let Ok(id) = user.parse() else {
+        return unauthorized("Invalid player");
+    };
+    match db.planet_relocation(id, planet, input).await {
+        Ok(status) => success(status),
+        Err(Error::Conflict(code)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success":false,"code":code,"error":code})),
+        )
+            .into_response(),
+        Err(Error::Invalid(_)) => bad_request("Invalid relocation payload"),
+        Err(Error::NotFound(_)) => not_found("Planet not found"),
+        Err(_) => repository_unavailable(),
+    }
 }
 
 async fn preview_handler(

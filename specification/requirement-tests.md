@@ -90,6 +90,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | PLN-008 | `db/gameplay::a_planet_name_has_1_to_32_characters` |
 | PLN-009 | `db/abandon::a_colony_goes_with_its_moon_stock_orders_and_points`, `db/abandon::own_fleets_to_or_from_the_colony_block_it`, `db/abandon::foreign_fleets_under_way_return_with_all_they_carry`, `gw/colony_routes::a_colony_is_given_up_after_the_password` |
 | PLN-010 | `db/missiles::the_rules_that_protect_from_attacks_protect_from_missiles`, `db/acs::every_participant_must_pass_the_rules_of_an_attack` |
+| PLN-011 | `db/relocation::relocation_is_scoped_timed_and_paid_exactly_once`, `db/config::planet_relocation_uses_bounded_inheritable_settings` |
 | ECO-001 | By hand: read in `crates/game-economy/src/lib.rs` |
 | ECO-002 | `crates/game-economy/src/lib.rs::test_metal_production_level_10_speed_4`, `crates/game-economy/src/lib.rs::test_deuterium_production_level_5_temp50_speed1`, `db/gameplay::every_production_setting_changes_what_a_planet_earns` |
 | ECO-003 | `crates/game-economy/src/lib.rs::test_fusion_reactor_energy_level_5_tech3`, `dbsrc/gameplay/settle::fusion_depletion_splits_the_interval_and_never_grants_post_fuel_output` |

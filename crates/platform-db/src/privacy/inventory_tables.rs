@@ -1014,6 +1014,12 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("phalanxScans", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .months(Category::GameHistory, "scanned_at"),
+    table("planet_relocations", "Planet moves used for the account limit and cooldown.")
+        .people(&["user_id"])
+        .rows("planetRelocations", MINE, &[])
+        .erase(&[Erase::Delete(MINE)])
+        .account()
+        .codes(&["planet_id"]),
     table("planet_abandonments", "Colonies that were given up.")
         .people(&["user_id"])
         .rows("abandonedPlanets", MINE, &[])

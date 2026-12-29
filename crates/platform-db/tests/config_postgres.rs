@@ -131,6 +131,82 @@ async fn funding_controls_are_explicit_and_validated() {
 }
 
 #[tokio::test]
+async fn planet_relocation_uses_bounded_inheritable_settings() {
+    use platform_db::{relocation_settings, RelocationSettings};
+    let site = TestDatabase::create().await;
+    let db = site.database();
+    let editor = admin(&db).await;
+    let mut client = site.client().await;
+    let initial = RelocationSettings {
+        enabled: false,
+        cost: 0,
+        hours: 48,
+        limit: 1,
+        cooldown_hours: 0,
+    };
+    let scoped = db.universe_settings(1).await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    assert_eq!(relocation_settings(&tx, 1).await.unwrap(), initial);
+    assert!(relocation_settings(&tx, -1).await.is_err());
+    tx.commit().await.unwrap();
+    for (name, valid, invalid) in [
+        ("enabled", "true", "maybe"),
+        ("cost", "1000000", "1000001"),
+        ("hours", "87600", "87601"),
+        ("limit", "0", "0.5"),
+        ("cooldown_hours", "12", "-1"),
+    ] {
+        let key = format!("planets.relocation_{name}");
+        let row = scoped.iter().find(|row| row.key == key).unwrap();
+        assert_eq!(row.category, "planets");
+        assert!(!row.is_modified && row.is_editable && !row.is_public);
+        assert!(matches!(
+            db.set_setting(&key, invalid, editor, None).await,
+            Err(SettingChangeError::Invalid(_))
+        ));
+        db.set_setting(&key, valid, editor, None).await.unwrap();
+    }
+    let global = RelocationSettings {
+        enabled: true,
+        cost: 1_000_000,
+        hours: 87600,
+        limit: 0,
+        cooldown_hours: 12,
+    };
+    let tx = client.transaction().await.unwrap();
+    assert_eq!(relocation_settings(&tx, 1).await.unwrap(), global);
+    tx.execute(
+        "UPDATE universes SET game_settings=game_settings || jsonb_build_object(
+        'planets.relocation_cost','0','planets.relocation_hours','0') WHERE id=1",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        relocation_settings(&tx, 1).await.unwrap(),
+        RelocationSettings {
+            cost: 0,
+            hours: 0,
+            ..global
+        }
+    );
+    tx.execute(
+        "UPDATE universes SET game_settings=game_settings || jsonb_build_object(
+        'planets.relocation_cost','-1') WHERE id=1",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert!(relocation_settings(&tx, 1).await.is_err());
+    tx.rollback().await.unwrap();
+    db.reset_setting_category("planets", editor, None)
+        .await
+        .unwrap();
+    let tx = client.transaction().await.unwrap();
+    assert_eq!(relocation_settings(&tx, 1).await.unwrap(), initial);
+}
+
+#[tokio::test]
 async fn helpbot_settings_are_private_scoped_and_bounded() {
     let site = TestDatabase::create().await;
     let db = site.database();

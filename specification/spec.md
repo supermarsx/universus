@@ -155,7 +155,7 @@ How smaller conflicts between the texts were settled is in [section 7](#7-settle
 | Area | Specified in | Executors |
 | --- | --- | --- |
 | Universes and map | UNI-001 to UNI-012 | G3, SH2 |
-| Planets and vacation | PLN-001 to PLN-010, VAC-001 to VAC-006 | G2 |
+| Planets and vacation | PLN-001 to PLN-011, VAC-001 to VAC-006 | G2 |
 | Economy, building, research, units | ECO-001 to ECO-017, BLD-001 to BLD-012, RES-001 to RES-006, SHP-001 to SHP-009 | R6, G2 |
 | Settings | SET-001 to SET-008 | R1, W5b |
 | Fleets, expeditions, espionage, debris | FLT-001 to FLT-027, EXP-001 to EXP-006, ESP-001 to ESP-007, DEB-001 to DEB-005 | R3, G1 |

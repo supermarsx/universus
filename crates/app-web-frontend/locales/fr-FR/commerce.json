@@ -313,6 +313,7 @@
   "commerce.ledger_kind.promotion": "Code promotionnel",
   "commerce.ledger_kind.registration": "Bienvenue",
   "commerce.ledger_kind.achievement": "Succès",
+  "commerce.ledger_kind.planet_relocation": "Déplacement de planète",
   "commerce.ledger_kind.player_event": "Récompense d’événement",
   "commerce.ledger_kind.daily_check_in": "Récompense quotidienne",
   "commerce.ledger_kind.season": "Récompense de saison",

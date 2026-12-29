@@ -15,6 +15,7 @@ fn keys() -> Vec<&'static str> {
         .iter()
         .copied()
         .filter(|key| !key.starts_with("universe."))
+        .chain(super::RELOCATION_KEYS)
         .chain([
             crate::account_age::TRADE,
             crate::account_age::CHAT,

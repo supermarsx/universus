@@ -4,7 +4,7 @@
   const SETTING_RIGHTS = {
     economy: 'game:config:economy', resources: 'game:config:economy', buildings: 'game:config:economy', research: 'game:config:economy',
     combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat', acs: 'game:config:combat',
-    universe: 'game:config:universe',
+    universe: 'game:config:universe', planets: 'game:config:universe',
     alliances: 'game:config:features', events: 'game:config:features', gameplay: 'game:config:features', leaderboards: 'game:config:features', moderation: 'game:config:features',
     notifications: 'config:write', legal: 'config:write', funding: 'admin:manage', inactivity: 'security:manage', scanner_guard: 'security:manage'
   };
@@ -31,6 +31,14 @@
     if (setting?.key === 'notifications.browser_min_priority' && browserPriorities.includes(String(value))) {
       return `${value} · ${t('configuration.browser.priority_' + value)}`;
     }
+    if (setting?.key === 'planets.relocation_cost') {
+      return Number(value) === 0 ? t('configuration.relocation.free') : t('configuration.dark_matter', { count: Number(value) });
+    }
+    if (['planets.relocation_hours', 'planets.relocation_cooldown_hours'].includes(setting?.key)) {
+      if (Number(value) > 0) return t('configuration.hours', { count: Number(value) });
+      return t(setting.key === 'planets.relocation_hours' ? 'configuration.unlimited' : 'configuration.relocation.no_wait');
+    }
+    if (setting?.key === 'planets.relocation_limit' && Number(value) === 0) return t('configuration.unlimited');
     if (setting?.key === 'navigation.keyboard_keys') return keyboardSummary(value);
     if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
@@ -49,13 +57,17 @@
     return isLegalDocument(setting) && text.length > 200 ? Array.from(text).slice(0, 200).join('') + '…' : text;
   }
 
+  // Keep input limits numeric even when zero is displayed as unlimited.
+  const settingBound = (setting, value) => setting.category === 'planets' ? String(value) : settingValue(setting, value);
+
   function settingField(setting) {
     const base = { name: 'value', label: setting.name };
     if (setting.secret) return { ...base, type: 'text', max: 2000, hint: t('configuration.settings.secret_hint') };
+    const bound = value => settingBound(setting, value);
     const range = setting.minValue !== null && setting.maxValue !== null
-      ? t('configuration.settings.range', { min: settingValue(setting, setting.minValue), max: settingValue(setting, setting.maxValue) })
-      : setting.minValue !== null ? t('configuration.settings.from', { min: settingValue(setting, setting.minValue) })
-        : setting.maxValue !== null ? t('configuration.settings.up_to', { max: settingValue(setting, setting.maxValue) }) : '';
+      ? t('configuration.settings.range', { min: bound(setting.minValue), max: bound(setting.maxValue) })
+      : setting.minValue !== null ? t('configuration.settings.from', { min: bound(setting.minValue) })
+        : setting.maxValue !== null ? t('configuration.settings.up_to', { max: bound(setting.maxValue) }) : '';
     const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
     if (['chat.filter_action', 'chat.floating_position'].includes(setting.key)) return { ...base, type: 'choice', hint,
       options: (setting.key === 'chat.filter_action' ? ['hide', 'refuse', 'report'] : ['left', 'right']).map(value => [value, settingValue(setting, value)]) };
@@ -109,7 +121,7 @@
       throw new Error(t('configuration.settings.unavailable'));
     }
     for (const group of answer.categories || []) {
-      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding', 'notifications'].includes(group.category)) continue;
+      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding', 'notifications', 'planets'].includes(group.category)) continue;
       group.displayName = t(`configuration.settings.${group.category}`);
       group.description = t(`configuration.settings.${group.category}_hint`);
     }
@@ -119,7 +131,7 @@
         setting.name = t(label);
         setting.description = t(label + '_hint');
       }
-      if (browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
+      if (browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);
@@ -206,7 +218,7 @@
           { label: t('configuration.settings.setting'), html: (setting) => `<span class="row-title">${escapeHtml(setting.name)}</span><span class="row-note">${escapeHtml(setting.description)}</span><code>${escapeHtml(setting.key)}</code>` },
           { label: t('configuration.settings.value'), html: (setting) => `<strong class="long-text">${escapeHtml(settingSummary(setting))}</strong> ${source(setting)}` },
           { label: t(universe ? 'configuration.settings.global' : 'configuration.settings.default'), html: (setting) => `<span class="long-text">${escapeHtml(setting.secret ? '–' : settingValue(setting, setting.defaultValue))}</span>` },
-          { label: t('configuration.settings.limits'), value: (setting) => setting.minValue === null && setting.maxValue === null ? '–' : `${setting.minValue === null ? '' : settingValue(setting, setting.minValue)} – ${setting.maxValue === null ? '' : settingValue(setting, setting.maxValue)}` },
+          { label: t('configuration.settings.limits'), value: (setting) => setting.minValue === null && setting.maxValue === null ? '–' : `${setting.minValue === null ? '' : settingBound(setting, setting.minValue)} – ${setting.maxValue === null ? '' : settingBound(setting, setting.maxValue)}` },
           { label: t('configuration.actions'), html: (setting) => actions(
             mayChangeSetting(setting) && actButton('edit', setting.key, t('configuration.change'), setting.name),
             mayChangeSetting(setting) && setting.modified && actButton('reset', setting.key, reset, setting.name),
@@ -313,7 +325,7 @@
     const groups = [
       ['growth', ['resources', 'economy', 'buildings', 'research']],
       ['conflict', ['ships', 'fleet', 'combat', 'defense', 'acs']],
-      ['world', ['universe', 'gameplay', 'alliances', 'events', 'leaderboards']],
+      ['world', ['universe', 'planets', 'gameplay', 'alliances', 'events', 'leaderboards']],
       ['people', ['navigation', 'account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal', 'funding']],
       ['other', []]
     ];

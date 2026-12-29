@@ -138,6 +138,105 @@
     refresh();
   }
 
+  // A read only reveals the action. Recheck policy and price every time the
+  // dialog opens, then bind the write to exactly the source and price shown.
+  async function relocationAvailable(planet) {
+    if (meta('staff-view')) return false;
+    const result = await captureApi(`/api/planets/${id(planet.id)}/relocate`, { fresh: true });
+    return result.ok && result.value?.enabled === true;
+  }
+
+  function wireRelocation(button, planet, destination, available, reload, listeners) {
+    if (!button) return;
+    button.hidden = true;
+    available.then(enabled => {
+      if (!button.isConnected || listeners?.signal.aborted || !enabled) return;
+      button.hidden = false;
+      button.addEventListener('click', () => withButtonLock(button, async () => {
+        try {
+          const quote = await api(`/api/planets/${id(planet.id)}/relocate`, { fresh: true });
+          if (!button.isConnected || listeners?.signal.aborted || meta('staff-view')) return;
+          if (!quote.enabled) { button.hidden = true; return; }
+          openRelocation(planet, quote, destination, reload);
+        } catch (error) {
+          notify({ tone: 'danger', id: 'relocation', text: relocationError(error) });
+        }
+      }), listeners);
+    });
+  }
+
+  function relocationError(error) {
+    const code = error?.code || error?.answer?.error || error;
+    return texts[`gameplay.move.${code}`] || error?.message || t('gameplay.move.relocation_changed');
+  }
+
+  function relocationOrder(quote, target) {
+    const { galaxy, system, position } = target;
+    if (!quote.enabled || !quote.eligible || !Number.isSafeInteger(quote.cost) || quote.cost < 0 ||
+        ![galaxy, system, position].every(value => Number.isSafeInteger(value) && value >= 1) ||
+        galaxy > quote.maxGalaxy || system > quote.maxSystem || position > quote.maxPosition ||
+        (galaxy === quote.galaxy && system === quote.system && position === quote.position)) return null;
+    return { galaxy, system, position, cost: quote.cost, fromGalaxy: quote.galaxy, fromSystem: quote.system, fromPosition: quote.position };
+  }
+
+  function openRelocation(planet, quote, target, reload) {
+    if (!quote.enabled || meta('staff-view')) return;
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-labelledby', 'move-title');
+    const dm = amount => `${formatNumber(amount)} ${t('shell.resource.dark_matter')}`;
+    const cost = dm(quote.cost);
+    const origin = place(quote);
+    const moveTerms = [
+      t('gameplay.move.price', { cost, balance: dm(quote.balance) }),
+      quote.hours && quote.expiresAtUnix ? t('gameplay.move.window', { duration: formatDuration(quote.hours * 3600), time: shortMoment(quote.expiresAtUnix) }) : t('gameplay.move.anytime'),
+      quote.limit ? t('gameplay.move.limit', { left: formatNumber(quote.remaining), total: formatNumber(quote.limit) }) : t('gameplay.move.unlimited'),
+      t('gameplay.move.wait', { duration: formatDuration(quote.cooldownHours * 3600) }),
+      quote.readyAtUnix && quote.reason === 'relocation_cooldown' ? t('gameplay.move.ready', { time: shortMoment(quote.readyAtUnix) }) : ''
+    ];
+    const field = (name, label, max) => `<label class="field">${escapeHtml(label)}<input name="${name}" type="number" inputmode="numeric" min="1" max="${numeric(max)}" required step="1" value="${target ? numeric(target[name]) : name === 'position' ? '' : numeric(quote[name])}"></label>`;
+    dialog.innerHTML = `<h2 id="move-title">${escapeHtml(t('gameplay.move.title'))}</h2><p><strong dir="auto">${escapeHtml(planet.name)}</strong> ${origin}</p>
+      <ul class="fact-list">${moveTerms.filter(Boolean).map(fact => `<li>${escapeHtml(fact)}</li>`).join('')}</ul>
+      ${quote.eligible ? `<form method="post"><div class="toolbar">
+        ${field('galaxy', t('gameplay.galaxy.galaxy'), quote.maxGalaxy)}
+        ${field('system', t('gameplay.galaxy.system'), quote.maxSystem)}
+        ${field('position', t('gameplay.galaxy.position'), quote.maxPosition)}
+      </div><p class="form-feedback" role="status"></p><div class="dialog-actions">
+        <button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>
+        <button type="submit">${escapeHtml(t('gameplay.move.review'))}</button></div></form>`
+      : `<p class="callout">${escapeHtml(relocationError(quote.reason))}</p><div class="dialog-actions"><button type="button" data-close autofocus>${escapeHtml(t('shell.close'))}</button></div>`}`;
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    const form = $('form', dialog);
+    const submit = $('[type="submit"]', dialog);
+    form?.addEventListener('submit', event => {
+      event.preventDefault();
+      withButtonLock(submit, async () => {
+        const order = relocationOrder(quote, { galaxy: form.elements.galaxy.valueAsNumber, system: form.elements.system.valueAsNumber, position: form.elements.position.valueAsNumber });
+        if (!order) return feedback(form, t('gameplay.move.relocation_position'), true);
+        const confirm = await confirmAction({
+          title: t('gameplay.move.title'),
+          text: t('gameplay.move.confirm', { name: planet.name, from: origin, to: place(order), cost }),
+          confirm: t('gameplay.move.submit', { cost }), danger: quote.cost > 0
+        });
+        if (!confirm || !dialog.open || signedOut || meta('staff-view')) return;
+        let result;
+        try {
+          result = await sendOnce(`/api/planets/${id(planet.id)}/relocate`, order);
+        } catch (error) {
+          const text = relocationError(error);
+          if (dialog.open) feedback(form, text, true);
+          else notify({ tone: 'danger', id: 'relocation', text });
+          return;
+        }
+        dialog.close();
+        notify({ tone: 'good', id: 'relocation', text: t('gameplay.move.done', { name: planet.name, place: place(result) }) });
+        shell.refresh();
+        await reload();
+      });
+    });
+    openDialog(dialog);
+  }
+
   function refreshOverview(root) {
     if (root.isConnected && root._overview) return loadOverview(root, true);
   }
@@ -182,7 +281,7 @@
           <div class="play-side">
             ${productionPanel(projection, vacation.active, planet)}
             <section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.overview.colonies'))}</h2><span class="count-badge">${formatNumber(planets.length)}</span></div><ul class="colony-list">${planets.map((item) => `<li><button type="button" class="colony-choice" data-pick="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}${worldTip(item)}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${place(item)}</small>${energyMark(item)}</span></button></li>`).join('')}</ul></section>
-            <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
+            <section class="panel"><h2>${escapeHtml(t('gameplay.overview.manage'))}</h2><form method="post" id="rename-planet-form" class="rename-form" novalidate><div class="field"><label for="planet-name">${escapeHtml(t('gameplay.rename.label'))}</label><input id="planet-name" name="name" value="${escapeHtml(planet.name)}" maxlength="100" required aria-describedby="planet-name-error"><p class="field-error" id="planet-name-error" hidden></p></div><button type="submit" class="secondary">${escapeHtml(t('gameplay.rename.submit'))}</button><p class="form-feedback" role="status"></p></form><hr><button type="button" class="secondary" id="relocate-open" hidden>${escapeHtml(t('gameplay.move.title'))}</button> <button type="button" class="danger" id="abandon-open">${escapeHtml(t('gameplay.abandon.open'))}</button></section>
           </div>
         </div>`;
       root._overview?.controller.abort();
@@ -231,6 +330,7 @@
           } catch (error) { feedback(rename, error.message, true); }
         });
       }, listeners);
+      wireRelocation($('#relocate-open', root), planet, null, relocationAvailable(planet), reload, listeners);
       const abandon = $('#abandon-open', root);
       abandon.addEventListener('click', () => withButtonLock(abandon, () => openAbandon(planet)), listeners);
       drawForecasts(root);
