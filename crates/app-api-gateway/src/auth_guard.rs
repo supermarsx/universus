@@ -114,6 +114,7 @@ where
                     matches!(
                         path.as_str(),
                         "/api/season-pass"
+                            | "/api/lobby/join"
                             | "/api/achievements/prizes/prepare"
                             | "/api/achievements/prizes/transfer"
                     )

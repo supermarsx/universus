@@ -54,6 +54,13 @@ async fn season_characters_have_one_owner_and_independent_starting_state() {
     )
     .await
     .unwrap();
+    let lobby = database.lobby_worlds(904, 904).await.unwrap();
+    let arena = row_for(&lobby, world);
+    assert_eq!(arena["seasonId"], season);
+    assert_eq!(arena["season"]["price"], 200);
+    assert_eq!(arena["preregistration"], true);
+    assert_eq!(arena["canJoin"], true);
+    assert!(join(904, 0, "Pilot", &details).await.is_err());
     let before = database.season_worlds(904).await.unwrap();
     assert_eq!(before["worlds"][0]["canJoin"], true);
     assert_eq!(before["worlds"][0]["preregistration"], true);
@@ -190,4 +197,193 @@ async fn season_characters_have_one_owner_and_independent_starting_state() {
         .unwrap()
         .get(0);
     assert_eq!(erased, 2);
+}
+
+fn row_for(list: &serde_json::Value, world: i64) -> &serde_json::Value {
+    list["worlds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["universeId"] == world)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn ordinary_lobby_characters_keep_their_owners_and_signup_gates() {
+    let db = TestDatabase::create().await;
+    let sql = db.client().await;
+    let database = db.database();
+    sql.batch_execute(
+        "INSERT INTO users(id,universe_id,username,email,password_hash,email_verified)
+        VALUES(901,1,'Alpha','alpha@example.test','!test!',true),
+              (902,1,'Beta','beta@example.test','!test!',true),
+              (903,1,'Gamma','gamma@example.test','!test!',false)",
+    )
+    .await
+    .unwrap();
+    let world:i64=sql.query_one("INSERT INTO universes(name,description,speed,state,registration_open,invitation_only,approval_required)
+        VALUES('Aurora','Normal world',2,'online',true,true,true) RETURNING id",&[]).await.unwrap().get(0);
+    let closed: i64 = sql
+        .query_one(
+            "INSERT INTO universes(name,speed,state,registration_open)
+        VALUES('Closed',1,'closed',false) RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let details = RegistrationDetails {
+        accepted_terms: Some(AcceptedTerms {
+            version: "2026".to_owned(),
+            minimum_age: 16,
+        }),
+        ..Default::default()
+    };
+    let join =
+        |owner, sid, details| database.join_season_world(owner, world, sid, "AuroraPilot", details);
+    let before = database.lobby_worlds(901, 901).await.unwrap();
+    let primary = row_for(&before, 1);
+    assert_eq!(primary["home"], true);
+    assert_eq!(primary["current"], true);
+    assert_eq!(primary["username"], "Alpha");
+    assert_eq!(primary["canJoin"], false);
+    let aurora = row_for(&before, world);
+    assert_eq!(aurora["season"], json!(null));
+    assert_eq!(aurora["seasonId"], 0);
+    assert_eq!(aurora["description"], "Normal world");
+    assert_eq!(aurora["canJoin"], true);
+    assert_eq!(aurora["invitationOnly"], true);
+    assert_eq!(aurora["approvalRequired"], true);
+    assert_eq!(
+        aurora["rules"],
+        database
+            .get_universe(world)
+            .await
+            .unwrap()
+            .unwrap()
+            .public_rules
+    );
+    assert_eq!(row_for(&before, closed)["canJoin"], false);
+    assert!(!before.to_string().contains("@"));
+    assert!(database
+        .join_season_world(901, closed, 0, "NoEntry", &details)
+        .await
+        .is_err());
+    assert!(database
+        .join_season_world(901, 1, 0, "Home", &details)
+        .await
+        .is_err());
+    assert!(join(901, 1, &details).await.is_err());
+    assert_eq!(
+        join(901, 0, &details).await,
+        Err(AccountCreateError::RegistrationRefused(
+            RegistrationUniverseError::InvalidInvitation
+        ))
+    );
+    sql.execute(
+        "INSERT INTO universe_invitations(universe_id,token_hash,expires_at,max_uses)
+        VALUES($1,$2,now()+interval '1 day',1)",
+        &[&world, &vec![12_u8; 32]],
+    )
+    .await
+    .unwrap();
+    let invite = RegistrationDetails {
+        invitation_hash: Some(vec![12; 32]),
+        ..details.clone()
+    };
+    let unsigned = RegistrationDetails {
+        accepted_terms: None,
+        ..invite.clone()
+    };
+    assert!(join(901, 0, &unsigned).await.is_err());
+    assert!(join(903, 0, &invite).await.is_err());
+    join(901, 0, &invite).await.unwrap();
+    assert_eq!(
+        join(901, 0, &invite).await,
+        Err(AccountCreateError::Duplicate)
+    );
+    let pending = database.lobby_worlds(901, 901).await.unwrap();
+    assert_eq!(row_for(&pending, world)["review"], "pending");
+    assert_eq!(row_for(&pending, world)["canEnter"], false);
+    assert!(database
+        .season_character(901, world)
+        .await
+        .unwrap()
+        .is_none());
+    sql.execute(
+        "UPDATE users SET registration_review='approved' WHERE season_owner_id=901",
+        &[],
+    )
+    .await
+    .unwrap();
+    sql.execute(
+        "UPDATE universes SET registration_open=false WHERE id=$1",
+        &[&world],
+    )
+    .await
+    .unwrap();
+    let child = database
+        .season_character(901, world)
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+        .parse::<i32>()
+        .unwrap();
+    let lobby = database.lobby_worlds(901, child).await.unwrap();
+    assert_eq!(lobby["isSeasonPlayer"], true);
+    assert_eq!(row_for(&lobby, world)["current"], true);
+    assert_eq!(row_for(&lobby, 1)["canEnter"], true);
+    assert_eq!(row_for(&lobby, 1)["home"], true);
+    assert_eq!(row_for(&lobby, 1)["current"], false);
+    assert!(database.season_character(901, 1).await.unwrap().is_none());
+    assert!(database.lobby_worlds(902, child).await.is_err());
+    assert!(database
+        .season_character(902, world)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(!database
+        .lobby_worlds(902, 902)
+        .await
+        .unwrap()
+        .to_string()
+        .contains("AuroraPilot"));
+    assert_eq!(
+        database.season_worlds(901).await.unwrap()["worlds"],
+        json!([])
+    );
+    sql.execute("UPDATE universes SET play_hours=jsonb_build_object('timeZone','UTC','windows',
+       jsonb_build_array(jsonb_build_object('days',jsonb_build_array(EXTRACT(ISODOW FROM now() AT TIME ZONE 'UTC')::int%7+1),
+                'start','08:00','end','10:00'))) WHERE id=$1",&[&world]).await.unwrap();
+    let outside = database.lobby_worlds(901, 901).await.unwrap();
+    assert_eq!(row_for(&outside, world)["canEnter"], false);
+    assert!(row_for(&outside, world)["nextOpenAt"].is_number());
+    assert!(database
+        .season_character(901, world)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn merge_blocks_both_home_and_sibling_character_conflicts() {
+    let db = TestDatabase::create().await;
+    let sql = db.client().await;
+    let database = db.database();
+    sql.batch_execute(
+        "INSERT INTO universes(id,name,speed,state,registration_open)
+         VALUES (951,'North',1,'online',false),(952,'South',1,'online',false);
+         INSERT INTO users(id,universe_id,username,email,password_hash,email_verified,season_owner_id)
+         VALUES(901,1,'Alpha','alpha@example.test','!test!',true,NULL),
+               (902,951,'Beta','beta@example.test','!season!',true,901),
+               (903,952,'Gamma','gamma@example.test','!season!',true,901)",
+    ).await.unwrap();
+    for (from, into) in [(1, 951), (952, 1), (951, 952)] {
+        let plan = database.plan_universe_merge(from, into).await.unwrap();
+        assert!(plan
+            .blockers
+            .iter()
+            .any(|b| b.code == "linked_characters_collide" && b.count == 1));
+    }
 }

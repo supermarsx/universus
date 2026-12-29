@@ -143,7 +143,7 @@ fn chapter_for(path: &str) -> Option<&'static str> {
         "/simulator" => "battles#simulator",
         "/vacation" => "vacation",
         "/leaderboard" | "/players" => "rankings",
-        "/achievements" => "rankings#achievements",
+        "/achievements" | "/lobby" => "rankings#achievements",
         "/messages" | "/chat" | "/notifications" | "/announcements" => "messages",
         "/marketplace" => "market",
         "/alliance/depot" => "joint-attacks#depot",

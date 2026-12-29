@@ -19,10 +19,10 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("auth_sessions", "Where the player is signed in.")
         .people(&["user_id", "season_owner_id"])
         .personal(&["device_label", "ip_digest", "user_agent_digest", "client_network"])
-        .rows("authSessions", MINE, &["session_id", "family_id", "ip_digest", "user_agent_digest", "season_owner_id", "season_owner_epoch"])
+        .rows("authSessions", MINE, &["session_id", "family_id", "ip_digest", "user_agent_digest", "season_owner_id", "season_owner_epoch", "season_root_sid"])
         .erase(&[Erase::Delete("user_id = $1 OR season_owner_id = $1")])
         .months(Category::Security, "expires_at")
-        .codes(&["session_id", "family_id", "revoke_reason", "season_owner_epoch"]),
+        .codes(&["session_id", "family_id", "revoke_reason", "season_owner_epoch", "season_root_sid"]),
     table("auth_action_tokens", "Single-use links for password login, confirming an address or a new password.")
         .people(&["user_id"])
         .personal(&["target_email", "token_digest", "staff_binding"])
@@ -2431,7 +2431,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .people(&["id", "season_owner_id"])
         .personal(&[
             "username", "bio", "profile_flag", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
-            "helpbot_requests", "universe_feed_seen",
+            "helpbot_requests", "universe_feed_seen", "lobby_universe_id",
             "country_code", "preferred_currency", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
         ])
@@ -2442,7 +2442,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                 'profileViews', profile_views, 'viewVisibility', profile_view_visibility, 'showRelationships', show_relationships,
                 'phoneNumber', phone_number, 'language', language, 'badgeVisibility', badge_visibility, 'createdAt', created_at,
                 'lastLogin', COALESCE(last_login_at, last_login), 'lastAddress',
-                COALESCE(last_login_ip, last_ip), 'countryCode', country_code, 'preferredCurrency', preferred_currency,
+                COALESCE(last_login_ip, last_ip), 'countryCode', country_code, 'preferredCurrency', preferred_currency, 'lobbyUniverseId', lobby_universe_id,
                 'referralSource', referral_source, 'accountStatus', account_status,
                 'emailVerified', email_verified, 'emailVerifiedAt', email_verified_at,
                 'emailLoginEnabled', email_login_enabled,

@@ -18,7 +18,7 @@
    */
   function showUniverseShut({ code, notice, nextOpenAt }) {
     const main = $('#main');
-    if (!main || window.location.pathname.startsWith('/account/')) return;
+    if (!main || window.location.pathname === '/lobby' || window.location.pathname.startsWith('/account/')) return;
     const [title, text] = UNIVERSE_SHUT[code](nextOpenAt);
     const current = $('.universe-shut', main);
     if (current) {
@@ -33,7 +33,7 @@
     // Without an answer there is nothing to show in the bar at the top.
     if (!colony.current) ['#resource-bar', '#colony-switcher'].forEach((id) => { $(id).hidden = true; });
     const incident = $('#incident-notice');
-    main.innerHTML = `<section id="content" class="universe-shut" tabindex="-1" aria-labelledby="shut-title"><h1 id="shut-title">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${announcement ? `<p class="callout" dir="auto">${escapeHtml(announcement)}</p>` : ''}<div class="button-row"><button type="button" data-check>${escapeHtml(t('shell.maintenance.check'))}</button><a class="button secondary" href="/account/settings">${escapeHtml(t('shell.settings'))}</a></div><p class="form-feedback" role="status"></p></section>`;
+    main.innerHTML = `<section id="content" class="universe-shut" tabindex="-1" aria-labelledby="shut-title"><h1 id="shut-title">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${announcement ? `<p class="callout" dir="auto">${escapeHtml(announcement)}</p>` : ''}<div class="button-row"><button type="button" data-check>${escapeHtml(t('shell.maintenance.check'))}</button><a class="button secondary" href="/lobby">${escapeHtml(t('page.lobby'))}</a><a class="button secondary" href="/account/settings">${escapeHtml(t('shell.settings'))}</a></div><p class="form-feedback" role="status"></p></section>`;
     const page = $('.universe-shut', main);
     // An incident may be the reason, so its notice stays.
     if (incident) page.append(incident);

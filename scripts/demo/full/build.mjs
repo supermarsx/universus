@@ -73,6 +73,11 @@ async function build(role){
     now:0,memberActive:false,memberUntil:null,accessRequired:false,donationActive:false,
     stripeAvailable:false,membershipPortal:false,donationPortal:false,prices:[],currency:null,currencyInherited:true
   }};
+  // The practice lobby never signs up real players or switches credentials.
+  if(!admin)fixtures['/api/lobby']??={success:true,data:{preferredUniverseId:null,terms:{},worlds:[
+    {universeId:1,name:'Aurora',speed:1,playerCount:893,home:true,current:true,joined:true,username:'Vela',state:'online'},
+    {universeId:2,name:'Meridian',speed:2,playerCount:0,registrationOpen:false,state:'online'}
+  ]}};
   const documents=admin?screens:Object.fromEntries(Object.entries(screens).filter(([path])=>/^\/(help|terms|impressum|returns|privacy-policy)/.test(path)));
   const pack=JSON.stringify({fixtures,screens:documents,home:virtual||'/overview',admin,version});
   if(/eyJ[\w-]{10,}\.[\w-]{8,}\.[\w-]{15,}|BEGIN .*PRIVATE KEY|Bearer [\w.-]+|Str0ng-Commander-Password|localhost:\d+|127\.0\.0\.1:\d+/i.test(pack)||prefix&&pack.includes(prefix))throw Error('Unsafe fixture data');

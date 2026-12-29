@@ -15,6 +15,7 @@
   registerView('vacation', loadVacation, LIVE);
   registerView('simulator', root => loadSimulator(root, simulatorPlanners), { live: true, refresh: () => {} });
   registerView('leaderboard', loadLeaderboard);
+  registerView('lobby', loadLobby);
   registerView('player', loadPlayer);
   registerView('achievements', loadAchievements, LIVE);
   registerView('messages', loadMessages);

@@ -535,8 +535,9 @@
       const body = { email: email.value, password: password.value };
       if (method) body.code = assertion || (method === 'mail' ? 'email:' + mailCode.value.trim().replaceAll(' ', '') : typedCode(method, form.elements));
       if (!assertion && method === 'mail' && !/^\d{8}$/.test(body.code.slice(6)) && !loginMailToken(body.code.slice(6))) return codeRefused(form, mailCode, { message: t('public.login.mail_hint') });
+      let signedIn;
       try {
-        await postForm(form, '/api/auth/login', body);
+        signedIn = await postForm(form, '/api/auth/login', body);
       } catch (error) {
         if (error.code === 'password_change_required') {
           channel?.close();
@@ -569,7 +570,9 @@
       }
       channel?.close();
       feedback(form, t('public.login.done'));
-      await enterGame(form.dataset.next);
+      const next = form.dataset.next;
+      const lobby = ['/lobby', '/lobby?auto=1'].includes(signedIn?.next);
+      await enterGame(lobby && (!next || next === '/' || next === '/overview') ? signedIn.next : next);
     }
     form.addEventListener('submit', (event) => {
       event.preventDefault();

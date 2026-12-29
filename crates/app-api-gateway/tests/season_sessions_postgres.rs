@@ -124,7 +124,9 @@ async fn seasonal_identity_is_owner_bound_on_issue_access_and_refresh() {
         .create_auth_session_with_proof(input.clone(), proof(owner, epoch, &initial.session_id))
         .await
         .unwrap();
-    assert!(database
+    // Issuance itself consumes the primary, even when the caller never
+    // follows up with a separate sign-out.
+    assert!(!database
         .revoke_auth_session(&owner.to_string(), &initial.session_id)
         .await
         .unwrap());
@@ -271,4 +273,174 @@ async fn seasonal_identity_is_owner_bound_on_issue_access_and_refresh() {
             .unwrap()
             .is_none());
     }
+}
+
+#[tokio::test]
+async fn switches_consume_the_source_and_restore_only_original_primary_proof() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let sql = db.client().await;
+    sql.batch_execute(
+        "INSERT INTO universes (id,name,speed) VALUES (2,'Blue',1),(3,'Green',1);
+         INSERT INTO users (username,email,password_hash,universe_id,email_verified)
+         VALUES ('Home','home@example.test','unused',1,true),
+                ('Other','other@example.test','unused',1,true);
+         INSERT INTO users (username,email,password_hash,universe_id,season_owner_id,email_verified)
+         SELECT name,name||'@season.invalid','!season!',world,id,true
+         FROM users CROSS JOIN (VALUES ('BluePilot',2),('GreenPilot',3)) AS pilots(name,world)
+         WHERE username='Home';",
+    )
+    .await
+    .unwrap();
+    let users = sql.query("SELECT id FROM users WHERE username IN ('BluePilot','GreenPilot','Home','Other') ORDER BY username", &[]).await.unwrap();
+    let [blue, green, home, other] = std::array::from_fn(|i| users[i].get::<_, i32>(0));
+    let mut origin = issue_input(home);
+    origin.refresh_expiry_seconds = 1800;
+    let start = database
+        .create_auth_session_with_proof(
+            origin.clone(),
+            AuthSessionProof {
+                second_factor: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let epoch = start.principal.auth_epoch;
+    sql.execute(
+        "UPDATE auth_sessions SET authenticated_at=now()-interval '1 hour',
+          second_factor_at=now()-interval '1 hour' WHERE session_id=$1",
+        &[&start.session_id],
+    )
+    .await
+    .unwrap();
+    sql.execute(
+        "INSERT INTO auth_second_factors(user_id,secret_key_id,secret_nonce,secret_ciphertext,confirmed_at)
+         VALUES ($1,'test',decode(repeat('00',12),'hex'),decode(repeat('00',32),'hex'),now()-interval '1 day')", &[&home]
+    ).await.unwrap();
+    let switch = |sid: &str| AuthSessionProof {
+        linked_switch: true,
+        password_hash: None,
+        ..proof(home, epoch, sid)
+    };
+    let child = database
+        .create_auth_session_with_proof(issue_input(blue), switch(&start.session_id))
+        .await
+        .unwrap();
+    let linked = database
+        .linked_session_owner(&blue.to_string(), &child.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((linked.0.id, linked.1), (home.to_string(), epoch));
+    assert!(database
+        .linked_session_owner(&other.to_string(), &child.session_id)
+        .await
+        .unwrap()
+        .is_none());
+    for (target, invalid) in [
+        (other, switch(&child.session_id)),
+        (
+            home,
+            AuthSessionProof {
+                season_owner: Some((other, epoch)),
+                ..switch(&child.session_id)
+            },
+        ),
+        (
+            home,
+            AuthSessionProof {
+                second_factor: true,
+                ..switch(&child.session_id)
+            },
+        ),
+        (
+            home,
+            AuthSessionProof {
+                staff_site: true,
+                ..switch(&child.session_id)
+            },
+        ),
+        (green, switch(&start.session_id)),
+    ] {
+        assert!(matches!(
+            database
+                .create_auth_session_with_proof(issue_input(target), invalid)
+                .await,
+            Err(AuthSessionError::AccountDisabled)
+        ));
+    }
+    let sibling = database
+        .create_auth_session_with_proof(issue_input(green), switch(&child.session_id))
+        .await
+        .unwrap();
+    let back = database
+        .create_auth_session_with_proof(issue_input(home), switch(&sibling.session_id))
+        .await
+        .unwrap();
+    assert_eq!(back.family_id, start.family_id);
+    assert_eq!(back.expires_at_unix, start.expires_at_unix);
+    let live = database
+        .live_auth_session(&home.to_string(), &back.session_id, epoch, Some(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!live.seasonal && !live.staff_site && live.second_factor_verified);
+    assert!(live.proof_age_seconds.unwrap() >= 3600);
+    assert!(sql
+        .query_one(
+            "SELECT a.authenticated_at=b.authenticated_at AND a.second_factor_at=b.second_factor_at
+         FROM auth_sessions a, auth_sessions b WHERE a.session_id=$1 AND b.session_id=$2",
+            &[&start.session_id, &back.session_id]
+        )
+        .await
+        .unwrap()
+        .get::<_, bool>(0));
+    let last = database
+        .create_auth_session_with_proof(issue_input(blue), switch(&back.session_id))
+        .await
+        .unwrap();
+    // A pre-migration character with no chain cannot borrow proof, even
+    // from a fresh login for the correct owner.
+    sql.execute(
+        "UPDATE auth_sessions SET season_root_sid=NULL WHERE session_id=$1",
+        &[&last.session_id],
+    )
+    .await
+    .unwrap();
+    let without_factor = database
+        .create_auth_session(issue_input(home))
+        .await
+        .unwrap();
+    assert!(matches!(
+        database
+            .create_auth_session_with_proof(issue_input(blue), switch(&without_factor.session_id))
+            .await,
+        Err(AuthSessionError::AccountDisabled)
+    ));
+    assert!(database
+        .linked_session_owner(&blue.to_string(), &last.session_id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(matches!(
+        database
+            .create_auth_session_with_proof(issue_input(home), switch(&last.session_id))
+            .await,
+        Err(AuthSessionError::AccountDisabled)
+    ));
+    assert!(matches!(
+        database.rotate_auth_refresh_token(rotate(&origin)).await,
+        Err(AuthSessionError::InvalidToken)
+    ));
+    assert!(database
+        .live_auth_session(
+            &blue.to_string(),
+            &last.session_id,
+            last.principal.auth_epoch,
+            Some(2)
+        )
+        .await
+        .unwrap()
+        .is_none());
 }

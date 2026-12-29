@@ -10,9 +10,31 @@ use super::types::{
     validate_optional_digest, AuthPrincipal, AuthRefreshRotateInput, AuthSessionCreateInput,
     AuthSessionError, AuthSessionIssue, AuthSessionProof, AuthSessionView,
 };
-use crate::{Database, DbResult};
+use crate::{AccountRow, Database, DbResult};
 
 const SESSION_TOUCH_INTERVAL_SECONDS: i64 = 60;
+
+// A child never supplies its own primary credentials. Its original primary
+// session must have been consumed by a switch, in this very refresh family.
+// The lookup is informational. Issuance repeats these checks under row locks.
+const SWITCH_SOURCE: &str = "
+    FROM auth_sessions s
+    JOIN users actor ON actor.id=s.user_id AND actor.universe_id=s.universe_id
+    JOIN users p ON p.id=COALESCE(s.season_owner_id,s.user_id)
+    JOIN auth_sessions original ON original.session_id=COALESCE(s.season_root_sid,s.session_id)
+    WHERE s.session_id=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND NOT s.staff_site
+      AND actor.auth_epoch=s.auth_epoch_at_issue AND NOT actor.password_change_required
+      AND valid_season_session(actor,s.season_owner_id,s.season_owner_epoch)
+      AND eligible_season_owner(p) AND NOT p.password_change_required
+      AND original.user_id=p.id AND original.universe_id=p.universe_id
+      AND original.auth_epoch_at_issue=p.auth_epoch AND original.season_owner_id IS NULL
+      AND original.family_id=s.family_id AND NOT original.staff_site
+      AND original.expires_at>=s.expires_at
+      AND (s.season_owner_id IS NULL OR (original.revoked_at IS NOT NULL
+           AND original.revoke_reason='linked_switch' AND s.season_root_sid IS NOT NULL))
+      AND NOT EXISTS (SELECT FROM auth_second_factors f WHERE f.user_id=p.id
+          AND f.confirmed_at IS NOT NULL AND (original.second_factor_at IS NULL
+              OR original.second_factor_at < f.confirmed_at))";
 
 impl Database {
     /// Verifies the complete durable authentication schema used at runtime.
@@ -43,14 +65,14 @@ impl Database {
                            AND column_name IN ('auth_epoch', 'is_banned',
                                                'privacy_restriction_active',
                                                'privacy_erasure_pending', 'password_hash'))
-                    AND (SELECT COUNT(*) = 10
+                    AND (SELECT COUNT(*) = 11
                          FROM information_schema.columns
                          WHERE table_schema = 'public'
                            AND table_name = 'auth_sessions'
                            AND column_name IN ('session_id', 'family_id', 'user_id',
                                                'auth_epoch_at_issue', 'expires_at', 'revoked_at',
                                                'authenticated_at', 'second_factor_at',
-                                               'season_owner_id', 'season_owner_epoch'))
+                                               'season_owner_id', 'season_owner_epoch', 'season_root_sid'))
                     AS ready",
                 &[],
             )
@@ -64,6 +86,42 @@ impl Database {
                     .to_string(),
             )
         }
+    }
+
+    /// Resolve a live player session to its primary account on this shard.
+    pub async fn linked_session_owner(
+        &self,
+        user_id: &str,
+        sid: &str,
+    ) -> DbResult<Option<(AccountRow, i64)>> {
+        let Ok(user) = user_id.parse::<i32>() else {
+            return Ok(None);
+        };
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        let row = client
+            .query_opt(
+                &format!(
+                    "SELECT p.id::text, p.username, p.email, p.password_hash, p.universe_id,
+                             p.auth_epoch {SWITCH_SOURCE} AND s.user_id=$2"
+                ),
+                &[&sid, &user],
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(row.map(|row| {
+            (
+                AccountRow {
+                    id: row.get(0),
+                    username: row.get(1),
+                    email: row.get(2),
+                    password_hash: row.get(3),
+                    role: "player".into(),
+                    universe_id: row.get(4),
+                    is_banned: false,
+                },
+                row.get(5),
+            )
+        }))
     }
 
     /// Creates a durable session and its first one-time refresh token.
@@ -95,8 +153,12 @@ impl Database {
             .map_err(|error| AuthSessionError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(database_error)?;
 
-        let (owner_id, owner_epoch) = proof.season_owner.unzip();
-        let account = if let Some((id, epoch)) = proof.season_owner {
+        let mut family_id = input.family_id;
+        let mut root_sid: Option<String> = None;
+        if let Some((id, epoch)) = proof.season_owner {
+            if proof.staff_site || proof.second_factor {
+                return Err(AuthSessionError::AccountDisabled);
+            }
             let sid = proof
                 .season_session_id
                 .as_ref()
@@ -106,19 +168,46 @@ impl Database {
             let recent = platform_auth::SessionRequirement::RECENT_PROOF
                 .recent_proof_seconds
                 .unwrap_or(0);
-            if proof.staff_site || proof.second_factor || transaction.query_opt(
-                "SELECT 1 FROM users JOIN auth_sessions AS s ON s.user_id=users.id
-                 WHERE users.id = $1 AND users.auth_epoch = $2 AND eligible_season_owner(users)
-                   AND s.session_id=$3 AND s.auth_epoch_at_issue=$2 AND s.universe_id=users.universe_id
-                   AND s.season_owner_id IS NULL AND NOT s.staff_site
-                   AND s.revoked_at IS NULL AND s.expires_at>now()
-                   AND s.authenticated_at BETWEEN now()-$4::BIGINT * interval '1 second' AND now()
-                   AND NOT EXISTS (SELECT FROM auth_second_factors f WHERE f.user_id=users.id
-                       AND f.confirmed_at IS NOT NULL AND (s.second_factor_at IS NULL OR s.second_factor_at < f.confirmed_at))
-                 FOR SHARE OF users,s", &[&id,&epoch,sid,&recent]
-            ).await.map_err(database_error)?.is_none() {
-                return Err(AuthSessionError::AccountDisabled);
-            }
+            let source = transaction
+                .query_opt(
+                    &format!(
+                        "SELECT original.session_id, s.family_id {SWITCH_SOURCE}
+                  AND p.id=$2 AND p.auth_epoch=$3 AND s.user_id<>$4
+                  AND ($5 OR (s.season_owner_id IS NULL AND
+                      s.authenticated_at BETWEEN now()-$6::BIGINT * interval '1 second' AND now()))
+                  FOR UPDATE OF p,actor,s,original"
+                    ),
+                    &[sid, &id, &epoch, &account_id, &proof.linked_switch, &recent],
+                )
+                .await
+                .map_err(database_error)?
+                .ok_or(AuthSessionError::AccountDisabled)?;
+            root_sid = Some(source.get(0));
+            family_id = source.get(1);
+            // Atomically consume the prior credential. A failed destination
+            // check or insert rolls this back, including refresh revocation.
+            transaction
+                .execute(
+                    "UPDATE auth_sessions SET revoked_at=now(), revoke_reason='linked_switch'
+                 WHERE session_id=$1",
+                    &[sid],
+                )
+                .await
+                .map_err(database_error)?;
+            transaction
+                .execute(
+                    "UPDATE auth_refresh_tokens SET revoked_at=now()
+                 WHERE session_id=$1 AND revoked_at IS NULL",
+                    &[sid],
+                )
+                .await
+                .map_err(database_error)?;
+        } else if proof.linked_switch || proof.season_session_id.is_some() {
+            return Err(AuthSessionError::AccountDisabled);
+        }
+        let child = proof.season_owner.filter(|(id, _)| *id != account_id);
+        let (owner_id, owner_epoch) = child.unzip();
+        let account = if let Some((id, epoch)) = child {
             let row = transaction
                 .query_opt(
                     "SELECT id::TEXT AS principal_id, username, email, 'player'::TEXT AS role,
@@ -153,17 +242,20 @@ impl Database {
                     session_id, family_id, user_id, universe_id, auth_epoch_at_issue,
                     device_label, ip_digest, user_agent_digest, expires_at,
                     authenticated_at, second_factor_at, staff_site, client_network,
-                    season_owner_id, season_owner_epoch
+                    season_owner_id, season_owner_epoch, season_root_sid
                  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-                           now() + ($9::BIGINT * interval '1 second'),
-                           CASE WHEN $14::INTEGER IS NOT NULL THEN
+                           LEAST(now() + ($9::BIGINT * interval '1 second'),
+                                 (SELECT expires_at FROM auth_sessions WHERE session_id=$17)),
+                           CASE WHEN $16::TEXT IS NOT NULL THEN
                                (SELECT authenticated_at FROM auth_sessions WHERE session_id=$16)
                                WHEN NOT $11 THEN now() END,
-                           CASE WHEN $10 THEN now() END, $12, $13, $14, $15)
+                           CASE WHEN $10 THEN now() WHEN $14::INTEGER IS NULL THEN
+                                (SELECT second_factor_at FROM auth_sessions WHERE session_id=$16)
+                           END, $12, $13, $14, $15, CASE WHEN $14 IS NOT NULL THEN $16 END)
                  RETURNING EXTRACT(EPOCH FROM expires_at)::BIGINT AS expires_at_unix",
                 &[
                     &input.session_id,
-                    &input.family_id,
+                    &family_id,
                     &account_id,
                     &account.universe_id,
                     &account.auth_epoch,
@@ -177,6 +269,7 @@ impl Database {
                     &proof.client_network,
                     &owner_id,
                     &owner_epoch,
+                    &root_sid,
                     &proof.season_session_id,
                 ],
             )
@@ -199,13 +292,15 @@ impl Database {
             )
             .await
             .map_err(database_error)?;
-        reset_throttles(&transaction, &input.account_throttle_digest).await?;
+        if root_sid.is_none() {
+            reset_throttles(&transaction, &input.account_throttle_digest).await?;
+        }
         transaction.commit().await.map_err(database_error)?;
 
         Ok(AuthSessionIssue {
             principal: account,
             session_id: input.session_id,
-            family_id: input.family_id,
+            family_id,
             expires_at_unix: row.get("expires_at_unix"),
         })
     }

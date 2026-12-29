@@ -5,6 +5,7 @@ pub use access::*;
 mod characters;
 mod feed;
 mod landing;
+mod lobby;
 mod merge;
 
 pub use landing::*;

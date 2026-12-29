@@ -4,6 +4,13 @@ use super::{AccessLevel, RouteEntry};
 
 pub(crate) const ROUTES: &[RouteEntry] = &[
     RouteEntry {
+        path: "/lobby",
+        title: "Lobby",
+        access: AccessLevel::Authenticated,
+        nav_section: Some("game"),
+        nav_order: 69,
+    },
+    RouteEntry {
         path: "/leaderboard",
         title: "Leaderboard",
         access: AccessLevel::Authenticated,
@@ -185,6 +192,7 @@ const ALLIANCE_TABS: &[(&str, &str, &str)] = &[
 /// The scripts in `client/social` fill these pages. `data-view` names the view.
 pub(crate) fn body_for(title: &str) -> Option<String> {
     let view = match title {
+        "Lobby" => "lobby",
         "Leaderboard" => "leaderboard",
         "Messages" => "messages",
         "Notifications" => "notifications",

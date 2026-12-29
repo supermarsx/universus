@@ -104,6 +104,7 @@ fn nav_icon(path: &str) -> &'static str {
         "/vacation" => "vacation",
         "/simulator" => "m-attack",
         "/leaderboard" => "ranking",
+        "/lobby" => "galaxy",
         "/messages" => "messages",
         "/notifications" => "alerts",
         "/announcements" | "/support" => "info",
@@ -321,6 +322,7 @@ impl Shell<'_> {
             .replace("@icon-planet", &icon("overview"))
             .replace("@icon-switch", &icon("chevron"))
             .replace("@icon-alerts", &icon("alerts"))
+            .replace("@icon-lobby", &icon("galaxy"))
             .replace("@icon-user", &icon("account"))
             .replace("@route", &escape(self.path))
             .replace("@head", head_of(self.path))
@@ -510,6 +512,7 @@ pub(crate) fn head_of(path: &str) -> &'static str {
         "/alliance/manage" => return "manage",
         "/alliance/find" => return "find",
         "/funding" => return "shop",
+        "/lobby" => return "leaderboard",
         "/matrix-shop" => return "matrix-shop",
         "/account/notifications" => return "settings-notifications",
         "/account/appearance" => return "settings-appearance",
@@ -559,6 +562,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   @colony
   @resources
   <div class="deck-tools">
+    <a class="tool lobby-shortcut" href="/lobby" title="{{page.lobby}}" aria-label="{{page.lobby}}">@icon-lobby</a>
     <button type="button" class="link-state" id="link-state" data-state="connecting"><span class="link-lamp" aria-hidden="true"><svg class="link-hourglass" viewBox="0 0 20 24" fill="none" focusable="false">
       <path d="M3 2h14M3 22h14M4.5 2v3c0 3.8 4 5 4 7s-4 3.2-4 7v3M15.5 2v3c0 3.8-4 5-4 7s4 3.2 4 7v3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
       <g fill="currentColor"><path class="sand-top" d="M6.5 5h7C13 7 11 8 10 10 9 8 7 7 6.5 5Z"/><path class="sand-base" d="M6.2 20Q7 17.8 10 16q3 1.8 3.8 4Z"/><circle class="sand-grain" cx="10" cy="13" r=".85"/></g>
@@ -568,7 +572,7 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
       <div class="popover" id="account-menu" hidden>
         <p class="menu-name" dir="auto"><span class="sr-only">{{shell.signed_in_as}}</span> @username</p>
-        <ul><li><a href="/players">{{shell.my_profile}}</a></li><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li data-funding-menu hidden><a href="/funding">{{page.funding}}</a></li><li hidden>@install</li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
+        <ul><li><a href="/players">{{shell.my_profile}}</a></li><li class="lobby-mobile"><a href="/lobby">{{page.lobby}}</a></li><li><a href="/account/settings">{{shell.settings}}</a></li><li><a href="/account/security">{{shell.security}}</a></li><li><a href="/account/appearance">{{shell.appearance}}</a></li><li data-funding-menu hidden><a href="/funding">{{page.funding}}</a></li><li hidden>@install</li><li><button type="button" id="logout-button">{{shell.logout}}</button></li></ul>
       </div>
     </div>
   </div>

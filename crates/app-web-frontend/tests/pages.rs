@@ -31,7 +31,8 @@ const PUBLIC: [(&str, &str); 17] = [
     ("/status", "Status of the game"),
 ];
 
-const SIGNED_IN: [(&str, &str); 54] = [
+const SIGNED_IN: [(&str, &str); 55] = [
+    ("/lobby", "Lobby"),
     ("/overview", "Overview"),
     ("/overview.html", "Overview"),
     ("/buildings", "Buildings"),
@@ -252,12 +253,14 @@ async fn player_aliases_keep_the_same_document_and_access_checks() {
         assert_eq!(guest.status, StatusCode::SEE_OTHER, "{alias}");
         assert!(guest.location.unwrap().starts_with("/login?next="));
     }
-    for alias in [
-        "/galaxy/0/1/2",
-        "/shop/unknown",
-        "/player/text",
-        "/research/tree/a%2Fb",
-    ] {
+    // Encoded separators are rejected before the route lookup.
+    assert_eq!(
+        open(&site, "/research/tree/a%2Fb", Some("player"), "en-US")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    for alias in ["/galaxy/0/1/2", "/shop/unknown", "/player/text"] {
         assert_eq!(
             open(&site, alias, Some("player"), "en-US").await.status,
             StatusCode::NOT_FOUND,
@@ -276,6 +279,30 @@ async fn game_pages_open_after_signing_in() {
         assert!(answer.html.contains(&format!(">{title}</h1>")), "{path}");
         assert!(answer.html.contains("aria-current=\"page\""), "{path}");
         assert!(answer.html.contains("Vale"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn player_sidebar_has_a_visible_lobby_link() {
+    let site = site();
+    for path in ["/overview", "/lobby"] {
+        let answer = open(&site, path, Some("player"), "en-US").await;
+        let rail = answer
+            .html
+            .split_once(r#"<nav class="rail""#)
+            .unwrap()
+            .1
+            .split_once("</nav>")
+            .unwrap()
+            .0;
+        let expected = if path == "/lobby" {
+            r#"<li><a href="/lobby" class="nav-link active" aria-current="page">"#
+        } else {
+            r#"<li><a href="/lobby" class="nav-link">"#
+        };
+        assert!(rail.contains(expected), "{path}");
+        assert!(rail.contains("<span>Lobby</span></a></li>"));
+        assert_eq!(rail.matches(r#"href="/lobby""#).count(), 1);
     }
 }
 
@@ -345,7 +372,7 @@ async fn unknown_pages_are_404_with_the_site_around_them() {
 
 /// The admin site is at a secret address or nowhere: `tests/admin-security`.
 #[tokio::test]
-async fn the_old_admin_addresses_are_unknown_pages_for_everybody() {
+async fn admin_probes_are_throttled_and_other_old_addresses_are_unknown() {
     let site = site();
     // The time of the answer is all that may differ.
     let without_time = |mut html: String| {
@@ -361,6 +388,17 @@ async fn the_old_admin_addresses_are_unknown_pages_for_everybody() {
     };
     let unknown = without_time(open(&site, "/nowhere", None, "en-US").await.html);
     for path in ADMIN {
+        if path == "/admin" || path.starts_with("/admin/") {
+            for role in [None, Some("player"), Some("admin"), Some("superadmin")] {
+                let answer = open(&site, path, role, "en-US").await;
+                assert_eq!(
+                    answer.status,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "{path} {role:?}"
+                );
+            }
+            continue;
+        }
         for role in [None, Some("player"), Some("admin"), Some("superadmin")] {
             let answer = open(&site, path, role, "en-US").await;
             assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path} {role:?}");

@@ -140,6 +140,51 @@
 .achievement-worth { text-align: end; font-size: var(--text-s); }
 .achievement-worth small { display: block; }
 .achievement-sum progress { margin-block-start: var(--space-2); }
+.lobby-mobile, .staff-view-banner ~ * a[href="/lobby"] { display: none; }
+@media (max-width: 62rem) {
+  .deck-tools .lobby-shortcut { display: none; }
+  .lobby-mobile { display: list-item; }
+}
+.lobby-tools, .lobby-actions { display: grid; gap: .7rem; }
+.lobby-tools > .lobby-controls, .lobby-tools > .lobby-start { margin: 0; }
+@media (min-width: 62rem) {
+  .lobby-tools { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: center; }
+  .lobby-tools > .lobby-start { justify-content: flex-end; }
+  .lobby-tools > :is(.field-hint, .form-feedback, .lobby-controls) { grid-column: 1 / -1; }
+}
+.lobby-controls, .lobby-start, .lobby-kind, .lobby-tags, .lobby-alias {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem;
+}
+.lobby-controls { align-items: end; }
+.lobby-controls label { display: grid; gap: .25rem; flex: 1 1 13rem; min-width: 0; }
+.lobby-controls label:first-child { flex-grow: 2; }
+.lobby-start, .lobby-kind, .lobby-count, .lobby-world small { color: var(--muted); font-size: var(--text-s); }
+.lobby-count { margin-block: .75rem; font-variant-numeric: tabular-nums; }
+.lobby-grid {
+  display: grid; align-items: stretch; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--gap);
+}
+.lobby-grid:has(details[open]) { align-items: start; }
+.lobby-grid > .lobby-world {
+  display: flex; flex-direction: column; min-width: 0; margin: 0; gap: .7rem; overflow-wrap: anywhere;
+}
+.lobby-world h2, .lobby-world p { margin: 0; }
+.lobby-world .status-chip, .lobby-world button { white-space: normal; max-width: 100%; }
+.lobby-world:has(a[href="/overview"]) { border-color: var(--ice); }
+.lobby-world .icon, .lobby-alias { color: var(--ice); }
+.lobby-world p[dir] { white-space: pre-line; font-size: var(--text-m); }
+.lobby-world > .lobby-actions { margin-block-start: auto; }
+.lobby-actions summary { cursor: pointer; font-weight: 600; }
+.lobby-actions details:not(.signup-rules) > summary {
+  padding: .7rem; text-align: center; border: 1px solid var(--ice); color: var(--ice); border-radius: var(--radius);
+}
+.lobby-actions .stacked-form { margin-block-start: .7rem; width: 100%; }
+.lobby-actions > *, .lobby-tools > * { min-width: 0; }
+.lobby-world .form-feedback:empty, .lobby-tools .form-feedback:empty { display: none; }
+.lobby-tools [data-prefer][aria-pressed=true], .lobby-world [data-prefer][aria-pressed=true] {
+  border-color: var(--good); color: var(--good); background: var(--good-tint);
+}
+[data-prefer][aria-pressed=true]::before { content: "✓"; }
 .season-worlds, .season-entry { display: grid; gap: .65rem; }
 .season-entry { padding-block-start: .8rem; border-block-start: 1px solid var(--line); }
 .season-entry :is(h3, p) { margin: 0; overflow-wrap: anywhere; }

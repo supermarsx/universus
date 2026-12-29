@@ -214,6 +214,8 @@ async fn options(
     session: Option<Extension<LiveSession>>,
     Json(_): Json<serde_json::Map<String, Value>>,
 ) -> Result<Response, Rejection> {
+    // Require authentication proof before revealing passkey store availability.
+    require_recent_proof(session.as_deref())?;
     let db = accounts.durable().map_err(session_repository_error)?;
     let (sid, staff) = management(db, session.as_deref(), &claims).await?;
     let site = Site::for_session(staff, shared.is_some());

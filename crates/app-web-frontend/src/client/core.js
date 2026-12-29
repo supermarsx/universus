@@ -359,7 +359,7 @@
       }
       if (!changes && press) await press.over;
       if (sessionChanged()) {
-        if (path === '/api/achievements/worlds/enter' && response.ok) {
+        if ((path === '/api/achievements/worlds/enter' || path === '/api/lobby/enter') && response.ok) {
           leaveSession('/overview');
           return new Promise(() => {});
         }

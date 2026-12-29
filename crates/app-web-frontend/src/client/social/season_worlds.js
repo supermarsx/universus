@@ -1,3 +1,24 @@
+  function worldRegistrationForm(world, terms, action, alias) {
+    return `<details><summary>${escapeHtml(action)}</summary>
+      <form class="stacked-form narrow-form" method="post">
+        <label>${escapeHtml(alias)}<input name="username" required minlength="3" maxlength="32" autocomplete="off"></label>
+        ${world.invitationOnly ? `<label>${escapeHtml(t('prizes.invitation'))}<input name="invitation" maxlength="256" required autocomplete="off"></label>` : ''}
+        <div class="button-row"><a href="/terms" target="_blank" rel="noopener">${escapeHtml(t('shell.terms'))}</a>
+          <a href="/privacy-policy" target="_blank" rel="noopener">${escapeHtml(t('shell.privacy'))}</a></div>
+        <label><input type="checkbox" name="accept" required> ${escapeHtml(t('prizes.terms'))}</label>
+        <label><input type="checkbox" name="age" required> ${escapeHtml(t('prizes.age', { age: terms.minimumAge }))}</label>
+        <button type="submit">${escapeHtml(action)}</button>
+      </form></details>`;
+  }
+
+  function worldRegistrationBody(world, terms, fields) {
+    return {
+      universeId: world.universeId, seasonId: world.seasonId ?? world.season?.id ?? 0, username: fields.username.value.trim(),
+      invitationToken: fields.invitation?.value.trim() || null,
+      terms: { acceptTerms: fields.accept.checked, confirmAge: fields.age.checked, termsVersion: terms.version, minimumAge: terms.minimumAge }
+    };
+  }
+
   // Joining creates a fresh player. Entering explicitly switches this browser's session.
   function seasonWorldCard(world, terms) {
     const season = world.season;
@@ -16,16 +37,7 @@
       ${status ? statusChip(status) : ''}${fee ? `<p class="field-hint">${escapeHtml(fee)}</p>` : ''}
       ${season.ended ? `<p>${escapeHtml(t('shell.ended'))}</p>` : ''}
       ${world.canEnter ? `<button type="button" data-play>${escapeHtml(play)}</button>` : ''}
-      ${world.canJoin ? `<details><summary>${escapeHtml(action)}</summary>
-      <form class="stacked-form narrow-form" method="post">
-        <label>${escapeHtml(t('prizes.alias'))}<input name="username" required minlength="3" maxlength="32" autocomplete="off"></label>
-        ${world.invitationOnly ? `<label>${escapeHtml(t('prizes.invitation'))}<input name="invitation" maxlength="256" required autocomplete="off"></label>` : ''}
-        <div class="button-row"><a href="/terms" target="_blank" rel="noopener">${escapeHtml(t('shell.terms'))}</a>
-          <a href="/privacy-policy" target="_blank" rel="noopener">${escapeHtml(t('shell.privacy'))}</a></div>
-        <label><input type="checkbox" name="accept" required> ${escapeHtml(t('prizes.terms'))}</label>
-        <label><input type="checkbox" name="age" required> ${escapeHtml(t('prizes.age', { age: terms.minimumAge }))}</label>
-        <button type="submit">${escapeHtml(action)}</button>
-      </form></details>` : ''}
+      ${world.canJoin ? worldRegistrationForm(world, terms, action, t('prizes.alias')) : ''}
       <p role="status" class="form-feedback"></p></article>`;
   }
 
@@ -39,7 +51,7 @@
       if (!area.isConnected) return;
       const { worlds, terms, eligible, transfersEnabled, isSeasonPlayer } = info;
       const intro = isSeasonPlayer ? t('prizes.seasonal') : !eligible ? t('prizes.verified') : t('prizes.intro');
-      area.innerHTML = `<section class="panel season-worlds"><h2>${escapeHtml(t('prizes.worlds'))}</h2>
+      area.innerHTML = `<section class="panel season-worlds"><div class="panel-heading"><h2>${escapeHtml(t('prizes.worlds'))}</h2><a class="button secondary compact-button" href="/lobby">${escapeHtml(t('page.lobby'))}</a></div>
         ${intro ? `<p>${escapeHtml(intro)}</p>` : ''}
         ${eligible && !worlds.length ? `<p class="field-hint">${escapeHtml(t('prizes.empty'))}</p>` : ''}
         ${worlds.map(world => seasonWorldCard(world, terms)).join('')}
@@ -63,11 +75,7 @@
         form?.addEventListener('submit', event => {
           event.preventDefault();
           const fields = form.elements;
-          const body = {
-            universeId: world.universeId, seasonId: world.season.id, username: fields.username.value.trim(),
-            invitationToken: fields.invitation?.value.trim() || null,
-            terms: { acceptTerms: fields.accept.checked, confirmAge: fields.age.checked, termsVersion: terms.version, minimumAge: terms.minimumAge }
-          };
+          const body = worldRegistrationBody(world, terms, fields);
           run($('[type="submit"]', form), async () => {
             if (await withIdentity(() => send(endpoint + '/join', body), back)) await showSeasonWorlds(root);
           });

@@ -46,6 +46,13 @@ const STEP_ATTEMPTS: i32 = 3;
 /// Why a merge cannot start. `$1` is the source and `$2` the target.
 const BLOCKERS: &[(&str, &str, &str)] = &[
     (
+        "linked_characters_collide",
+        "A login already has characters in both universes",
+        "SELECT COUNT(*) FROM users a JOIN users b
+           ON COALESCE(a.season_owner_id,a.id) = COALESCE(b.season_owner_id,b.id)
+         WHERE a.universe_id=$1::BIGINT AND b.universe_id=$2::BIGINT",
+    ),
+    (
         "fleets_in_flight",
         "Fleets are in flight",
         "SELECT COUNT(*) FROM fleets

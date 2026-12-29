@@ -1538,6 +1538,7 @@ async fn revoke_all_sessions_handler(
 pub(super) struct SessionOrigin {
     pub(super) season_owner: Option<(i32, i64)>,
     pub(super) season_session_id: Option<String>,
+    pub(super) linked_switch: bool,
     registering: bool,
     pub(super) device_label: Option<String>,
     account_digest: Vec<u8>,
@@ -1578,8 +1579,36 @@ pub(super) async fn create_session_payload(
     accounts: &AccountRepository,
     account: &AccountRow,
     security: &SessionSecurityConfig,
-    origin: SessionOrigin,
+    mut origin: SessionOrigin,
 ) -> Response {
+    // A login starts from the primary identity. A switch, registration or
+    // staff login already has an explicit destination and must not loop.
+    let mut multiple = false;
+    if !origin.registering && origin.staff_site_seconds.is_none() && origin.season_owner.is_none() {
+        if let Ok(db) = accounts.durable() {
+            let preference = match db.lobby_destination(&account.id).await {
+                Ok(value) => value,
+                Err(error) => return session_repository_error(AuthSessionError::Database(error)),
+            };
+            if let Some(preferred) = preference {
+                multiple = true;
+                if matches!(origin.next.as_deref(), None | Some("/" | "/overview")) {
+                    if preferred.is_none() {
+                        origin.next = Some("/lobby".into());
+                    } else if preferred != account.universe_id {
+                        origin.next = Some("/lobby?auto=1".into());
+                    } else if let Some(id) = account.universe_id {
+                        if !matches!(
+                            db.universe_play_access(id).await,
+                            Ok(platform_db::UniversePlayAccess::Open)
+                        ) {
+                            origin.next = Some("/lobby".into());
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Some(id) = account.universe_id.filter(|_| account.role == "player") {
         let (launch, review, next_open) = match accounts.pending_launch(id, &account.id).await {
             Ok(state) => state,
@@ -1619,7 +1648,10 @@ pub(super) async fn create_session_payload(
             }
             None => {}
         }
-        if let Some(next_open_at) = next_open {
+        if multiple && next_open.is_some() && origin.next.as_deref() != Some("/lobby?auto=1") {
+            origin.next = Some("/lobby".into());
+        }
+        if let Some(next_open_at) = next_open.filter(|_| !multiple) {
             if origin.registering {
                 return success(serde_json::json!({
                     "registered":true, "universeId":id, "nextOpenAt":next_open_at,
@@ -1667,6 +1699,7 @@ pub(super) async fn create_session_payload(
             AuthSessionProof {
                 season_owner: origin.season_owner,
                 season_session_id: origin.season_session_id,
+                linked_switch: origin.linked_switch,
                 password_hash: Some(account.password_hash.clone()),
                 second_factor: origin.second_factor,
                 needs_step_up: origin.needs_step_up,

@@ -254,6 +254,14 @@ async fn refuse_unless_playable(request: &Request<Body>) -> Result<(), Rejection
     let canonical = extensions
         .get::<MatchedPath>()
         .map_or(path, |matched| matched.as_str());
+    // Switching characters and selecting the sign-in destination must work
+    // even while this character is outside hours or awaiting a season pass.
+    if matches!(
+        canonical,
+        "/api/lobby" | "/api/lobby/join" | "/api/lobby/preference" | "/api/lobby/enter"
+    ) {
+        return Ok(());
+    }
     crate::routes::payments::funding::check_access(
         extensions,
         database,

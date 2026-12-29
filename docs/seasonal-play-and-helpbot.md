@@ -1,10 +1,14 @@
 # Seasonal play and HelpBot
 
-## Join a season
+## Choose a universe
 
-On a single-shard installation, a verified player can open **Achievements → Seasons** and choose a published seasonal universe. Joining asks for a player name, the current terms and, where required, an invitation. Registration windows, approval and the server’s registration limit still apply. A pre-registration waits for launch.
+Open **Lobby** in the game navigation or the top bar. On smaller screens the shortcut is in the account menu. Search by universe or linked player name, filter for permanent or seasonal play, then open **Universe rules** on a card to check its speed, schedule and settings.
 
-Each player starts with that universe’s normal starting resources and a new home planet. There is one linked player per universe. The linked player has no separate password. **Play as** switches the current browser session. Sign out and sign back in with the main login to return. A paid season pass uses the seasonal balance only. A server policy that requires a separately enrolled purchase factor can prevent a linked player from buying a pass. Use free admission when this policy is active.
+On a single-shard installation, eligible verified accounts can **Join universe** or **Pre-register**. Choose a player name, enter an invitation if needed and confirm the current terms and age requirement. Registration limits and approval still apply. Pre-registration reserves a place until launch. **Achievements → Seasons** also lists seasonal universes.
+
+Each universe has its own home planet, starting resources and progress. Your account can have one linked player per universe, all using the same login. Choose **Play as** to switch this browser, then **Return home** on the home account card to switch back. **Open on login** saves a preferred universe. Choose **Show lobby on login** to select one each time. If your preferred universe is unavailable the lobby stays open.
+
+A paid season pass uses the seasonal balance only. A server policy that requires a separately enrolled purchase factor can prevent a linked player from buying a pass. Use free admission when this policy is active.
 
 **Season prize transfers** in **Game settings** starts off. A global default applies until the source universe overrides it. This option allows one transfer of an eligible awarded prize between verified players in different universes on the same shard. It does not open inventory or balance transfers. Prepare the destination from the receiving account, then enter the winning account in the same browser and confirm within ten minutes. A change to the source universe settings invalidates a prepared transfer.
 
