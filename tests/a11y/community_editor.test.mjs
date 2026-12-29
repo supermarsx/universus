@@ -20,7 +20,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
     const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
     const language = 'en-US', texts = ${JSON.stringify(words)}, t = key => texts[key] || key, formatNumber = String, id = String;
     const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    const icon = () => '', playerName = escapeHtml, emptyState = String, dataTable = () => '', SCORE_KINDS = [], scoreName = String;
+    const tipText = () => '', icon = () => '', playerName = escapeHtml, emptyState = String, dataTable = () => '', SCORE_KINDS = [], scoreName = String;
     const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, feedback = (form, message) => { form.querySelector('.form-feedback').textContent = message; }, notify = () => {};
     const numeric = Number, validateForm = form => form.checkValidity(), withButtonLock = (_, f) => f(), openDialog = d => d.showModal();
     const jsonBody = JSON.stringify, query = () => new URLSearchParams(window.search || '');
@@ -37,12 +37,17 @@ test('public bios preserve artwork, preview internal references on demand and sa
     const galaxyLink = r => '<a href="/galaxy?at='+r.galaxy+':'+r.system+':'+r.position+'">Map</a>';
     const placeKind = String, shortMoment = String, moment = String;
     const goalPicture = () => '<span class="goal-picture"></span>', named = (_, fallback) => fallback;
+    const ask = async path => {
+      if (path !== '/api/users/8/profile-view') throw Error(path);
+      window.counted = path;
+    };
     const api = async (path, opts) => {
       if (path === '/api/users/8/profile?intel=true' && opts?.cache === 'no-store') return {
         id:8, username:'Lyra', badges:[], ranks:{total:62},
         recentAchievements:[{code:'new',name:'Default name',names:{'en-US':'Explorer <img>'},points:10,unlockedAt:12}],
         spyReports:[{id:73,createdAt:15,targetKind:'moon',galaxy:1,system:207,position:6}]
       };
+      if (path === '/api/users/7/profile' && opts?.fresh) return {id:7,username:'Joe',badges:[],bio:${JSON.stringify(original)}};
       if (opts && window.refuse) throw new Error('Try again');
       if (opts) { orders.push({path, ...opts}); return JSON.parse(opts.body); }
       return {id:7,username:'Joe',badges:[],bio:${JSON.stringify(original)}};

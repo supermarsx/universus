@@ -3,9 +3,9 @@
   const caseLink = (row) => pageLink(`${row.subjectKind === 'anticheat' ? '/anticheat' : '/reports'}${search({ case: Number(row.id), shard: row.shardId ?? pageShard() })}`, `${say('people.case', { id: String(row.id) })}`);
   const caseState = (row) => statusChip(row.decision ? named('safety.decision', row.decision) : named('safety.status', row.status), row.status === 'open' ? 'warn' : '');
 
-  /** Choices above a list. They stay in the address, for links and the way back. */
+  /** Restore old links, then keep search text out of copied links and request logs. */
   function filterBar(names, fields) {
-    const asked = query();
+    const asked = window.history.state?.listFilters ? new URLSearchParams(window.history.state.listFilters) : query();
     return {
       html: `<form class="toolbar search" method="post" novalidate>${fields.map((field) => control({ ...field, value: asked.get(field.name) ?? field.value ?? '' })).join('')}<button type="submit">${say('people.search')}</button></form>`,
       read: (form) => Object.fromEntries(names.map((name) => [name, form.elements[name].type === 'checkbox' ? (form.elements[name].checked ? '1' : '') : form.elements[name].value.trim()])),
@@ -13,7 +13,8 @@
         form.addEventListener('submit', (event) => {
           event.preventDefault();
           if (!validateForm(form)) return;
-          window.history.replaceState(null, '', `${window.location.pathname}${search(this.read(form))}`);
+          window.history.replaceState({ ...window.history.state, listFilters: this.read(form) }, '', window.location.pathname);
+          shownPath = window.location.pathname;
           show();
         });
       }

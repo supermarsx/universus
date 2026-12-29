@@ -46,6 +46,7 @@ pub(crate) struct AccountState {
 
 /// A launch that has passed every check. Nothing has been taken yet.
 struct PreparedLaunch {
+    bashing: Option<serde_json::Value>,
     mission_type: FleetMissionType,
     target_kind: FleetTargetKind,
     source: LocationState,
@@ -127,6 +128,14 @@ impl Database {
         &self,
         input: FleetLaunchInput,
     ) -> Result<FleetLaunchResult, FleetWriteError> {
+        self.launch_with_sitter(input, None).await
+    }
+
+    pub(crate) async fn launch_with_sitter(
+        &self,
+        input: FleetLaunchInput,
+        sitter: Option<(i64, i32)>,
+    ) -> Result<FleetLaunchResult, FleetWriteError> {
         let normalized = normalize_launch_input(input)?;
         self.accrue_launch_site(&normalized).await?;
         let fingerprint = launch_request_fingerprint(&normalized);
@@ -166,6 +175,7 @@ impl Database {
         }
 
         let PreparedLaunch {
+            bashing,
             mission_type,
             target_kind,
             source,
@@ -174,6 +184,15 @@ impl Database {
             plan,
         } = prepare_launch(&transaction, &normalized, &account, target_owner).await?;
 
+        if let Some((grant, actor)) = sitter {
+            if mission_type != FleetMissionType::Deploy
+                || !crate::sitting::authorize(&transaction, grant, actor, account.user_id, true)
+                    .await
+                    .map_err(map_fleet_db_error)?
+            {
+                return Err(FleetWriteError::Restricted);
+            }
+        }
         deduct_launch_inventory(
             &transaction,
             &source,
@@ -203,6 +222,7 @@ impl Database {
         let (fleet_id, arrival) = store_fleet(
             &transaction,
             &NewFleet {
+                bashing,
                 user_id: account.user_id,
                 universe_id: account.universe_id,
                 command_id: &normalized.command_id,
@@ -277,6 +297,7 @@ impl Database {
 /// A fleet that has passed every check and whose ships, cargo and fuel have been
 /// taken from their stocks.
 pub(crate) struct NewFleet<'a> {
+    pub(crate) bashing: Option<serde_json::Value>,
     pub(crate) user_id: i32,
     pub(crate) universe_id: i64,
     pub(crate) command_id: &'a str,
@@ -435,20 +456,20 @@ pub(crate) async fn store_fleet(
         }),
     )
     .await?;
+    let mut activity = serde_json::json!({
+        "fleetId": fleet_id,
+        "missionType": fleet.mission_type.as_str(),
+        "commandId": fleet.command_id
+    });
+    if let Some(review) = &fleet.bashing {
+        activity["bashing"] = review.clone();
+    }
     transaction
         .execute(
             "INSERT INTO player_activity_log
                 (user_id, activity_type, activity_data, planet_id)
              VALUES ($1, 'fleet_dispatch', $2, $3)",
-            &[
-                &fleet.user_id,
-                &Json(&serde_json::json!({
-                    "fleetId": fleet_id,
-                    "missionType": fleet.mission_type.as_str(),
-                    "commandId": fleet.command_id
-                })),
-                &fleet.source.planet_id,
-            ],
+            &[&fleet.user_id, &Json(&activity), &fleet.source.planet_id],
         )
         .await
         .map_err(map_fleet_db_error)?;
@@ -501,6 +522,8 @@ async fn prepare_launch(
         ));
     }
 
+    let bashing =
+        super::bash::check(transaction, account, input, mission_type, target.as_ref()).await?;
     ensure_fleet_slots(transaction, account, &source, &config).await?;
     if mission_type == FleetMissionType::Expedition {
         ensure_expedition_slot(transaction, account).await?;
@@ -581,7 +604,22 @@ async fn prepare_launch(
     .map_err(|error| FleetWriteError::Invalid(error.0))?
     .base;
     ensure_source_resources(&source, &cargo, plan.fuel_required)?;
+    if let (FleetMissionType::Transport, Some(target)) = (mission_type, &target) {
+        if let Some(reason) = super::transfer::check(
+            transaction,
+            account.universe_id,
+            account.user_id,
+            target.owner_id,
+            [cargo.metal, cargo.crystal, cargo.deuterium],
+            None,
+        )
+        .await?
+        {
+            return Err(FleetWriteError::Invalid(reason.to_string()));
+        }
+    }
     Ok(PreparedLaunch {
+        bashing,
         mission_type,
         target_kind,
         source,

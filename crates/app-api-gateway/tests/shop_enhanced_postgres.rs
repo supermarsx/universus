@@ -543,3 +543,121 @@ async fn two_shards_never_mix() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn flexible_shop_reprices_and_confirms_exact_spend_before_delivery() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "FlexPlayer", "player").await;
+    let sql = db.client().await;
+    let preview = "/api/shop/quote";
+    let buy = "/api/shop/custom-purchases";
+    let officer = json!({"item":"officer-commander","days":1});
+    let shop = get(&app, &player, "/api/shop").await;
+    assert_eq!(shop["flexShop"]["officers"], false);
+    assert_eq!(
+        post(&app, &player, preview, officer.clone()).await,
+        (409, json!("paid_boosts_disabled"))
+    );
+    let planet: i32 = sql
+        .query_one("SELECT id FROM planets WHERE user_id=$1", &[&player.id])
+        .await
+        .unwrap()
+        .get(0);
+    sql.batch_execute(r#"UPDATE universes SET game_settings=game_settings||'{"flex_shop.officers":"true","flex_shop.boosters":"true","flex_shop.packs":"true"}'::jsonb WHERE id=1"#).await.unwrap();
+    let (status, quote) = post(&app, &player, preview, officer.clone()).await;
+    assert_eq!(status, 200, "{quote}");
+    assert_eq!(quote["price"], 1072);
+    assert_eq!(quote["balance"], shop["balance"]);
+    let mut order = officer.clone();
+    order["commandId"] = json!("flex-commander");
+    order["quoteId"] = quote["quoteId"].clone();
+    order["price"] = json!(1071);
+    assert_eq!(
+        post(&app, &player, buy, order.clone()).await,
+        (409, json!("price_changed"))
+    );
+    order["price"] = quote["price"].clone();
+    let paid = post(&app, &player, buy, order.clone()).await;
+    assert_eq!(paid.0, 200, "{paid:?}");
+    assert_eq!(post(&app, &player, buy, order.clone()).await, paid);
+    order["days"] = json!(2);
+    assert_eq!(
+        post(&app, &player, buy, order).await,
+        (409, json!("command_id_reused"))
+    );
+    assert_eq!(
+        post(
+            &app,
+            &player,
+            "/api/shop/purchases",
+            json!({"item":"officer-commander","price":5000,"commandId":"flex-commander"})
+        )
+        .await,
+        (409, json!("command_id_reused"))
+    );
+    assert_eq!(
+        post(
+            &app,
+            &player,
+            preview,
+            json!({"item":"booster-building","days":0})
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        post(
+            &app,
+            &player,
+            preview,
+            json!({"item":"booster-building","days":1,"promoCode":"HALF"})
+        )
+        .await
+        .0,
+        400
+    );
+    let pack = json!({"item":"pack-starter","planetId":planet});
+    let (status, q) = post(&app, &player, preview, pack.clone()).await;
+    assert_eq!(status, 200, "{q}");
+    assert_eq!(q["price"], paid.1["balance"]);
+    let confirm = |q: &Value| json!({"item":"pack-starter","planetId":planet,"commandId":"flex-pack","price":q["price"],"quoteId":q["quoteId"]});
+    sql.execute("INSERT INTO dark_matter_ledger(universe_id,user_id,amount,balance_after,kind) VALUES(1,$1,20,0,'test')",&[&player.id]).await.unwrap();
+    assert_eq!(
+        post(&app, &player, buy, confirm(&q)).await,
+        (409, json!("price_changed"))
+    );
+    let (_, fresh) = post(&app, &player, preview, pack.clone()).await;
+    sql.batch_execute("UPDATE config_parameters SET current_value='none' WHERE parameter_key='gameplay.paid_boosts'").await.unwrap();
+    assert_eq!(
+        post(&app, &player, buy, confirm(&fresh)).await,
+        (409, json!("paid_boosts_disabled"))
+    );
+    sql.batch_execute("UPDATE config_parameters SET current_value='all' WHERE parameter_key='gameplay.paid_boosts'").await.unwrap();
+    let before: i64 = sql
+        .query_one("SELECT metal FROM planets WHERE id=$1", &[&planet])
+        .await
+        .unwrap()
+        .get(0);
+    let receipt = post(&app, &player, buy, confirm(&fresh)).await;
+    assert_eq!(receipt.0, 200, "{receipt:?}");
+    assert_eq!(receipt.1["balance"], 0);
+    assert_eq!(post(&app, &player, buy, confirm(&fresh)).await, receipt);
+    let after: i64 = sql
+        .query_one("SELECT metal FROM planets WHERE id=$1", &[&planet])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(after - before >= fresh["resources"]["metal"].as_i64().unwrap());
+    assert_eq!(
+        sql.query_one(
+            "SELECT count(*) FROM premium_purchases WHERE user_id=$1",
+            &[&player.id]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        2
+    );
+}

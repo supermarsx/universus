@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use tokio_postgres::GenericClient;
 
-use super::rules::RuleSet;
+use super::rules::RuleBook;
 use super::scan::{Batch, Look, Span};
 use super::{AntiabusePass, AntiabuseSlice};
 use crate::{Database, StaffError};
@@ -65,6 +65,66 @@ impl Stage {
     fn next(self) -> Option<Self> {
         let place = Self::ALL.iter().position(|stage| *stage == self)?;
         Self::ALL.get(place + 1).copied()
+    }
+}
+
+impl Look<'_> {
+    /// Advance the shard cursor once. Partition just these IDs before applying
+    /// thresholds or querying evidence, keeping the global-only path cheap.
+    async fn scan_worlds(
+        &self,
+        stage: Stage,
+        batch: &mut Batch,
+        pass: &mut AntiabusePass,
+    ) -> Result<(), StaffError> {
+        let ids = match stage {
+            Stage::Transports => self.next_transports(batch).await?,
+            Stage::Trades => self.next_trades(batch).await?,
+            Stage::Treasuries => self.next_treasuries(batch).await?,
+            _ => self.next_accounts(batch).await?,
+        };
+        if ids.is_empty() {
+            return Ok(());
+        }
+        if self.book.scoped.is_empty() {
+            return self.scan_ids(stage, ids, pass).await;
+        }
+        let sql = if matches!(stage, Stage::Treasuries) {
+            "SELECT id,universe_id FROM alliances WHERE id=ANY($1) ORDER BY id"
+        } else {
+            "SELECT id,universe_id FROM users WHERE id=ANY($1) ORDER BY id"
+        };
+        let mut groups = std::collections::BTreeMap::<Option<i64>, Vec<i32>>::new();
+        for row in self.transaction.query(sql, &[&ids]).await? {
+            let world = row
+                .get::<_, Option<i64>>(1)
+                .filter(|id| self.book.scoped.contains_key(id));
+            groups.entry(world).or_default().push(row.get(0));
+        }
+        for (world, ids) in groups {
+            let rules = world.map_or(&self.book.global, |id| self.book.for_world(id));
+            Look { rules, ..*self }.scan_ids(stage, ids, pass).await?;
+        }
+        Ok(())
+    }
+
+    async fn scan_ids(
+        &self,
+        stage: Stage,
+        ids: Vec<i32>,
+        pass: &mut AntiabusePass,
+    ) -> Result<(), StaffError> {
+        match stage {
+            Stage::Access => self.accesses(ids, pass).await,
+            Stage::Transports => self.transports(ids, pass).await,
+            Stage::Trades => self.trades(ids, pass).await,
+            Stage::Treasuries => self.treasuries(ids, pass).await,
+            Stage::Battles => self.battles(ids).await,
+            Stage::Detours => self.detours(ids, pass).await,
+            Stage::Automation => self.rhythms(ids, pass).await,
+            Stage::Hidden => self.hidden(ids, pass).await,
+            Stage::Bans => unreachable!("enforcement groups by account"),
+        }
     }
 }
 
@@ -239,7 +299,7 @@ impl Database {
 
     async fn scan_step(
         &self,
-        rules: &RuleSet,
+        rules: &RuleBook,
         rest: Duration,
         pass: &mut AntiabusePass,
     ) -> Result<Step, StaffError> {
@@ -270,22 +330,15 @@ impl Database {
         let mut found = AntiabusePass::default();
         let look = Look {
             transaction: &transaction,
-            rules,
+            rules: &rules.global,
+            book: rules,
             span: place.span,
         };
-        let result = match place.stage {
-            Stage::Access => look.accesses(&mut batch, &mut found).await,
-            Stage::Transports => look.transports(&mut batch, &mut found).await,
-            Stage::Trades => look.trades(&mut batch, &mut found).await,
-            Stage::Treasuries => look.treasuries(&mut batch, &mut found).await,
-            Stage::Battles => look.battles(&mut batch).await,
-            Stage::Detours => look.detours(&mut batch, &mut found).await,
-            Stage::Automation => look.rhythms(&mut batch, &mut found).await,
-            Stage::Hidden => look.hidden(&mut batch, &mut found).await,
-            Stage::Bans => {
-                self.enforce_rules(rules, &transaction, &mut batch, &mut found)
-                    .await
-            }
+        let result = if matches!(place.stage, Stage::Bans) {
+            self.enforce_rules(rules, &transaction, &mut batch, &mut found)
+                .await
+        } else {
+            look.scan_worlds(place.stage, &mut batch, &mut found).await
         };
         let took = start.elapsed();
         if let Err(error) = result {

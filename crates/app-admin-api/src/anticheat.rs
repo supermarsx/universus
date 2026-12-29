@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use adapter_provider_llm::Reviewer;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
@@ -94,8 +94,77 @@ fn rule_key(name: &str) -> Result<RuleKey, StaffError> {
     RuleKey::parse(name).ok_or(StaffError::NotFound)
 }
 
-async fn rules(State(state): State<AppState>) -> Response {
-    let review = match &state.review {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RuleScope {
+    #[serde(default, deserialize_with = "world_id")]
+    universe_id: Option<i64>,
+}
+
+// Omitted means global. Reject an explicit null so a malformed local request
+// cannot accidentally update the shard defaults.
+fn world_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
+}
+
+fn rule_scope(
+    headers: &HeaderMap,
+    staff: &Staff,
+    world: Option<i64>,
+    permission: Permission,
+) -> Result<(), StaffError> {
+    if let Some(header) = headers.get(crate::routing::UNIVERSE_HEADER) {
+        let sent = header
+            .to_str()
+            .ok()
+            .and_then(|text| text.trim().parse::<i64>().ok());
+        if sent.is_none() || sent != world {
+            return Err(StaffError::Invalid("universe_id"));
+        }
+    }
+    if let Some(id) = world {
+        if id <= 0 {
+            return Err(StaffError::Invalid("universe_id"));
+        }
+        if !staff.access.allows_in(permission, id) {
+            return Err(StaffError::PermissionDenied);
+        }
+        platform_observability::http::note_universe(id);
+    }
+    Ok(())
+}
+
+async fn current_review(state: &AppState) -> Review {
+    let Review::By(reviewer) = &state.review else {
+        return state.review.clone();
+    };
+    let Ok(policy) = state.database.ai_policy().await else {
+        return Review::Misconfigured;
+    };
+    if !policy.review_enabled {
+        return Review::Off;
+    }
+    match reviewer.configured(
+        &policy.review_model,
+        policy.review_timeout,
+        policy.review_limit,
+        policy.review_tokens,
+    ) {
+        Ok(value) => Review::By(Arc::new(value)),
+        Err(_) => Review::Misconfigured,
+    }
+}
+
+async fn rules(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    headers: HeaderMap,
+    Query(scope): Query<RuleScope>,
+) -> Response {
+    if let Err(e) = rule_scope(&headers, &staff, scope.universe_id, Permission::ReportsRead) {
+        return staff_error(e);
+    }
+    let review = match current_review(&state).await {
         Review::Off => json!({"state": "off"}),
         Review::Misconfigured => json!({"state": "misconfigured"}),
         Review::By(reviewer) => json!({
@@ -106,13 +175,24 @@ async fn rules(State(state): State<AppState>) -> Response {
     answer(
         state
             .database
-            .antiabuse_rules()
+            .antiabuse_rules_for(scope.universe_id)
             .await
-            .map(|rules| json!({"rules": rules, "opinions": review})),
+            .map(
+                |rules| json!({"rules": rules, "opinions": review,"universeId":scope.universe_id}),
+            ),
     )
 }
 
-async fn rule_history(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+async fn rule_history(
+    State(state): State<AppState>,
+    Extension(staff): Extension<Staff>,
+    headers: HeaderMap,
+    Query(scope): Query<RuleScope>,
+    Path(key): Path<String>,
+) -> Response {
+    if let Err(e) = rule_scope(&headers, &staff, scope.universe_id, Permission::ReportsRead) {
+        return staff_error(e);
+    }
     let key = match rule_key(&key) {
         Ok(key) => key,
         Err(refused) => return staff_error(refused),
@@ -120,7 +200,7 @@ async fn rule_history(State(state): State<AppState>, Path(key): Path<String>) ->
     answer(
         state
             .database
-            .antiabuse_rule_history(key)
+            .antiabuse_rule_history_for(key, scope.universe_id)
             .await
             .map(|versions| json!({"versions": versions})),
     )
@@ -129,6 +209,8 @@ async fn rule_history(State(state): State<AppState>, Path(key): Path<String>) ->
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RuleBody {
+    #[serde(default, deserialize_with = "world_id")]
+    universe_id: Option<i64>,
     expected_version: i32,
     mode: Mode,
     action: RuleAction,
@@ -143,21 +225,35 @@ async fn set_rule(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Path(key): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
     run(&state.database, &staff.actor, body, |body: RuleBody| {
-        Ok(StaffChange::SetAntiabuseRule {
-            rule: Rule {
-                key: rule_key(&key)?,
-                version: body.expected_version,
-                mode: body.mode,
-                action: body.action,
-                severity: body.severity,
-                window_hours: body.window_hours,
-                ban_hours: body.ban_hours,
-                strong_evidence: body.strong_evidence,
-                params: body.params,
-            },
+        rule_scope(
+            &headers,
+            &staff,
+            body.universe_id,
+            Permission::SecurityManage,
+        )?;
+        let rule = Rule {
+            key: rule_key(&key)?,
+            version: body.expected_version,
+            mode: body.mode,
+            action: body.action,
+            severity: body.severity,
+            window_hours: body.window_hours,
+            ban_hours: body.ban_hours,
+            strong_evidence: body.strong_evidence,
+            params: body.params,
+        };
+        Ok(if let Some(universe_id) = body.universe_id {
+            StaffChange::UniverseAntiabuseRule {
+                universe_id,
+                rule,
+                reset_to: None,
+            }
+        } else {
+            StaffChange::SetAntiabuseRule { rule }
         })
     })
     .await
@@ -166,6 +262,9 @@ async fn set_rule(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ResetBody {
+    #[serde(default, deserialize_with = "world_id")]
+    universe_id: Option<i64>,
+    expected_global_version: Option<i32>,
     expected_version: i32,
 }
 
@@ -173,13 +272,32 @@ async fn reset_rule(
     State(state): State<AppState>,
     Extension(staff): Extension<Staff>,
     Path(key): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
     run(&state.database, &staff.actor, body, |body: ResetBody| {
-        Ok(StaffChange::ResetAntiabuseRule {
-            key: rule_key(&key)?,
-            expected_version: body.expected_version,
-        })
+        rule_scope(
+            &headers,
+            &staff,
+            body.universe_id,
+            Permission::SecurityManage,
+        )?;
+        let key = rule_key(&key)?;
+        match (body.universe_id, body.expected_global_version) {
+            (Some(universe_id), Some(expected)) => Ok(StaffChange::UniverseAntiabuseRule {
+                universe_id,
+                rule: Rule {
+                    version: body.expected_version,
+                    ..Rule::default_for(key)
+                },
+                reset_to: Some(expected),
+            }),
+            (None, None) => Ok(StaffChange::ResetAntiabuseRule {
+                key,
+                expected_version: body.expected_version,
+            }),
+            _ => Err(StaffError::Invalid("expected_global_version")),
+        }
     })
     .await
 }
@@ -362,10 +480,10 @@ async fn ask_opinion(
     Json(body): Json<Value>,
 ) -> Response {
     let unavailable = |code| error(StatusCode::SERVICE_UNAVAILABLE, code);
-    let reviewer = match &state.review {
+    let reviewer = match current_review(&state).await {
         Review::Off => return unavailable("opinions_off"),
         Review::Misconfigured => return unavailable("opinions_misconfigured"),
-        Review::By(reviewer) => reviewer.clone(),
+        Review::By(reviewer) => reviewer,
     };
     let command = match read_command::<OpinionBody>(body) {
         Ok(command) => command,

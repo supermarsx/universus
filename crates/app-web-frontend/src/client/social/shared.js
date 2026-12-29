@@ -238,9 +238,7 @@ ${escapeHtml(value ?? '')}</textarea>
   /** Keeps the choice, also in the address, so that a reload shows the same. */
   const keepTab = (root) => wireTabs($('.tabs', root), (tab) => {
     root.dataset.tab = tab.dataset.tab;
-    const address = new URL(window.location.href);
-    address.searchParams.set('tab', tab.dataset.tab);
-    window.history.replaceState(null, '', address);
+    playerPaths.select('tab', tab.dataset.tab);
   });
 
   const panelHead = (title, count = null, action = '') => `<div class="panel-heading"><h2>${escapeHtml(title)}</h2>${count === null ? '' : `<span class="count-badge">${formatNumber(count)}</span>`}${action}</div>`;
@@ -276,6 +274,10 @@ ${escapeHtml(value ?? '')}</textarea>
 
   const REPORT_REASONS = ['insult', 'harassment', 'spam', 'illegal', 'real_money', 'other'];
   /** `address` takes `{ reason, note }` and what is in `target`. */
+  function reportFlag(label, attribute = 'data-report') {
+    return `<button type="button" class="tool report-flag" ${attribute} aria-label="${escapeHtml(label)}"${tipText(label)}>${icon('flag')}</button>`;
+  }
+
   function openReport({ title, address, target = {}, subjects = [] }) {
     const subject = subjects.length ? choiceHtml({
       fieldId: 'report-subject', name: 'kind', label: t('social.report.subject'),

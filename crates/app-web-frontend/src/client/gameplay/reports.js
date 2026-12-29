@@ -59,7 +59,7 @@
       const chosen = root.dataset.tab || (REPORT_TABS[wanted.get('tab')] ? wanted.get('tab') : 'battle');
       const lists = await Promise.all(Object.values(REPORT_TABS).map((tab) => api(`${tab.path}?limit=${REPORT_PAGE}`)));
       root.innerHTML = `<div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.reports'))}">${Object.entries(REPORT_TABS).map(([name, tab]) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${name === chosen}" data-tab="${name}">${escapeHtml(tab.title())}</button>`).join('')}</div>${Object.entries(REPORT_TABS).map(([name, tab], index) => `<div id="panel-${name}" role="tabpanel" aria-labelledby="tab-${name}"${name === chosen ? '' : ' hidden'}><section class="panel">${lists[index].length ? `<ul class="report-list">${lists[index].map(tab.row).join('')}</ul>${lists[index].length === REPORT_PAGE ? `<button type="button" class="secondary compact-button" data-more="${name}" data-before="${escapeHtml(lists[index].at(-1).reportId)}">${escapeHtml(t('gameplay.reports.older'))}</button>` : ''}` : emptyState(tab.empty())}</section></div>`).join('')}`;
-      wireTabs($('.tabs', root), (tab) => { root.dataset.tab = tab.dataset.tab; });
+      keepTab(root);
       $$('[data-more]', root).forEach((button) => button.addEventListener('click', () => withButtonLock(button, async () => {
         const tab = REPORT_TABS[button.dataset.more];
         try {

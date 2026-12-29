@@ -13,7 +13,7 @@ function fixture(manage = true, locale = 'en-US') {
   const calls = [];
   const texts = JSON.parse(read('locales/' + locale + '/people.json'));
   const env = {
-    window: {location:{search:'?shard=west'}}, apiPrefix: '/staff', jsonBody: JSON.stringify,
+    staffAddress: () => ({searchParams:new URLSearchParams('?shard=west')}), apiPrefix: '/staff', jsonBody: JSON.stringify,
     can: p => p === 'user:read' || (manage && p === 'universe:manage'),
     t: key => texts[key], escapeHtml: text => String(text).replaceAll('<', '&lt;'),
     statusChip: (text, tone) => tone + ':' + text, formatNumber: String,

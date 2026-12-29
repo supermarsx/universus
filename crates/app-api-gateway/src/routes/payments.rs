@@ -152,6 +152,11 @@ fn failed(error: PurchaseError) -> Rejection {
             return super::shop::purchase_factor_required()
         }
         PurchaseError::EmailUnverified => return email_unverified(),
+        PurchaseError::Refused("shop_codes_locked") => refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            "shop_codes_locked",
+            "Shop codes temporarily locked after repeated attempts",
+        ),
         PurchaseError::Refused("too_many_attempts") => refusal(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_attempts",
@@ -252,6 +257,7 @@ async fn offer_handler(
     let (currency, inherited) = funding::suggestion(&database, id).await?;
     Ok(success(json!({
         "preferredCurrency": currency, "currencyInherited":inherited,
+        "codePolicy":database.shop_code_policy(id).await.map_err(super::shop::failed)?,
         "supportsGifts": true,
         "giftCodeDays": gift_days,
         "packs": offer.packs.iter().map(|pack| json!({

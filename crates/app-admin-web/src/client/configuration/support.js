@@ -9,8 +9,11 @@
     sales: [...LEGACY_SALES, 'payment_error', 'duplicate_charge', 'missing_delivery', 'unauthorized_charge', 'other'],
     privacy: ['access', 'correction', 'erasure', 'portability', 'restriction', 'objection', 'consent', 'other'],
     abuse: ['harassment', 'cheating', 'impersonation', 'phishing', 'spam', 'inappropriate_content', 'other'],
+    suggestion: ['suggestion'], moderator_report: ['moderator_report'],
+    resolution_report: ['resolution_report'], appeal: ['appeal'],
     other: ['account', 'technical', 'gameplay', 'other']
   };
+  const independentReview = row => ['moderator_report', 'resolution_report', 'appeal'].includes(row.category);
   const supportGroup = row => LEGACY_SALES.includes(row.category) ? 'sales' : row.category;
   const supportSubject = row => LEGACY_SALES.includes(row.category) ? row.category : row.subject || 'other';
   const supportTopic = row => [...new Set([supportGroup(row), supportSubject(row)])].map(supportKind).join(' · ');
@@ -22,7 +25,7 @@
     let status;
     const validResponse = (state, response) => !supportClosed(state) || Boolean(response?.trim());
     return {
-      title: supportTitle(row), text: t('configuration.support.note'), confirm: t('configuration.support.save'),
+      title: supportTitle(row), text: independentReview(row) ? t('configuration.support.independent') : t(row.handover ? 'configuration.support.handover_note' : 'configuration.support.note'), confirm: t('configuration.support.save'),
       seen, shard: universeOf(row), seenOnShard: true, command: true, reload,
       values: { status: row.status, response: row.response || '' },
       fields: [
@@ -60,6 +63,17 @@
     return escapeHtml(when(row.dueAt)) + (overdue ? ' ' + statusChip(t('privacy.overdue'), 'danger') : '');
   }
 
+  function handoverEvidence(entry) {
+    if (!entry) return '';
+    const status = entry.revokedAt ? t('configuration.support.withdrawn') : entry.valid ? t('configuration.support.consent') : t('configuration.support.invalid');
+    return `<div class="callout"><strong>${escapeHtml(t('configuration.support.handover'))}</strong>
+      ${statusChip(status, entry.valid ? 'good' : 'danger')}
+      <p>${escapeHtml(t('configuration.support.handover_note'))}</p>
+      <p>#${escapeHtml(entry.ownerId)} · ${escapeHtml(when(entry.requestedAt))} → #${escapeHtml(entry.recipientId)} · ${escapeHtml(when(entry.acceptedAt))}</p>
+      <p>${escapeHtml(t('configuration.support.expires'))} ${escapeHtml(when(entry.expiresAt))}</p>
+      ${entry.revokedAt ? `<p>#${escapeHtml(entry.revokedBy)} · ${escapeHtml(when(entry.revokedAt))}</p>` : ''}</div>`;
+  }
+
   function supportDetails(row) {
     const text = value => `<bdi class="long-text">${escapeHtml(value || '–')}</bdi>`;
     return `<details class="long-text"><summary>#${row.id} · ${escapeHtml(supportTopic(row))}</summary>
@@ -70,6 +84,10 @@
         [t('configuration.support.acknowledged'), escapeHtml(when(row.acknowledgedAt))],
         [t('configuration.support.updated'), escapeHtml(when(row.updatedAt))]
       ])}
+      ${independentReview(row) ? `<p class="callout">${escapeHtml(t('configuration.support.independent'))}</p>` : ''}
+      ${row.moderatorName ? `<p>${escapeHtml(t('configuration.support.moderator_name'))} · ${text(row.moderatorName)}</p>` : ''}
+      ${row.relatedCaseId ? `<p>${escapeHtml(t('configuration.support.related'))} #${escapeHtml(row.relatedCaseId)}</p>` : ''}
+      ${handoverEvidence(row.handover)}
       <p dir="auto">${escapeHtml(row.details || '–')}</p>
       ${row.response ? `<strong>${escapeHtml(t('configuration.support.answer'))}</strong><p dir="auto">${escapeHtml(row.response)}</p>` : ''}
     </details>`;
@@ -151,7 +169,7 @@
       };
       category.addEventListener('change', () => {
         subject.innerHTML = supportOptions(SUPPORT_TOPICS[category.value] || []);
-        subject.disabled = !category.value;
+        subject.disabled = !category.value || SUPPORT_TOPICS[category.value]?.length === 1;
         subject.value = '';
         apply();
       });

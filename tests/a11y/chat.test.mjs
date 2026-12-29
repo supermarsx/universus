@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = withFonts(['tokens', 'base', 'components', 'shell', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n'));
+const css = withFonts(['tokens', 'base', 'components', 'shell', 'shop_art', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n'));
 const scripts = ['mentions', 'chat_actions', 'chat_history', 'chat_trade', 'chat']
   .map(name => read('src/client/social/' + name + '.js').split('  // One shell per document.')[0]).join('\n');
 const words = Object.assign({}, ...['social', 'gameplay', 'shell', 'commerce'].map(area => JSON.parse(read('locales/en-US/' + area + '.json'))));
@@ -150,7 +150,7 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
     document.body.innerHTML = '<div id="root"></div>';
     const texts = ${JSON.stringify(words)}, t = (k, v = {}) => (texts[k] || k).replace(/\\{(\\w+)\\}/g, (_, key) => v[key]);
     const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-    const escapeHtml = s => String(s).replaceAll('<', '&lt;'), icon = n => '<i class="icon" data-symbol="' + n + '"></i>', tipText = () => '';
+    const escapeHtml = s => String(s).replaceAll('<', '&lt;'), icon = n => '<i class="icon" data-symbol="' + n + '"></i>', tipText = text => ' data-tip="' + escapeHtml(text) + '"';
     const playerName = n => '<bdi>' + escapeHtml(n) + '</bdi>', named = t, id = String, shortOf = () => '12:00', numeric = Number;
     const formatNumber = String, query = () => new URLSearchParams(), serverNow = Date.now, unixOf = value => Number(value) || Date.parse(value) / 1000;
     const loading = () => {}, finish = () => {}, failure = (_, e) => { throw e; }, refuse = () => {}, feedback = () => {};
@@ -338,6 +338,10 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   assert(await page.js('document.querySelector(".chat-extra").hidden && document.querySelector("[data-chat-more]").getAttribute("aria-expanded") === "false"'));
   assert.equal(await page.js('document.querySelectorAll(".line-tools :is([data-chat-private],[data-report-line])").length'), 2);
   await hover();
+  assert(await page.js(`(() => {
+    const report = document.querySelector('[data-report-line]');
+    return report.ariaLabel === report.dataset.tip && !!report.ariaLabel && !!report.querySelector('[data-symbol=flag]');
+  })()`));
   await page.click('[data-report-line]');
   assert.equal(await page.js('window.report'), '/api/chat/lines/8/report');
   await page.click('[data-chat-private]');

@@ -138,6 +138,7 @@ async fn settings(
     match read.await {
         Ok((categories, settings)) => {
             let mut answer = json!({
+            "brandingJsAllowed": platform_db::branding_js_allowed(),
             "categories": categories.iter().map(|category| json!({
                 "category": category.category,
                 "displayName": category.display_name,
@@ -153,6 +154,9 @@ async fn settings(
                     == Some(platform_db::StaffScope::Everywhere)
             {
                 answer["scanner"] = json!(crate::site_address::scanner_counts());
+                if let Ok((accounts, addresses)) = state.database.active_login_limits().await {
+                    answer["loginLimits"] = json!({"accounts":accounts,"addresses":addresses});
+                }
             }
             ok(answer)
         }

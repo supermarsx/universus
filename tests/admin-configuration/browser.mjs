@@ -197,7 +197,7 @@ await part('universe-settings', async () => {
   check('universe settings: save an override', await save() === '' && await visible('Override', local));
   check('universe settings: global value stays put', await global() === before);
   await page.click('#tab-buildings');
-  check('universe settings: tab keeps scope', await page.js(`new URLSearchParams(location.search).get('universe')==='${universe}'`));
+  check('universe settings: tab keeps scope', await page.js(`location.pathname.endsWith('/settings/${universe}/buildings') && !location.search`));
   await page.click('#tab-resources');
   await page.go(await page.js('location.href'));
   check('universe settings: link opens on the saved override', await visible('Override', local));
@@ -208,7 +208,7 @@ await part('universe-settings', async () => {
   await change('reset-all');
   check('universe settings: category reset removes a pin', await visible('Inherited', before) && await global() === before);
   await page.set('#settings-scope', '');
-  check('universe settings: back to global history', await page.until("!!document.querySelector('#tab-recent') && !new URLSearchParams(location.search).has('universe')"));
+  check('universe settings: back to global history', await page.until("!!document.querySelector('#tab-recent') && !location.search && location.pathname.endsWith('/settings/resources')"));
   await page.go(`${base}/settings?universe=missing&tab=resources`);
   check('universe settings: a missing universe never opens global controls', await page.until("document.querySelector('#settings-scope option:checked')?.disabled && !document.querySelector('[data-act=edit]')"));
 });
@@ -218,11 +218,11 @@ await part('universes', async () => {
   check('universes: the directory links to each world without inline editors',
     await page.js("!!document.querySelector('main table a[data-universe=\"1\"]') && !document.querySelector('[data-act=registration]')"));
   await page.click('[data-universe="1"]');
-  check('universes: opening a world gives it a separate address', await page.until("location.search==='?id=1' && !!document.querySelector('[data-act=rename]')"));
+  check('universes: opening a world gives it a separate address', await page.until("!location.search && location.pathname.endsWith('/universes/1') && !!document.querySelector('[data-act=rename]')"));
   await page.js('history.back()');
   check('universes: back restores the table', await page.until("!!document.querySelector('main table a[data-universe=\"1\"]')"));
   await page.js('history.forward()');
-  check('universes: forward restores that world', await page.until("location.search==='?id=1' && !!document.querySelector('[data-act=rename]')"));
+  check('universes: forward restores that world', await page.until("!location.search && location.pathname.endsWith('/universes/1') && !!document.querySelector('[data-act=rename]')"));
   await change('registration', 1);
   await register(`Late${RUN}`).then(
     () => check('universes: closed to new players', false),
@@ -257,7 +257,7 @@ await part('universes', async () => {
   await fill({});
   check('universes: a second one is created', await save() === '');
   const second = await one(`SELECT id FROM universes WHERE name = 'Second ${RUN}'`);
-  check('universes: creation links to launch and registrations', await page.until(`!!document.querySelector('[data-created] a[href$="/universes?id=${second}"]') && !!document.querySelector('[data-created] a[href$="/registrations?universe=${second}"]')`));
+  check('universes: creation links to launch and registrations', await page.until(`!!document.querySelector('[data-created] a[href$="/universes/${second}"]') && !!document.querySelector('[data-created] a[href$="/registrations/${second}"]')`));
   await page.click(`[data-universe="${second}"]`);
   await page.until("!!document.querySelector('[data-universe-list]')");
   await change('state-online', second, null);

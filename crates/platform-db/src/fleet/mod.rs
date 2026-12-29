@@ -8,6 +8,7 @@
 pub(crate) mod acs;
 pub(crate) mod arrival;
 pub(crate) mod attempts;
+mod bash;
 mod colonize;
 mod combat;
 pub(crate) mod config;
@@ -23,6 +24,7 @@ pub(crate) mod notices;
 pub(crate) mod returns;
 mod simulator;
 pub(crate) mod trade;
+mod transfer;
 pub(crate) mod types;
 mod unit_stats;
 

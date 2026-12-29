@@ -394,7 +394,7 @@ scene('reports', async () => {
   check('the queue shows the case', await mod.says(`Case ${caseId}`));
   await mod.look('reports');
   await mod.click('tbody a');
-  await mod.until(`location.search==='?case=${caseId}'`);
+  await mod.until(`!location.search && location.pathname.endsWith('/reports/${caseId}')`);
   await mod.ready();
   check('the reported text is text', (await mod.text()).includes('<b>you fool</b>') && await mod.js("document.title!=='owned'&&!document.querySelector('.written b')"), await mod.text());
   check('a moderator has no ban button', !await mod.has('[data-act="ban"]') && await mod.has('[data-act="warn"]'));
@@ -616,7 +616,7 @@ scene('dark matter from staff', async () => {
 
   const finance = await as('Fiona');
   await finance.open('');
-  check('the overview tells the second person', await finance.has('a[href$="/payments?tab=given"]'), await finance.text());
+  check('the overview tells the second person', await finance.has('a[href$="/payments/given"]'), await finance.text());
   await finance.open('/payments?tab=given');
   await finance.act('approve');
   await finance.write('reason', 'I looked at the fault');
@@ -816,7 +816,7 @@ scene('score checks', async () => {
   await auditor.look('score checks');
   const gm = await as('Gamma');
   await gm.open('/score-checks');
-  await gm.click(`[data-view="score-checks"] a[href*="id=${id.Finn}"]`);
+  await gm.click(`[data-view="score-checks"] a[href*="/players/${id.Finn}"]`);
   check('who may see players goes to the page of the player', await gm.until("!!document.querySelector('.player-head')") && await gm.says('Finn'), await gm.text());
   const finance = await as('Fiona');
   await finance.open('/score-checks');
@@ -1257,7 +1257,7 @@ scene('statistics', async () => {
   await support.look('statistics');
   check('the keyboard reaches the period', await support.tabTo('#statistics-days', 120));
   await support.js("(()=>{const n=document.querySelector('#statistics-days');n.value='7';n.dispatchEvent(new Event('change',{bubbles:true}));return 1})()");
-  check('a period can be chosen', await support.until("[...document.querySelectorAll('main table')].at(-1)?.tBodies[0].rows.length===7") && await support.js("location.search==='?days=7'"), await support.text());
+  check('a period can be chosen', await support.until("[...document.querySelectorAll('main table')].at(-1)?.tBodies[0].rows.length===7") && await support.js("!location.search && location.pathname.endsWith('/statistics/7')"), await support.text());
   check('one server is no choice', !await support.has('#statistics-server') && !await support.says('the sum of all servers'), await support.text());
   // Several servers are tested in admin-configuration/two-shards.mjs. There all of them answer.
   await support.openForFetchMock('/statistics?days=7');
@@ -1408,7 +1408,7 @@ scene('approvals', async () => {
   check('a server without an answer is named', await page.says('their entries are missing here: shard-3') && await page.says('Does not answer'), await page.text());
   check('a change under way says so', await page.js("document.querySelector('[data-list] tbody').innerText.includes('Running')"), await page.text());
   check('a number of another server is no link to a player', !await page.has('[data-list] tbody a[href*="players"]'));
-  check('the link says on which server the request is', await page.has(`[data-list] a[href$="/approvals?request=${third}&shard=shard-2"]`), await page.js("document.querySelector('[data-list]').innerHTML"));
+  check('the link says on which server the request is', await page.has(`[data-list] a[href$="/approvals/${third}/shard-2"]`), await page.js("document.querySelector('[data-list]').innerHTML"));
   await page.look('approvals of several servers');
   await page.openForFetchMock(`/approvals?request=${third}&shard=shard-1`);
   const named = (part) => page.requests.some((sent) => sent.url.includes(part) && Object.entries(sent.headers).some(([name, value]) => name.toLowerCase() === 'x-universus-shard' && value === 'shard-1'));

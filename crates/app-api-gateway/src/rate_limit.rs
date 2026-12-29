@@ -70,6 +70,8 @@ const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     (&Method::POST, "/api/payments/orders", "checkout", 10, 60),
     (&Method::POST, "/api/payments/orders/:id/checkout", "checkout", 10, 60),
     (&Method::POST, "/api/payments/orders/:id/check", "payment-check", 30, 60),
+    (&Method::POST, "/api/shop/quote", "shop-quote", 60, 60),
+    (&Method::POST, "/api/shop/custom-purchases", "purchases", 30, 60),
     (&Method::POST, "/api/shop/purchases", "purchases", 30, 60),
     (&Method::POST, "/api/shop/gifts/:id", "purchases", 30, 60),
     // Names can be guessed here.

@@ -574,47 +574,42 @@ impl Database {
     where
         E: From<PremiumShopError>,
     {
-        let attempt = self.admit_code_attempt(user_id).await?;
+        let attempt = self.record_code_attempt(user_id, None).await?;
         let result = work.await;
-        if !result.as_ref().is_err_and(is_wrong) {
-            if let Err(error) = self.forget_code_attempt(attempt).await {
-                // It only counts against the limit for an hour.
-                tracing::warn!(%error, "an attempt with a promotion code stays counted");
-            }
+        if result.as_ref().is_err_and(is_wrong) {
+            self.record_code_attempt(user_id, Some(attempt)).await?;
+        } else if let Err(error) = self.forget_code_attempt(attempt).await {
+            tracing::warn!(%error, "an attempt with a promotion code stays counted");
         }
         result
     }
 
-    async fn admit_code_attempt(&self, user_id: i32) -> Result<i64, PremiumShopError> {
-        let mut client = self.promotion_client().await?;
-        let transaction = client.transaction().await?;
-        transaction
-            .query_opt(
-                "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
-                &[&user_id],
-            )
+    pub async fn shop_code_policy(&self, user_id: i32) -> Result<Value, PremiumShopError> {
+        Ok(self
+            .promotion_client()
             .await?
-            .ok_or(PremiumShopError::NotFound("player"))?;
-        transaction
-            .execute(
-                "DELETE FROM promotion_attempts
-                 WHERE user_id = $1 AND attempted_at < clock_timestamp() - INTERVAL '1 hour'",
-                &[&user_id],
-            )
-            .await?;
-        let attempt = transaction
-            .query_opt(
-                "INSERT INTO promotion_attempts (user_id)
-                 SELECT $1 WHERE (SELECT COUNT(*) FROM promotion_attempts WHERE user_id = $1)
-                     < (SELECT attempts_per_hour FROM promotion_settings)
-                 RETURNING id",
-                &[&user_id],
-            )
-            .await?;
-        transaction.commit().await?;
-        attempt
-            .map(|row| row.get("id"))
-            .ok_or(PremiumShopError::Conflict("too_many_attempts"))
+            .query_one("SELECT shop_code_policy($1)", &[&user_id])
+            .await?
+            .get(0))
+    }
+
+    async fn record_code_attempt(
+        &self,
+        user_id: i32,
+        reservation: Option<i64>,
+    ) -> Result<i64, PremiumShopError> {
+        match self
+            .promotion_client()
+            .await?
+            .query_one("SELECT shop_code_attempt($1,$2)", &[&user_id, &reservation])
+            .await?
+            .get::<_, Option<i64>>(0)
+        {
+            Some(-2) => Err(PremiumShopError::Conflict("shop_codes_locked")),
+            Some(-1) => Err(PremiumShopError::Conflict("too_many_attempts")),
+            Some(id) => Ok(id),
+            None => Err(PremiumShopError::NotFound("player")),
+        }
     }
 
     async fn forget_code_attempt(&self, attempt: i64) -> Result<(), PremiumShopError> {

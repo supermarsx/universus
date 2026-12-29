@@ -202,7 +202,7 @@ export async function tooltips() {
         await touch(await beside(), 60);
         must('a tap beside it closes that too', await page.until(`!(${isOpen})`, 1000));
         await touch(await spot(link), 60);
-        must('a tap follows it', await page.until("location.pathname==='/galaxy'", 4000));
+        must('a tap follows it', await page.until("location.pathname.startsWith('/galaxy/') && document.querySelector('#galaxy-controls') !== null", 4000));
       }
       await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
     });

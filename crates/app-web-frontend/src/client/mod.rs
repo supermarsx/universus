@@ -45,6 +45,11 @@ fn script(gallery: &str) -> String {
         include_str!("footer_links.js"),
         include_str!("language_change.js"),
         include_str!("install.js"),
+        "  const playerPathRules = ",
+        include_str!("player_paths.json"),
+        ";\n",
+        include_str!("player_paths.js"),
+        include_str!("content_blocks.js"),
         include_str!("visits.js"),
         game_guide::site::READER,
         include_str!("views.js"),
@@ -84,6 +89,7 @@ pub(crate) static PUBLIC_JS: LazyLock<String> = LazyLock::new(|| {
         include_str!("footer_links.js"),
         include_str!("language_change.js"),
         include_str!("install.js"),
+        include_str!("content_blocks.js"),
         include_str!("visits.js"),
         include_str!("start.js"),
     ]
@@ -107,7 +113,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn script_keeps_its_safety_helpers_and_stores_nothing() {
+    fn storage_is_limited_to_the_inventory_and_device_security() {
         for contract in ["dataset.pending", "escapeHtml", "safeAssetPath"] {
             assert!(
                 CLIENT_JS.contains(contract),
@@ -117,14 +123,23 @@ mod tests {
         // Only the cookie dialog inventories local key names. It never reads
         // values, writes data or clears the player's storage.
         let inventory = include_str!("cookie_settings.js");
+        let device = include_str!("account/device.js");
+        assert!(CLIENT_JS.contains(device));
+        assert!(!PUBLIC_JS.contains(device));
+        for key in ["universus.device-security", "universus.last-input"] {
+            assert!(inventory.contains(key) && device.contains(key));
+        }
         for bundle in [&*CLIENT_JS, &*PUBLIC_JS] {
             assert!(bundle.contains(inventory));
-            assert!(!bundle.replace(inventory, "").contains("localStorage"));
+            assert!(!bundle
+                .replace(inventory, "")
+                .replace(device, "")
+                .contains("localStorage"));
         }
         for forbidden in ["getItem", "setItem", "removeItem", ".clear(", "storage["] {
             assert!(!inventory.contains(forbidden), "{forbidden}");
         }
-        assert_eq!(inventory.matches("localStorage").count(), 2);
+        assert_eq!(inventory.matches("localStorage").count(), 4);
         let accesses: Vec<_> = inventory
             .lines()
             .map(str::trim)

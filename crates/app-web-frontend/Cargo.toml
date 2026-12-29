@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+base64 = "0.22"
 platform-observability = { path = "../platform-observability" }
 app-admin-web = { path = "../app-admin-web" }
 axum = { workspace = true }

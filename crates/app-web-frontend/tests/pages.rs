@@ -229,6 +229,44 @@ async fn public_pages_open_for_everyone_and_entry_pages_resume_play() {
 }
 
 #[tokio::test]
+async fn player_aliases_keep_the_same_document_and_access_checks() {
+    let site = site();
+    for (alias, path) in [
+        ("/galaxy/1/2/3", "/galaxy"),
+        ("/player/83", "/players"),
+        ("/alliance/83", "/alliance"),
+        ("/alliance/manage/members", "/alliance/manage"),
+        ("/research/tree/laser_technology", "/research"),
+        ("/research/tree", "/research"),
+        ("/shop/buy", "/shop"),
+        ("/moons/3/gate?planet=12", "/moons"),
+        ("/reports/spy/43", "/reports"),
+    ] {
+        let answer = open(&site, alias, Some("player"), "en-US").await;
+        assert_eq!(answer.status, StatusCode::OK, "{alias}");
+        assert!(
+            answer.html.contains(&format!("data-route=\"{path}\"")),
+            "{alias}"
+        );
+        let guest = open(&site, alias, None, "en-US").await;
+        assert_eq!(guest.status, StatusCode::SEE_OTHER, "{alias}");
+        assert!(guest.location.unwrap().starts_with("/login?next="));
+    }
+    for alias in [
+        "/galaxy/0/1/2",
+        "/shop/unknown",
+        "/player/text",
+        "/research/tree/a%2Fb",
+    ] {
+        assert_eq!(
+            open(&site, alias, Some("player"), "en-US").await.status,
+            StatusCode::NOT_FOUND,
+            "{alias}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn game_pages_open_after_signing_in() {
     let site = site();
     for (path, title) in SIGNED_IN {

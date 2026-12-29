@@ -105,6 +105,52 @@ pub fn paths() -> impl Iterator<Item = &'static str> {
     all().map(|page| page.path)
 }
 
+/// A detail or tab uses the same server-side permission gate as its parent page.
+/// The browser decodes the parameters using this same list of page routes.
+fn page_path(path: &str) -> &str {
+    use std::{collections::HashMap, sync::LazyLock};
+
+    static ROUTES: LazyLock<HashMap<String, Vec<String>>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../client/routes.json")).expect("valid page routes")
+    });
+    let Some((base, rest)) = path.get(1..).and_then(|path| path.split_once('/')) else {
+        return path;
+    };
+    let Some(patterns) = ROUTES.get(base) else {
+        return path;
+    };
+    let valid = patterns.iter().any(|pattern| {
+        let mut parts = rest.split('/');
+        pattern.split_ascii_whitespace().all(|key| {
+            let Some(part) = parts.next() else {
+                return false;
+            };
+            let Some(first) = part.as_bytes().first() else {
+                return false;
+            };
+            match key {
+                "tab" | "list" | "shard" => {
+                    let is_shard = key == "shard";
+                    part.len() <= 64
+                        && (first.is_ascii_lowercase() || is_shard && first.is_ascii_alphanumeric())
+                        && part.bytes().all(|c| {
+                            c.is_ascii_lowercase()
+                                || c.is_ascii_digit()
+                                || matches!(c, b'-' | b'_')
+                                || is_shard && c.is_ascii_uppercase()
+                        })
+                }
+                _ => *first != b'0' && part.len() <= 19 && part.bytes().all(|c| c.is_ascii_digit()),
+            }
+        }) && parts.next().is_none()
+    });
+    if valid {
+        &path[..base.len() + 1]
+    } else {
+        path
+    }
+}
+
 /// Answers somebody with an open admin session.
 pub(crate) fn render_for(visit: &Visit, staff: &Staff) -> (StatusCode, String) {
     let locale = visit.locale;
@@ -112,7 +158,8 @@ pub(crate) fn render_for(visit: &Visit, staff: &Staff) -> (StatusCode, String) {
         let page = guide::PAGES.first();
         return (status, shell(visit, staff, page, &title, &body));
     }
-    let Some(page) = all().find(|page| page.path == visit.path) else {
+    let base_path = page_path(&visit.path);
+    let Some(page) = all().find(|page| page.path == base_path) else {
         let title = locale.text("admin.not_found.title");
         let body = message("admin.not_found.text", visit);
         return (
@@ -180,6 +227,36 @@ mod tests {
             game_url: None,
         };
         render_for(&visit, staff)
+    }
+
+    #[test]
+    fn deep_links_reuse_the_same_page_and_permissions() {
+        for (path, base) in [
+            ("/players/13/west-2", "/players"),
+            ("/reports/1", "/reports"),
+            ("/settings/2/gameplay", "/settings"),
+            ("/universes/12", "/universes"),
+            ("/payments/2/orders/30", "/payments"),
+        ] {
+            assert_eq!(page_path(path), base);
+            assert_eq!(open(path, &staff(&["*"])).0, StatusCode::OK);
+            assert_eq!(open(path, &staff(&[])).0, StatusCode::FORBIDDEN);
+        }
+        for path in [
+            "/players/name",
+            "/players/1/%2F",
+            "/settings/2/",
+            "/settings/../x",
+            "/api/1",
+            "/universes/0",
+            "/security/1",
+        ] {
+            assert_eq!(
+                open(path, &staff(&["*"])).0,
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
     }
 
     #[test]

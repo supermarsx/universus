@@ -7,10 +7,12 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-const texts = Object.assign({}, ...['gameplay', 'shell', 'social'].map((area) => JSON.parse(read(`locales/en-US/${area}.json`))));
+const translations = (language) => Object.assign({}, ...['gameplay', 'shell', 'social'].map((area) => JSON.parse(read(`locales/${language}/${area}.json`))));
+const texts = translations('en-US');
 
 /** The scripts of the page over a small document; `drawn` says which things have a large picture. */
-function page(drawn = '') {
+function page(drawn = '', language = 'en-US') {
+  const texts = translations(language);
   const opened = [];
   const tips = [];
   let press;
@@ -19,7 +21,7 @@ function page(drawn = '') {
     createElement: () => ({ setAttribute() {}, addEventListener() {}, innerHTML: '' })
   };
   const known = {
-    document, window: {}, texts, language: 'en-US', coordinates: p => p.at,
+    document, window: {}, texts, language, coordinates: p => p.at,
     tipCard: card => { tips.push(card); return ' data-tip-card'; },
     isFlying: fleet => ['outbound', 'holding', 'returning'].includes(fleet.status),
     fleetStatus: String,
@@ -34,7 +36,7 @@ function page(drawn = '') {
     $: () => null, $$: (_, source) => source.facts ?? []
   };
   const parts = ['art', 'shared', 'simulator_images', 'details', 'research'].map((name) => read(`src/client/gameplay/${name}.js`)).join('\n').replace('@objects@', drawn);
-  const made = new Function(...Object.keys(known), `${parts}\nreturn { rapidMatchups, statLabel, aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, requirementList, prerequisiteTable };`)(...Object.values(known));
+  const made = new Function(...Object.keys(known), `${parts}\nreturn { rapidMatchups, statLabel, aboutUnit, aboutTech, orderCard, unitTiles, thingLink, buildingUnlocks, unitLocations, researchBenefits, researchLevelRows, requirementList, prerequisiteTable };`)(...Object.values(known));
   made.tips = tips;
   made.pressArrow = () => {
     const link = { pathname: '/shipyard' };
@@ -141,10 +143,10 @@ test('ship inventory includes moons and active missions and reverses the return 
   assert.equal(rows[2].place, '[1:3:4] → [1:2:3]');
 });
 
-test('technology and ship cards introduce the design and reserve mechanics for the second paragraph', () => {
+test('technology, ship and defence cards introduce the design and reserve mechanics for the second paragraph', () => {
   const { open, aboutUnit, aboutTech, orderCard } = page();
   const intros = Object.keys(texts).filter(key => /^gameplay\.(tech|unit)_intro\./.test(key));
-  assert.equal(intros.length, 33);
+  assert.equal(intros.length, 41);
   for (const intro of intros) {
     const [, kind, key] = intro.split('.');
     const about = (kind === 'tech_intro' ? aboutTech : aboutUnit)(key);
@@ -155,7 +157,24 @@ test('technology and ship cards introduce the design and reserve mechanics for t
     assert.ok(card.includes(about) && !card.includes(mechanics), key);
     assert.ok(open(symbol, key).includes(`<p>${about}</p><p>${mechanics}</p>`), key);
   }
-  assert.equal(aboutUnit('gauss_cannon'), texts['gameplay.unit_about.gauss_cannon']);
+  assert.equal(aboutUnit('anti_ballistic_missile'), texts['gameplay.unit_about.anti_ballistic_missile']);
+});
+
+test('each defence has a localized design on the card and distinct tactical guidance in details', () => {
+  for (const language of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
+    const local = JSON.parse(read(`locales/${language}/gameplay.json`));
+    const { open, orderCard, aboutUnit } = page('', language);
+    for (const key of ['rocket_launcher', 'light_laser', 'heavy_laser', 'gauss_cannon', 'ion_cannon', 'plasma_turret', 'small_shield_dome', 'large_shield_dome']) {
+      const symbol = 'u-' + key;
+      const title = local['gameplay.unit.' + key];
+      const intro = local['gameplay.unit_intro.' + key];
+      const tactics = local['gameplay.unit_about.' + key];
+      assert.ok(intro && tactics && intro !== tactics, language + key);
+      const card = orderCard({ symbol, key, title, about: aboutUnit(key) });
+      assert.ok(card.includes(`<p class="order-about">${intro}</p>`) && !card.includes(tactics), language + key);
+      assert.ok(open(symbol, title).includes(`<p>${intro}</p><p>${tactics}</p>`), language + key);
+    }
+  }
 });
 
 test('every kind of thing says what it is', () => {
@@ -183,7 +202,9 @@ test('a name cannot bring markup into the window', () => {
 });
 
 test('technology badges show base bonuses, next capacity milestones and actual requirements', () => {
-  const { researchBenefits, tips } = page();
+  const { researchBenefits, researchLevelRows, tips } = page();
+  const levels = [{level: 1}, {level: 2}];
+  assert.deepEqual(researchLevelRows(levels, 'weapons_technology', new Map()).map(row => row.benefits[0]), ['Attack +10%', 'Attack +20%']);
   const bare = (key, level = 3) => researchBenefits(key, level, new Map());
   const keys = Object.keys(texts).filter(key => key.startsWith('gameplay.tech.'));
   assert.equal(keys.length, 16);

@@ -40,7 +40,7 @@ test('only canonical, resolved player and alliance IDs link inside monospace pro
 test('one system per group, with separate moon queues and public neighbours', () => {
   const env = {
     t: key => key, numeric: Number, escapeHtml: String, icon: String, id: String, worldName: () => 'Ocean',
-    globe: () => '', formatNumber: String, tipText: () => '', galaxyPlayer: o => o.occupant,
+    globe: () => '', queuePortrait: o => '[photo-' + o.item + ']', formatNumber: String, tipText: () => '', galaxyPlayer: o => o.occupant,
     place: o => String(o.position), placeKey: o => String(o.position), techName: String, buildingName: String, unitName: String
   };
   const render = new Function(...Object.keys(env), galaxy.slice(galaxy.indexOf('function colonyBoard'), galaxy.indexOf('// --- Maps')) + 'return colonyBoard;')(...Object.values(env));
@@ -54,6 +54,6 @@ test('one system per group, with separate moon queues and public neighbours', ()
   assert.equal(html.match(/colony-site/g).length,3);
   assert.equal(html.match(/Neighbor/g).length,1);
   assert.match(html,/star_g/);
-  assert.match(html,/Mine.*data-ends="300000"/);
+  assert.match(html,/buildings.*?\[photo-Mine\]Mine.*data-ends="300000"/);
   assert.match(html,/Rock[\s\S]*Probe × 3.*gameplay.paused/);
 });

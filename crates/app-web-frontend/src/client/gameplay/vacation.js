@@ -111,6 +111,62 @@
       </form></section>`;
   }
 
+  async function showSitting(root, secret = '') {
+    if (meta('staff-view')) return;
+    const endpoint = '/api/account/sitting';
+    const result = await captureApi(endpoint, { fresh: true });
+    if (!result.ok || !root.isConnected) return;
+    const state = result.value;
+    const panel = $('[data-sitting]', root);
+    if (!panel || (!state.enabled && !state.grants.length)) return;
+    const text = (key, values) => escapeHtml(t('gameplay.sit.' + key, values));
+    const sites = grant => grant.sites.map(p => `<option value="${numeric(p.id)}">${place(p)}</option>`).join('');
+    const form = (action, label, content = '', id = 0) => `<form method="post" class="toolbar" data-sit="${action}" data-grant="${id}">
+      ${content}<button class="secondary compact-button" type="submit">${label}</button></form>`;
+    panel.hidden = false;
+    panel.innerHTML = `<h2>${text('title')}</h2>
+      <p>${text('about', { hours: state.hours, days: state.cooldown })}</p>
+      <p class="field-hint">${[state.vacation && text('vacation'),state.deploy && text('deploy')].filter(Boolean).join(' · ')}</p>
+      ${secret ? `<label class="field">${text('share')}<input readonly value="${escapeHtml(secret)}" autocomplete="off"></label>` : ''}
+      ${state.grants.map(g => `<section class="panel"><h3>${escapeHtml(g.peer)} · ${text(g.active ? 'active' : 'pending')}</h3>
+        <p>${moment(g.until)} · ${text('actions',{count:g.deployments + g.vacations})}</p>
+        ${!g.owner && g.active && state.vacation ? form('vacation', text('vacation'), '', g.id) : ''}
+        ${!g.owner && g.active && state.deploy && g.sites.length > 1 ? form('deploy', text('deploy'),
+          `<label>${text('from')}<select name="origin">${sites(g)}</select></label>
+           <label>${text('to')}<select name="destination">${sites(g)}</select></label>
+           <label>${text('speed')}<select name="speed">${[10,20,30,40,50,60,70,80,90,100].map(n=>`<option value="${n}">${n}%</option>`).join('')}</select></label>`,g.id) : ''}
+        ${form('end',text('end'),'',g.id)}</section>`).join('')}
+      ${!state.eligible ? `<p>${text('sitting_unavailable')}</p>` : state.enabled && !state.grants.length ?
+        form('invite',text('invite'),`<label>${text('name')}<input name="player" required maxlength="32" autocomplete="off"></label>
+          <label>${text('password')}<input name="password" type="password" required autocomplete="current-password"></label>`) +
+        form('accept',text('accept'),`<label>${text('code')}<input required name="code" maxlength="32" minlength="32" autocomplete="off"></label>`) : ''}
+      <p class="form-feedback" role="status"></p>`;
+    for (const f of $$('form', panel)) f.addEventListener('submit', event => {
+      event.preventDefault();
+      withButtonLock($('button', f), async () => {
+        const action = f.dataset.sit;
+        const fields = f.elements;
+        const task = { action };
+        if (action === 'invite') task.player = fields.player.value.trim();
+        else if (action === 'accept') task.code = fields.code.value.trim();
+        else task.grant = Number(f.dataset.grant);
+        if (action === 'deploy') {
+          Object.assign(task,{origin:Number(fields.origin.value),destination:Number(fields.destination.value),speed:Number(fields.speed.value)});
+          if (task.origin === task.destination) return feedback(panel,text('sitting_fleet'),true);
+          task.command = crypto.randomUUID().replaceAll('-', '');
+        }
+        if (['deploy','vacation','end'].includes(action) && !await confirmAction({title:text('title'),text:text(action),confirm:text(action)})) return;
+        try {
+          const answer = await send(endpoint, { task, password: fields.password?.value });
+          if (panel.isConnected) await showSitting(root, answer.code || '');
+        } catch (error) {
+          const key = 'gameplay.sit.' + error.code;
+          feedback(panel, texts[key] || error.message, true);
+        } finally { if (fields.password) fields.password.value = ''; }
+      });
+    });
+  }
+
   async function loadVacation(root) {
     const reload = () => loadVacation(root);
     loading(root, t('gameplay.loading'));
@@ -126,7 +182,8 @@
         ${state.active ? `<p>${escapeHtml(t('gameplay.vacation.since'))} ${moment(state.startedAt)}</p><p>${over ? escapeHtml(t('gameplay.vacation.can_end')) : `${escapeHtml(t('gameplay.vacation.earliest'))} ${moment(state.earliestEndAt)}`}</p>` : `<p>${escapeHtml(t('gameplay.vacation.text'))}</p>`}
         <ul class="fact-list">${effects.map(([symbol, text]) => `<li>${icon(symbol)}<span>${escapeHtml(text)}</span></li>`).join('')}</ul>
         ${!state.active && flying ? `<p class="plan-hint is-error">${icon('warning')}<span>${escapeHtml(t('gameplay.vacation.fleets', { count: flying }))} <a href="/fleet">${escapeHtml(t('page.fleet'))}</a></span></p>` : ''}
-        </div></section>${vacationSchedule(state, over)}`;
+        </div></section>${vacationSchedule(state, over)}<section class="panel" data-sitting hidden></section>`;
+      showSitting(root);
       const form = $('.vacation-schedule form', root);
       let immediate = false;
       let duration = null;

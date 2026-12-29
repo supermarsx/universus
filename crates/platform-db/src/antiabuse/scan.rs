@@ -103,6 +103,7 @@ const SEEN: &str = "mine AS (
 pub(super) struct Look<'a> {
     pub(super) transaction: &'a Transaction<'a>,
     pub(super) rules: &'a RuleSet,
+    pub(super) book: &'a super::rules::RuleBook,
     pub(super) span: Span,
 }
 
@@ -158,6 +159,10 @@ impl Look<'_> {
         finding: Finding,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
+        // A transfer can predate an account move. Never apply the former world's rules.
+        if !std::ptr::eq(self.rules, self.book.for_world(about.universe_id)) {
+            return Ok(());
+        }
         let is_trial = rule.mode != Mode::Active;
         let may_ban_unseen = may_ban_unseen(rule.key, &finding.evidence);
         // What the rule itself made less severe, or what a person could have done,
@@ -525,15 +530,7 @@ impl Look<'_> {
     }
 
     /// Transports that arrived at another player. A trade has its own fleets.
-    pub(super) async fn transports(
-        &self,
-        batch: &mut Batch,
-        pass: &mut AntiabusePass,
-    ) -> Result<(), StaffError> {
-        if self.rule(RuleKey::Pushing).is_none() && self.no_rule_on_detours() {
-            return Ok(());
-        }
-        let rule = self.rules.get(RuleKey::Pushing);
+    pub(super) async fn next_transports(&self, batch: &mut Batch) -> Result<Vec<i32>, StaffError> {
         let rows = self
             .transaction
             .query(
@@ -548,7 +545,18 @@ impl Look<'_> {
                 &[&batch.after, &self.span.from, &self.span.until, &batch.size],
             )
             .await?;
-        let lows = batch.take(&rows);
+        Ok(batch.take(&rows))
+    }
+
+    pub(super) async fn transports(
+        &self,
+        lows: Vec<i32>,
+        pass: &mut AntiabusePass,
+    ) -> Result<(), StaffError> {
+        if self.rule(RuleKey::Pushing).is_none() && self.no_rule_on_detours() {
+            return Ok(());
+        }
+        let rule = self.rules.get(RuleKey::Pushing);
         let [metal, crystal, deuterium] = prices();
         // At least the time the rule itself looks at.
         let hours = rule.param("return_hours").max(i64::from(rule.window_hours));
@@ -594,15 +602,7 @@ impl Look<'_> {
     }
 
     /// The one who loses by the trades of a pair is the one asked about it.
-    pub(super) async fn trades(
-        &self,
-        batch: &mut Batch,
-        pass: &mut AntiabusePass,
-    ) -> Result<(), StaffError> {
-        if self.rule(RuleKey::OneSidedTrade).is_none() && self.no_rule_on_detours() {
-            return Ok(());
-        }
-        let rule = self.rules.get(RuleKey::OneSidedTrade);
+    pub(super) async fn next_trades(&self, batch: &mut Batch) -> Result<Vec<i32>, StaffError> {
         let rows = self
             .transaction
             .query(
@@ -616,7 +616,18 @@ impl Look<'_> {
                 &[&batch.after, &self.span.from, &self.span.until, &batch.size],
             )
             .await?;
-        let lows = batch.take(&rows);
+        Ok(batch.take(&rows))
+    }
+
+    pub(super) async fn trades(
+        &self,
+        lows: Vec<i32>,
+        pass: &mut AntiabusePass,
+    ) -> Result<(), StaffError> {
+        if self.rule(RuleKey::OneSidedTrade).is_none() && self.no_rule_on_detours() {
+            return Ok(());
+        }
+        let rule = self.rules.get(RuleKey::OneSidedTrade);
         let [metal, crystal, deuterium] = prices();
         let rows = self
             .transaction
@@ -665,15 +676,7 @@ impl Look<'_> {
     }
 
     /// Resources that one member paid into the treasury and another one took out.
-    pub(super) async fn treasuries(
-        &self,
-        batch: &mut Batch,
-        pass: &mut AntiabusePass,
-    ) -> Result<(), StaffError> {
-        if self.rule(RuleKey::AllianceTreasury).is_none() && self.no_rule_on_detours() {
-            return Ok(());
-        }
-        let rule = self.rules.get(RuleKey::AllianceTreasury);
+    pub(super) async fn next_treasuries(&self, batch: &mut Batch) -> Result<Vec<i32>, StaffError> {
         let rows = self
             .transaction
             .query(
@@ -687,7 +690,18 @@ impl Look<'_> {
                 &[&batch.after, &self.span.from, &self.span.until, &batch.size],
             )
             .await?;
-        let alliances = batch.take(&rows);
+        Ok(batch.take(&rows))
+    }
+
+    pub(super) async fn treasuries(
+        &self,
+        alliances: Vec<i32>,
+        pass: &mut AntiabusePass,
+    ) -> Result<(), StaffError> {
+        if self.rule(RuleKey::AllianceTreasury).is_none() && self.no_rule_on_detours() {
+            return Ok(());
+        }
+        let rule = self.rules.get(RuleKey::AllianceTreasury);
         let known_for = rule
             .param("deposit_hours")
             .max(i64::from(rule.window_hours));
@@ -749,14 +763,13 @@ impl Look<'_> {
     /// On a network with many accounts nothing is said about pairs.
     pub(super) async fn accesses(
         &self,
-        batch: &mut Batch,
+        accounts: Vec<i32>,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
         let Some(rule) = self.rule(RuleKey::SharedAccess) else {
             return Ok(());
         };
         let transaction = self.transaction;
-        let accounts = self.next_accounts(batch).await?;
         // Keeps which networks and browsers were used. A session only knows the
         // latest one. Who was there on another day already is known already.
         let mut newly_seen: Vec<i32> = transaction
@@ -900,13 +913,12 @@ impl Look<'_> {
     /// was there.
     pub(super) async fn rhythms(
         &self,
-        batch: &mut Batch,
+        accounts: Vec<i32>,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
         let Some(rule) = self.rule(RuleKey::Automation) else {
             return Ok(());
         };
-        let accounts = self.next_accounts(batch).await?;
         let rows = self
             .transaction
             .query(

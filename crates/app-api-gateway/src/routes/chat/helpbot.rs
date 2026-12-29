@@ -133,6 +133,11 @@ pub(super) async fn ask(
         .admit_helpbot(user_id, channel_id(&channel)?, &input.question)
         .await
         .map_err(refuse)?;
+    let invalid = || bad_request("HelpBot could not answer. Try the player guide.");
+    let policy = database.ai_policy().await.map_err(|_| invalid())?;
+    let bot = bot
+        .configured(&policy.help_model, policy.help_timeout)
+        .map_err(|_| invalid())?;
     let docs = candidates(&input.locale, &question);
     let choices = docs
         .iter()

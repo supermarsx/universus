@@ -442,9 +442,10 @@ async fn list_preferences_handler(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PresetRequest {
-    preset: String,
+#[serde(untagged, deny_unknown_fields)]
+enum PresetRequest {
+    Preset { preset: String },
+    Channel { channel: String, enabled: bool },
 }
 
 async fn preset_handler(
@@ -459,10 +460,17 @@ async fn preset_handler(
         Ok(target) => target,
         Err(rejection) => return rejection.into_response(),
     };
-    match database
-        .apply_notification_preset(user_id, &input.preset)
-        .await
-    {
+    let saved = match input {
+        PresetRequest::Preset { preset } => {
+            database.apply_notification_preset(user_id, &preset).await
+        }
+        PresetRequest::Channel { channel, enabled } => {
+            database
+                .set_notification_channel(user_id, &channel, enabled)
+                .await
+        }
+    };
+    match saved {
         Ok(()) => match database.list_notification_preferences(user_id).await {
             Ok(rows) => success(rows.into_iter().map(to_preference).collect::<Vec<_>>()),
             Err(error) => unavailable(&error),

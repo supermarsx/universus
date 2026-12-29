@@ -70,7 +70,7 @@
 
     function choose(changes) {
       Object.assign(state, changes);
-      const address = new URL(window.location.href);
+      const address = playerPaths.expand();
       for (const [key, fallback] of [['board', 'players'], ['category', 'total'], ['page', '1']]) {
         if (state[key] === fallback) address.searchParams.delete(key);
         else address.searchParams.set(key, state[key]);

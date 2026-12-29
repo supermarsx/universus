@@ -81,7 +81,7 @@ impl Cosmetic {
         item["stockUsed"] = self.stock_limit.map(|_| self.stock_used).into();
         item["stockRemaining"] = self
             .stock_limit
-            .map(|cap| i64::from(cap) - self.stock_used)
+            .map(|cap| (i64::from(cap) - self.stock_used).max(0))
             .into();
         item
     }
@@ -255,8 +255,11 @@ impl Database {
         let rows = client
             .query(
                 &format!(
-                    "SELECT {COSMETIC_COLUMNS}, owned.user_id IS NOT NULL AS owned
-                     FROM cosmetics LEFT JOIN player_cosmetics AS owned
+                    "SELECT {COSMETIC_COLUMNS}, owned.user_id IS NOT NULL AS owned,
+                            edition.cap, edition.sold
+                     FROM cosmetics
+                     CROSS JOIN LATERAL cosmetic_edition($1, cosmetics.code, cosmetics.rarity) edition
+                     LEFT JOIN player_cosmetics AS owned
                        ON owned.cosmetic_code = cosmetics.code AND owned.user_id = $1
                      WHERE cosmetics.active AND cosmetics.price IS NOT NULL
                        AND portrait_available(cosmetics.code)
@@ -268,6 +271,18 @@ impl Database {
         rows.iter()
             .map(|row| {
                 let mut cosmetic = Cosmetic::read(row);
+                // Display whichever supply runs out first. Grants consume global
+                // stock only, while paid editions apply within one universe.
+                let cap: i32 = row.get("cap");
+                let sold: i64 = row.get("sold");
+                if cap > 0
+                    && cosmetic.stock_limit.is_none_or(|global| {
+                        i64::from(cap) - sold < i64::from(global) - cosmetic.stock_used
+                    })
+                {
+                    cosmetic.stock_limit = Some(cap);
+                    cosmetic.stock_used = sold;
+                }
                 let sale = sales
                     .iter()
                     .find(|sale| sale.code == cosmetic.code)
@@ -436,7 +451,9 @@ impl Database {
             )
             .await?
         {
-            return if before.get::<_, String>("item_code") == input.code {
+            return if before.get::<_, String>("item_code") == input.code
+                && before.get::<_, Value>("answer").get("quoteId").is_none()
+            {
                 Ok(before.get("answer"))
             } else {
                 Err(PremiumShopError::Conflict("command_id_reused"))
@@ -452,6 +469,19 @@ impl Database {
             .await?;
         if owned.is_some() {
             return Err(PremiumShopError::Conflict("already_owned"));
+        }
+        // This statement needs a fresh snapshot after shop_cosmetic has
+        // acquired the row lock. A concurrent last-copy purchase may just
+        // have committed. Awards do not pass through this purchase-only gate.
+        let sold_out: bool = transaction
+            .query_one(
+                "SELECT cap > 0 AND sold >= cap FROM cosmetic_edition($1,$2,$3)",
+                &[&user_id, &cosmetic.code, &cosmetic.rarity],
+            )
+            .await?
+            .get(0);
+        if sold_out {
+            return Err(PremiumShopError::Conflict("cosmetic_sold_out"));
         }
         let priced = Priced {
             target: SaleTarget::Cosmetic,

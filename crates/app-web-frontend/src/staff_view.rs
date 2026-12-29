@@ -94,7 +94,12 @@ pub(crate) async fn carry(
     let elsewhere = [
         PATH, "/static/", "/assets/", "/health", "/ready", "/app/", "/sw.js",
     ];
+    let expected = request.headers().get("x-view-mark");
+    let wrong_view = || proxy_error(StatusCode::UNAUTHORIZED, "The look has ended");
     let Some(token) = token(request.headers()).map(str::to_string) else {
+        if expected.is_some() {
+            return wrong_view();
+        }
         return next.run(request).await;
     };
     if elsewhere.iter().any(|start| path.starts_with(start)) {
@@ -103,6 +108,13 @@ pub(crate) async fn carry(
     let Some(look) = look(&state, &token) else {
         return over(&state, &path);
     };
+    if expected.is_some_and(|value| {
+        value.as_bytes()
+            != crate::session::mark(look.claims.sid.as_deref().unwrap_or_default()).as_bytes()
+    }) {
+        // Never follow a shared cookie into a different investigation.
+        return wrong_view();
+    }
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     if (!reads && path != "/language") || path == "/ws" {
         let locale = negotiate(request.headers(), state.developer_pages);
@@ -215,8 +227,9 @@ fn add_banner(html: &str, locale: &'static Locale, look: &Look) -> Option<String
     let at = rest.find("<body")?;
     let start = at + rest[at..].find('>')? + 1;
     Some(format!(
-        "{head}<meta name=\"staff-view\" content=\"{}\">\n</head>{}{banner}{}",
+        "{head}<meta name=\"staff-view\" content=\"{}\"><meta name=\"view-mark\" content=\"{}\">\n</head>{}{banner}{}",
         look.claims.exp,
+        crate::session::mark(look.claims.sid.as_deref().unwrap_or_default()),
         &rest[..start],
         &rest[start..]
     ))
@@ -373,6 +386,22 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         test_router().oneshot(request).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn stale_tabs_cannot_follow_a_replaced_or_missing_view_cookie() {
+        for token in [view_token(), String::new()] {
+            let request = Request::builder()
+                .uri("/game-api/api/auth/staff-view")
+                .header(HOST, "universus.test")
+                .header("x-view-mark", "previous")
+                .header(COOKIE, format!("{COOKIE_NAME}={token}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = test_router().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(!response.headers().contains_key(SET_COOKIE));
+        }
     }
 
     #[tokio::test]

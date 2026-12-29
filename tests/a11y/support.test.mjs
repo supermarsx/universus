@@ -90,5 +90,20 @@ test('withdrawal review is explicit and the saved receipt includes the submitted
   assert.deepEqual(await tab.js('reopen("category=nonconformity&order=28")'), ['sales','nonconformity']);
   await tab.click('[type=submit]');
   assert.deepEqual(await tab.js('items[4][1]'), {category:'nonconformity',subject:'nonconformity',orderId:28});
+  assert.deepEqual(await tab.js('reopen("category=suggestion&order=28")'), ['suggestion','suggestion']);
+  assert.ok(await tab.js('find("textarea").required && find("[name=subject]").parentElement.hidden'));
+  await tab.js('(find("textarea").value="Improve filters", find("[type=submit]").click())');
+  assert.deepEqual(await tab.js('items[5][1]'), {category:'suggestion',subject:'suggestion',details:'Improve filters'});
+  await pick('category','Report a moderator');
+  assert.ok(await tab.js('find("[name=moderatorName]").required'));
+  await tab.js('(find("[name=moderatorName]").value="Orion",find("textarea").value="Review a warning",find("[type=submit]").click())');
+  assert.deepEqual(await tab.js('items[6][1]'), {category:'moderator_report',subject:'moderator_report',moderatorName:'Orion',details:'Review a warning'});
+  for (const kind of ['resolution_report','appeal']) {
+    await tab.js(`find('[data-review="${kind}"]').click()`);
+    assert.equal(await tab.js('find("[name=relatedCaseId]").value'),'2');
+    assert.equal(await tab.js('find("[name=relatedCaseId]").options.length'),2);
+    await tab.js('(find("textarea").value="Please review",find("[type=submit]").click())');
+    assert.deepEqual(await tab.js('items.at(-1)[1]'),{category:kind,subject:kind,relatedCaseId:2,details:'Please review'});
+  }
   assert.deepEqual(tab.errors, []);
 });

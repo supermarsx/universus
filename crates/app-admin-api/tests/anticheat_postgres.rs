@@ -199,6 +199,68 @@ fn refusal(answer: &(u16, Value)) -> (u16, &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn universe_rule_tracks_global_until_overridden_and_resets_to_reviewed_version() {
+    let site = Site::open().await;
+    let admin = site.admin(Review::Off);
+    let boss = site.staff("Boss", "superadmin").await;
+    let moderator = site.staff("Reader", "super_mod").await;
+    let scoped = format!("{RULES}?universeId=1");
+    let path = format!("PUT {RULES}/pushing");
+    let reset = format!("POST {RULES}/pushing/reset");
+    let shown = read(&admin, &scoped, &boss).await;
+    assert_eq!(shown["rules"][1]["inherited"], true);
+    let mut body = shown["rules"][1]["rule"].clone();
+    for field in ["key", "version"] {
+        body.as_object_mut().unwrap().remove(field);
+    }
+    body["expectedVersion"] = 0.into();
+    body["universeId"] = 1.into();
+    body["params"]["share_percent"] = 80.into();
+    assert_eq!(
+        call(&admin, &path, &moderator, command(body.clone()))
+            .await
+            .0,
+        403
+    );
+    let answer = call(&admin, &path, &boss, command(body.clone())).await;
+    assert_eq!(answer.0, 200, "{answer:?}");
+    let version = &answer.1["data"]["version"];
+    assert_eq!(
+        refusal(&call(&admin, &path, &boss, command(body.clone())).await),
+        (409, "rule_changed")
+    );
+    body.as_object_mut().unwrap().remove("universeId");
+    body["params"]["share_percent"] = 60.into();
+    assert_eq!(call(&admin, &path, &boss, command(body)).await.0, 200);
+    let local = read(&admin, &scoped, &boss).await;
+    assert_eq!(local["rules"][1]["rule"]["params"]["share_percent"], 80);
+    assert_eq!(local["rules"][1]["default"]["params"]["share_percent"], 60);
+    assert_eq!(local["rules"][1]["inherited"], false);
+    let mut request = json!({"expectedVersion":version,"expectedGlobalVersion":0,"universeId":1});
+    assert_eq!(
+        refusal(&call(&admin, &reset, &boss, command(request.clone())).await),
+        (409, "rule_changed")
+    );
+    request["expectedGlobalVersion"] = 1.into();
+    let reset = call(&admin, &reset, &boss, command(request)).await;
+    assert_eq!(reset.0, 200, "{reset:?}");
+    let local = read(&admin, &scoped, &boss).await;
+    assert_eq!(local["rules"][1]["rule"]["params"]["share_percent"], 60);
+    assert_eq!(local["rules"][1]["inherited"], true);
+    let history = format!("{RULES}/pushing/history");
+    assert_eq!(
+        read(&admin, &history, &boss).await["versions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let changes = read(&admin, &format!("{history}?universeId=1"), &boss).await;
+    assert_eq!(changes["versions"].as_array().unwrap().len(), 2);
+    assert_eq!(changes["versions"][0]["change"]["isReset"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn staff_configure_rules_with_versions_and_limits() {
     let site = Site::open().await;
     let admin = site.admin(Review::Off);

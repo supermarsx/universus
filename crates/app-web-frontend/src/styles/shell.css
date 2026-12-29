@@ -8,7 +8,37 @@
   font-size: 1.0625rem;
   text-decoration: none;
 }
-.brand .icon { width: 1.75rem; height: 1.75rem; color: var(--sun); }
+.brand .icon { width: 1.75rem; height: 1.75rem; color: var(--sun); flex: none; }
+.brand img.icon { object-fit: contain; }
+.brand span { min-width: 0; max-width: 24rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.public-header .brand { min-width: 0; max-width: 100%; }
+.footer-copy { overflow-wrap: anywhere; }
+
+/* Site copy lives outside forms and outside the live game's view. */
+.site-blocks { display: grid; min-width: 0; gap: .75rem; container-type: inline-size; }
+.site-blocks:empty { display: none; }
+.site-top, .site-banner { margin-block-end: 1rem; }
+.site-bottom, .site-sidebar { margin-block-start: 1rem; }
+.site-block {
+  min-width: 0; display: flex; align-items: center; gap: 1rem;
+  padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface) var(--lit); overflow-wrap: anywhere;
+}
+.site-banner .site-block {
+  border-inline-start: .22rem solid var(--sun);
+  background-color: var(--raised);
+}
+.site-block > img { flex: none; width: min(30%, 13rem); max-height: 12rem; object-fit: contain; border-radius: var(--radius); }
+.site-block > div { min-width: 0; display: grid; gap: .5rem; justify-items: start; }
+.site-block h2, .site-block p { margin: 0; }
+.site-block h2 { font-size: 1rem; line-height: 1.35; color: var(--text); }
+.site-block p { white-space: pre-wrap; font-size: var(--text-s); line-height: 1.55; color: var(--muted); }
+.site-block a.button { white-space: normal; max-width: 100%; text-align: center; line-height: 1.4; }
+@container (max-width: 25rem) {
+  .site-block { flex-direction: column; align-items: stretch; padding: .8rem; gap: .7rem; }
+  .site-block > img { width: 100%; max-height: 9rem; }
+  .site-block h2 { font-size: var(--text-m); }
+}
 
 /* Top deck: colony, resources, tools. */
 .deck {
@@ -865,7 +895,11 @@ dialog.cookie-settings { width: min(45rem, 100% - 1rem); max-height: calc(100dvh
 }
 :is(.art, .resource-picture, .picture-list li):not([data-effects-ready]) img,
 .page-picture:not([data-effects-ready])::before { animation: none !important; }
-.resource-picture:not([data-effects-ready]) > img { visibility: hidden; }
+.resource-picture > img.asset-missing { visibility: hidden; }
+/* Only reflections wait for decoding. A cached photo can paint immediately. */
+@media (forced-colors: none) {
+  .resource-picture:has(> img:not(.asset-missing):not([hidden])) > svg { visibility: hidden; }
+}
 
 /* Keep pinned announcements in flow, under the resource bar. */
 #announcement-pins {

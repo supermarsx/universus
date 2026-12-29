@@ -6,6 +6,7 @@ import { browser } from '../admin-configuration/driver.mjs';
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
 const css = ['tokens','base','components','account'].map(key => read('src/styles/' + key + '.css')).join('\n').replace(/@font-face\s*\{[^}]*\}/g,'');
 
+const social=read('src/client/social/notifications.js');
 test('browser notifications require a gesture and preserve choices, privacy limits and prompt reset',async t=>{
   const b=await browser();
   t.after(()=>b.close());
@@ -16,8 +17,12 @@ test('browser notifications require a gesture and preserve choices, privacy limi
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const $=window.q=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
     const meta=()=>'',t=k=>texts[k]||k,texts=${read('locales/en-US/account.json')},escapeHtml=String,jsonBody=JSON.stringify,registerView=()=>{};
-    const signedOut=false,formatNumber=String,pretty=String,loading=()=>{},finish=()=>{},notify=()=>{},withButtonLock=(b,fn)=>fn();
-    const dataTable=({rows,columns})=>'<table><tbody><tr><td>'+columns[3].html(rows[0])+'</td></tr></tbody></table>';
+    const icon=()=>'',signedOut=false,formatNumber=String,pretty=String,loading=()=>{},finish=()=>{},notify=()=>{},withButtonLock=(b,fn)=>fn();
+    const refusal=()=> ' disabled aria-disabled="true"',panelHead=()=>'',noticeType=String,named=String,id=String,numeric=Number,failure=(_,err)=>{throw err};
+    const dataTable=({rows,columns})=>rows.map(row=>columns.map(c=>c.html(row)).join('')).join('');
+    window.types=[{type:'under_attack',group:'combat',browser:false,mandatory:true,inApp:true,minPriority:1},
+      {type:'build_complete',group:'combat',browser:true,inApp:false,minPriority:1}];
+    window.bulk=[];
     const feedback=(root,line)=>$('.form-feedback',root).textContent=line;
     window.saved=[]; window.requests=[]; window.applied=[]; window.sent=0; window.device='default';
     const current=window.current={allowed:true,enabled:false,priorityFloor:2,minPriority:1,minCooldownSeconds:20,cooldownSeconds:10,
@@ -27,8 +32,16 @@ test('browser notifications require a gesture and preserve choices, privacy limi
     const captureApi=async path=>({ok:true,value:path==='/api/notifications/browser'?structuredClone(current):{}});
     const keyboardNavigation={apply:()=>{}};
     const api=async (path,options)=>{
-      if(path==='/api/notifications/preferences')return [{type:'under_attack',group:'combat',browser:false}];
-      if(path==='/api/notifications/preferences/under_attack')return JSON.parse(options.body);
+      if(path==='/api/notifications/preferences'){
+        if(options?.method==='PUT'){
+          if(window.columnError)throw Error('offline');
+          const change=JSON.parse(options.body);
+          bulk.push(change);
+          for(const row of types)if(!(row.mandatory&&change.channel==='inApp'))row[change.channel]=change.enabled;
+        }
+        return structuredClone(types);
+      }
+      if(path==='/api/notifications/preferences/under_attack')return Object.assign(types[0],JSON.parse(options.body));
       if(path!='/api/notifications/browser'||options.method!=='PUT')throw Error('wrong endpoint');
       if(window.offline)throw Error('offline');
       const body=JSON.parse(options.body);
@@ -37,6 +50,8 @@ test('browser notifications require a gesture and preserve choices, privacy limi
     };
     ${read('src/client/account/fields.js')}
     ${read('src/client/account/profile.js')}
+    ${social.slice(social.indexOf('  const NOTICE_WAYS'),social.indexOf('  // --- Sound and browser alerts'))}
+    window.showChoices=()=>{document.body.dataset.browserAllowed='true';return showNoticeChoices(document.body)};
     window.show=()=>loadChannels(document.body);
     await show();
   })()`);
@@ -45,7 +60,20 @@ test('browser notifications require a gesture and preserve choices, privacy limi
   assert.equal(await js('q("[data-alert=minPriority]").value'),"2");
   assert.equal(await js('q("[data-alert=cooldownSeconds]").min'),"20");
   assert.equal(await js('q("[data-device-test]").disabled'),true);
+  assert.equal(await js('q("[data-column=browser]").indeterminate'),true);
+  assert.equal(await js('q("[data-column=inApp]").checked'),false);
+  await tab.click('[data-column=inApp]');
+  await tab.click('[data-column=inApp]');
+  assert.deepEqual(await js('bulk'),[{channel:'inApp',enabled:true},{channel:'inApp',enabled:false}]);
+  assert.deepEqual(await js('Array.from(document.querySelectorAll("[data-channel=inApp]"),i=>i.checked)'),[true,false]);
+  await js('window.columnError=true');
+  await tab.click('[data-column=sound]');
+  assert.equal(await js('q("[data-column=sound]").checked'),false);
+  await js('window.columnError=false');
   await tab.click('[data-channel=browser]');
+  assert.equal(await js('q("[data-column=browser]").checked'),true);
+  await tab.click('[data-column=browser]');
+  assert.deepEqual(await js('types.map(row=>row.browser)'),[false,false]);
   assert.deepEqual(await js('requests'),[]);
   await js('window.answer="denied"');
   await tab.click('[data-alert=enabled]');
@@ -67,5 +95,11 @@ test('browser notifications require a gesture and preserve choices, privacy limi
   assert.equal(await js('applied.at(-1).promptDismissed'),false);
   await js('(current.allowed=false,show())');
   assert.equal(await js('q("[data-channel=browser]").disabled && q("[data-alert=enabled]").disabled'),true);
+  assert.equal(await js('q("[data-column=browser]").disabled'),true);
+  await tab.size(320,740);
+  assert.equal(await js('q("#browser-notifications").scrollWidth<=q("#browser-notifications").clientWidth'),true);
+  await js('showChoices()');
+  await tab.click('[data-column=email]');
+  assert.deepEqual(await js('types.map(row=>row.email)'),[true,true]);
   assert.deepEqual(tab.errors,[]);
 });

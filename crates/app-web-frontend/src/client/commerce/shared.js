@@ -208,3 +208,18 @@
     button.focus();
     button.click(); // Only reopens the item review, never submits a purchase.
   }
+
+  // The same server limit covers promo checks, purchases and gift codes.
+  function codeWarning(policy) {
+    if (!policy) return t('commerce.code.caution');
+    if (policy.lockedUntil && policy.lockedUntil * 1000 > serverNow()) {
+      return t('commerce.code.locked_until', { time: shortOf(policy.lockedUntil) });
+    }
+    const warning = t('commerce.code.warning', {
+      limit: policy.attemptsPerHour, threshold: policy.lockThreshold,
+      hours: policy.lockHours, cap: policy.maxLockHours
+    });
+    return policy.newAccountDays > 0 && policy.lockHours < policy.maxLockHours
+      ? warning + ' ' + t('commerce.code.new_account', { days: policy.newAccountDays })
+      : warning;
+  }

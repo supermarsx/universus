@@ -50,8 +50,8 @@
 .page-head[data-head="moons"][data-light="night"] { --scene: url(static:moons-night-960.webp); --scene-large: url(static:moons-night-1920.webp); --scene-height: 48%; }
 .page-head[data-head="missiles"][data-light="night"] { --scene: url(static:missiles-night-960.webp); --scene-large: url(static:missiles-night-1920.webp); }
 .page-head[data-head="reports"][data-light="night"] { --scene: url(static:reports-night-960.webp); --scene-large: url(static:reports-night-1920.webp); }
-.page-head[data-head="support"] { --scene: url(static:support-960.webp); --scene-large: url(static:support-1920.webp); --scene-height: 55%; }
-.page-head[data-head="support"][data-light="night"] { --scene: url(static:support-night-960.webp); --scene-large: url(static:support-night-1920.webp); --scene-height: 57%; --exposure: brightness(.76) contrast(1.09); }
+.page-head[data-head="support"] { --scene: url(static:support-960.webp); --scene-large: url(static:support-1920.webp); --scene-height: 70%; }
+.page-head[data-head="support"][data-light="night"] { --scene: url(static:support-night-960.webp); --scene-large: url(static:support-night-1920.webp); --scene-height: 63%; --exposure: brightness(.97) contrast(1.02); }
 .page-head[data-head="announcements"] { --scene: url(static:announcements-960.webp); --scene-large: url(static:announcements-1920.webp); --scene-height: 51%; }
 .page-head[data-head="announcements"][data-light="night"] { --scene: url(static:announcements-night-960.webp); --scene-large: url(static:announcements-night-1920.webp); --scene-height: 43%; }
 .page-head[data-head="notifications"] { --scene: url(static:notifications-960.webp); --scene-large: url(static:notifications-1920.webp); --scene-height: 34%; }

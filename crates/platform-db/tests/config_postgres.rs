@@ -369,10 +369,18 @@ async fn set_004_every_shipped_default_is_accepted_and_every_group_exists() {
             "{} does not ship its default",
             setting.key
         );
-        database
-            .reset_setting(&setting.key, admin, None)
-            .await
-            .unwrap_or_else(|error| panic!("default of {}: {error}", setting.key));
+        let reset = database.reset_setting(&setting.key, admin, None).await;
+        if matches!(setting.category.as_str(), "branding" | "content") {
+            // Public-site content requires the audited interactive staff path,
+            // even for a reset to a value that is already the default.
+            assert!(
+                matches!(reset, Err(SettingChangeError::NotEditable)),
+                "{}",
+                setting.key
+            );
+        } else {
+            reset.unwrap_or_else(|error| panic!("default of {}: {error}", setting.key));
+        }
     }
     assert!(database.setting_history(None, 10).await.unwrap().is_empty());
 

@@ -148,11 +148,16 @@
       if (writable) { announcementBadge(unread); announcementPins(feed.pins); }
       $('.feed-heading h2', root).textContent = universe.name;
       $('[data-feed-count]', root).textContent = t('social.notices.group_unread', { count: unread });
-      const rulesKey = JSON.stringify(universe);
+      const rulesKey = JSON.stringify([universe, feed.conduct, feed.languageRule]);
       if (rulesKey !== lastRules) {
         const open = $$('details', rules).filter(node => node.open).map(node => $('summary', node).textContent);
         const focus = $$('summary', rules).indexOf(document.activeElement);
-        rules.innerHTML = `<details class="signup-rules" open>${registrationRules(universe)}</details>`;
+        const code = ['', 'en', 'de', 'es', 'fr', 'it', 'pt'][feed.languageRule];
+        const required = code && new Intl.DisplayNames(document.documentElement.lang || undefined, { type: 'language' }).of(code);
+        rules.innerHTML = (required || feed.conduct ? `<h3>${escapeHtml(t('gameplay.sit.rules'))}</h3>
+          ${required ? `<p>${escapeHtml(t('page.chat'))} · ${required}</p>` : ''}
+          <p>${escapeHtml(feed.conduct || '').replaceAll('\n','<br>')}</p>` : '') +
+          `<details class="signup-rules" open>${registrationRules(universe)}</details>`;
         for (const node of $$('details details', rules)) node.open = open.includes($('summary', node).textContent);
         $$('summary', rules)[focus]?.focus({ preventScroll: true });
         lastRules = rulesKey;

@@ -152,6 +152,7 @@ pub(crate) async fn launch_delivery(
     let (fleet_id, arrival) = store_fleet(
         transaction,
         &NewFleet {
+            bashing: None,
             user_id: delivery.account.user_id,
             universe_id: delivery.account.universe_id,
             command_id: &command_id,

@@ -489,6 +489,7 @@
     const choices = $('#notice-choices', root);
     browserPreference($('#browser-notifications', root), allowed => {
       choices.dataset.browserAllowed = String(allowed);
+      choices.refreshColumns?.();
       for (const input of $$('[data-way="browser"]', choices)) {
         input.disabled = !allowed || input.hasAttribute('data-saving');
       }
@@ -509,14 +510,31 @@
       const choices = await api('/api/notifications/preferences', { fresh: true });
       const groups = [...new Set(choices.map((choice) => choice.group))];
       const box = (choice, way) => `<input type="checkbox" data-type="${escapeHtml(choice.type)}" data-way="${way}"${way === 'browser' && target.dataset.browserAllowed !== 'true' ? ' disabled' : ''} aria-label="${escapeHtml(t('social.notices.way_of', { way: t(`social.notices.way_${way}`), type: noticeType(choice.type) }))}"${choice[way] ? ' checked' : ''}${way === 'inApp' && choice.mandatory ? refusal(t('tooltips.notice_fixed')) : ''}>`;
-      target.innerHTML = `${panelHead(t('social.notices.choices'))}<p><a href="/account/notifications">${escapeHtml(t('account.notify.preset.title'))}</a> · <a href="/account/notifications#browser-notifications">${escapeHtml(t('account.browser.title'))}</a></p><p>${escapeHtml(t('social.notices.choices_text'))}</p>${groups.map((group) => dataTable({
+      target.innerHTML = `${panelHead(t('social.notices.choices'))}<p><a href="/account/notifications">${escapeHtml(t('account.notify.preset.title'))}</a> · <a href="/account/notifications#browser-notifications">${escapeHtml(t('account.browser.title'))}</a></p><p>${escapeHtml(t('social.notices.choices_text'))}</p>${channelColumns()}${groups.map((group) => dataTable({
         caption: named(`social.notice_group.${group}`, group), rows: choices.filter((choice) => choice.group === group), empty: '', columns: [
           { label: t('social.notices.kind'), html: (choice) => `${escapeHtml(noticeType(choice.type))}${choice.mandatory ? ` <small>${escapeHtml(t('social.notices.always'))}</small>` : ''}` },
           ...NOTICE_WAYS.map((way) => ({ label: t(`social.notices.way_${way}`), html: (choice) => box(choice, way) })),
           { label: t('social.notices.from_priority'), html: (choice) => `<select data-type="${escapeHtml(choice.type)}" data-way="minPriority" aria-label="${escapeHtml(t('social.notices.way_of', { way: t('social.notices.from_priority'), type: noticeType(choice.type) }))}">${[1, 2, 3, 4, 5].map((level) => `<option value="${level}"${level === choice.minPriority ? ' selected' : ''}>${escapeHtml(t(`social.priority.${level}`))}</option>`).join('')}</select>` }
         ]
-      })).join('')}<p class="form-feedback" role="status"></p>`;
-      $$('[data-way]', target).forEach((input) => input.addEventListener('change', async () => {
+      })).join('')}<div data-choice-feedback><p class="form-feedback" role="status"></p></div>`;
+      const inputs = $$('[data-way]', target);
+      target.refreshColumns = wireChannelColumns(target, () => choices,
+        channel => !!$('[data-saving]', target) || (channel === 'browser' && target.dataset.browserAllowed !== 'true'), async change => {
+          const editable = inputs.filter(input => !input.disabled && input.getAttribute('aria-disabled') !== 'true');
+          editable.forEach(input=>{input.disabled=true;input.dataset.saving='';});
+          try {
+            const updated = await api('/api/notifications/preferences', {method:'PUT',body:jsonBody(change)});
+            for (const row of choices) Object.assign(row,updated.find(item=>item.type===row.type));
+            for (const item of inputs) {
+              const row = choices.find(choice=>choice.type===item.dataset.type);
+              if (item.type === 'checkbox') item.checked = row[item.dataset.way];
+              else item.value = row.minPriority;
+            }
+          } finally {
+            editable.forEach(input=>{delete input.dataset.saving;input.disabled=input.dataset.way==='browser' && target.dataset.browserAllowed!=='true';});
+          }
+        });
+      inputs.forEach((input) => input.addEventListener('change', async () => {
         const { type, way } = input.dataset;
         const isBox = input.type === 'checkbox';
         const before = choices.find((choice) => choice.type === type);
@@ -524,13 +542,15 @@
         const value = isBox ? input.checked : numeric(input.value);
         input.disabled = true;
         input.dataset.saving = '';
+        target.refreshColumns();
         try {
           await api(`/api/notifications/preferences/${id(type)}`, { method: 'PUT', body: jsonBody({ [way]: value }) });
           before[way] = value;
-          feedback(target, t('social.notices.saved'));
-        } catch (error) { undo(); feedback(target, reasonOf(error), true); }
+          feedback($('[data-choice-feedback]', target), t('social.notices.saved'));
+        } catch (error) { undo(); feedback($('[data-choice-feedback]', target), reasonOf(error), true); }
         delete input.dataset.saving;
         input.disabled = way === 'browser' && target.dataset.browserAllowed !== 'true';
+        target.refreshColumns();
       }));
       finish(target);
     } catch (error) { failure(target, error, reload); }

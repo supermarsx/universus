@@ -339,6 +339,7 @@
       const next = channels.find((channel) => String(channel.id) === tab.dataset.channel);
       if (!next || next === current) return;
       current = next;
+      if (root.dataset.view === 'chat') playerPaths.select('channel', current.id);
       restoreDraft();
       $('#chat-room', root).setAttribute('aria-labelledby', tab.id);
       delete log.dataset.loaded;

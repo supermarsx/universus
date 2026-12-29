@@ -63,6 +63,25 @@ pub struct Reviewer {
 }
 
 impl Reviewer {
+    pub fn configured(
+        &self,
+        model: &str,
+        timeout: i64,
+        limit: i64,
+        tokens: i64,
+    ) -> Result<Self, String> {
+        let mut config = self.config.clone();
+        if !model.is_empty() {
+            config.model = model.to_owned();
+        }
+        config.timeout = config
+            .timeout
+            .min(std::time::Duration::from_secs(timeout.max(1) as u64));
+        config.daily_limit = config.daily_limit.min(limit);
+        config.max_tokens = config.max_tokens.min(tokens);
+        Self::new(config)
+    }
+
     /// Refuses settings that could not work or would be unsafe.
     pub fn new(config: LlmConfig) -> Result<Self, String> {
         let outbound = http::Outbound::new(&config)?;

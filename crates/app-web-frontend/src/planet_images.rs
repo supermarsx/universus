@@ -133,7 +133,12 @@ mod tests {
 
         for bad in ["other.webp", "..%2f..%2fready", "drawn.png"] {
             let answer = fetch(&site, &format!("/assets/planets/{bad}")).await;
-            assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{bad}");
+            let expected = if bad.contains("%2f") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::NOT_FOUND
+            };
+            assert_eq!(answer.status(), expected, "{bad}");
             assert_eq!(answer.headers()[CACHE_CONTROL], "no-store");
         }
         server.abort();

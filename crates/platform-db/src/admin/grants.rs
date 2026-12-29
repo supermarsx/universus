@@ -232,6 +232,7 @@ impl StaffChange {
             | Self::UpdateIncident { .. }
             | Self::StartView { .. }
             | Self::EndView { .. }
+            | Self::UniverseAntiabuseRule { .. }
             | Self::SetAntiabuseRule { .. }
             | Self::ResetAntiabuseRule { .. }
             | Self::JudgeFinding { .. }

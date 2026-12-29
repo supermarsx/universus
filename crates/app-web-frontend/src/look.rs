@@ -358,7 +358,8 @@ impl Theme {
         let scheme = if self.light() {
             "color-scheme:light;--shade:#10122555;--good:#005430;--warn:#654000;--danger:#8e1622;--metal:#36364c;--crystal:#064575;--deuterium:#005145;--energy:#633c00;--dark-matter:#552078;--good-tint:#00634015;--warn-tint:#93540018;--danger-tint:#ad112419;"
         } else {
-            ""
+            // A light site palette can sit below a dark personal choice.
+            "color-scheme:dark;--shade:#050509cc;--good:#8ad6ac;--warn:#f1c768;--danger:#ff978c;--metal:#c9c4cf;--crystal:#97cdf2;--deuterium:#82d8bf;--energy:#ffdf97;--dark-matter:#cba9f2;--good-tint:#8ad6ac1c;--warn-tint:#f1c7681c;--danger-tint:#ff978c1c;"
         };
         let Self {
             void,
@@ -383,6 +384,14 @@ impl Theme {
              --tint:{ice}14;--edge:{ice}2e;--more:{ice}38;{scheme}"
         )
     }
+}
+
+/// Only the eight freely available palettes may be site defaults.
+pub(crate) fn site_palette(style: &str) -> Option<(String, &'static str)> {
+    THEMES[..8]
+        .iter()
+        .find(|t| t.style == style)
+        .map(|t| (t.tokens(), t.hover))
 }
 
 /// Rules for the small pictures of the themes, part of the site's style sheet.
@@ -497,6 +506,8 @@ struct Look {
     style: String,
     #[serde(default)]
     theme_mode: String,
+    #[serde(default)]
+    theme_inherited: bool,
     high_contrast: bool,
     /// Empty from a gateway of the version before, while a new one is rolled out.
     #[serde(default)]
@@ -517,6 +528,9 @@ impl Look {
     /// Only derive variants from the gateway-authorized palette. No browser
     /// value can select a family, and no gateway string is copied into CSS.
     fn theme_rules(&self) -> String {
+        if self.theme_inherited && !self.high_contrast {
+            return String::new();
+        }
         let Some(selected) = Theme::find(&self.style) else {
             return String::new();
         };
@@ -924,6 +938,7 @@ mod tests {
         let look = |header: &str, motion: &str, backdrop: &str, asked: bool, high: bool| Look {
             style: "polar".into(),
             theme_mode: String::new(),
+            theme_inherited: false,
             high_contrast: high,
             motion: motion.into(),
             motion_asked: asked,
@@ -990,6 +1005,17 @@ mod tests {
         assert!(before.css(false, false).contains("--motion:reduced;"));
         // Nothing but the known words reaches a page.
         assert_eq!(left, css("}x{", "}x{", "}x{", false));
+    }
+
+    #[test]
+    fn inherited_palette_keeps_accessibility_overrides() {
+        let mut look = serde_json::from_value::<Look>(json!({
+            "style":"polar", "themeInherited":true, "highContrast":false, "customCss":"", "motion":"reduced"
+        })).unwrap();
+        let inherited = look.css(false, false);
+        assert!(inherited.contains("--motion:reduced;") && !inherited.contains("--sun:"));
+        look.high_contrast = true;
+        assert!(look.css(false, false).contains(HIGH_CONTRAST));
     }
 
     #[test]

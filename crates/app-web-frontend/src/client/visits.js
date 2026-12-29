@@ -381,6 +381,7 @@
     const root = $('[data-view]');
     const view = root && views.get(root.dataset.view);
     if (!view) return Promise.resolve();
+    if (typeof siteContent !== 'undefined') siteContent.visit(root.dataset.view);
     if (typeof funding !== 'undefined' && !meta('staff-view')) funding.visit(root.dataset.view);
     startView.countPage?.(root.dataset.view);
     page = { root, view, original: root.cloneNode(true), edited: false, touched: false, renewing: null, isOutdated: false };
@@ -436,7 +437,7 @@
 
     /** The page of an address, if this document may show it. */
     function pageOf(address) {
-      const url = new URL(address, window.location.href);
+      const url = playerPaths.expand(address);
       if (url.origin !== window.location.origin || url.hash || !Object.hasOwn(known, url.pathname)) return null;
       return { url, entry: known[url.pathname] };
     }
@@ -453,7 +454,7 @@
 
     function drawShell(url, entry) {
       const before = $('#content').dataset.route;
-      document.title = `${entry.title} - Universus`;
+      document.title = `${entry.title} - ${meta('site-name') || 'Universus'}`;
       [['route-title', entry.view], ['route-path', url.pathname], ['nav-section', entry.section]].forEach(([name, value]) => $(`meta[name="${name}"]`)?.setAttribute('content', value));
       document.body.dataset.page = entry.view;
       $$('.nav-link[href]').forEach((link) => {
@@ -482,6 +483,16 @@
     /** Puts the contents of a page into this document. The address is right already. */
     async function draw(url, entry, position) {
       const mine = ++round;
+      if (meta('staff-view')) {
+        const view = await captureApi('/api/auth/staff-view', { fresh: true });
+        if (mine !== round || signedOut) return;
+        if (!view.ok) {
+          window.history.replaceState(null, '', shown);
+          notify({ id: 'check', tone: 'warn', text: view.error, action: { label: t('shell.view.retry'), run: () => open(url.href) } });
+          return;
+        }
+        if (!view.value?.active) return sessionEnded();
+      }
       leavePage();
       shown = hereNow();
       const planet = url.searchParams.get('planet');
@@ -522,7 +533,7 @@
       const found = canStay() && pageOf(address);
       if (!found || pageAds.needsDocument(found.url.pathname)) return window.location.assign(address);
       notePosition();
-      const target = `${found.url.pathname}${found.url.search}`;
+      const target = playerPaths.clean(`${found.url.pathname}${found.url.search}`);
       window.history[target === hereNow() ? 'replaceState' : 'pushState'](null, '', target);
       return draw(found.url, found.entry, 0);
     }
@@ -531,12 +542,14 @@
       const link = event.target.closest?.('a[href]');
       if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if ((link.target && link.target !== '_self') || link.hasAttribute('download') || link.getAttribute('href').startsWith('#')) return;
-      if (!canStay() || !pageOf(link.href)) return;
+      const found = canStay() && pageOf(link.href);
+      if (!found) return;
       event.preventDefault();
       // The active navigation item may omit a filter or selected subtab.
       // Preserve the live form and scroll position on a repeat visit.
-      if (link.pathname === window.location.pathname &&
-          (link.search === window.location.search || (!link.search && link.matches('.nav-link[aria-current="page"]')))) {
+      const current = playerPaths.expand();
+      if (found.url.pathname === current.pathname &&
+          (found.url.search === current.search || (!link.search && link.matches('.nav-link[aria-current="page"]')))) {
         link.closest('dialog[open]')?.close();
         return;
       }
@@ -546,7 +559,10 @@
     /** Back and forward. */
     function onReturn() {
       // Only the part after `#` changed.
-      if (hereNow() === shown) return;
+      if (hereNow() === shown) {
+        if (meta('staff-view')) ++round;
+        return;
+      }
       const found = canStay() && pageOf(window.location.href);
       if (!found || pageAds.needsDocument(found.url.pathname)) return leaveSession();
       positions.set(shown, window.scrollY);
@@ -556,7 +572,7 @@
     /** Reads what a page needs while the player is still on the way to its link. */
     function lookAhead(link) {
       const found = canStay() && pageOf(link.href);
-      if (!found || navigator.connection?.saveData || found.url.pathname === window.location.pathname) return;
+      if (meta('staff-view') || !found || navigator.connection?.saveData || found.url.pathname === playerPaths.expand().pathname) return;
       pageHead.preload(found.entry.head);
       const wanted = needsOf(found.entry).filter((path) => !answers.has(path));
       const now = performance.now();
@@ -578,17 +594,24 @@
     const noteAddress = () => { shown = hereNow(); };
 
     function start() {
-      if (meta('staff-view') || !Object.hasOwn(known, window.location.pathname) || meta('page-changes') !== 'on') return;
+      const current = playerPaths.expand();
+      const replace = window.history.replaceState.bind(window.history);
+      const clean = playerPaths.clean(hereNow() + window.location.hash);
+      if (clean !== hereNow() + window.location.hash) replace(window.history.state, '', clean);
+      window.history.replaceState = (...values) => {
+        if (values[2]) values[2] = playerPaths.clean(values[2]);
+        replace(...values);
+        noteAddress();
+      };
+      if (!Object.hasOwn(known, current.pathname) || meta('page-changes') !== 'on') return;
       isOn = true;
       shown = hereNow();
       window.history.scrollRestoration = 'manual';
-      const replace = window.history.replaceState.bind(window.history);
-      window.history.replaceState = (...values) => { replace(...values); noteAddress(); };
       document.addEventListener('click', onClick);
       window.addEventListener('popstate', onReturn);
       ['pointerover', 'focusin', 'touchstart'].forEach((type) => document.addEventListener(type, onIntent, { passive: true }));
       looks.start();
-      pageAds.noteFirst(window.location.pathname);
+      pageAds.noteFirst(current.pathname);
     }
 
     return { start, open };
@@ -599,7 +622,9 @@
   const startOnPage = [];
 
   /** Whether the session of this document is still the one of the browser. */
-  const sameSession = () => !signedOut && pageMark !== '' && cookieMark() === pageMark && sessionEnd() > serverNow();
+  const sameSession = () => !signedOut && (meta('staff-view')
+    ? Boolean(meta('view-mark')) && Number(meta('staff-view')) * 1000 > serverNow()
+    : pageMark !== '' && cookieMark() === pageMark && sessionEnd() > serverNow());
   /** Another tab chose another language (`language_change.js`): the next page is loaded in it. */
   let languageChanged = false;
 

@@ -16,12 +16,12 @@ function functions(files, names, given = {}) {
     return text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
   };
   const known = {
-    window: {}, document: { addEventListener: () => {} }, t, texts, language: 'en-US', id: (value) => encodeURIComponent(value), jsonBody: JSON.stringify,
+    playerPathRules: JSON.parse(read('src/client/player_paths.json')), window: {}, document: { addEventListener: () => {} }, t, texts, language: 'en-US', id: (value) => encodeURIComponent(value), jsonBody: JSON.stringify,
     escapeHtml: (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),
     icon: (name) => `<i ${name}></i>`, numeric: (value) => Number(value) || 0, formatNumber: String, pretty: String,
     named: (key, value) => (texts[key] ? t(key) : value), place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`, ...given
   };
-  return new Function(...Object.keys(known), `return (() => {\n${files.map((file) => read(`src/client/${file}`)).join('\n')}\nreturn { ${names.join(', ')} };\n})();`)(...Object.values(known));
+  return new Function(...Object.keys(known), `return (() => {\n${['player_paths.js', ...files].map((file) => read(`src/client/${file}`)).join('\n')}\nreturn { ${names.join(', ')} };\n})();`)(...Object.values(known));
 }
 
 test('Matrix filters preserve the active tab and tolerate an empty collection', () => {
@@ -433,6 +433,7 @@ test('alliance dashboard owns invitations, applications and founding while the d
   const rules = { acsAttackEnabled: true, acsDefendEnabled: true };
   const { loadAlliance, loadAllianceSearch } = functions(['social/shared.js', 'social/alliance.js'], ['loadAlliance', 'loadAllianceSearch'], {
     wireCommunityText() {}, jointRules: async () => rules,
+    tipText: (text) => ` data-tip="${text}"`,
     query: () => new URLSearchParams(profile),
     api: async (path) => {
       calls.push(path);
@@ -1088,4 +1089,16 @@ test('relationship changes wait for confirmation, bind the peer and revision, an
   staff = true;
   await loadRelationships(slot, person, true);
   assert.equal(calls.length, 2);
+});
+
+test('shop code warnings use the active policy and show the lock expiry', () => {
+  const { codeWarning } = functions(['commerce/shared.js'], ['codeWarning'], {
+    shortOf: seconds => 'until-' + seconds, serverNow: () => 1000
+  });
+  const policy = { attemptsPerHour: 3, lockThreshold: 19, lockHours: 4, maxLockHours: 64, newAccountDays: 11 };
+  assert.match(codeWarning(policy), /3.*19.*4 h.*64 h.*11 days/);
+  assert.doesNotMatch(codeWarning({ ...policy, newAccountDays: 0 }), /first/);
+  assert.match(codeWarning({ ...policy, lockedUntil: 200 }), /until-200/);
+  assert.match(codeWarning({ ...policy, lockedUntil: 1 }), /19/);
+  assert.doesNotMatch(codeWarning(), /undefined/);
 });

@@ -42,8 +42,10 @@
         return $('[role="tab"][aria-selected="true"]', root);
       });
       keepTab(root);
-      $('[data-redeem-pack]', root).addEventListener('click', () => redeemPack(reload));
+      $('[data-redeem-pack]', root).addEventListener('click', () => redeemPack(reload, shop.codePolicy));
       $$('[data-item]', root).forEach((button) => button.addEventListener('click', () => openPurchase(shop.items.find((item) => item.code === button.dataset.item), context)));
+      $$('[data-custom-item]', root).forEach(button => button.addEventListener('click', () =>
+        openCustomPurchase(shop.items.find(item => item.code === button.dataset.customItem), context)));
       resumeShopItem(root, 'data-item');
       wireDeeds(root, '[data-gift]', async ({ dataset }) => {
         const accept = dataset.answer === 'accept';
@@ -320,6 +322,106 @@
       <tbody>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</tbody></table>`;
   }
 
+  function flexShopButton(item, shop, waiting) {
+    const rules = shop.flexShop;
+    if (!rules || waiting || shop.needsTwoFactor || item.stockLeft === 0) return '';
+    const pack = item.category === 'resource_pack';
+    if (!(pack ? rules.packs && item.code === 'pack-starter' :
+      item.category === 'officer' ? rules.officers : item.category === 'booster' && rules.boosters)) return '';
+    const outside = pack && (shop.balance < rules.packMin || shop.balance > rules.packMax);
+    const label = t(pack ? 'commerce.flex.pack' : 'commerce.flex.term');
+    return `<button type="button" class="secondary" data-custom-item="${escapeHtml(item.code)}" aria-label="${escapeHtml(label + ' · ' + premiumName(item))}"${outside ? ' disabled' : ''}>${escapeHtml(label)}</button>${outside ? `<small>${escapeHtml(flexPackRange(rules))}</small>` : ''}`;
+  }
+
+  const flexPackRange = rules => t('commerce.flex.range', {
+    min: darkMatterText(rules.packMin), max: darkMatterText(rules.packMax)
+  });
+
+  // Keep the reviewed server quote only while its destination or duration is unchanged.
+  function openCustomPurchase(item, {shop, home, reload, keys}) {
+    const pack = item.category === 'resource_pack';
+    const rules = shop.flexShop;
+    const name = pack ? t('commerce.flex.pack') : premiumName(item);
+    const review = t('commerce.flex.review');
+    const days = [rules.minDays, 7, 14, 30, rules.maxDays].filter((n,i,a) => n >= rules.minDays && n <= rules.maxDays && a.indexOf(n) === i);
+    const picker = pack ? choiceHtml({fieldId:'custom-planet', name:'planet', label:t('commerce.purchase.colony'), value:home.planet.id,
+      options: home.planets.map(planet=>[planet.id, planet.name + ' ' + place(planet)])})
+      : fieldHtml({fieldId:'custom-days', name:'days', kind:'number', label:t('commerce.flex.days'), value:rules.minDays,
+        more:`min="${rules.minDays}" max="${rules.maxDays}" step="1" inputmode="numeric"`}) +
+        `<div class="button-row">${days.map(n=>`<button type="button" class="secondary compact-button" data-days="${n}" aria-label="${escapeHtml(t('commerce.lasts_days',{count:n}))}">${formatNumber(n)}</button>`).join('')}</div>`;
+    const terms = pack ? flexPackRange(rules) + ' ' + t('commerce.flex.pack_rate',{min:rules.packPremium,max:2*rules.packPremium})
+      : t('commerce.flex.term_rate',{min:rules.minDays,max:rules.maxDays,rate:rules.shortPremium});
+    let reviewed = null;
+    const invalidate = form => {
+      reviewed = null;
+      $('[data-flex-quote]',form).replaceChildren();
+      $('[type="submit"]',form).textContent = review;
+      feedback(form,'');
+    };
+    formDialog({
+      title:name, submit:review,
+      fields:`<div class="shop-preview">${shopArt(item.code,item.category)}<div>${escapeHtml(t('commerce.balance'))} ${darkMatterNamed(shop.balance)}<p class="field-hint">${escapeHtml(terms)}</p></div></div>
+        <div class="flex-shop">${picker}<small>${escapeHtml(t('commerce.flex.conditions'))}</small>
+        <div data-flex-quote role="status"></div></div>`,
+      opened(form) {
+        const input = form.elements[pack ? 'planet' : 'days'];
+        input.addEventListener(pack ? 'change' : 'input',()=>invalidate(form));
+        $$('[data-days]',form).forEach(button=>button.addEventListener('click',()=>{
+          input.value = button.dataset.days;
+          invalidate(form);
+        }));
+      },
+      task:async(fields,form)=>{
+        const request = {item:item.code, ...(pack ? {planetId:Number(fields.planet.value)} : {days:Number(fields.days.value)})};
+        const controls = $$('input,select,[data-days]',form);
+        const accepted = fields.confirmPrice?.checked;
+        controls.forEach(control=>{control.disabled=true;});
+        try {
+          if (!reviewed) {
+            const quote = await send('/api/shop/quote',request);
+            if (!form.isConnected) return false;
+            const {price,balance,quoteId,premiumPercent} = quote;
+            if (quote.item !== request.item || !quoteId || !Number.isSafeInteger(price) || price <= 0 ||
+                !Number.isSafeInteger(balance) || !Number.isFinite(premiumPercent) ||
+                (pack ? !quote.resources || price !== balance || quote.planetId !== request.planetId : quote.days !== request.days))
+              throw new Error(t('commerce.error.price_changed'));
+            const enough = balance >= price;
+            const planet = pack && home.planets.find(p=>Number(p.id)===quote.planetId);
+            const summary = pack ? costList(quote.resources) + premiumExamples({...item,effects:quote.resources},planet)
+              : `<strong>${escapeHtml(t('commerce.lasts_days',{count:quote.days}))}</strong>`;
+            $('[data-flex-quote]',form).innerHTML = `${summary}
+              <small>${escapeHtml(t('commerce.flex.premium',{rate:premiumPercent.toLocaleString(language)}))}</small>
+              <p class="premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatterNamed(price)}</p>
+              ${enough ? `<p>${escapeHtml(t('commerce.flex.left',{amount:darkMatterText(balance-price)}))}</p>
+              <div class="field"><label class="flex-confirm"><input type="checkbox" id="flex-confirm" name="confirmPrice" required aria-describedby="flex-confirm-error">
+                ${escapeHtml(t('commerce.flex.confirm',{amount:darkMatterText(price)}))}</label><p class="field-error" id="flex-confirm-error" hidden></p></div>`
+                : `<p class="order-reason">${escapeHtml(t('commerce.topup.short',{amount:darkMatterText(price-balance)}))}</p>`}`;
+            if (enough) {
+              reviewed = {...request,price,quoteId};
+              $('[type="submit"]',form).textContent = t('commerce.purchase.pay',{price:darkMatterText(price)});
+              fields.confirmPrice.focus();
+            }
+            return false;
+          }
+          if (!accepted || reviewed.days !== request.days || reviewed.planetId !== request.planetId) {
+            invalidate(form);
+            return false;
+          }
+          await send('/api/shop/custom-purchases',keys.sign(reviewed));
+          keys.done();
+          shell.refresh();
+          reload();
+          return t('commerce.purchase.done',{name});
+        } catch(error) {
+          if (error.code) invalidate(form);
+          throw error;
+        } finally {
+          controls.forEach(control=>{control.disabled=false;});
+        }
+      }
+    });
+  }
+
   function itemCard(item, shop, planet) {
     const next = shop.resourcePacks.find((pack) => pack.item === item.code)?.availableAt;
     const isWaiting = isMoment(next) && unixOf(next) * 1000 > serverNow();
@@ -338,7 +440,7 @@
       about, badge: `<span class="premium-duration">${icon('clock')}${escapeHtml(duration)}</span>${active ? statusChip(t('commerce.active'), 'good') : ''}`,
       body: `<div class="shop-specs"><div class="premium-benefits">${benefits}${examples}</div>
         ${waiting}${sale}<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatter(item.price)}</p></div>`,
-      action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? refusal(t('tooltips.shop_wait', { time: shortMoment(unixOf(next)) })) : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`
+      action: `<button type="button" data-item="${escapeHtml(item.code)}"${isWaiting ? refusal(t('tooltips.shop_wait', { time: shortMoment(unixOf(next)) })) : ''} aria-label="${escapeHtml(t('commerce.get_named', { name: premiumName(item) }))}">${escapeHtml(t('commerce.get'))}</button>${flexShopButton(item, shop, isWaiting)}`
     });
   }
   function itemGroups(shop, planet, visible = true, writable = true) {
@@ -364,7 +466,7 @@
         ${isPack ? choiceHtml({ fieldId: 'pack-to', name: 'planet', label: t('commerce.purchase.colony'), value: home.planet.id, options: home.planets.map((planet) => [planet.id, `${planet.name} ${place(planet)}`]) })
           : fieldHtml({ fieldId: 'gift-to', name: 'giftTo', label: t('commerce.gift.to'), required: false, max: 50, hint: t('commerce.gift.hint'), more: 'autocomplete="off" autocapitalize="off" spellcheck="false"' })}
         ${isPack ? `<div data-pack-result>${premiumExamples(item, home.planet)}</div>` : ''}
-        <div class="rename-form">${fieldHtml({ fieldId: 'item-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
+        <div class="rename-form">${fieldHtml({ fieldId: 'item-code', hint: codeWarning(shop.codePolicy), name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
       opened: (form) => {
         if (isPack) form.elements.planet.addEventListener('change', () => {
           $('[data-pack-result]', form).innerHTML = premiumExamples(item, home.planets.find(p => String(p.id) === form.elements.planet.value));
@@ -399,7 +501,7 @@
     return `<section class="panel"><h2>${escapeHtml(t('commerce.pack_gift.title'))}</h2><p>${escapeHtml(t('commerce.pack_gift.redeem_hint'))}</p><div class="button-row"><button type="button" data-redeem-pack>${escapeHtml(t('commerce.pack_gift.redeem'))}</button><a href="/shop?tab=buy">${escapeHtml(t('commerce.pack_gift.send'))}</a></div></section>`;
   }
 
-  function redeemPack(reload) {
+  function redeemPack(reload, policy) {
     formDialog({
       opened: (form) => {
         const erase = () => { form.elements.giftToken.value = ''; window.removeEventListener('pagehide', erase); };
@@ -409,7 +511,7 @@
       title: t('commerce.pack_gift.redeem'), submit: t('commerce.pack_gift.redeem'),
       fields: fieldHtml({
         fieldId: 'redeem-pack', name: 'giftToken', label: t('commerce.pack_gift.code'),
-        hint: t('commerce.pack_gift.redeem_hint'), max: 128,
+        hint: t('commerce.pack_gift.redeem_hint') + ' ' + codeWarning(policy), max: 128,
         more: 'autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr"'
       }),
       task: async ({ giftToken }) => {

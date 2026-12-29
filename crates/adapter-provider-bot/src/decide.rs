@@ -199,11 +199,7 @@ pub fn decide_with_capabilities(
     }
     // A scouting report may expire before the next turn. Evaluate it while
     // fresh, keeping the same home defence and flight slot safeguards.
-    if let Some(raid) = mind
-        .launch_home()
-        .and_then(|home| mind.raid(home))
-        .filter(|decision| mind.allowed(&decision.action))
-    {
+    if let Some(raid) = mind.best_launch(Mind::raid) {
         return raid;
     }
     // Fleets first on some turns only: a planet that never grows raids nobody.
@@ -439,6 +435,16 @@ impl Mind<'_> {
             }
             if affordable(&planet.stock, &wish.cost) {
                 return Some(because(wish.why, wish.action.clone()));
+            }
+            // A stranded colony may have no local source of the missing
+            // material. Supply one real project, never a speculative dump.
+            if !threatened
+                && matches!(wish.action, Action::Build { .. } | Action::Research { .. })
+                && hours_until(planet, &wish.cost) > PATIENCE_HOURS
+            {
+                if let Some(supply) = self.resupply(planet, &wish.cost) {
+                    return Some(supply);
+                }
             }
             let full = (0..3).any(|kind| planet.stock[kind] >= planet.capacity[kind]);
             if !threatened && !full && hours_until(planet, &wish.cost) <= PATIENCE_HOURS {
@@ -890,28 +896,99 @@ impl Mind<'_> {
 
     // --- Fleets -------------------------------------------------------------
 
-    fn launch_home(&self) -> Option<&Planet> {
-        // One slot is kept for saving the fleet.
-        let spare = (!self.caps.defend && self.world.free_fleet_slots > 0)
-            || self.world.free_fleet_slots > 1
-            || (self.world.free_fleet_slots == 1 && self.world.planets.len() == 1);
-        if !spare {
-            return None;
-        }
-        let home = self.world.planets.first()?;
-        if home.attack_in.is_some() {
-            return None;
-        }
-        Some(home)
+    fn launch_sites(&self) -> impl Iterator<Item = &Planet> {
+        // Keep one slot for evacuation when another colony can shelter ships.
+        let reserve = i64::from(self.caps.defend && self.world.planets.len() > 1);
+        self.world.planets.iter().filter(move |planet| {
+            self.world.free_fleet_slots > reserve
+                && planet.attack_in.is_none()
+                && planet.stock[2] > 0
+        })
+    }
+
+    /// Compare real, independently viable fleets. A colony cannot borrow
+    /// another world's ships or fuel. Give a nearby run the edge over a
+    /// marginally richer long haul. Exact fuel is checked by the preview.
+    fn best_launch(&self, plan: impl Fn(&Self, &Planet) -> Option<Decision>) -> Option<Decision> {
+        self.launch_sites()
+            .filter_map(|site| {
+                let decision = plan(self, site)?;
+                let Action::Launch {
+                    target, expected, ..
+                } = &decision.action
+                else {
+                    return None;
+                };
+                if !self.allowed(&decision.action) {
+                    return None;
+                }
+                let distance = distance_key(site.place, *target);
+                let travel = if distance.0 > 0 {
+                    150
+                } else if distance.1 > 0 {
+                    115
+                } else {
+                    100
+                };
+                let value = i128::from(*expected) * 100 / travel;
+                Some(((value, std::cmp::Reverse((distance, site.id))), decision))
+            })
+            .max_by_key(|(score, _)| *score)
+            .map(|(_, decision)| decision)
     }
 
     fn fly(&self) -> Option<Decision> {
-        let home = self.launch_home()?;
-        self.colonise(home)
-            .or_else(|| self.harvest(home))
-            .or_else(|| self.spy(home))
-            .or_else(|| self.explore(home))
-            .filter(|decision| self.allowed(&decision.action))
+        self.best_launch(Mind::colonise)
+            .or_else(|| self.best_launch(Mind::harvest))
+            .or_else(|| self.best_launch(Mind::spy))
+            .or_else(|| self.best_launch(Mind::explore))
+    }
+
+    fn resupply(&self, destination: &Planet, cost: &Amounts) -> Option<Decision> {
+        let target = destination.place;
+        if !self.caps.trade
+            || destination.attack_in.is_some()
+            || self.is_flying("transport", target)
+            || self.is_flying("deploy", target)
+            || !affordable(&destination.capacity, cost)
+        {
+            return None;
+        }
+        let cargo = std::array::from_fn(|i| (cost[i] - destination.stock[i]).max(0));
+        let load = cargo.into_iter().fold(0_i64, i64::saturating_add);
+        if load < SMALLEST_TRADE {
+            return None;
+        }
+        self.best_launch(|_, source| {
+            if source.id == destination.id {
+                return None;
+            }
+            let ships = carriers(source, load)?;
+            // Retain at least half the donor's reserves and four hours'
+            // production of the resources it sends. Leave room for fuel too.
+            let mut draw = cargo;
+            draw[2] = draw[2].saturating_add(fuel_reserve(&ships));
+            if (0..3).any(|i| {
+                draw[i] > 0
+                    && (draw[i] > source.stock[i] / 2
+                        || source.stock[i] - draw[i] < source.per_hour[i].saturating_mul(4))
+            }) {
+                return None;
+            }
+            Some(because(
+                "supplies_colony",
+                Action::Launch {
+                    planet_id: source.id,
+                    mission: "transport",
+                    target_kind: "planet",
+                    target,
+                    ships,
+                    cargo,
+                    hold_seconds: 0,
+                    expected: worth(&cargo),
+                },
+            ))
+        })
     }
 
     fn is_flying(&self, mission: &str, target: Place) -> bool {
@@ -919,20 +996,6 @@ impl Mind<'_> {
             .fleets
             .iter()
             .any(|fleet| fleet.mission == mission && fleet.target == target)
-    }
-
-    /// The first place that no own fleet flies to and that was not refused.
-    fn free_target<'t, T>(
-        &self,
-        mission: &str,
-        places: impl Iterator<Item = &'t T>,
-        place: impl Fn(&T) -> Place,
-    ) -> Option<&'t T> {
-        places.into_iter().find(|one| {
-            let place = place(one);
-            !self.is_flying(mission, place)
-                && !self.world.avoid.contains(&launch_key(mission, place))
-        })
     }
 
     fn colonise(&self, home: &Planet) -> Option<Decision> {
@@ -946,17 +1009,27 @@ impl Mind<'_> {
         {
             return None;
         }
-        let place = self.free_target("colonize", self.world.empty_places.iter(), |place| *place)?;
-        Some(because(
-            "founds_a_colony",
-            launch(
-                home,
-                "colonize",
-                "empty_coordinate",
-                *place,
-                [(Unit::ColonyShip, 1)].into(),
-            ),
-        ))
+        let place = self
+            .world
+            .empty_places
+            .iter()
+            .filter(|place| !self.world.avoid.contains(&launch_key("colonize", **place)))
+            .min_by_key(|place| (distance_key(home.place, **place), **place))?;
+        let mut action = launch(
+            home,
+            "colonize",
+            "empty_coordinate",
+            *place,
+            [(Unit::ColonyShip, 1)].into(),
+        );
+        // Take supplies for the first mines and power plant. Keep the
+        // origin's deuterium for fuel and most of its industrial stock.
+        if let Action::Launch { cargo, ships, .. } = &mut action {
+            let room = (capacity(ships) - fuel_reserve(ships)).max(0);
+            cargo[0] = (room * 2 / 3).min(home.stock[0].max(0) / 5);
+            cargo[1] = (room / 3).min(home.stock[1].max(0) / 5);
+        }
+        Some(because("founds_a_colony", action))
     }
 
     fn spy(&self, home: &Planet) -> Option<Decision> {
@@ -1193,6 +1266,9 @@ impl Mind<'_> {
             position: self.world.expedition_position,
             ..home.place
         };
+        if self.is_flying("expedition", target) {
+            return None;
+        }
         let mut action = launch(home, "expedition", "expedition_slot", target, ships);
         if let Action::Launch { hold_seconds, .. } = &mut action {
             *hold_seconds = self.world.expedition_hold_seconds;
@@ -1543,7 +1619,7 @@ fn carriers(planet: &Planet, amount: i64) -> Option<BTreeMap<Unit, i64>> {
         .find_map(|unit| {
             let each = unit.spec().cargo;
             // The fuel is in the hold as well.
-            let needed = (amount + amount / 4 + each - 1) / each;
+            let needed = amount.saturating_add(amount / 4).saturating_add(each - 1) / each;
             (needed > 0 && needed <= planet.count(unit)).then(|| [(unit, needed)].into())
         })
 }

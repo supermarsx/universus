@@ -91,7 +91,7 @@
       hasPact ? statusChip(t('social.pact.have'), 'good') : '', atWar ? statusChip(t('social.war.have'), 'danger') : '',
       mayDo(own, 'manage_diplomacy') && !hasPact && !atWar ? `<button type="button" class="secondary" data-pact>${escapeHtml(t('social.pact.offer'))}</button>` : '',
       mayDo(own, 'declare_war') && !hasPact && !atWar ? `<button type="button" class="danger" data-war>${escapeHtml(t('social.war.declare'))}</button>` : '',
-      `<button type="button" class="secondary" data-report>${escapeHtml(t('social.report.open'))}</button>`
+      reportFlag(t('social.report.open') + ' · ' + alliance.name)
     ].join('');
     root.innerHTML = `<p class="back-link"><a href="/alliance/find">${escapeHtml(t('social.alliance.back'))}</a></p>${allianceHead(alliance, actions)}<div class="columns"><section class="panel"><h2>${escapeHtml(t('social.alliance.about'))}</h2>${allianceWords(alliance)}</section><section class="panel">${panelHead(t('social.members'), members.length)}${dataTable({
       caption: t('social.alliance.members_caption'), rows: members, empty: t('social.alliance.no_members'), columns: [

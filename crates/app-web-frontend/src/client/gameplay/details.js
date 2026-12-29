@@ -79,7 +79,7 @@
       ['current', t('gameplay.levels.current'), '[data-output]'],
       ['next', t('gameplay.levels.next'), technology ? '[data-research]' : '[data-build]']
     ];
-    const rows = levels.map(({ level, cost, seconds, effects: values }) => {
+    const rows = levels.map(({ level, cost, seconds, effects: values, benefits = [] }) => {
       const step = level === target ? 2 : level === current ? 1 : level === current - 1 ? 0 : -1;
       const [state, label, selector] = actions[step] || [];
       const before = state === 'next' && levels.find(row => row.level === level - 1)?.effects;
@@ -97,9 +97,9 @@
       const action = button ? `<button type="button" class="secondary compact-button" data-level-action="${state}" aria-label="${escapeHtml(button.getAttribute('aria-label') || label)}">${icon(symbol)}</button>` : '';
       return `<tr${state ? ` data-step="${state}"` : ''}><th scope="row">${level}${label ? ` <small>${escapeHtml(label)}</small>` : ''}</th>
         <td>${level ? costList(cost) : '—'}</td><td>${seconds ? `<span class="order-time">${icon('clock')}${escapeHtml(formatDuration(seconds))}</span>` : '—'}</td>
-        ${effects.map(key => `<td>${result(key)}</td>`).join('')}<td>${action}</td></tr>`;
+        ${effects.map(key => `<td>${result(key)}</td>`).join('')}${technology ? `<td class="research-level-effects">${benefits.map(escapeHtml).join('<br>') || '—'}</td>` : ''}<td>${action}</td></tr>`;
     });
-    const headings = [t('gameplay.levels.level'), t('gameplay.levels.cost'), t(technology ? 'gameplay.duration' : 'gameplay.levels.time'), ...effects.map(key => titles[key]), t('gameplay.levels.actions')];
+    const headings = [t('gameplay.levels.level'), t('gameplay.levels.cost'), t(technology ? 'gameplay.duration' : 'gameplay.levels.time'), ...effects.map(key => titles[key]), ...(technology ? [t('gameplay.effects')] : []), t('gameplay.levels.actions')];
     dialog.classList.add('building-window');
     dialog.insertAdjacentHTML('beforeend', `<h3 id="levels-heading">${escapeHtml(t(technology ? 'gameplay.levels.technology' : 'gameplay.levels.title'))}</h3>
       <p class="field-hint">${escapeHtml(t('gameplay.steps'))}</p>
@@ -295,6 +295,7 @@
       <div class="shop-traits">${badges}</div>${about ? `<p>${escapeHtml(about)}</p>` : ''}</div></div>
       ${typeof skinPreview === 'function' ? skinPreview(source.dataset?.card) : ''}
       ${specs.outerHTML}${available() ? `<button type="button" data-shop-continue>${escapeHtml(order.textContent)}</button>` : ''}`);
+    if (typeof wireThemeSample === 'function') wireThemeSample(dialog, source.dataset?.card);
     // Reuse the live purchase handler, including its confirmation and balance
     // checks. If the catalogue changed, close without ordering an obsolete offer.
     dialog.querySelector('[data-shop-continue]')?.addEventListener('click', () => {

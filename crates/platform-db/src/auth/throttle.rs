@@ -10,6 +10,17 @@ use super::types::{
 use crate::Database;
 
 impl Database {
+    /// Aggregate active restrictions only. No account or network identifiers.
+    pub async fn active_login_limits(&self) -> Result<(i64, i64), AuthSessionError> {
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| AuthSessionError::Database(error.to_string()))?;
+        let row=client.query_one("SELECT COUNT(*) FILTER(WHERE scope='account'), COUNT(*) FILTER(WHERE scope='ip') FROM auth_login_throttles WHERE blocked_until>now()",&[]).await.map_err(database_error)?;
+        Ok((row.get(0), row.get(1)))
+    }
+
     pub async fn auth_login_throttle_status(
         &self,
         account_digest: &[u8],

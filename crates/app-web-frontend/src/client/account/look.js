@@ -2,30 +2,83 @@
 
   // Keep the downloadable example within the filtered game CSS subset.
   // Never apply editor contents directly to a page or to this static preview.
-  const themeTemplate = `.panel, .order-card {
-  background-color: #112439;
-  color: #e4f2ff;
-  border: 1px solid #416782;
-  border-radius: 12px;
+  const themeTemplate = `/* Universus | Deep harbour | Player theme
+   Save a copy of your current CSS first. Start with one section.
+   Change a colour, save, then visit Overview and Buildings to see it.
+   Remove a whole rule to restore the normal styling for that component.
+
+   Palette key
+     #112439  panel surface       #1c3c55  highlighted row
+     #e4f2ff  main text           #b7cde0  secondary text
+     #83ebd9  headings and clocks #ffcd8b  links
+     #416782  separators
+   Use Find and Replace to change every use of a colour together.
+   These values stay fixed when the planet enters night or day.
+   For a light theme try #f6f9fc on panels, #172c41 for text,
+   #124f54 for headings, #713600 for links and #ddebf4 on hover.
+
+   Scope and limits
+   The game adds the content boundary automatically. Menu, staff tools,
+   account security, payment dialogs and notices keep their own styles.
+   Keep the file under 32 KiB and at most 300 rules. Each rule accepts
+   up to 20 selectors. Prefer short class names and descendant selectors.
+   Use literal values. The filter removes external files, custom properties,
+   at-rules, attribute selectors, scripts and changes to page geometry
+   such as absolute positioning. Check the removal list after saving.
+*/
+
+/* 1. Surfaces. A comma applies the same declarations to several components.
+   .panel wraps a section. .order-card wraps a build or research choice. */
+.panel, .order-card {
+  background-color: #112439; /* Colour behind the contents */
+  color: #e4f2ff;            /* Text that inherits from this panel */
+  border: 1px solid #416782; /* Thin edge between adjacent surfaces */
+  border-radius: 6px;        /* Set to 0 for square corners */
 }
 
+/* 2. Headings. A space targets a heading inside a particular component. */
 .panel h2, .order-card h3 {
-  color: #83ebd9;
-  font-weight: 700;
+  color: #83ebd9;            /* Give section names a distinct accent */
+  font-weight: 700;          /* Use 600 for a quieter title */
 }
 
+/* 3. Links. Keep the underline so colour is never the only cue. */
 .panel a {
-  color: #ffcd8b;
+  color: #ffcd8b;            /* Check contrast against both row colours */
   text-decoration: underline;
 }
 
+/* 4. Tables. Equal-width digits make resource and level comparisons easier. */
 .panel td {
   font-variant-numeric: tabular-nums;
 }
-
-.panel tbody tr:hover {
-  background-color: #1c3c55;
+.panel th {
+  color: #b7cde0;            /* Secondary colour for column labels */
+  font-weight: 600;
 }
+.panel tbody tr:hover {
+  background-color: #1c3c55; /* Highlight only the row under the pointer */
+}
+
+/* 5. Production. Style the countdown without changing the order buttons.
+   .work-list belongs to Overview. .queue-item belongs to the order list. */
+.work-list .queue-time, .queue-item .queue-time {
+  font-variant-numeric: tabular-nums;
+  color: #83ebd9;            /* Active clock */
+}
+.queue-item.is-waiting .queue-time {
+  color: #b7cde0;            /* Queued clock. Both classes are on one item */
+  border-style: dashed;      /* A second visual cue for waiting orders */
+}
+
+/* 6. Detail panels. The summary opens a collapsible set of details. */
+.panel details summary {
+  font-weight: 600;          /* Leave the native disclosure marker intact */
+}
+
+/* Before sharing, test on a narrow window and a wide one. Check empty
+   queues, busy queues, unavailable buttons, resource warnings and long
+   translated names. Export the saved CSS to keep your working version. */
 `;
 
   function cssGuide() {

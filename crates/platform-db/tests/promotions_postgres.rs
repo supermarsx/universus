@@ -254,7 +254,7 @@ async fn codes_that_cannot_be_used_are_refused() {
 
 /// COS-006: guesses at the same moment do not pass the limit either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn ten_wrong_codes_an_hour() {
+async fn five_wrong_codes_an_hour() {
     let bazaar = Bazaar::open().await;
     let player = bazaar.player("Guesser").await;
     let other = bazaar.player("Patient").await;
@@ -269,7 +269,7 @@ async fn ten_wrong_codes_an_hour() {
             .await
             .unwrap();
     }
-    let guesses: Vec<String> = (0..30).map(|guess| format!("GUESS-{guess}")).collect();
+    let guesses: Vec<String> = (0..20).map(|guess| format!("GUESS-{guess}")).collect();
     let results = futures_join(
         guesses
             .iter()
@@ -282,10 +282,7 @@ async fn ten_wrong_codes_an_hour() {
             .filter(|result| **result == Err(refused(code)))
             .count()
     };
-    assert_eq!(
-        (count("code_unknown"), count("too_many_attempts")),
-        (10, 20)
-    );
+    assert_eq!((count("code_unknown"), count("too_many_attempts")), (5, 15));
     // Not even the right one, nor in a purchase.
     assert_eq!(
         bazaar.redeem(player, "command-1", "REAL-ONE").await,
@@ -1599,4 +1596,119 @@ async fn holiday_portraits_follow_short_annual_utc_windows() {
         .await
         .is_err());
     assert_eq!(balance(&bazaar.client, player).await, before);
+}
+
+#[tokio::test]
+async fn shop_code_locks_escalate_without_extending_a_live_lock() {
+    let shop = Bazaar::open().await;
+    let new = shop.player("Novice").await;
+    let old = shop.player("Veteran").await;
+    shop.sql(&format!(
+        "UPDATE users SET created_at=now()-interval '10 days' WHERE id={old}"
+    ))
+    .await;
+    for (player, hours) in [(new, 4), (old, 2)] {
+        for attempt in 1..=25 {
+            let code = if attempt <= 5 {
+                "code_unknown"
+            } else if attempt < 25 {
+                "too_many_attempts"
+            } else {
+                "shop_codes_locked"
+            };
+            assert_eq!(
+                shop.database.check_promotion_code(player, "GUESS").await,
+                Err(refused(code))
+            );
+        }
+        let policy = shop.database.shop_code_policy(player).await.unwrap();
+        assert!(policy["lockedUntil"].is_i64());
+        assert_eq!(shop.number(&format!("SELECT extract(epoch FROM locked_until-attempted_at)::bigint FROM promotion_attempts WHERE user_id={player} AND locked_until IS NOT NULL")).await,hours*3600);
+        assert_eq!(
+            shop.redeem(player, "command-locked", "GUESS").await,
+            Err(refused("shop_codes_locked"))
+        );
+        assert_eq!(
+            shop.database.shop_code_policy(player).await.unwrap(),
+            policy
+        );
+    }
+    shop.sql("UPDATE promotion_settings SET lock_threshold=1")
+        .await;
+    for duration in [8, 16, 32, 64, 128, 144, 144] {
+        shop.sql(&format!("UPDATE promotion_attempts SET locked_until=now()-interval '1 minute',attempted_at=now()-interval '2 minutes' WHERE user_id={new} AND locked_until>now()")).await;
+        assert_eq!(
+            shop.database.check_promotion_code(new, "GUESS").await,
+            Err(refused("shop_codes_locked"))
+        );
+        assert_eq!(shop.number(&format!("SELECT round(extract(epoch FROM locked_until-now())/3600)::bigint FROM promotion_attempts WHERE user_id={new} AND locked_until>now()")).await,duration);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rarity_caps_serialize_purchases_and_keep_the_stricter_global_supply() {
+    let shop = Bazaar::open().await;
+    let players = shop.players(9).await;
+    shop.sql(
+        "UPDATE cosmetics SET rarity='rare',stock_limit=4 WHERE code='comet-avatar';
+              UPDATE config_parameters SET current_value='2' WHERE parameter_key='flex_shop.rare'",
+    )
+    .await;
+    let offer = || async {
+        shop.database
+            .cosmetic_shop(players[0])
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.cosmetic.code == "comet-avatar")
+            .unwrap()
+            .cosmetic
+            .as_json()
+    };
+    assert_eq!(offer().await["stockRemaining"], 2);
+    let results = futures_join(
+        players[1..]
+            .iter()
+            .map(|user| shop.buy(*user, "buy-limited", "comet-avatar", 300, None)),
+    )
+    .await;
+    assert_eq!(
+        results.iter().filter(|v| v.is_ok()).count(),
+        2,
+        "{results:?}"
+    );
+    for (user, result) in players[1..].iter().zip(results) {
+        if result.is_ok() {
+            assert_eq!(
+                shop.buy(*user, "buy-limited", "comet-avatar", 300, None)
+                    .await,
+                result
+            );
+        } else {
+            assert_eq!(result, Err(refused("cosmetic_sold_out")));
+            assert_eq!(balance(&shop.client, *user).await, START);
+        }
+    }
+    assert_eq!(offer().await["stockRemaining"], 0);
+    // A non-purchase award still works, and only consumes global stock.
+    shop.code(
+        "BADGE-GIFT",
+        "kind, reward_code",
+        "'cosmetic', 'comet-avatar'",
+    )
+    .await;
+    shop.redeem(players[0], "award-limited", "BADGE-GIFT")
+        .await
+        .unwrap();
+    shop.sql(r#"UPDATE universes SET game_settings=game_settings||'{"flex_shop.rare":"0"}'::jsonb WHERE id=1"#).await;
+    let item = offer().await;
+    assert_eq!(item["stockLimit"], 4);
+    assert_eq!(item["stockRemaining"], 1);
+    // Restoring inheritance counts historical purchases, including before a cap was lowered.
+    shop.sql(
+        "UPDATE universes SET game_settings=game_settings-'flex_shop.rare' WHERE id=1;
+              UPDATE config_parameters SET current_value='1' WHERE parameter_key='flex_shop.rare'",
+    )
+    .await;
+    assert_eq!(offer().await["stockRemaining"], 0);
 }

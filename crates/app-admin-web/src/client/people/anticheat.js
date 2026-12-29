@@ -62,7 +62,9 @@
     try { answer = await staffApi('/api/admin/anticheat/rules'); }
     catch (error) { return failure(list, error, () => showRules(list)); }
     const about = answer.opinions || {};
-    list.innerHTML = `<p>${say(`safety.opinions.${about.state === 'on' ? 'on' : about.state === 'misconfigured' ? 'misconfigured' : 'off'}`, { provider: about.provider || '', model: about.model || '', count: formatNumber(about.dailyLimit) })}</p>${dataTable({
+    list.innerHTML = `<div class="panel-heading"><h2>${say('configuration.settings.global')}</h2>
+      <a class="button secondary" href="${escapeHtml(apiPrefix)}/anticheat-rules?tab=rules">${say('configuration.anticheat.scope')}</a>
+    </div><p>${say(`safety.opinions.${about.state === 'on' ? 'on' : about.state === 'misconfigured' ? 'misconfigured' : 'off'}`, { provider: about.provider || '', model: about.model || '', count: formatNumber(about.dailyLimit) })}</p>${dataTable({
       caption: t('safety.ac.rules'), rows: answer.rules, empty: t('safety.ac.none'), columns: [
         { label: t('safety.rule'), html: ({ rule }) => escapeHtml(ruleName(rule.key)) },
         { label: t('safety.mode'), html: ({ rule, isValid }) => isValid ? escapeHtml(named('safety.mode', rule.mode)) : statusChip(t('safety.mode.broken'), 'danger') },

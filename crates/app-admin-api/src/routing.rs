@@ -647,10 +647,11 @@ async fn choose(State(site): State<Site>, mut request: Request<Body>) -> Respons
         Reach::Directory if site.router.directory_is_embedded() => site.ask(&first, request).await,
         Reach::Directory => site.ask(DIRECTORY, request).await,
         Reach::Platform
-            if matches!(
+            if (matches!(
                 path.as_str(),
-                "/api/admin/settings" | "/api/admin/settings/reset"
-            ) && request.headers().contains_key(UNIVERSE_HEADER) =>
+                "/api/admin/settings" | "/api/admin/settings/reset" | "/api/admin/anticheat/rules"
+            ) || path.starts_with("/api/admin/anticheat/rules/"))
+                && request.headers().contains_key(UNIVERSE_HEADER) =>
         {
             match named {
                 Some(shard) => site.ask(shard.shard_id(), request).await,

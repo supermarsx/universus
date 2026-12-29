@@ -47,6 +47,8 @@ test('keyboard search crosses settings tabs without reload and preserves local d
     ${read('src/client/picker.js')}
     ${read('src/client/account/search.js')}
     ${startup}
+    const playerPathRules = ${read('src/client/player_paths.json')};
+    ${read('src/client/player_paths.js')}
     ${router}
     $('#content').innerHTML = universusPages[location.pathname].body;
     visits.start();

@@ -810,8 +810,9 @@ impl Database {
                         'notifications.browser_min_cooldown_seconds')), '{}'::jsonb) || world.game_settings AS rules
                 FROM users person JOIN universes world ON world.id=person.universe_id WHERE person.id=$1
              ), saved AS (
-                INSERT INTO theme_preferences AS prefs (user_id,browser_notifications)
-                SELECT id,$2::jsonb FROM policy WHERE $2::jsonb IS NOT NULL AND
+                INSERT INTO theme_preferences AS prefs (user_id,browser_notifications,theme_key)
+                SELECT id,$2::jsonb,COALESCE((SELECT NULLIF(current_value, '') FROM config_parameters
+                    WHERE parameter_key = 'branding.theme' AND retired_at IS NULL), 'command') FROM policy WHERE $2::jsonb IS NOT NULL AND
                    (NOT ($2::jsonb @> jsonb_build_object('enabled',true)) OR rules->>'notifications.browser_enabled'='true')
                 ON CONFLICT (user_id) DO UPDATE SET
                     browser_notifications=prefs.browser_notifications || EXCLUDED.browser_notifications,
@@ -884,6 +885,40 @@ impl Database {
             .await
             .map_err(|error| error.to_string())?;
         Ok(rows.iter().map(map_notification_preference_row).collect())
+    }
+
+    /// Only the selected channel changes, including when a preference row is new.
+    pub async fn set_notification_channel(
+        &self,
+        user_id: i32,
+        channel: &str,
+        enabled: bool,
+    ) -> Result<(), NotificationPreferenceError> {
+        let column = match channel {
+            "inApp" => "enabled",
+            "sound" => "sound_enabled",
+            "browser" => "desktop_enabled",
+            "email" => "email_enabled",
+            "sms" => "sms_enabled",
+            _ => {
+                return Err(NotificationPreferenceError::Invalid(
+                    "unknown notification preset",
+                ))
+            }
+        };
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| NotificationPreferenceError::Database(e.to_string()))?;
+        client.execute(&format!("INSERT INTO notification_preferences
+            (user_id,notification_type_id,enabled,sound_enabled,desktop_enabled,email_enabled,sms_enabled)
+            SELECT $1,id, CASE WHEN $2='inApp' THEN $3::boolean END, CASE WHEN $2='sound' THEN $3::boolean END,
+              $2='browser' AND $3, $2='email' AND $3, $2='sms' AND $3
+            FROM notification_types WHERE $2<>'inApp' OR NOT is_mandatory ORDER BY id
+            ON CONFLICT (user_id,notification_type_id) DO UPDATE SET {column}=EXCLUDED.{column},updated_at=now()"),
+            &[&user_id,&channel,&enabled]).await.map_err(|e|NotificationPreferenceError::Database(e.to_string()))?;
+        Ok(())
     }
 
     /// One statement replaces only the two in-game channels. Clearing them

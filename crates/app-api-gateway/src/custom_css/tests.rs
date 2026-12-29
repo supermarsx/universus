@@ -294,3 +294,18 @@ fn numbers_and_colours_are_written_plainly() {
         ".game-skin.game-skin p{color:hsl(200deg 50% 50% / 0.5);}\n"
     );
 }
+
+#[test]
+fn the_downloadable_player_template_passes_the_live_filter() {
+    let source = include_str!("../../../app-web-frontend/src/client/account/look.js");
+    let template = source
+        .split_once("const themeTemplate = `")
+        .unwrap()
+        .1
+        .split_once("`;")
+        .unwrap()
+        .0;
+    let result = clean(template);
+    assert!(result.removed.is_empty(), "{:?}", result.removed);
+    assert!(result.css.contains(".queue-time"));
+}

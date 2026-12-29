@@ -14,7 +14,7 @@ async function open(state = {}, fleets = [], language = 'en-US') {
   const form = { elements, addEventListener(type, handler) { this[type] = handler; } };
   let pending;
   const scope = {
-    language, $$: () => [], $: () => form, t: (key, values) => key + (values ? JSON.stringify(values) : ''), escapeHtml: String,
+    language, meta: () => '', captureApi: async () => ({ ok: false }), $$: () => [], $: () => form, t: (key, values) => key + (values ? JSON.stringify(values) : ''), escapeHtml: String,
     loading() {}, finish() {}, failure: (_, error) => { throw error; },
     isFlying: () => true, numeric: Number, icon: String, moment: String, shortMoment: String,
     formatDateTime: String, formatDuration: String, refusal: () => ' aria-disabled="true"', serverNow: () => now * 1000,

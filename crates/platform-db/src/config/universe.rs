@@ -17,6 +17,56 @@ fn keys() -> Vec<&'static str> {
         .filter(|key| !key.starts_with("universe."))
         .chain(super::RELOCATION_KEYS)
         .chain([
+            "flex_shop.officers",
+            "flex_shop.boosters",
+            "flex_shop.packs",
+            "flex_shop.min_days",
+            "flex_shop.max_days",
+            "flex_shop.short_premium",
+            "flex_shop.pack_min",
+            "flex_shop.pack_max",
+            "flex_shop.pack_premium",
+            "flex_shop.common",
+            "flex_shop.rare",
+            "flex_shop.epic",
+            "flex_shop.legendary",
+            "fair_play.handover_enabled",
+            "fair_play.handover_cooldown_days",
+            "fair_play.handover_recipient_days",
+            "fair_play.bash_enabled",
+            "fair_play.bash_observe_only",
+            "fair_play.bash_limit",
+            "fair_play.bash_window_hours",
+            "fair_play.bash_per_player",
+            "fair_play.bash_exempt_wars",
+            "fair_play.bash_exempt_inactive",
+            "fair_play.bash_inactive_days",
+            "fair_play.bash_exempt_bots",
+            "fair_play.bash_count_recalls",
+            "fair_play.bash_count_defender_wins",
+            "fair_play.transfer_enabled",
+            "fair_play.transfer_observe_only",
+            "fair_play.transfer_push_limit",
+            "fair_play.transfer_pull_limit",
+            "fair_play.transfer_return_hours",
+            "fair_play.transfer_loan_limit",
+            "fair_play.transfer_weekly_limit",
+            "fair_play.transfer_embargo_hours",
+            "fair_play.transfer_crystal_percent",
+            "fair_play.transfer_deuterium_percent",
+            "fair_play.transfer_alliance_exempt",
+            "fair_play.sitting_enabled",
+            "fair_play.sitting_hours",
+            "fair_play.sitting_cooldown_days",
+            "fair_play.sitting_vacation",
+            "fair_play.sitting_deploy",
+            "fair_play.language",
+            "fair_play.language_report_only",
+            "fair_play.language_min_words",
+            "fair_play.exceptions",
+            "fair_play.code",
+        ])
+        .chain([
             crate::account_age::TRADE,
             crate::account_age::CHAT,
             crate::account_age::ATTACK,
@@ -288,6 +338,16 @@ pub(crate) async fn apply_universe_setting(
         "UPDATE universes SET game_settings = $2, game_settings_revision = game_settings_revision + 1
          WHERE id = $1", &[&id, &local],
     ).await?;
+    if after
+        .as_object()
+        .is_some_and(|obj| obj.keys().any(|k| k.starts_with("flex_shop.")))
+        && !transaction
+            .query_one("SELECT valid_flex_settings()", &[])
+            .await?
+            .get::<_, bool>(0)
+    {
+        return Err(StaffError::Invalid("value_not_accepted"));
+    }
     load_balance_for(transaction, Some(id))
         .await
         .map_err(|error| match error {

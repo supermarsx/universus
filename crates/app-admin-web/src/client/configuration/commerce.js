@@ -35,7 +35,7 @@
   ]));
 
   function showOrders(target) {
-    const query = new URLSearchParams(window.location.search);
+    const query = staffAddress().searchParams;
     const wanted = query.get('order');
     const universeId = query.get('universe');
     const filter = { userId: '', reference: '', which: '', status: '' };
@@ -301,7 +301,7 @@
       const currencies = limits.map(({ currency }) => currency);
       const allowed = can('payments:prices');
       target.innerHTML = `${section(t('configuration.payments.packs'), dataTable({ caption: t('configuration.payments.packs_caption'), rows: packs, empty: t('configuration.payments.no_packs'), columns: [
-        { label: t('configuration.payments.pack'), html: (pack) => `<code>${escapeHtml(pack.code)}</code>` },
+        { label: t('configuration.payments.pack'), html: (pack) => productCell(pack.code, "pack", `<code>${escapeHtml(pack.code)}</code>`) },
         { label: t('configuration.payments.content'), number: true, html: (pack) => matterPicture(pack.darkMatter) },
         ...currencies.map((currency) => ({ label: currency, number: true, value: (pack) => pack.prices[currency] ? formatMoney(pack.prices[currency], currency) : '–' })),
         { label: t('configuration.payments.state'), html: (pack) => onSale(pack.active) },
@@ -406,6 +406,10 @@
   const RARITIES = ['common', 'rare', 'epic', 'legendary'];
   const readPromotions = () => staffApi('/api/admin/promotions');
 
+  function productCell(code, category, content) {
+    return `<span class="product-cell">${shopArt(code, category)}<span>${content}</span></span>`;
+  }
+
   registerView('shop', (root) => tabbedView(root, t('configuration.shop.title'), [
     { name: 'items', title: t('configuration.shop.items'), needs: ['payments:read'], load: showItems },
     { name: 'cosmetics', title: t('configuration.shop.cosmetics'), needs: ['shop:analytics'], load: showCosmetics },
@@ -423,7 +427,7 @@
     return loadPanel(target, readShop, ({ items }, seen, reload) => {
       const allowed = can('game:config');
       target.innerHTML = section(t('configuration.shop.items'), dataTable({ caption: t('configuration.shop.items_caption'), rows: items, empty: t('configuration.shop.no_items'), columns: [
-        { label: t('configuration.shop.item'), html: (item) => `<code>${escapeHtml(item.code)}</code><span class="row-note">${escapeHtml(wordFor('configuration.shop.category', item.category))}</span>` },
+        { label: t('configuration.shop.item'), html: (item) => productCell(item.code, item.category, `<code>${escapeHtml(item.code)}</code><span class="row-note">${escapeHtml(wordFor('configuration.shop.category', item.category))}</span>`) },
         { label: t('configuration.shop.price'), number: true, html: (item) => matterPicture(item.price) },
         { label: t('configuration.shop.duration'), number: true, value: (item) => item.durationHours ? t('configuration.hours', { count: item.durationHours }) : '–' },
         { label: t('configuration.shop.effects'), html: (item) => Object.entries(item.effects).map((entry) => `<span class="row-note">${escapeHtml(effectText(item, entry))}</span>`).join('') || '–' },
@@ -470,7 +474,7 @@
     return loadPanel(target, readPromotions, ({ cosmetics }, seen, reload) => {
       const allowed = can('shop:config');
       target.innerHTML = section(t('configuration.shop.cosmetics'), dataTable({ caption: t('configuration.shop.cosmetics_caption'), rows: cosmetics, empty: t('configuration.shop.no_cosmetics'), columns: [
-        { label: t('configuration.name'), html: (one) => `<span class="row-title">${escapeHtml(one.name)}</span><code>${escapeHtml(one.code)}</code>` },
+        { label: t('configuration.name'), html: (one) => productCell(one.code, "cosmetic", `<span class="row-title">${escapeHtml(one.name)}</span><code>${escapeHtml(one.code)}</code>`) },
         { label: t('configuration.shop.kind'), value: (one) => t(`configuration.shop.kind.${one.kind}`) },
         { label: t('configuration.shop.rarity'), value: (one) => t(`configuration.shop.rarity.${one.rarity}`) },
         { label: t('configuration.shop.price'), number: true, html: (one) => one.price ? matterPicture(one.price) : '–' },
@@ -521,7 +525,7 @@
   const codeVariant = (code) => code.kind === 'fixed' && code.currency ? `fixed:${code.currency}` : ['percent', 'fixed'].includes(code.kind) ? `${code.kind}:${code.area}` : code.kind;
 
   function showCodes(target) {
-    return loadPanel(target, async () => ({ ...await readPromotions(), shop: can('payments:read') ? await readShop() : { items: [], packs: [], limits: [] } }), ({ codes, cosmetics, attemptsPerHour, shop }, seen, reload) => {
+    return loadPanel(target, async () => ({ ...await readPromotions(), shop: can('payments:read') ? await readShop() : { items: [], packs: [], limits: [] } }), ({ codes, cosmetics, attemptsPerHour, codePolicy, shop }, seen, reload) => {
       const allowed = can('shop:config');
       const prices = can('payments:prices');
       const gives = (code) => code.kind === 'percent' ? t(code.area === 'payment' ? 'configuration.shop.percent_payment' : 'configuration.shop.percent_shop', { percent: code.percent })
@@ -529,7 +533,7 @@
           : code.kind === 'dark_matter' ? darkMatter(code.amount) : code.reward;
       target.innerHTML = section(t('configuration.shop.codes'), `<p>${escapeHtml(t('configuration.shop.attempts_now', { count: attemptsPerHour }))} ${allowed ? actButton('attempts', '', t('configuration.change'), t('configuration.shop.attempts')) : ''}</p>${dataTable({ caption: t('configuration.shop.codes_caption'), rows: codes, empty: t('configuration.shop.no_codes'), columns: [
         { label: t('configuration.code'), html: (code) => `<code>${escapeHtml(code.code)}</code><span class="row-note">${escapeHtml(code.description)}</span>` },
-        { label: t('configuration.shop.gives'), value: gives },
+        { label: t('configuration.shop.gives'), html: code => productCell(code.reward || ':code', code.kind, escapeHtml(gives(code))) },
         { label: t('configuration.shop.period'), value: (code) => `${when(code.startsAt)} – ${when(code.endsAt)}` },
         { label: t('configuration.shop.uses'), number: true, value: (code) => `${formatNumber(code.uses)}${code.maxUses ? ` / ${formatNumber(code.maxUses)}` : ''}${code.reserved ? ` (${t('configuration.shop.reserved', { count: code.reserved })})` : ''}` },
         { label: t('configuration.payments.state'), html: (code) => activeNow(code) },
@@ -590,9 +594,14 @@
         },
         attempts: () => changeSomething({
           title: t('configuration.shop.attempts'), text: t('configuration.shop.attempts_text'), seen, command: true, reload,
-          fields: [{ name: 'attemptsPerHour', label: t('configuration.shop.attempts'), type: 'whole', min: 1, max: 100 }], values: { attemptsPerHour },
+          fields: [
+            ['attemptsPerHour', t('configuration.shop.attempts'), 1, 100], ['lockThreshold', t('configuration.shop.threshold'), 1, 1000],
+            ['lockHours', t('configuration.shop.lock_hours'), 1, 144], ['maxLockHours', t('configuration.shop.lock_cap'), 1, 144],
+            ['newAccountDays', t('configuration.shop.new_account_days'), 0, 365]
+          ].map(([name, label, min, max]) => ({ name, label, type: 'whole', min, max })),
+          values: codePolicy || { attemptsPerHour },
           request: (values) => ({ path: '/api/admin/promotions/attempts', method: 'PUT', body: values }),
-          current: async () => ({ attemptsPerHour: (await readPromotions()).attemptsPerHour })
+          current: async () => (await readPromotions()).codePolicy
         })
       });
     });
@@ -612,7 +621,7 @@
       const prices = can('payments:prices');
       const price = (sale, amount) => sale.currency ? formatMoney(amount, sale.currency) : darkMatter(amount);
       target.innerHTML = section(t('configuration.shop.sales'), dataTable({ caption: t('configuration.shop.sales_caption'), rows: sales, empty: t('configuration.shop.no_sales'), columns: [
-        { label: t('configuration.shop.item'), html: (sale) => `<code>${escapeHtml(sale.code)}</code><span class="row-note">${escapeHtml(t(`configuration.shop.sale_of.${sale.type}`))}</span>` },
+        { label: t('configuration.shop.item'), html: (sale) => productCell(sale.code, sale.type, `<code>${escapeHtml(sale.code)}</code><span class="row-note">${escapeHtml(t(`configuration.shop.sale_of.${sale.type}`))}</span>`) },
         { label: t('configuration.shop.sale_price'), number: true, value: (sale) => price(sale, sale.price) },
         { label: t('configuration.shop.period'), value: (sale) => `${when(sale.startsAt)} – ${when(sale.endsAt)}` },
         { label: t('configuration.shop.sold'), number: true, value: (sale) => `${formatNumber(sale.sold)}${sale.stock ? ` / ${formatNumber(sale.stock)}` : ''}` },
@@ -662,7 +671,7 @@
       target.innerHTML = section(t('configuration.shop.matrix'), `${facts(matrix.sources.map((source) => [t(`configuration.shop.source.${source.source}`), escapeHtml(t(source.source === 'visit' ? 'configuration.shop.points_a_visit' : 'configuration.shop.points_per', { count: source.points, per: source.per }))]))}${dataTable({ caption: t('configuration.shop.matrix_caption'), rows: matrix.levels, empty: '', columns: [
         { label: t('configuration.shop.level'), value: (level) => formatNumber(level.level) },
         { label: t('configuration.shop.points'), number: true, value: (level) => formatNumber(level.points) },
-        { label: t('configuration.shop.reward'), value: reward }
+        { label: t('configuration.shop.reward'), html: level => level.cosmetic || level.booster ? productCell(level.cosmetic || level.booster, level.cosmetic ? 'cosmetic' : 'booster', escapeHtml(reward(level))) : escapeHtml(reward(level)) }
       ] })}`, { text: t('configuration.shop.matrix_text'), action: allowed ? `<button type="button" class="secondary compact-button" data-act="edit">${escapeHtml(t('configuration.change'))}</button>` : '' });
       const boosters = shop.items.filter((item) => item.active && item.category === 'booster' && item.durationHours <= 72);
       const rewards = [
@@ -699,7 +708,7 @@
       const load = () => loadPanel(found, () => staffApi(`/api/admin/shop/purchases?userId=${userId}${before ? `&before=${before.id}` : ''}`, { headers: shardOf(before) }), ({ purchases }, seen, reload) => {
         found.innerHTML = `${dataTable({ caption: t('configuration.shop.purchases_caption', { id: userId }), rows: purchases, empty: t('configuration.shop.no_purchases'), columns: [
           { label: t('configuration.when'), value: (one) => when(one.createdAt) },
-          { label: t('configuration.shop.item'), html: (one) => `<code>${escapeHtml(one.item)}</code>${one.isGift ? ` ${statusChip(t('configuration.shop.gift'), 'info')}` : ''}` },
+          { label: t('configuration.shop.item'), html: (one) => productCell(one.item, "gift", `<code>${escapeHtml(one.item)}</code>${one.isGift ? ` ${statusChip(t('configuration.shop.gift'), 'info')}` : ''}`) },
           { label: t('configuration.shop.paid'), number: true, value: (one) => darkMatter(one.paid) },
           { label: t('configuration.code'), value: (one) => one.promoCode || '–' },
           { label: t('configuration.payments.state'), html: (one) => one.refundedAt ? statusChip(t('configuration.shop.refunded'), 'warn') : '–' },

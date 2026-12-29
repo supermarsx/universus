@@ -101,6 +101,7 @@ pub struct PlayerLook {
     pub keyboard_inherited: bool,
     /// One of [`THEME_MODES`].
     pub theme_mode: String,
+    pub theme_inherited: bool,
     /// Which palette of the site that is.
     pub style: String,
     /// One of [`MOTIONS`].
@@ -192,6 +193,7 @@ fn read(row: Option<Row>) -> PlayerLook {
             keyboard_inherited: true,
             theme: FREE_THEMES[0].to_string(),
             theme_mode: "dark".into(),
+            theme_inherited: true,
             style: FREE_THEMES[0].to_string(),
             motion: MOTIONS[0].to_string(),
             motion_asked: false,
@@ -223,7 +225,9 @@ fn read(row: Option<Row>) -> PlayerLook {
             custom_css_enabled: false,
         };
     };
-    let free: Option<String> = row.get("theme_key");
+    let saved: Option<String> = row.get("theme_key");
+    let theme_inherited = saved.is_none() && row.get::<_, Option<&str>>("worn").is_none();
+    let free = saved.or_else(|| row.get("site_theme"));
     let free = free
         .filter(|key| FREE_THEMES.contains(&key.as_str()))
         .unwrap_or_else(|| FREE_THEMES[0].to_string());
@@ -265,6 +269,7 @@ fn read(row: Option<Row>) -> PlayerLook {
         keyboard_keys: custom.unwrap_or_else(|| keyboard_defaults.clone()),
         keyboard_defaults,
         theme_mode,
+        theme_inherited,
         style: light
             .map(String::from)
             .or_else(|| row.get("style"))
@@ -358,6 +363,7 @@ impl Database {
             .await?
             .query_opt(
                 "SELECT look.theme_key, look.theme_mode, cosmetics.code AS worn, cosmetics.style,
+                        (SELECT current_value FROM config_parameters WHERE parameter_key = 'branding.theme' AND retired_at IS NULL) AS site_theme,
                         COALESCE(owned.light_variant, FALSE) AS light_variant,
                         COALESCE(look.motion, 'auto') AS motion,
                         COALESCE(look.motion_asked, FALSE) AS motion_asked,
@@ -583,7 +589,8 @@ impl Database {
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
                      queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
                      chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup)
-                 VALUES ($1, COALESCE($2::TEXT, 'command'), COALESCE($3::TEXT, 'auto'),
+                 VALUES ($1, COALESCE($2::TEXT, (SELECT NULLIF(current_value, '') FROM config_parameters
+                         WHERE parameter_key = 'branding.theme' AND retired_at IS NULL), 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
                          COALESCE($4::BOOLEAN, FALSE), COALESCE($5::TEXT, 'large'),
                          COALESCE($6::TEXT, 'auto'), $7::BOOLEAN, $8::TEXT, $9::BOOLEAN, $10::BOOLEAN,
@@ -687,8 +694,10 @@ impl Database {
         transaction
             .execute(
                 "INSERT INTO theme_preferences
-                    (user_id, custom_css, custom_css_enabled, custom_css_updated_at)
-                 VALUES ($1, NULLIF($2::TEXT, ''), $3, LOCALTIMESTAMP)
+                    (user_id, custom_css, custom_css_enabled, custom_css_updated_at, theme_key)
+                 VALUES ($1, NULLIF($2::TEXT, ''), $3, LOCALTIMESTAMP, COALESCE(
+                     (SELECT NULLIF(current_value, '') FROM config_parameters
+                      WHERE parameter_key = 'branding.theme' AND retired_at IS NULL), 'command'))
                  ON CONFLICT (user_id) DO UPDATE SET
                     custom_css = EXCLUDED.custom_css,
                     custom_css_enabled = EXCLUDED.custom_css_enabled,

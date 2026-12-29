@@ -151,6 +151,7 @@ async fn current_theme_handler(
     };
     Ok(success(json!({
         "style": look.style,
+        "themeInherited": look.theme_inherited,
         "themeMode": look.theme_mode,
         "keyboardNavigation": look.keyboard_navigation,
         "keyboardNavigationAllowed": look.keyboard_navigation_allowed,

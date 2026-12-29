@@ -10,7 +10,7 @@ use game_antiabuse::{
 use serde_json::{json, Value};
 use tokio_postgres::GenericClient;
 
-use super::rules::RuleSet;
+use super::rules::{RuleBook, RuleSet};
 use super::scan::{cited, Batch};
 use super::AntiabusePass;
 use crate::{Database, RuleBan, StaffError};
@@ -27,7 +27,7 @@ const UNRESOLVED: &str = "SELECT finding.id, finding.user_id, finding.universe_i
      FROM antiabuse_findings AS finding
      JOIN moderation_cases AS moderation_case
        ON moderation_case.id = finding.case_id AND moderation_case.status = 'open'
-     JOIN users AS player ON player.id = finding.user_id
+     JOIN users AS player ON player.id = finding.user_id AND player.universe_id=finding.universe_id
      WHERE finding.user_id = ANY($1) AND NOT finding.is_trial AND NOT player.is_banned
        AND NOT player.is_bot
        AND player.privacy_erased_at IS NULL AND NOT player.privacy_erasure_pending
@@ -135,11 +135,12 @@ pub(crate) struct BanOutlook {
 /// One for each player with findings in an open case.
 pub(crate) async fn ban_outlook(
     client: &impl GenericClient,
-    rules: &RuleSet,
+    rules: &RuleBook,
     user_ids: &[i32],
 ) -> Result<BTreeMap<i32, BanOutlook>, StaffError> {
     let mut outlooks = BTreeMap::new();
     for (user_id, found) in unresolved(client, user_ids).await? {
+        let rules = rules.for_world(found[0].get("universe_id"));
         let bans = rules.get(RuleKey::RepeatedViolations).mode == Mode::Active
             && !found.iter().any(|row| row.get("is_staff"))
             // It comes by itself.
@@ -187,7 +188,7 @@ impl Database {
     /// own, so a worker that stops here leaves complete bans only.
     pub(super) async fn enforce_rules(
         &self,
-        rules: &RuleSet,
+        rules: &RuleBook,
         transaction: &Transaction<'_>,
         batch: &mut Batch,
         pass: &mut AntiabusePass,
@@ -204,6 +205,7 @@ impl Database {
             .await?;
         let accounts = batch.take(&rows);
         for (user_id, found) in unresolved(&**transaction, &accounts).await? {
+            let rules = rules.for_world(found[0].get("universe_id"));
             let Some(crossing) = crossing(rules, &found, Counting::Released) else {
                 continue;
             };

@@ -79,7 +79,9 @@ async fn theme_mode_infers_legacy_variants_and_persists_independently() {
     let app = router(&db);
     let player = sign_in(&db, "Player", "player").await;
     let other = sign_in(&db, "Other", "player").await;
-    assert_eq!(get(&app, &player, CURRENT).await["themeMode"], "dark");
+    let first = get(&app, &player, CURRENT).await;
+    assert_eq!(first["themeMode"], "dark");
+    assert_eq!(first["themeInherited"], true);
     let (_, chosen) = put(&app, &player, CHOICE, json!({"themeKey":"polar-light"})).await;
     assert_eq!(chosen["themeMode"], "light");
     for mode in ["dark", "light", "auto", "planet", "local"] {
@@ -89,6 +91,7 @@ async fn theme_mode_infers_legacy_variants_and_persists_independently() {
         assert_eq!(prefs["themeKey"], "polar-light");
         let current = get(&router(&db), &player, CURRENT).await;
         assert_eq!(current["style"], "polar-light");
+        assert_eq!(current["themeInherited"], false);
         assert_eq!(current["themeMode"], mode);
     }
     let (_, prefs) = put(

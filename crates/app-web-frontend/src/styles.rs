@@ -4,7 +4,7 @@
 /// Page background, also used by the browser's own bars.
 pub(crate) const BACKGROUND: &str = "#0b0e1c";
 
-const PARTS: [&str; 20] = [
+const PARTS: [&str; 21] = [
     include_str!("styles/tokens.css"),
     include_str!("styles/base.css"),
     include_str!("styles/space.css"),
@@ -21,6 +21,7 @@ const PARTS: [&str; 20] = [
     include_str!("styles/homeworld.css"),
     include_str!("styles/account.css"),
     include_str!("styles/quick_start.css"),
+    include_str!("styles/shop_art.css"),
     include_str!("styles/social.css"),
     include_str!("styles/funding.css"),
     include_str!("styles/resource_pictures.css"),

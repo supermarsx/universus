@@ -352,6 +352,8 @@
         if (answer.ok && typeof quickStart !== 'undefined') quickStart.configure(answer.value?.quickStart);
         if (answer.ok && answer.value?.avatar && revision === avatarRevision) setAvatar(answer.value.avatar);
         if (answer.ok && answer.value) {
+          if (typeof deviceSecurity !== 'undefined') deviceSecurity.start(answer.value);
+          if (typeof siteContent !== 'undefined') siteContent.scope(answer.value.universeId);
           for (const [kind, style] of Object.entries({ ...answer.value.combatStyles, ...answer.value.visualStyles })) {
             if (!changedSlots.has(kind)) setCombatStyle(kind, style);
           }

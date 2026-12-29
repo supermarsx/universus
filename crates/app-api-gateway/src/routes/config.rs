@@ -35,6 +35,7 @@ struct ResetRequest {
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/branding", ActorPolicy::Public),
     rule!("GET", "/api/config/categories", ActorPolicy::Admin),
     rule!(
         "GET",
@@ -67,6 +68,7 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
+        .route("/api/branding", get(branding))
         .route("/api/config/categories", get(list_categories_handler))
         .route(
             "/api/config/categories/:category",
@@ -94,6 +96,19 @@ pub fn router() -> Router {
 }
 
 type Handled = Result<Response, Rejection>;
+
+async fn branding(Extension(database): Extension<Option<Database>>) -> Handled {
+    let settings = connected(database)?
+        .branding()
+        .await
+        .map_err(|_| service_unavailable("Settings are unavailable"))?;
+    let mut result = success(settings);
+    result.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(result)
+}
 
 fn connected(database: Option<Database>) -> Result<Database, Rejection> {
     database.ok_or_else(|| service_unavailable("Settings are unavailable").into())

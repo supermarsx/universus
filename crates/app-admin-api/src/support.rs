@@ -64,7 +64,12 @@ async fn list(
     }
     match state
         .database
-        .staff_support_cases(scope.universe_id, scope.status.as_deref(), None)
+        .staff_support_cases_for(
+            scope.universe_id,
+            scope.status.as_deref(),
+            None,
+            staff.actor.user_id(),
+        )
         .await
     {
         Ok(cases) => ok(json!({"cases":cases})),
@@ -92,7 +97,7 @@ async fn answer(
         let universe = saved["universeId"].as_i64().ok_or(StaffError::NotFound)?;
         let case = state
             .database
-            .staff_support_cases(universe, None, Some(id))
+            .staff_support_cases_for(universe, None, Some(id), staff.actor.user_id())
             .await?
             .pop()
             .ok_or(StaffError::NotFound)?;

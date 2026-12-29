@@ -4,9 +4,9 @@
   const SETTING_RIGHTS = {
     economy: 'game:config:economy', resources: 'game:config:economy', buildings: 'game:config:economy', research: 'game:config:economy',
     combat: 'game:config:combat', defense: 'game:config:combat', ships: 'game:config:combat', acs: 'game:config:combat',
-    universe: 'game:config:universe', planets: 'game:config:universe',
+    universe: 'game:config:universe', planets: 'game:config:universe', fair_play: 'game:config:universe',
     alliances: 'game:config:features', events: 'game:config:features', gameplay: 'game:config:features', leaderboards: 'game:config:features', moderation: 'game:config:features',
-    notifications: 'config:write', legal: 'config:write', funding: 'admin:manage', inactivity: 'security:manage', scanner_guard: 'security:manage'
+    notifications: 'config:write', legal: 'config:write', funding: 'admin:manage', flex_shop: 'shop:config', branding: '*', content: '*', ai: 'security:manage', inactivity: 'security:manage', scanner_guard: 'security:manage'
   };
   const PROTECTIVE_SETTING = /^(gameplay[.])?(auth|security|login|captcha|bot_protection|anticheat)[._]/;
   const mayChangeCategory = (category) => can('game:config') && can(SETTING_RIGHTS[category] || 'game:config:write');
@@ -43,6 +43,9 @@
     if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
     if (value === '') return t('configuration.none');
+    if (setting?.key === 'content.blocks') return contentDescription(value);
+    if (setting?.key === 'branding.theme') return brandLabel(value);
+    if (setting?.key === 'branding.logo') return brandLogoSummary(value);
     if (fundingDate(setting?.key)) return FIELD_TYPES.fundingUtc.show(null, value);
     if (fundingChoices[setting?.key]?.includes(value)) return t('configuration.funding.' + value);
     if (setting?.dataType === 'number' && String(Number(value)).length <= 15) return new Intl.NumberFormat(language, { maximumFractionDigits: 12 }).format(value);
@@ -54,7 +57,7 @@
     if (setting.secret) return t('configuration.settings.hidden_value');
     const text = settingValue(setting, setting.value);
     // Keep the table readable. Editing and confirmation use the full document.
-    return isLegalDocument(setting) && text.length > 200 ? Array.from(text).slice(0, 200).join('') + '…' : text;
+    return (isLegalDocument(setting) || setting.category === 'branding' || setting.key === 'content.blocks') && text.length > 200 ? Array.from(text).slice(0, 200).join('') + '…' : text;
   }
 
   // Keep input limits numeric even when zero is displayed as unlimited.
@@ -69,6 +72,12 @@
       : setting.minValue !== null ? t('configuration.settings.from', { min: bound(setting.minValue) })
         : setting.maxValue !== null ? t('configuration.settings.up_to', { max: bound(setting.maxValue) }) : '';
     const hint = [range, t(setting.universeId ? 'configuration.settings.global_is' : 'configuration.settings.default_is', { value: settingValue(setting, setting.defaultValue) })].filter(Boolean).join(' ');
+    if (setting.key === 'content.blocks') return { ...base, type: 'contentBlocks', original: setting.value, hint: contentText('limit') };
+    if (['ai.help_model', 'ai.review_model'].includes(setting.key)) return {
+      ...base, type: 'text', max: 120, optional: true, hint: setting.description,
+      check: value => /^[A-Za-z0-9._:/-]{0,120}$/.test(value) ? '' : t('configuration.ai.identifier')
+    };
+    if (setting.category === 'branding') return brandField(setting, base, hint);
     if (['chat.filter_action', 'chat.floating_position'].includes(setting.key)) return { ...base, type: 'choice', hint,
       options: (setting.key === 'chat.filter_action' ? ['hide', 'refuse', 'report'] : ['left', 'right']).map(value => [value, settingValue(setting, value)]) };
     if (fundingChoices[setting.key]) return { ...base, type: 'choice', hint,
@@ -89,6 +98,8 @@
     if (setting.key === 'navigation.keyboard_keys') return { ...base, type: 'keyboard', hint, original: setting.value };
     if (setting.key === 'gameplay.paid_boosts') return { ...base, type: 'choice', hint,
       options: boostPolicies.map(value => [value, boostPolicyLabel(value)]) };
+    if (setting.key === 'fair_play.language') return { ...base, type: 'choice', hint,
+      options: ['', 'en', 'de', 'es', 'fr', 'it', 'pt'].map((code, i) => [String(i), code ? new Intl.DisplayNames(document.documentElement.lang || undefined, { type: 'language' }).of(code) : t('configuration.off')]) };
     if (setting.key === 'notifications.browser_min_priority') return { ...base, type: 'choice', hint,
       options: browserPriorities.map(value => [value, settingValue(setting, value)]) };
     if (setting.key === 'notifications.default_preset') return { ...base, type: 'choice', hint,
@@ -121,12 +132,13 @@
       throw new Error(t('configuration.settings.unavailable'));
     }
     for (const group of answer.categories || []) {
-      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding', 'notifications', 'planets'].includes(group.category)) continue;
+      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding', 'branding', 'content', 'ai', 'notifications', 'planets'].includes(group.category)) continue;
       group.displayName = t(`configuration.settings.${group.category}`);
       group.description = t(`configuration.settings.${group.category}_hint`);
     }
     for (const setting of answer.settings) {
-      if (setting.category === 'funding') {
+      if (setting.category === 'branding') setting.jsAllowed = answer.brandingJsAllowed === true;
+      if (['funding','branding','content'].includes(setting.category) || setting.key.startsWith('ai.')) {
         const label = 'configuration.' + setting.key;
         setting.name = t(label);
         setting.description = t(label + '_hint');
@@ -203,14 +215,17 @@
     const source = (setting) => universe
       ? statusChip(t(setting.inherited ? 'configuration.settings.inherited' : 'configuration.settings.override'), setting.inherited ? '' : 'warn')
       : setting.modified ? statusChip(t('configuration.settings.changed'), 'warn') : '';
-    return loadPanel(target, () => readSettings(scope, category.category), ({ settings, scanner }, seen, reload) => {
+    return loadPanel(target, () => readSettings(scope, category.category), ({ settings, scanner, loginLimits }, seen, reload) => {
       const options = { seen, command: true, reload, shard, seenOnShard: true };
       const find = (key) => settings.find((setting) => setting.key === key);
       const modified = settings.filter((setting) => setting.modified && !setting.secret);
-      const counts = scanner === undefined ? '' : scanner === null
+      const limits = loginLimits ? `<dl class="facts">${['accounts','addresses'].map(key =>
+        `<div><dt>${escapeHtml(t('configuration.guard.' + key))}</dt><dd>${formatNumber(loginLimits[key])}</dd></div>`).join('')}</dl>` : '';
+      const counts = limits + (scanner === undefined ? '' : scanner === null
         ? `<p class="field-hint">${escapeHtml(t('configuration.settings.unavailable'))}</p>`
-        : `<dl class="facts">${['path','agent','anonymous','blocks','denied'].map(key =>
-          `<div><dt>${escapeHtml(t(`configuration.guard.${key}`))}</dt><dd>${formatNumber(scanner[key])}</dd></div>`).join('')}</dl>`;
+        : `<dl class="facts">${['path','agent','anonymous','unusual','geo','blocks','denied'].map(key =>
+          `<div><dt>${escapeHtml(t(`configuration.guard.${key}`))}</dt><dd>${formatNumber(scanner[key] ?? 0)}</dd></div>`).join('')}</dl>
+          <p class="field-hint">${escapeHtml(t('configuration.guard.proxy'))} · ${escapeHtml(t(scanner.trusted ? 'configuration.on' : 'configuration.off'))}</p>`);
       const table = (rows, caption = t('configuration.settings.caption')) => dataTable({
         caption, rows,
         empty: t('configuration.settings.none'),
@@ -228,7 +243,18 @@
       });
       const browser = browserSettings.map(find).filter(Boolean);
       let body;
-      if (browser.length) {
+      if (category.category === 'branding') {
+        body = '<div data-brand-sample></div><p class="field-hint">' + escapeHtml(brandText('preview')) + '</p>'
+          + '<p class="callout warn">' + escapeHtml(brandText(find('branding.js')?.jsAllowed ? 'enabled' : 'locked')) + '</p>'
+          + table(settings);
+      } else if (category.category === 'ai') {
+        const help = settings.filter(row => row.key.startsWith('gameplay.helpbot_') || row.key.startsWith('ai.help_'));
+        const reviews = settings.filter(row => !help.includes(row));
+        body = '';
+        for (const [rows, title] of [[help, t('configuration.ai.guide')], [reviews, t('configuration.anticheat.opinions')]]) {
+          if (rows.length) body += '<h3>' + escapeHtml(title) + '</h3>' + table(rows, title);
+        }
+      } else if (browser.length) {
         const heading = t('configuration.browser.title');
         const intro = t(universe ? 'configuration.browser.universe' : 'configuration.browser.global');
         const other = settings.filter(row => !browser.includes(row));
@@ -243,12 +269,22 @@
         text: category.description,
         action: modified.length && mayChangeCategory(category.category) ? `<button type="button" class="secondary compact-button" data-act="reset-all">${escapeHtml(resetAll)}</button>` : ''
       });
+      if (category.category === 'branding') brandSample($('[data-brand-sample]', target), settings);
       wireActions(target, {
-        edit: (key) => {
+        edit: async (key) => {
           const setting = find(key);
+          let worlds;
+          if (key === 'content.blocks') {
+            try { worlds = (await readPlaces()).universes.filter(world => !world.mergedInto); }
+            catch (error) { notify({ tone: 'danger', text: error.message }); return; }
+            if (!target.isConnected) return;
+          }
           return changeSomething({
             ...options, title: named(setting.name), text: setting.description,
             fields: [settingField(setting)],
+            ...(key === 'content.blocks' ? { wire: dialog => wireContent(dialog,setting.value,worlds) } : {}),
+            ...(setting.category === 'branding' ? { wire: dialog => wireBrand(dialog, setting, settings) } : {}),
+            ...(key === 'branding.js' ? { danger: true, preview: ({value}) => brandReview(value) } : {}),
             // Pinning today's global value is a change even when no digit changes.
             rows: universe && setting.inherited ? [[t('configuration.settings.source'), t('configuration.settings.inherited'), t('configuration.settings.override')]] : null,
             values: { value: setting.secret ? '' : setting.value },
@@ -299,7 +335,7 @@
         { label: t('configuration.compare.new'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(setting, change.newValue))}</span>` },
         { label: t('configuration.who'), value: (change) => change.changedByUsername || t('configuration.system') },
         { label: t('admin.field.reason'), value: (change) => change.reason || '–' },
-        { label: t('configuration.actions'), html: (change) => mayChangeSetting(setting) && change.oldValue !== null && change.oldValue !== setting.value ? actButton('restore', change.changeId, t('configuration.settings.restore'), settingValue(setting, change.oldValue)) : '–' }
+        { label: t('configuration.actions'), html: (change) => mayChangeSetting(setting) && change.oldValue !== null && change.oldValue !== setting.value && (setting.key !== 'branding.js' || !change.oldValue || setting.jsAllowed) ? actButton('restore', change.changeId, t('configuration.settings.restore'), settingValue(setting, change.oldValue)) : '–' }
       ]
     })}<div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('configuration.close'))}</button></div>`;
     document.body.append(dialog);
@@ -311,6 +347,7 @@
       dialog.close();
       changeSomething({
         title: t('configuration.settings.restore'), text: setting.name, seen, command: true, reload,
+        ...(setting.key === 'branding.js' ? { danger: true, preview: () => brandReview(change.oldValue) } : {}),
         rows: [[setting.name, settingValue(setting, setting.value), settingValue(setting, change.oldValue)]],
         request: () => ({ path: `/api/admin/settings/history/${change.changeId}/restore` }),
         current: async () => ({ [setting.name]: settingValue(setting, (await readSetting(setting.key, setting.category)).value) })
@@ -325,8 +362,8 @@
     const groups = [
       ['growth', ['resources', 'economy', 'buildings', 'research']],
       ['conflict', ['ships', 'fleet', 'combat', 'defense', 'acs']],
-      ['world', ['universe', 'planets', 'gameplay', 'alliances', 'events', 'leaderboards']],
-      ['people', ['navigation', 'account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal', 'funding']],
+      ['world', ['universe', 'planets', 'fair_play', 'gameplay', 'alliances', 'events', 'leaderboards']],
+      ['people', ['navigation', 'account_age', 'inactivity', 'security', 'scanner_guard', 'moderation', 'notifications', 'chat', 'legal', 'funding', 'branding', 'content', 'ai', 'flex_shop']],
       ['other', []]
     ];
     return groups.map(([name, keys]) => ({
@@ -351,7 +388,7 @@
       return finish(target);
     }
     const label = key => escapeHtml(t('configuration.settings.' + key));
-    const requested = new URLSearchParams(location.search).get('tab');
+    const requested = staffAddress().searchParams.get('tab');
     let current = groups.find(group => group.areas.some(area => area.category === requested)) || groups[0];
     const index = [];
     for (const group of groups) for (const area of group.areas) {
@@ -380,9 +417,9 @@
       current = group;
       groupPicker.value = current.name;
       if (selected) {
-        const address = new URL(location.href);
+        const address = staffAddress();
         address.searchParams.set('tab', selected);
-        history.replaceState(history.state, '', address);
+        replaceStaffAddress(address);
       }
       const tabs = group.areas.map(area => ({
         name: area.category,
@@ -442,7 +479,7 @@
     try { ({ universes } = await readPlaces()); }
     catch (error) { return failure(root, error); }
     const choices = universes.filter(({ mergedInto }) => !mergedInto);
-    const wanted = new URLSearchParams(location.search).get('universe');
+    const wanted = staffAddress().searchParams.get('universe');
     const unknown = wanted !== null && !choices.some(({ id }) => String(id) === wanted);
     root.innerHTML = `<div class="toolbar"><label for="settings-scope">${escapeHtml(t('configuration.settings.scope'))}
       <select id="settings-scope" aria-describedby="settings-hint">
@@ -472,10 +509,10 @@
       browseSettings(target, categories, settings, universe, scope);
     }
     select.addEventListener('change', () => {
-      const address = new URL(location.href);
+      const address = staffAddress();
       if (select.value) address.searchParams.set('universe', select.value);
       else address.searchParams.delete('universe');
-      history.replaceState(history.state, '', address);
+      replaceStaffAddress(address);
       show();
     });
     await show();
@@ -490,8 +527,8 @@
         empty: t('configuration.settings.no_history'),
         columns: [
           { label: t('configuration.settings.setting'), html: (change) => `<code>${escapeHtml(change.key)}</code>` },
-          { label: t('configuration.compare.old'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(null, change.oldValue))}</span>` },
-          { label: t('configuration.compare.new'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(null, change.newValue))}</span>` },
+          { label: t('configuration.compare.old'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(change, change.oldValue))}</span>` },
+          { label: t('configuration.compare.new'), html: (change) => `<span class="long-text">${escapeHtml(settingValue(change, change.newValue))}</span>` },
           { label: t('configuration.when'), value: (change) => formatDateTime(change.changedAtUnix * 1000) },
           { label: t('configuration.who'), value: (change) => change.changedByUsername || t('configuration.system') },
           { label: t('admin.field.reason'), value: (change) => change.reason || '–' }
@@ -507,7 +544,7 @@
   const readUniverses = async () => (await staffApi('/api/admin/universes')).universes;
 
   registerView('universes', (root) => {
-    const selected = new URLSearchParams(location.search).get('id');
+    const selected = staffAddress().searchParams.get('id');
     if (selected !== null) return showUniverses(root, selected);
     return tabbedView(root, t('configuration.universes.title'), [
       { name: 'list', title: t('configuration.universes.title'), load: showUniverses },
@@ -517,7 +554,7 @@
   });
 
   registerView('player-notices', root => {
-    const wanted = new URLSearchParams(location.search).get('universe');
+    const wanted = staffAddress().searchParams.get('universe');
     return loadPanel(root, readUniverses, (worlds, seen, reload) => {
       const rows = worlds.filter(row => !row.mergedInto);
       const selected = wanted === null && rows.length === 1 ? rows[0] : rows.find(row => String(row.id) === wanted);
@@ -534,7 +571,7 @@
           title: `${options.title}: ${selected.name} (#${id})`,
           request: values => ({ path: `/api/admin/universes/${id}`, method: 'PATCH', body: options.body(values) }) });
       };
-      root.innerHTML = noticeWorkspace(selected, rows.length > 1);
+      root.innerHTML = `<div class="notice-workspace">${noticeWorkspace(selected, rows.length > 1)}</div>`;
       wireActions(root, {
         publish: id => {
           const row = find(id);
@@ -564,7 +601,7 @@
 
   // Registration decisions belong to a single universe and its current shard.
   registerView('registrations', (root) => {
-    const wanted = new URLSearchParams(location.search).get('universe');
+    const wanted = staffAddress().searchParams.get('universe');
     return loadPanel(root, readUniverses, (worlds) => {
       const available = worlds.filter(row => !row.mergedInto);
       const selected = available.find(row => String(row.id) === wanted);

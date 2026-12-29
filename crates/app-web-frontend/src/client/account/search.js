@@ -53,6 +53,8 @@
     look('chat_scroll', '[data-flag="chatAutoScroll"]', 'account.look.chat', 'autoscroll');
     look('own', '#own-css', 'CSS', 'account.look.css_label');
     add('security', 'login', 'account.sign_in.title', 'h2', 'oauth', 'google', 'discord');
+    add('security', 'idle', 'account.device.logout', '#auto-logout', 'account.device.warn', 'account.device.title');
+    add('security', 'mask', 'account.device.mask', '[data-mask="addresses"]', 'account.sessions.network');
     add('security', 'sessions', 'account.sessions.title', '[data-sessions] h2', 'account.sessions.end_all');
     add('2fa', 'factor', 'page.account.2fa', 'h2', '2FA', 'TOTP', 'MFA', 'account.two_step.start');
     add('2fa', 'passkeys', 'account.passkey.title', '[data-passkeys] h2', 'webauthn');

@@ -47,7 +47,7 @@ function render(search, language = 'en-US', viewName = 'universes', overrides = 
   const root = {};
   const panel = {};
   const helpers = {
-    apiPrefix: '/staff', location: { search }, language,
+    apiPrefix: '/staff', staffAddress: () => ({searchParams:new URLSearchParams(search)}), language,
     t: key => { assert.ok(texts[key], key); return texts[key]; },
     registerView: (name, view) => { if (name === viewName) root.view = view; },
     tabbedView: (root, title, tabs) => tabs[0].load(root),

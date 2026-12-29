@@ -22,7 +22,7 @@ function setup(permissions = ['payments:refund','payments:read','shop:analytics'
   const env = {
     texts:{...lang('en-US'), 'name.item.officer_commander':'Commander','shell.resource.metal':'Metal','shell.resource.dark_matter':'Dark Matter'},
     t:(key, vars) => key === 'configuration.hours' ? vars.count + ' hours' : env.texts[key] || key,
-    can:key => permissions.includes(key), window:{location:{search:'?shard=beta'}}, numeric:Number, pretty:String,
+    can:key => permissions.includes(key), staffAddress: () => ({searchParams:new URLSearchParams('?shard=beta')}), numeric:Number, pretty:String,
     formatNumber:String, escapeHtml:text => String(text).replaceAll('<','&lt;'), shardOf:({shardId}) => ({'X-Universus-Shard':shardId}),
     staffApi:async (path,options) => { calls.push({path, ...options}); return path.endsWith('settings') ? {items:catalog} : {cosmetics}; }
   };

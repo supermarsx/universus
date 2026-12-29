@@ -37,6 +37,8 @@ impl Database {
             .query_opt(
                 &format!(
                     "SELECT account.universe_feed_seen, w.id, w.announcement_history,
+                    fair_play_value(w.id,'code') AS code,
+                    fair_play_value(w.id,'language')::int AS language_rule,
                     (SELECT jsonb_agg(n.value - 'playerIds') FROM jsonb_array_elements(w.player_notices) n
                       WHERE n.value->'playerIds' = '[]'::jsonb
                          OR n.value->'playerIds' @> jsonb_build_array(account.id)) AS notices,
@@ -235,6 +237,8 @@ impl Database {
         }
         if include_messages {
             data["announcements"] = Value::Array(items);
+            data["conduct"] = json!(row.get::<_, Option<String>>("code"));
+            data["languageRule"] = json!(row.get::<_, Option<i32>>("language_rule"));
         }
         Ok(Some(data))
     }

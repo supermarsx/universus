@@ -5,7 +5,7 @@
   const DAY = 86400;
   const PAGE_SIZE = 25;
   const nothing = '&ndash;';
-  const query = () => new URLSearchParams(window.location.search);
+  const query = () => staffAddress().searchParams;
   const say = (key, values) => escapeHtml(t(key, values));
   const written = (text) => `<span dir="auto">${escapeHtml(text)}</span>`;
   /** A quotation of what somebody wrote: text, never HTML. */

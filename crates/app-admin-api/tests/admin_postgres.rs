@@ -3899,6 +3899,75 @@ async fn universe_notices_are_scoped_bounded_and_audited() {
 }
 
 #[tokio::test]
+async fn support_cases_escalate_only_to_independent_administrators() {
+    let site = Site::open().await;
+    let boss = site.staff("Orion", "superadmin").await;
+    let reviewer = site.staff("Rigel", "superadmin").await;
+    let pilot = site.player("Pilot").await;
+    let other = site.player("Second").await;
+    let universe = site
+        .number(&format!(
+            "SELECT universe_id FROM users WHERE id={}",
+            pilot.id
+        ))
+        .await;
+    let send = "POST /api/support/cases";
+    let inbox = format!("/api/admin/support/cases?universeId={universe}&status=open");
+    let submit = |body: Value| Site::request(&site.game, send, &pilot.token, Some(body));
+    for body in [
+        json!({"category":"suggestion","details":"  "}),
+        json!({"category":"moderator_report","details":"missing moderator"}),
+        json!({"category":"resolution_report","details":"missing decision"}),
+        json!({"category":"appeal","subject":"other","details":"wrong topic"}),
+    ] {
+        assert_eq!(submit(body).await.0, 400);
+    }
+    let (_, _, bytes) = submit(json!({"category":"suggestion","details":"Add a filter."})).await;
+    let original = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"]["id"]
+        .as_i64()
+        .unwrap();
+    let appeal =
+        json!({"category":"appeal","relatedCaseId":original,"details":"Please reconsider."});
+    assert_eq!(submit(appeal.clone()).await.0, 400);
+    let resolve =
+        json!({"universeId":universe,"status":"resolved","response":"Thanks for the suggestion."});
+    site.change(
+        &format!("POST /api/admin/support/cases/{original}"),
+        &boss,
+        resolve.clone(),
+    )
+    .await;
+    assert_eq!(
+        Site::request(&site.game, send, &other.token, Some(appeal.clone()))
+            .await
+            .0,
+        400
+    );
+    for body in [
+        appeal,
+        json!({"category":"resolution_report","relatedCaseId":original,"details":"The reply missed my issue."}),
+        json!({"category":"moderator_report","moderatorName":"orion","details":"Please review this warning."}),
+    ] {
+        let (status, _, bytes) = submit(body.clone()).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+        let receipt = serde_json::from_slice::<Value>(&bytes).unwrap()["data"]["case"].clone();
+        assert_eq!(receipt["subject"], body["category"]);
+        assert!(receipt.get("excludedReviewers").is_none());
+        let id = receipt["id"].as_i64().unwrap();
+        assert_eq!(site.read(&inbox, &boss).await["cases"], json!([]));
+        assert_eq!(site.read(&inbox, &reviewer).await["cases"][0]["id"], id);
+        let path = format!("POST /api/admin/support/cases/{id}");
+        assert_eq!(
+            site.call(&path, &boss, Some(command(resolve.clone())))
+                .await
+                .0,
+            403
+        );
+        site.change(&path, &reviewer, resolve.clone()).await;
+    }
+}
+
+#[tokio::test]
 async fn support_cases_have_private_receipts_and_audited_replies() {
     let site = Site::open().await;
     let boss = site.staff("Boss", "superadmin").await;

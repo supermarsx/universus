@@ -7,15 +7,20 @@ use super::{bans, cases::lock_case, tell_player, Done, Work};
 use crate::antiabuse::{ban_outlook, current_rules, store_rule, BanOutlook};
 use crate::StaffError;
 
-pub(super) async fn set_rule(work: &Work<'_>, rule: &Rule) -> Result<Done, StaffError> {
+pub(super) async fn set_rule(
+    work: &Work<'_>,
+    rule: &Rule,
+    scope: Option<(i64, Option<i32>)>,
+) -> Result<Done, StaffError> {
     // The version in the request is the one the change is based on.
     let (before, after) = store_rule(
         &**work.transaction,
         rule.clone(),
         rule.version,
-        false,
+        scope.is_some_and(|(_, v)| v.is_some()),
         work.staff_id,
         work.reason,
+        scope,
     )
     .await?;
     Ok(Done::new(json!(before), json!(after)))
@@ -33,6 +38,7 @@ pub(super) async fn reset_rule(
         true,
         work.staff_id,
         work.reason,
+        None,
     )
     .await?;
     Ok(Done::new(json!(before), json!(after)))

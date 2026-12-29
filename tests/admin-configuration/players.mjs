@@ -23,6 +23,7 @@ try {
     const escapeHtml=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
     const words=${read('locales/en-US/people.json')};
     const t=(key,args={})=>String(words[key]?.other || words[key] || key).replace('{count}',args.count).replace('{name}',args.name);
+    const staffAddress = () => new URL(location.href);
     const apiPrefix='', numeric=Number, formatNumber=String, formatDateTime=String, jsonBody=JSON.stringify;
     const can=role=>window.rights.includes(role);
     window.rights=['user:read','user:warn','user:personal'];

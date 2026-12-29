@@ -9,7 +9,7 @@
       if (!current()) return;
       if (!moons.length) {
         catalogueLight(root, null);
-        root.innerHTML = `<section class="panel empty-page">${icon('moons')}<h2>${escapeHtml(t('gameplay.moons.none'))}</h2><p>${escapeHtml(t('gameplay.moons.none_text'))}</p><a class="button secondary" href="/galaxy">${escapeHtml(t('gameplay.moons.to_galaxy'))}</a></section>`;
+        root.innerHTML = `<section class="panel empty-page"><span class="empty-moon" aria-hidden="true"></span><h2>${escapeHtml(t('gameplay.moons.none'))}</h2><p>${escapeHtml(t('gameplay.moons.none_text'))}</p><a class="button secondary" href="/galaxy">${escapeHtml(t('gameplay.moons.to_galaxy'))}</a></section>`;
         return finish(root);
       }
       const wanted = query();
@@ -43,7 +43,7 @@
         ${panel('gate', moon.hasJumpGate ? gatePanel(moon, moons) : lockedPart('gate', t('gameplay.moons.no_gate'), t('gameplay.moons.gate_text')))}`);
       homeworld.start(root, { at: moon, kind: 'moon', parent, fleets, attacks, builds, units: unitQueue });
       $$('.moon-choice [data-moon]', root).forEach((button) => button.addEventListener('click', () => { root.dataset.moon = button.dataset.moon; reload(); }));
-      wireTabs($('.tabs', root), (tab) => { root.dataset.tab = tab.dataset.tab; });
+      keepTab(root);
       wireOrder(root, '[data-build]', async (button) => {
         const answer = await sendOnce(`${at}/build`, { buildingType: button.dataset.build }, button.getAttribute('aria-label')).catch((error) => {
           error.message = moonRefusal(error.code, error.answer) || error.message;

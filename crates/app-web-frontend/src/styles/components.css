@@ -316,7 +316,7 @@ time.queue-time[data-ends]::before {
 }
 .queue-portrait .art, .queue-portrait .art img { width: 100%; height: 100%; object-fit: cover; }
 .queue-portrait .art { overflow: hidden; border-radius: var(--radius); outline: 1px solid var(--line); }
-.queue-item > .queue-portrait, .work-list .queue-portrait {
+.queue-item > .queue-portrait {
   width: 3rem; height: 3rem; margin: 0;
 }
 .queue-portrait .orbit {
@@ -485,6 +485,12 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 .goal-picture.goal-locked { background: var(--deck) url(static:secret.webp) center / cover; }
 .goal-picture.first-signal, .shop-art.first-signal {
   background: var(--deck) url(static:first-signal.webp) center / contain no-repeat;
+}
+.goal-picture:is(.service-pin, .career-pin, .first-signal),
+.shop-art:is(.shop-pins, .first-signal) {
+  border-radius: 50%;
+  box-shadow: 0 .1em .2em var(--shade);
+  overflow: hidden;
 }
 .goal-picture.service-pin { background-image: url(static:service-pins.webp); background-size: 400% 400%; }
 .goal-picture.career-pin { background-image: url(static:shop-pins.webp); background-size: 400% 400%; }

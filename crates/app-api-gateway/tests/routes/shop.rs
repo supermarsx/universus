@@ -12,6 +12,8 @@ async fn the_shop_needs_a_player() {
         ("GET", "/api/shop"),
         ("GET", "/api/shop/dark-matter"),
         ("POST", "/api/shop/purchases"),
+        ("POST", "/api/shop/quote"),
+        ("POST", "/api/shop/custom-purchases"),
         ("GET", "/api/shop/gifts"),
         ("POST", "/api/shop/gifts/1"),
     ] {

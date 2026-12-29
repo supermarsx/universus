@@ -32,3 +32,20 @@ test('unknown items keep the progress icon without a broken image', () => {
   assert.match(html, /class="orbit"/);
   assert.doesNotMatch(html, /<img/);
 });
+
+test('overview keeps group icons beside links and puts photos with active orders', () => {
+  const overview = read('gameplay/overview');
+  const scope = {
+    icon: name => '[' + name + ']', t: String, escapeHtml: String, isRunning: () => true,
+    buildingOrderTitle: () => 'Mine', techName: String, unitName: String,
+    queuePortrait: order => 'photo-' + order.id, numeric: Number, serverNow: () => 0, formatDuration: String
+  };
+  const work = new Function(...Object.keys(scope), overview.slice(overview.indexOf('function workList('),
+    overview.indexOf('\n  }', overview.indexOf('function workList(')) + 4) + ';return workList;')(...Object.values(scope));
+  for (const active of [false, true]) {
+    const orders = active ? [{ id: 8 }] : [];
+    const html = work(orders, orders, orders);
+    for (const group of ['buildings', 'research', 'shipyard']) assert.ok(html.includes('<li>[' + group + ']<a href="/' + group + '">'));
+    assert.equal(html.split('class="work-order">photo-8').length - 1, active ? 3 : 0);
+  }
+});

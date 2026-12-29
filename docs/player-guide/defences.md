@@ -8,14 +8,14 @@ Defenses are built by the shipyard, on the page Defenses. They cannot fly. In re
 
 | Defense | What it is for |
 | --- | --- |
-| Rocket launcher | Simple and cheap defense. |
-| Light laser | Accurate defense for a small price. |
-| Heavy laser | Stronger beam and better cover. |
-| Gauss cannon | Fires heavy shells at great speed. |
-| Ion cannon | Little damage, but very strong shields. |
-| Plasma turret | The most powerful defense of all. |
-| Small shield dome | Covers the planet with a shield. One per planet. |
-| Large shield dome | A much stronger shield. One per planet. |
+| Rocket launcher | The launcher costs only metal, so you can field a large battery while saving crystal for other projects. Cruisers can fire repeatedly at launchers and quickly thin their ranks. |
+| Light laser | A little crystal buys more firepower and a stronger shield than a rocket launcher. The casing is just as fragile, so deploy several to spread incoming fire. |
+| Heavy laser | The heavy laser packs more punch into a single shot than its lighter counterpart. Its tougher housing can survive hits that would destroy a light laser. |
+| Gauss cannon | A single hit can break through shields that shrug off lighter fire. The cannon takes deuterium to build, but much less than a plasma turret. |
+| Ion cannon | The ion cannon trades firepower for protection. It hits less hard than a heavy laser but can absorb more fire before its armor takes damage. |
+| Plasma turret | This turret delivers the heaviest single shot of any fixed gun. Pair it with cheaper batteries to spread enemy fire and protect your investment in deuterium. |
+| Small shield dome | The dome absorbs shots directed at it and deals very little damage in return. You can build one per planet, so keep guns alongside it to fight off raiders. |
+| Large shield dome | The large dome can absorb much heavier hits than the small one. You can field one of each on the same planet, but incoming interplanetary missiles still need interceptors. |
 | Interceptor missile | Each interceptor automatically destroys one incoming interplanetary missile and is consumed in the process. Keep a reserve in this planet’s silo to stop a whole salvo. |
 | Interplanetary missile | Each missile takes two silo slots and strikes planetary defenses within range. Missiles that get through bypass shields and damage your chosen defense type first. |
 

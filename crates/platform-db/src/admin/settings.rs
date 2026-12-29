@@ -52,14 +52,16 @@ pub(super) enum SettingOf<'a> {
 /// may change it; until then only holders of the general right can.
 pub(super) fn category_permission(category: &str) -> Permission {
     match category {
+        "flex_shop" => Permission::ShopConfig,
+        "ai" => Permission::SecurityManage,
         "economy" | "resources" | "buildings" | "research" => Permission::GameConfigEconomy,
         "combat" | "defense" | "ships" | "acs" => Permission::GameConfigCombat,
-        "universe" | "planets" => Permission::GameConfigUniverse,
+        "universe" | "planets" | "fair_play" => Permission::GameConfigUniverse,
         "alliances" | "events" | "gameplay" | "leaderboards" | "moderation" => {
             Permission::GameConfigFeatures
         }
         "notifications" | "legal" => Permission::ConfigWrite,
-        "funding" => Permission::AdminManage,
+        "funding" | "branding" | "content" => Permission::AdminManage,
         _ => Permission::GameConfigWrite,
     }
 }
@@ -96,6 +98,15 @@ async fn change(
     key: Option<&str>,
     change: SettingChange<'_>,
 ) -> Result<Done, StaffError> {
+    if (matches!(category,Some("branding"|"content")) || key.is_some_and(|k|k.starts_with("branding.") || k.starts_with("content.")))
+        && (work.actor.session_id().is_none() || work.actor.is_mcp() || !work.transaction.query_one(
+            "SELECT EXISTS (SELECT 1 FROM staff_role_grants g JOIN roles r ON r.id=g.role_id
+                WHERE g.user_id=$1 AND r.protected AND r.name='superadmin' AND g.universe_id IS NULL
+                  AND (g.expires_at IS NULL OR g.expires_at>now()))",
+            &[&work.staff_id]).await?.get::<_,bool>(0))
+    {
+        return Err(StaffError::PermissionDenied);
+    }
     let before = crate::config::read_settings(&**work.transaction, category, key).await?;
     let old_revision = revision(work).await?;
     let after = apply_setting_change(
@@ -576,7 +587,7 @@ impl Database {
                 "SELECT EXISTS (
                     SELECT 1 FROM config_parameters AS setting
                     JOIN config_categories AS category USING (category_id)
-                    WHERE (setting.is_secret OR setting.parameter_key ~ '^(mcp|limits|funding)[.]')
+                    WHERE (setting.is_secret OR setting.parameter_key ~ '^(mcp|limits|funding|branding|content)[.]')
                       AND ($1::TEXT IS NULL OR setting.parameter_key = $1)
                       AND ($2::TEXT IS NULL OR category.category_name = $2)
                       AND ($3::BIGINT IS NULL OR setting.parameter_id = (

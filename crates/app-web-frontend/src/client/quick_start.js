@@ -1,7 +1,12 @@
-  // Coach marks point at the controls of this shell. No fake orders, view
-  // changes or writes to browser storage. Only leaving the tour marks it seen.
+  // Exploring pauses the guide. Only Skip and Finish dismiss it on the account.
   const quickStart = (() => {
-    let offered = false, didSee = false, active;
+    let offered = false, didSee = false, active, strip, paused;
+    const saved = 'universus.quick-start';
+    const examples = [
+      'shell.tour.try_welcome', 'shell.tour.try_stocks', 'shell.tour.try_energy',
+      'shell.tour.try_buildings', 'shell.tour.try_research', 'shell.tour.try_shipyard',
+      'shell.tour.try_galaxy', 'shell.tour.try_fleet', 'shell.tour.try_ready'
+    ];
     const steps = [
       ['shell.tour.welcome', 'shell.tour.title', '.colony-button'],
       ['shell.tour.stocks', 'shell.tour.stocks_title', '#resource-bar'],
@@ -13,12 +18,69 @@
       }),
       ['shell.tour.ready', 'shell.tour.ready_title', '[aria-controls="account-menu"]', '/buildings']
     ];
+    const progress = index => t('shell.tour.step', { step: index + 1, total: steps.length });
+    function remember(index) {
+      paused = index;
+      const mark = meta('session-mark');
+      if (!mark || !sameSession()) return;
+      try {
+        if (index == null) window.sessionStorage.removeItem(saved);
+        else window.sessionStorage.setItem(saved, JSON.stringify({ mark, index }));
+      } catch { /* Still resumable during in-page visits. */ }
+    }
+    function restore() {
+      try {
+        const row = JSON.parse(window.sessionStorage.getItem(saved));
+        if (row?.mark && row.mark === meta('session-mark') && Number.isInteger(row.index) &&
+            row.index >= 0 && row.index < steps.length) paused = row.index;
+      } catch { /* Storage is optional. */ }
+    }
+    async function dismiss() {
+      remember(null);
+      strip?.remove();
+      strip = null;
+      if (didSee || !sameSession()) return;
+      didSee = true;
+      try { await send('/api/users/me/quick-start', {}); }
+      catch {
+        didSee = false;
+        if (sameSession()) notify({ tone: 'warn', text: t('shell.tour.unsaved') });
+      }
+    }
+    function showResume() {
+      if (active || !offered || !sameSession() || paused == null) return;
+      if (!strip) {
+        strip = document.createElement('section');
+        strip.className = 'tour-resume';
+        strip.setAttribute('aria-label', t('shell.tour.title'));
+        strip.innerHTML = `<div><strong></strong><span></span></div>
+          <button type="button" class="compact-button" data-resume>${escapeHtml(t('shell.tour.resume'))}</button>
+          <button type="button" class="compact-button quiet" data-dismiss-tour>${escapeHtml(t('shell.tour.skip'))}</button>`;
+        $('[data-resume]', strip).addEventListener('click', () => start(paused));
+        $('[data-dismiss-tour]', strip).addEventListener('click', dismiss);
+        const content = $('#main #content');
+        if (content) content.before(strip);
+        else document.body.prepend(strip);
+      }
+      $('strong', strip).textContent = t(steps[paused][1]);
+      $('span', strip).textContent = progress(paused);
+      strip.hidden = false;
+    }
     function configure(options) {
-      if (meta('staff-view') || options?.enabled !== true) return;
+      if (meta('staff-view') || options?.enabled !== true) {
+        offered = false;
+        active?.close('depart');
+        if (strip) strip.hidden = true;
+        const panel = $('[data-tour-settings]');
+        if (panel) panel.hidden = true;
+        return;
+      }
+      if (!offered) restore();
       offered = true;
       didSee = didSee || options.seen === true;
       const panel = $('[data-tour-settings]');
       if (panel) panel.hidden = false;
+      if (paused != null) return showResume();
       if (!options.automatic || didSee || options.seen !== false || active) return;
       const attempt = () => {
         if (didSee || active || !sameSession() || $('.universe-shut, .is-restricted') ||
@@ -31,21 +93,22 @@
     }
     function settings(panel) {
       panel.hidden = !offered;
-      $('button', panel).addEventListener('click', start);
+      $('button', panel).addEventListener('click', () => start());
     }
-    function start() {
+    function start(index = 0) {
       if (!offered || active || !sameSession() || meta('staff-view')) return;
-      let index = 0;
+      if (strip) strip.hidden = true;
       const dialog = document.createElement('dialog');
       active = dialog;
       dialog.className = 'quick-start';
       dialog.setAttribute('aria-labelledby', 'tour-title');
-      dialog.setAttribute('aria-describedby', 'tour-copy');
+      dialog.setAttribute('aria-describedby', 'tour-copy tour-example');
       dialog.innerHTML = `<div class="tour-focus" aria-hidden="true" hidden></div>
         <section class="tour-body">
-          <div class="tour-top"><strong></strong><button type="button" class="quiet compact-button" data-skip>${escapeHtml(t('shell.tour.skip'))}</button></div>
+          <div class="tour-top"><strong></strong><button type="button" class="quiet compact-button" data-pause>${escapeHtml(t('shell.tour.pause'))}</button><button type="button" class="quiet compact-button" data-skip>${escapeHtml(t('shell.tour.skip'))}</button></div>
           <progress aria-label="${escapeHtml(t('shell.tour.title'))}" max="${steps.length}"></progress>
           <h2 tabindex="-1" id="tour-title"></h2><p id="tour-copy"></p>
+          <p id="tour-example"><b>${escapeHtml(t('shell.tour.example'))}</b> <span></span></p>
           <div class="tour-actions">
             <button type="button" class="secondary compact-button" data-back>${escapeHtml(t('shell.app.back'))}</button>
             <button type="button" class="secondary compact-button" data-explore></button>
@@ -82,10 +145,12 @@
       function draw() {
         const [key, label, , path] = steps[index];
         const last = index === steps.length - 1;
-        $('strong', dialog).textContent = t('shell.tour.step', { step: index + 1, total: steps.length });
+        remember(index);
+        $('strong', dialog).textContent = progress(index);
         $('progress', dialog).value = index + 1;
         title.textContent = t(label);
         $('#tour-copy', dialog).textContent = t(key);
+        $('#tour-example span', dialog).textContent = t(examples[index]);
         back.hidden = !index;
         explore.hidden = !path;
         if (path) explore.textContent = t('shell.tour.open', { page: last ? t('page.buildings') : t(label) });
@@ -94,15 +159,6 @@
         position();
         title.focus({ preventScroll: true });
       }
-      async function markSeen() {
-        if (didSee || !sameSession()) return;
-        didSee = true;
-        try { await send('/api/users/me/quick-start', {}); }
-        catch {
-          didSee = false;
-          if (sameSession()) notify({ tone: 'warn', text: t('shell.tour.unsaved') });
-        }
-      }
       const observer = new ResizeObserver(position);
       dialog.addEventListener('close', () => {
         active = null;
@@ -110,17 +166,18 @@
         window.removeEventListener('resize', position);
         window.removeEventListener('popstate', depart);
         dialog.remove();
-        if (dialog.returnValue === 'depart') return;
+        if (dialog.returnValue === 'done') return dismiss();
+        showResume();
         const path = dialog.returnValue === 'explore' && steps[index][3];
-        markSeen();
         if (path && sameSession()) openPage(path);
       }, { once: true });
       function depart() { dialog.close('depart'); }
-      $('[data-skip]', dialog).addEventListener('click', () => dialog.close());
+      $('[data-skip]', dialog).addEventListener('click', () => dialog.close('done'));
+      $('[data-pause]', dialog).addEventListener('click', () => dialog.close('pause'));
       explore.addEventListener('click', () => dialog.close('explore'));
       back.addEventListener('click', () => { if (index) { index--; draw(); } });
       next.addEventListener('click', () => {
-        if (index === steps.length - 1) return dialog.close();
+        if (index === steps.length - 1) return dialog.close('done');
         index++;
         draw();
       });

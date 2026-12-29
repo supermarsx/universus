@@ -18,6 +18,7 @@ pub(crate) fn style_sheet() -> String {
         include_str!("../../app-web-frontend/src/styles/tooltip.css"),
         game_guide::site::STYLE,
         include_str!("../../app-web-frontend/src/styles/resource_pictures.css"),
+        include_str!("../../app-web-frontend/src/styles/shop_art.css"),
         include_str!("styles/admin.css"),
         include_str!("styles/staff_chat.css"),
         include_str!("styles/players.css"),

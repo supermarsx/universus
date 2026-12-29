@@ -6,6 +6,7 @@ pub(super) const PUBLIC: &str = concat!(include_str!("fields.js"), include_str!(
 pub(super) const VIEWS: &str = concat!(
     include_str!("fields.js"),
     include_str!("search.js"),
+    include_str!("device.js"),
     include_str!("sign_in.js"),
     include_str!("two_step.js"),
     include_str!("contact.js"),

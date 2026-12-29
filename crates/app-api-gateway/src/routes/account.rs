@@ -148,6 +148,8 @@ impl VacationSchedule {
 }
 
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/account/sitting", ActorPolicy::Player),
+    rule!("POST", "/api/account/sitting", ActorPolicy::Player),
     rule!("GET", "/api/account/profile", ActorPolicy::Player),
     rule!("GET", "/api/account/resources", ActorPolicy::Player),
     rule!("GET", "/api/account/vacation", ActorPolicy::Player),
@@ -166,6 +168,10 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
+        .route(
+            "/api/account/sitting",
+            get(sitting_status).post(sitting_action),
+        )
         .route("/api/account/profile", get(account_profile_handler))
         .route("/api/account/resources", get(account_resources_handler))
         .route("/api/account/vacation", get(vacation_handler))
@@ -604,6 +610,69 @@ async fn account_resources_handler(
             dark_matter: resources.dark_matter,
         }),
         Ok(None) => unauthorized("Authenticated account is unavailable"),
+        Err(_) => repository_unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SittingRequest {
+    password: Option<String>,
+    task: platform_db::SittingAction,
+}
+
+async fn sitting_status(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+) -> Response {
+    sitting_result(database, &user.user_id, None).await
+}
+
+async fn sitting_action(
+    Extension(accounts): Extension<AccountRepository>,
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    session: Option<Extension<LiveSession>>,
+    payload: Result<Json<SittingRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(input)) = payload else {
+        return bad_request("Invalid sitting request");
+    };
+    if matches!(input.task, platform_db::SittingAction::Invite { .. }) {
+        let check: Result<(), Rejection> = async {
+            require_second_factor(session.as_deref())?;
+            let security = session_security()?;
+            confirm_password(
+                &accounts,
+                &security,
+                &user.user_id,
+                input.password.as_deref().unwrap_or_default(),
+            )
+            .await?;
+            Ok(())
+        }
+        .await;
+        if let Err(failure) = check {
+            return failure.into_response();
+        }
+    }
+    sitting_result(database, &user.user_id, Some(input.task)).await
+}
+
+async fn sitting_result(
+    database: Option<Database>,
+    id: &str,
+    task: Option<platform_db::SittingAction>,
+) -> Response {
+    let (Some(db), Ok(user)) = (database, id.parse()) else {
+        return repository_unavailable();
+    };
+    match db.sitting(user, task).await {
+        Ok(value) => success(value),
+        Err(platform_db::PremiumShopError::Conflict(reason)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"success":false,"error":reason,"code":reason})),
+        )
+            .into_response(),
         Err(_) => repository_unavailable(),
     }
 }

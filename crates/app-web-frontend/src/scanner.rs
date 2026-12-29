@@ -15,7 +15,45 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SIGNALS: [&str; 5] = ["path", "agent", "anonymous", "denied", "blocks"];
+const SIGNALS: [&str; 7] = [
+    "path",
+    "agent",
+    "anonymous",
+    "denied",
+    "blocks",
+    "unusual",
+    "geo",
+];
+
+fn country_mode() -> bool {
+    std::env::var("UNIVERSUS_TRUST_COUNTRY_PROXY").as_deref() == Ok("true")
+}
+
+fn unusual(req: &Request<Body>) -> bool {
+    let path = req.uri().path().to_ascii_lowercase();
+    !matches!(
+        req.method().as_str(),
+        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
+    ) || path.len() > 2048
+        || path.split('/').any(|p| matches!(p, "." | ".."))
+        || [
+            "%00",
+            "%0a",
+            "%0d",
+            "%5c",
+            "%2f",
+            "%2e%2e",
+            "%252e%252e",
+            "%3cscript",
+        ]
+        .iter()
+        .any(|s| path.contains(s))
+        || req
+            .uri()
+            .query()
+            .is_some_and(|q| q.len() > 8192 || q.split('&').take(129).count() > 128)
+}
+
 static EVENTS: Counter = Counter::new(
     "universus_scanner_events_total",
     "player_request_screening_total",
@@ -29,6 +67,9 @@ struct Rules {
     paths: bool,
     agents: bool,
     anonymous: bool,
+    unusual: bool,
+    allow: Vec<String>,
+    deny: Vec<String>,
     extra: Vec<String>,
     threshold: u64,
     window: Duration,
@@ -48,7 +89,19 @@ impl Rules {
                 .unwrap_or(initial)
                 .clamp(1, max)
         };
+        let list = |key| {
+            get(key)
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| s.len() == 2)
+                .map(str::to_ascii_uppercase)
+                .collect()
+        };
         Self {
+            unusual: get("unusual") != Some("false"),
+            allow: list("geo_allow"),
+            deny: list("geo_deny"),
             enabled: get("enabled") != Some("false"),
             observe: get("observe") == Some("true"),
             paths: get("paths") != Some("false"),
@@ -68,6 +121,10 @@ impl Rules {
         }
     }
 
+    fn excluded(&self, country: &str) -> bool {
+        self.deny.iter().any(|s| s == country)
+            || (!self.allow.is_empty() && !self.allow.iter().any(|s| s == country))
+    }
     fn reason(&self, path: &str, agent: &str) -> Option<&'static str> {
         if self.paths {
             let path = path.to_ascii_lowercase();
@@ -75,7 +132,13 @@ impl Rules {
             if path.split('/').filter(|s| !s.is_empty()).take(1).any(|s| {
                 matches!(
                     s,
-                    "sadmin"
+                    "admin"
+                        | "wp-login"
+                        | "adminer.php"
+                        | "php-my-admin"
+                        | "adminpanel"
+                        | "cpanel"
+                        | "sadmin"
                         | "sadminscan"
                         | "wp-admin"
                         | "wp-login.php"
@@ -190,6 +253,7 @@ impl Window {
 pub(super) struct Guard {
     state: Arc<AppState>,
     window: Mutex<Window>,
+    countries: bool,
 }
 impl Guard {
     pub fn new(state: Arc<AppState>) -> Arc<Self> {
@@ -197,6 +261,7 @@ impl Guard {
             EVENTS.add(&[label], 0);
         }
         let guard = Arc::new(Self {
+            countries: country_mode(),
             state,
             window: Mutex::new(Window {
                 rules: Rules::read(&serde_json::Value::Null),
@@ -222,9 +287,13 @@ impl Guard {
                         .header("x-scanner-policy", "1")
                         .header(
                             "x-scanner-counts",
-                            SIGNALS
-                                .map(|kind| EVENTS.value(&[kind]).to_string())
-                                .join(","),
+                            format!(
+                                "{},{}",
+                                SIGNALS
+                                    .map(|kind| EVENTS.value(&[kind]).to_string())
+                                    .join(","),
+                                u8::from(country_mode())
+                            ),
                         )
                         .send()
                         .await
@@ -268,13 +337,69 @@ pub(super) async fn check(guard: Arc<Guard>, req: Request<Body>, next: Next<Body
         .get("user-agent")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let denied = guard
-        .window
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .inspect(Instant::now(), address, req.uri().path(), agent);
-    if denied {
-        return (StatusCode::NOT_FOUND, [("cache-control", "no-store")]).into_response();
+    let path = req.uri().path();
+    if matches!(
+        path,
+        "/health" | "/ready" | "/status" | "/game-api/api/status"
+    ) {
+        return next.run(req).await;
+    }
+    let country = if guard.countries {
+        let trusted = if let Some(peer) = peer {
+            guard.state.trusted_proxies.trusts(peer.0.ip()).await
+        } else {
+            false
+        };
+        let raw = trusted
+            .then(|| req.headers().get("x-universus-country"))
+            .flatten()
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()));
+        Some(raw.unwrap_or("XX").to_ascii_uppercase())
+    } else {
+        None
+    };
+    let suspicious = unusual(&req);
+    {
+        let mut window = guard.window.lock().unwrap_or_else(|e| e.into_inner());
+        if window.rules.enabled {
+            if country
+                .as_ref()
+                .is_some_and(|code| window.rules.excluded(code))
+            {
+                EVENTS.add(&["geo"], 1);
+                if !window.rules.observe {
+                    EVENTS.add(&["denied"], 1);
+                    return (StatusCode::FORBIDDEN, [("cache-control", "no-store")])
+                        .into_response();
+                }
+            }
+            if window.rules.unusual && suspicious {
+                EVENTS.add(&["unusual"], 1);
+                if !window.rules.observe {
+                    EVENTS.add(&["denied"], 1);
+                    return (StatusCode::BAD_REQUEST, [("cache-control", "no-store")])
+                        .into_response();
+                }
+            }
+        }
+        let now = Instant::now();
+        if window.inspect(now, address, path, agent) {
+            let wait = address
+                .and_then(|ip| window.clients.get(&ip))
+                .filter(|entry| entry.blocked)
+                .map_or(1, |entry| {
+                    entry.until.saturating_duration_since(now).as_secs() + 1
+                });
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [
+                    ("cache-control", "no-store".to_string()),
+                    ("retry-after", wait.to_string()),
+                ],
+            )
+                .into_response();
+        }
     }
     next.run(req).await
 }
@@ -282,6 +407,18 @@ pub(super) async fn check(guard: Arc<Guard>, req: Request<Body>, next: Next<Body
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn geo_deny_wins_and_safe_routes_stay_open() {
+        let rules = Rules::read(
+            &serde_json::json!({"security.scanner_geo_allow":"PT, de","security.scanner_geo_deny":"DE"}),
+        );
+        assert!(rules.excluded("DE") && rules.excluded("XX") && !rules.excluded("PT"));
+        assert_eq!(rules.reason("/admin/", "Browser"), Some("path"));
+        assert_eq!(rules.reason("/player/42", "Browser"), None);
+        let request = |path: &str| Request::builder().uri(path).body(Body::empty()).unwrap();
+        assert!(!unusual(&request("/galaxy/1/2/3")));
+        assert!(unusual(&request("/bad/%00")));
+    }
     #[test]
     fn only_repeated_signals_quarantine_and_expire_without_extension() {
         let now = Instant::now();

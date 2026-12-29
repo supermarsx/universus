@@ -289,7 +289,7 @@ async fn codes_and_sales_have_bounds() {
     let (_, configuration) = office.call(CONFIGURATION, &boss, None).await;
     assert_eq!(configuration["data"]["sales"][0]["sold"], 2);
     assert_eq!(configuration["data"]["codes"][0]["active"], false);
-    assert_eq!(configuration["data"]["attemptsPerHour"], 10);
+    assert_eq!(configuration["data"]["attemptsPerHour"], 5);
 
     // Three saved codes and a sale, each with who and why.
     assert_eq!(
@@ -430,7 +430,14 @@ async fn cosmetics_the_matrix_and_attempts_have_bounds() {
         let body = json!({"attemptsPerHour": limit});
         assert_eq!(office.change(route, &boss, &body).await.0, expected);
     }
+    for (hours, expected) in [(0, 400), (2, 200), (13, 400)] {
+        let body = json!({"attemptsPerHour":3,"lockHours":hours,"maxLockHours":12,"lockThreshold":15,"newAccountDays":10});
+        assert_eq!(office.change(route, &boss, &body).await.0, expected);
+    }
     let player = office.account("Player", None).await;
+    let policy = office.database.shop_code_policy(player.id).await.unwrap();
+    assert_eq!(policy["lockThreshold"], 15);
+    assert_eq!(policy["newAccountDays"], 10);
     for number in 0..4 {
         let expected = if number < 3 {
             "code_unknown"

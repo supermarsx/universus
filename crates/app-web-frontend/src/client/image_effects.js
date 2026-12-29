@@ -173,6 +173,7 @@
       const frame = event.target.closest(selector);
       if (!frame) return;
       if (event.type === 'error') {
+        if (frame.matches('.resource-picture')) event.target.classList.add('asset-missing');
         attempts.delete(frame);
         delete frame.dataset.effectsReady;
       } else check(frame);

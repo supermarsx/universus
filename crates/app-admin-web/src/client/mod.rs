@@ -23,6 +23,11 @@ pub(crate) fn script() -> String {
         include_str!("../../../app-web-frontend/src/client/sky_start.js"),
         include_str!("../../../app-web-frontend/src/client/image_effects.js"),
         include_str!("resources.js"),
+        // Reuse the player catalogue's tile map, without loading its checkout.
+        include_str!("../../../app-web-frontend/src/client/commerce/shared.js")
+            .split_once("  const shopLine =")
+            .expect("shop artwork section")
+            .0,
         include_str!("../../../app-web-frontend/src/client/components.js"),
         include_str!("../../../app-web-frontend/src/client/picker.js"),
         include_str!("../../../app-web-frontend/src/client/tooltip.js"),
@@ -44,6 +49,10 @@ pub(crate) fn script() -> String {
         include_str!("review.js"),
         include_str!("live.js"),
         include_str!("navigation.js"),
+        "  const staffRoutes = ",
+        include_str!("routes.json"),
+        ";\n",
+        include_str!("routes.js"),
         include_str!("start.js"),
     ]
     .concat()

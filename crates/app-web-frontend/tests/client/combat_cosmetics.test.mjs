@@ -12,7 +12,7 @@ const items = effects.flatMap(kind => ['pink','green'].map(color => ({
 function shop(accept) {
   const texts = words('en-US');
   const sent = [], live = new Map(), confirmations = [], actions = {};
-  const t = (key, vars = {}) => (texts[key] || key).replace(/\{(\w+)\}/g, (_, key) => vars[key]);
+  const t = (key, vars = {}) => (texts[key]?.other || texts[key] || key).replace(/\{(\w+)\}/g, (_, key) => vars[key]);
   const env = {
     texts, t, named:(key, label) => texts[key] || label, escapeHtml:String, formatNumber:String, icon:String,
     numeric:Number, momentOf:String, statusChip:String, orderCard:row => row, notify:() => {},

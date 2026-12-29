@@ -8,9 +8,9 @@
     return loadPanel(root, () => staffApi('/api/admin/places'), ({ shards, universes }) => {
       const open = universes.filter(({ mergedInto }) => !mergedInto);
       if (!open.length) { root.innerHTML = section(t('configuration.bots.universe'), `<p>${escapeHtml(t('configuration.bots.no_universe'))}</p>`); return; }
-      const wanted = new URLSearchParams(window.location.search).get('universe');
+      const wanted = staffAddress().searchParams.get('universe');
       const chosen = open.find(({ id }) => String(id) === wanted);
-      if (wanted && !chosen && new URLSearchParams(window.location.search).get('tab') === 'events') {
+      if (wanted && !chosen && staffAddress().searchParams.get('tab') === 'events') {
         root.innerHTML = section(t('configuration.timed.title'), `<p role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`);
         return;
       }
@@ -19,9 +19,9 @@
       const show = (universe) => load($('[data-panel]', root), universe, shards.length > 1 ? shardOf(universe) : {});
       $('#one-universe', root).addEventListener('change', (event) => {
         const universe = open.find(({ id }) => String(id) === event.target.value);
-        const address = new URL(window.location.href);
+        const address = staffAddress();
         address.searchParams.set('universe', universe.id);
-        history.replaceState(null, '', address);
+        replaceStaffAddress(address);
         show(universe);
       });
       show(first);

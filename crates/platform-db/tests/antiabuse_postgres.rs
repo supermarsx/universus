@@ -696,6 +696,60 @@ async fn a_permanent_ban_needs_a_decision_by_staff() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn one_scan_partitions_automation_by_universe_before_looking_at_signals() {
+    use game_antiabuse::{Mode, Rule, RuleKey};
+    let world = default_world().await;
+    let boss = staff(&world, &world.outsider, "superadmin").await;
+    run(
+        &world,
+        &format!(
+            "INSERT INTO universes (id,name,speed) VALUES(2,'Other',1);
+        SET session_replication_role=replica;
+        UPDATE users SET universe_id=2 WHERE id={};
+        SET session_replication_role=DEFAULT;",
+            world.defender.user_id
+        ),
+    )
+    .await;
+    let change_local = StaffChange::UniverseAntiabuseRule {
+        universe_id: 2,
+        rule: Rule {
+            mode: Mode::Off,
+            ..Rule::default_for(RuleKey::Automation)
+        },
+        reset_to: None,
+    };
+    change(&world, &boss, change_local).await.unwrap();
+    clockwork(&world, &world.attacker).await;
+    clockwork(&world, &world.defender).await;
+    pass(&world).await;
+    assert_eq!(
+        world
+            .number("SELECT user_id::bigint FROM antiabuse_findings WHERE rule_key='automation'")
+            .await,
+        i64::from(world.attacker.user_id)
+    );
+    let local = world.database.antiabuse_rules_for(Some(2)).await.unwrap();
+    let version = i32::try_from(local[2]["rule"]["version"].as_i64().unwrap()).unwrap();
+    change(
+        &world,
+        &boss,
+        StaffChange::UniverseAntiabuseRule {
+            universe_id: 2,
+            rule: Rule {
+                version,
+                ..Rule::default_for(RuleKey::Automation)
+            },
+            reset_to: Some(0),
+        },
+    )
+    .await
+    .unwrap();
+    pass(&world).await;
+    assert_eq!(world.number("SELECT user_id::bigint FROM antiabuse_findings WHERE rule_key='automation' AND universe_id=2").await,i64::from(world.defender.user_id));
+}
+
 /// ANT-006: staff play too, and a person decides about them.
 #[tokio::test(flavor = "multi_thread")]
 async fn staff_are_never_banned_by_a_rule() {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = ['tokens', 'base', 'components', 'gameplay', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n');
+const css = ['tokens', 'base', 'components', 'shell', 'gameplay', 'social'].map(name => read('src/styles/' + name + '.css')).join('\n');
 const scripts = ['picker', 'social/shared', 'social/community', 'social/players', 'social/alliance']
   .map(name => read('src/client/' + name + '.js')).join('\n');
 const words = JSON.parse(read('locales/en-US/social.json'));
@@ -21,13 +21,20 @@ test('report dialogs keep the reason and note while the player or alliance subje
     const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
     const language = 'en-US', texts = ${JSON.stringify(words)}, t = (key, vars) => String(texts[key] || key).replace('{name}',vars?.name || '');
     const escapeHtml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    const icon = () => '', playerName = escapeHtml, emptyState = String, dataTable = () => '', SCORE_KINDS = [], scoreName = String;
+    const meta = () => '';
+    ${read('src/client/tooltip.js').split('\n').find(line => line.includes('const tipText ='))}
+    ${read('src/client/components.js').match(/const icon = [\s\S]*?\n  };/)[0]}
+    const playerName = escapeHtml, emptyState = String, dataTable = () => '', SCORE_KINDS = [], scoreName = String;
     const loading = () => {}, finish = loading, loadRelationships = loading, notify = loading, failure = (_, e) => { throw e; };
     const numeric = Number, validateForm = form => form.checkValidity(), withButtonLock = (_, f) => f(), openDialog = d => d.showModal();
     const feedback = (form, message) => { $('.form-feedback', form).textContent = message; };
     const jsonBody = JSON.stringify, query = () => new URLSearchParams('id=8'), formatNumber = String, id = String;
     window.sent = [];
     const captureApi = async () => ({ok:true,value:[]});
+    const ask = async path => {
+      if (path !== '/api/users/8/profile-view') throw Error(path);
+      window.counted = path;
+    };
     const api = async (path, opts) => {
       if (opts?.method) { sent.push({path,method:opts.method,body:JSON.parse(opts.body)}); return {}; }
       if (path === '/api/users/me') return {id:7,username:'Ada'};
@@ -45,6 +52,13 @@ test('report dialogs keep the reason and note while the player or alliance subje
 
   const expected = [];
   async function open(selector, initial, kinds) {
+    const name = initial === 'player_bio' ? words['social.report.bio_action']
+      : initial === 'alliance_text' ? words['social.report.open'] + ' · Stars' : words['social.report.name'];
+    assert.deepEqual(await page.js(`(() => {
+      const button = document.querySelector('${selector}');
+      return [button.ariaLabel, button.dataset.tip, button.textContent, !!button.querySelector('svg.i-flag[aria-hidden=true]'),
+        button.offsetWidth >= 32 && button.offsetWidth <= 44];
+    })()`), [name, name, '', true, true]);
     await page.click(selector);
     assert.deepEqual(await page.js(`(() => {
       const field = document.querySelector('dialog[open] #report-subject');
@@ -70,7 +84,6 @@ test('report dialogs keep the reason and note while the player or alliance subje
   await page.key('ArrowDown');
   await page.key('Enter');
   await submit('player_name', 8);
-  assert.equal(await page.js('document.querySelector("[data-report-bio]").textContent'), words['social.report.bio_action']);
   await open('[data-report-bio]', 'player_bio', player);
   await submit('player_bio', 8);
   await page.js('window.blank = true, profile()');

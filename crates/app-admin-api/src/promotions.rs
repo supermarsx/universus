@@ -328,6 +328,10 @@ async fn save_matrix(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AttemptsBody {
     attempts_per_hour: i32,
+    lock_threshold: Option<i32>,
+    lock_hours: Option<i32>,
+    max_lock_hours: Option<i32>,
+    new_account_days: Option<i32>,
 }
 
 async fn save_attempts(
@@ -338,6 +342,10 @@ async fn save_attempts(
     run(&state.database, &staff.actor, body, |body: AttemptsBody| {
         Ok(StaffChange::Promotion(PromotionChange::AttemptLimit {
             per_hour: body.attempts_per_hour,
+            lock_threshold: body.lock_threshold,
+            lock_hours: body.lock_hours,
+            max_lock_hours: body.max_lock_hours,
+            new_account_days: body.new_account_days,
         }))
     })
     .await

@@ -71,6 +71,8 @@ mod tests {
     fn the_scripts_call_the_routes_of_the_gateway() {
         for endpoint in [
             "/api/shop/purchases",
+            "/api/shop/quote",
+            "/api/shop/custom-purchases",
             "/api/shop/gifts",
             "/api/shop/dark-matter",
             "/api/payments/offer",

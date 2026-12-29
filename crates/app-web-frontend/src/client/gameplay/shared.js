@@ -32,7 +32,7 @@
   const placeKey = (at) => `${at.galaxy}:${at.system}:${at.position}`;
   const galaxyLink = (at) => `<a href="/galaxy?at=${numeric(at.galaxy)}:${numeric(at.system)}:${numeric(at.position)}"${tipLive('place', placeKey(at))}>${place(at)}</a>`;
   const id = (value) => encodeURIComponent(value);
-  const query = () => new URLSearchParams(window.location.search);
+  const query = () => typeof playerPaths === 'undefined' ? new URLSearchParams(window.location.search) : playerPaths.expand().searchParams;
   const moment = (unix) => `<time datetime="${new Date(numeric(unix) * 1000).toISOString()}">${escapeHtml(formatDateTime(numeric(unix) * 1000))}</time>`;
   const clockFormat = new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   /** The time alone if it is today, otherwise with the date. */

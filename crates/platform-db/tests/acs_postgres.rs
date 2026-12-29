@@ -2295,3 +2295,40 @@ async fn ships_lost(world: &World) -> i64 {
         )
         .await
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bash_limit_tracks_each_joint_attacker_and_the_actual_war_interval() {
+    let front = Front::create().await;
+    let world = &front.world;
+    world.setting("fair_play.bash_enabled", "true").await;
+    world.setting("fair_play.bash_limit", "1").await;
+    let ships = &[("cruiser", 2)];
+    let (group, _, _) = front.joint(ships).await;
+    for player in [&world.attacker, &front.second] {
+        refused(
+            world
+                .launch(front.order(player, "again", "attack", ships))
+                .await,
+            "repeated attack limit reached",
+        );
+    }
+    world
+        .launch(front.order(&front.reserve, "before", "attack", ships))
+        .await
+        .unwrap();
+    front.invite(group, "Reserve").await.unwrap();
+    refused(
+        world
+            .launch(front.joining(&front.reserve, "joining", group, ships))
+            .await,
+        "repeated attack limit reached",
+    );
+    world.client.batch_execute(&format!(
+        "INSERT INTO alliance_wars (attacker_alliance_id,defender_alliance_id,status,started_at,ends_at)
+        VALUES ({SETTLERS},{RAIDERS},'active',now(),now()+interval '3 days')"
+    )).await.unwrap();
+    let attack = front.order(&world.attacker, "again", "attack", ships);
+    world.database.preview_fleet(attack.clone()).await.unwrap();
+    world.setting("fair_play.bash_exempt_wars", "false").await;
+    refused(world.launch(attack).await, "repeated attack limit reached");
+}

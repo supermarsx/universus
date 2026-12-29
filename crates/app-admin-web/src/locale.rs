@@ -108,7 +108,8 @@ impl Source {
                 .unwrap_or_else(|error| panic!("locales/{}: {error}", self.tag))
         };
         let named = self.named.iter().flat_map(read).filter_map(|(key, text)| {
-            if key.starts_with("public.sky.")
+            if key.starts_with("page.")
+                || key.starts_with("public.sky.")
                 || key.starts_with("public.passkey.")
                 || key.starts_with("account.passkey.")
                 || key.starts_with("public.login.mail_")

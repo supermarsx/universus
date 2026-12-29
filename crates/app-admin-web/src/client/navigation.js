@@ -68,20 +68,21 @@
   }
 
   function startNavigation() {
+    startStaffRoutes();
     startPagePicker();
     signedOutHandlers.add(() => pendingVisit?.abort());
     document.addEventListener('click', (event) => {
       if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || signedOut) return;
       const link = event.target.closest('a[href]');
       if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
-      const url = new URL(link.href);
+      const url = cleanStaffAddress(new URL(link.href));
       if (url.origin !== location.origin || link.getAttribute('href').startsWith('#')) return;
       if (url.hash && url.pathname === location.pathname && url.search === location.search) return;
-      const path = url.pathname;
+      const path = staffAddress(url).pathname;
       const known = $$('.rail a, #account-menu a, .deck .brand').some((item) => item.pathname === path);
       if (!known && !path.startsWith(apiPrefix + '/guide/')) return;
       event.preventDefault();
-      if (!pendingVisit && !url.hash && path + url.search === location.pathname + location.search) {
+      if (!pendingVisit && !url.hash && url.pathname + url.search === location.pathname + location.search) {
         link.closest('dialog[open]')?.close();
         return;
       }
@@ -94,6 +95,7 @@
   }
 
   async function visitStaffPage(url, mode) {
+    url = cleanStaffAddress(url);
     pendingVisit?.abort();
     const visit = new AbortController();
     pendingVisit = visit;

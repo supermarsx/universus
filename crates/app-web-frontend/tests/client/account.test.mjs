@@ -29,7 +29,7 @@ test('notification presets preserve external delivery and priority, and reflect 
   const { currentNotificationPreset, loadChannels } = make(['profile'], 'currentNotificationPreset, loadChannels', {
     $: (s) => s === '#notice-preset' ? picker : s === '[data-apply-preset]' ? apply : status,
     $$: (s) => s === 'input, select' ? [picker] : [],
-    captureApi: async () => ({ ok: false }), pretty: String, dataTable: () => '', finish() {}, loading() {}, notify() {}, withButtonLock: (_, fn) => fn(),
+    FORM_FEEDBACK: '', captureApi: async () => ({ ok: false }), pretty: String, dataTable: () => '', finish() {}, loading() {}, notify() {}, withButtonLock: (_, fn) => fn(),
     api: async (url, opts) => {
       if (!opts) return rows;
       requests.push([url, opts]);
@@ -382,4 +382,34 @@ test('a badge place saves only the selection, locks its group while pending and 
   inputs[4].checked = false;
   await inputs[4].change();
   assert.deepEqual(changes, [{staffBadgePlaces:['profile']}, {staffBadgePlaces:['trade', 'profile']}, {staffBadgePlaces:[]}]);
+});
+
+test('handover requires confirmation and fresh proof, then reflects withdrawals', async () => {
+  const panel = { isConnected: true };
+  const entry = { id: 8, player: 'Vela', valid: true, expiresAt: 123 };
+  let confirmed = false;
+  const calls = [];
+  const button = { dataset: { handover: 'accept' }, closest: () => ({ dataset: { reviewId: '8' } }),
+    addEventListener(event, listener) { this[event] = listener; } };
+  const { loadHandovers } = make(['profile'], 'loadHandovers', {
+    captureApi: async () => ({ ok: true, value: { enabled: true, requests: [entry] } }),
+    signedOut: false, formatDateTime: String, accountField: () => '', FORM_FEEDBACK: '',
+    $: () => null, $$: () => [button], withButtonLock: (_, task) => task(),
+    confirmAction: async () => confirmed,
+    withIdentity: async task => { calls.push('proof'); return task(); },
+    api: async (path, { body }) => { calls.push([path, body]); entry.accepted = true; return { caseId: 99 }; }
+  });
+  await loadHandovers(panel);
+  assert.match(panel.innerHTML, /data-handover="accept"/);
+  await button.click();
+  assert.deepEqual(calls, []);
+  confirmed = true;
+  await button.click();
+  assert.deepEqual(calls, ['proof', ['/api/support/handovers', { action: 'accept', id: 8 }]]);
+  assert.doesNotMatch(panel.innerHTML, /data-handover="accept"/);
+  assert.match(panel.innerHTML, /data-handover="revoke"/);
+  entry.revoked = true;
+  await loadHandovers(panel);
+  assert.match(panel.innerHTML, /account.handover.withdrawn/);
+  assert.doesNotMatch(panel.innerHTML, /data-handover=/);
 });

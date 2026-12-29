@@ -18,6 +18,63 @@
     wireWearControls(panel, pictures, () => loadAccountAvatars(panel));
   }
 
+  // A verified, revocable support request, never a change of login ownership.
+  async function loadHandovers(panel) {
+    if (!panel || meta('staff-view')) return;
+    const path = '/api/support/handovers';
+    const result = await captureApi(path, { fresh: true });
+    if (!panel.isConnected || signedOut) return;
+    if (!result.ok) {
+      panel.hidden = false;
+      return failure(panel, new Error(result.error), () => loadHandovers(panel));
+    }
+    const { enabled, requests, recipientDays, cooldownDays } = result.value;
+    panel.hidden = !enabled && !requests.length;
+    if (panel.hidden) return;
+    const label = (key, values) => escapeHtml(t(key, values));
+    const active = row => !row.revoked && !row.expired && row.valid;
+    const waiting = requests.some(row => active(row) && (row.outgoing || row.accepted));
+    const item = row => {
+      const state = row.revoked ? t('account.handover.withdrawn')
+        : row.expired || !row.valid ? t('account.handover.expired')
+        : row.accepted ? t('account.handover.submitted', { id: row.caseId })
+        : t('account.handover.waiting');
+      const status = row.caseId && texts['social.support.' + row.status] ? ' · ' + label('social.support.' + row.status) : '';
+      const history = row.caseId && row.outgoing ? ` <a href="/support">${label('page.support')}</a>` : '';
+      const actions = active(row) ? `<span class="actions">
+        ${enabled && !row.outgoing && !row.accepted ? `<button type="button" class="compact-button" data-handover="accept">${label('account.handover.accept')}</button>` : ''}
+        <button type="button" class="secondary compact-button" data-handover="revoke">${label('account.handover.revoke')}</button></span>` : '';
+      return `<li data-review-id="${escapeHtml(row.id)}"><span><strong dir="auto">${label(row.outgoing ? 'account.handover.to' : 'account.handover.from', { name: row.player })}</strong>
+        <small>${escapeHtml(state)}${status}${history}${active(row) ? ' · ' + label('account.handover.expires', { date: formatDateTime(row.expiresAt * 1000) }) : ''}</small></span>${actions}</li>`;
+    };
+    panel.innerHTML = `<div class="button-row"><h2>${label('account.handover.title')}</h2>
+      <button type="button" class="secondary compact-button" data-refresh-handover>${label('shell.view.refresh')}</button></div>
+      <p>${label('account.handover.explain')}</p>
+      <p class="field-hint">${label('account.handover.rules', { days: recipientDays, cooldown: cooldownDays })}</p>
+      ${requests.length ? `<ul class="plain-list">${requests.map(item).join('')}</ul>` : ''}
+      ${enabled && !waiting ? `<form class="stacked-form narrow-form" method="post" novalidate>
+        ${accountField({ id: 'handover-player', label: t('account.handover.player'), attributes: 'type="text" name="player" required maxlength="32" autocomplete="off" spellcheck="false"' })}
+        <button class="secondary" type="submit">${label('account.handover.offer')}</button>${FORM_FEEDBACK}</form>` : ''}`;
+    $('[data-refresh-handover]', panel)?.addEventListener('click', event => withButtonLock(event.currentTarget, () => loadHandovers(panel)));
+    async function change(body, name, confirm) {
+      const accepted = await confirmAction({ title: t('account.handover.title'), text: t(body.action === 'revoke' ? 'account.handover.confirm_revoke' : 'account.handover.confirm', { name }), confirm });
+      if (!accepted) return;
+      const done = await withIdentity(() => api(path, { method: 'POST', body: jsonBody(body) }), '/account/settings');
+      if (done) await loadHandovers(panel);
+    }
+    const form = $('form', panel);
+    if (form) onSubmit(form, t('public.reset.progress'), () => {
+      const player = form.elements.player.value.trim();
+      return change({ action: 'offer', player }, player, t('account.handover.offer'));
+    });
+    $$('[data-handover]', panel).forEach(button => button.addEventListener('click', () => withButtonLock(button, async () => {
+      const row = requests.find(request => String(request.id) === button.closest('[data-review-id]').dataset.reviewId);
+      if (!row) return;
+      try { await change({ action: button.dataset.handover, id: row.id }, row.player, button.textContent); }
+      catch (error) { notify({ tone: 'danger', id: 'account', text: error.message }); }
+    })));
+  }
+
   async function loadAccount(root) {
     loading(root, t('account.loading'));
     let profile;
@@ -28,29 +85,39 @@
     const row = (label, value, link = '') => `<div><dt>${escapeHtml(label)}</dt><dd><span dir="auto">${escapeHtml(value)}</span> ${link}</dd></div>`;
     // The menu of languages is on every page.
     const languages = $$('.languages button[name="lang"]').map((button) => ({ tag: button.value, name: button.firstChild.textContent.trim() }));
-    root.innerHTML = `<div class="columns"><section class="panel"><h2>${text('account.profile.title')}</h2><dl class="detail-list">
-        ${row(t('public.field.username'), profile.username, `<a href="/account/privacy#correct">${text('account.profile.correct')}</a>`)}
+    root.innerHTML = `<div class="columns account-identity">
+      <section class="panel account-facts"><h2>${icon('account')}${text('account.profile.title')}</h2>
+      <dl class="detail-list">
+        ${row(t('public.field.username'),profile.username,`<a href="/account/privacy#correct">${text('account.profile.correct')}</a>`)}
         ${row(t('public.field.email'), profile.email, `<a href="/account/email">${text('account.change')}</a>`)}
         ${row(t('page.alliance'), profile.allianceTag || t('account.profile.no_alliance'))}
         ${row(t('account.profile.rank'), profile.rank ? formatNumber(profile.rank) : t('account.profile.no_rank'))}
-        ${row(t('account.profile.number'), String(profile.id), `<a href="/players">${text('social.profile.bio')}</a>`)}</dl></section>
+        ${row(t('account.profile.number'), String(profile.id))}</dl>
+        <div class="account-links"><a href="/players">${text('social.profile.bio')}</a>
+          <a href="/account/notifications#browser-notifications">${icon('alerts')}${text('account.browser.title')}</a></div>
+      </section>
+      <section class="panel" data-account-avatars></section>
+    </div>
+    <div class="columns account-tools">
       <section class="panel language-panel"><form method="post" class="stacked-form" data-language novalidate>
         <label for="language" title="${text('account.language.text')}">${text('account.language.label')}</label>
         <div class="language-choice"><span class="locale-flag" lang="${escapeHtml(language)}" aria-hidden="true"></span>
           <select id="language" name="language" aria-describedby="language-hint">${languages.map(({ tag, name }) => `<option class="locale-flag" value="${escapeHtml(tag)}" lang="${escapeHtml(tag)}"${tag === language ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select>
         </div>
         <button type="submit">${text('account.save')}</button>${FORM_FEEDBACK}
-        <span class="sr-only" id="language-hint">${text('account.language.text')}</span></form></section></div>
+        <span class="sr-only" id="language-hint">${text('account.language.text')}</span></form></section>
       <section class="panel tour-settings" data-tour-settings hidden><h2>${text('shell.tour.title')}</h2><button type="button" class="secondary compact-button" data-tour-replay>${text('shell.tour.replay')}</button></section>
+    </div>
       <section class="panel" id="keyboard-navigation" hidden></section>
-      <section class="panel" data-account-avatars></section>
-      <section class="panel"><h2>${text('account.household.title')}</h2><p>${text('account.household.text')}</p>
+      <section class="panel" id="handover-reviews" hidden></section>
+      <section class="panel account-household"><h2>${text('account.household.title')}</h2><p>${text('account.household.text')}</p>
         ${household.length ? `<ul class="plain-list">${household.map((person) => `<li><span><strong dir="auto">${escapeHtml(person.name)}</strong> <small>${text('account.household.since', { date: formatDateTime(person.declaredAtUnix * 1000) })}</small></span><button type="button" class="secondary compact-button" data-withdraw="${escapeHtml(person.name)}" aria-label="${text('account.household.withdraw_name', { name: person.name })}">${text('account.household.withdraw')}</button></li>`).join('')}</ul>` : emptyState(t('account.household.none'))}
         <form method="post" class="stacked-form narrow-form" data-household novalidate>${accountField({ id: 'household-name', label: t('account.household.name'), hint: t('account.household.hint'), attributes: 'type="text" name="name" required maxlength="32" autocomplete="off" spellcheck="false"' })}<button type="submit" class="secondary">${text('account.household.add')}</button>${FORM_FEEDBACK}</form></section>`;
     finish(root);
     if (typeof quickStart !== 'undefined') quickStart.settings($('[data-tour-settings]', root));
     keyboardNavigation.settings($('#keyboard-navigation', root));
     loadAccountAvatars($('[data-account-avatars]', root));
+    loadHandovers($('#handover-reviews', root));
     const locale = $('#language', root);
     locale.addEventListener('change', () => {
       $('.language-choice > .locale-flag', root).lang = locale.value;
@@ -77,6 +144,54 @@
   // --- How the player hears of what ------------------------------------------
 
   const CHANNELS = ['inApp', 'sound', 'browser', 'email', 'sms'];
+
+  // Column choices are saved independently of this device's permission. Never
+  // request it from a bulk action or include mandatory in-game rows in counts.
+  function channelColumns() {
+    return `<fieldset class="channel-columns">
+      <legend>${escapeHtml(t('account.notify.columns'))}</legend>
+      <div>${CHANNELS.map(channel => `<label><input type="checkbox" data-column="${channel}" disabled>
+        <span>${escapeHtml(t('account.notify.' + channel))}</span><small></small></label>`).join('')}</div>
+      <p class="field-hint">${escapeHtml(t('account.notify.columns_hint'))}</p>${FORM_FEEDBACK}
+    </fieldset>`;
+  }
+
+  function wireChannelColumns(root, rows, locked, save) {
+    const group = $('.channel-columns',root);
+    const controls = $$('[data-column]',group);
+    let pending = false;
+    function sync() {
+      for (const input of controls) {
+        const channel = input.dataset.column;
+        const eligible = rows().filter(row => channel !== 'inApp' || !row.mandatory);
+        const selected = eligible.filter(row=>row[channel]).length;
+        input.checked = !!selected && selected === eligible.length;
+        input.indeterminate = !!selected && !input.checked;
+        input.disabled = pending || !!meta('staff-view') || !eligible.length || locked(channel);
+        $('small',input.parentElement).textContent = selected + '/' + eligible.length;
+      }
+    }
+    for (const input of controls) input.addEventListener('change',async()=>{
+      if (pending || input.disabled) return;
+      const change = { channel:input.dataset.column, enabled:input.checked };
+      const focused = document.activeElement === input;
+      pending = true;
+      group.setAttribute('aria-busy','true');
+      controls.forEach(other=>{other.disabled=true;});
+      try {
+        await save(change);
+        feedback(group,t('account.saved'));
+      } catch(error) { feedback(group,error.message,true); }
+      finally {
+        pending = false;
+        group.removeAttribute('aria-busy');
+        sync();
+        if (focused && document.activeElement === document.body && !input.disabled) input.focus({preventScroll:true});
+      }
+    });
+    sync();
+    return sync;
+  }
 
   const notificationPresets = ['default', 'standard', 'essentials', 'balanced', 'everything', 'quiet'];
 
@@ -148,27 +263,39 @@
     const text = key => escapeHtml(t(key));
     const toggle = (name, label) => switchRow({ label: t(label), data: { alert: name } });
     const compact = panel.hasAttribute('data-browser-compact');
-    const master = toggle('enabled', 'account.browser.enable');
-    const status = '<p class="field-hint" data-device-status role="status"></p>';
-    const heading = compact ? `<div class="browser-bar">${master}${status}</div>` : `<h2>${text('account.browser.title')}</h2>`;
-    panel.innerHTML = `${heading}
-      <p class="field-hint">${text('account.browser.hint')} <a href="/notifications?tab=choices">${text('account.browser.types')}</a></p>
-      ${compact ? `<details class="browser-details"><summary>${text('account.browser.options')}</summary>` : status + master}
+    panel.innerHTML = `<div class="browser-bar">
+      <div class="browser-heading">
+        <span class="browser-emblem">${icon('alerts')}</span>
+        <div><h2>${text('account.browser.title')}</h2><p id="device-status" data-device-status role="status"></p></div>
+      </div>
+      <div class="browser-actions">
+        <label class="browser-master"><input type="checkbox" role="switch" data-alert="enabled" aria-label="${text('account.browser.enable')}" aria-describedby="device-status"><span></span></label>
+        <button type="button" class="compact-button" data-device-request>${text('account.browser.request')}</button>
+        <button type="button" class="secondary compact-button" data-device-test aria-describedby="device-status">${icon('m-transport')}${text('account.browser.test')}</button>
+      </div>
+    </div>
+    ${FORM_FEEDBACK}
+    <details class="browser-details"${compact ? '' : ' open'}>
+      <summary>${icon('adjust-output')}${text('account.browser.options')}${icon('chevron')}</summary>
       <div class="browser-options">
-        ${toggle('backgroundOnly', 'account.browser.background')}
-        ${toggle('showPreview', 'account.browser.preview')}
-        ${toggle('silent', 'account.browser.silent')}
-        <label>${text('account.notify.priority')}<select data-alert="minPriority">
-          ${[1,2,3,4,5].map(n => `<option value="${n}">${text('account.notify.priority_' + n)}</option>`).join('')}
-        </select></label>
-        <label>${text('account.browser.cooldown')}<input data-alert="cooldownSeconds" type="number" max="3600" step="1" required></label>
+        <div class="browser-switches">
+          ${toggle('backgroundOnly', 'account.browser.background')}
+          ${toggle('showPreview', 'account.browser.preview')}
+          ${toggle('silent', 'account.browser.silent')}
+        </div>
+        <div class="browser-frequency">
+          <label>${text('account.notify.priority')}<select data-alert="minPriority">
+            ${[1,2,3,4,5].map(n => `<option value="${n}">${text('account.notify.priority_' + n)}</option>`).join('')}
+          </select></label>
+          <label>${text('account.browser.cooldown')}<input data-alert="cooldownSeconds" type="number" max="3600" step="1" required></label>
+        </div>
       </div>
       <p class="field-hint" data-alert-policy></p>
-      <div class="button-row">
-        <button type="button" class="secondary compact-button" data-device-request>${text('account.browser.request')}</button>
-        <button type="button" class="secondary compact-button" data-device-test>${text('account.browser.test')}</button>
-        <button type="button" class="secondary compact-button" data-prompt-reset>${text('account.browser.reset')}</button>
-      </div>${compact ? '</details>' : ''}${FORM_FEEDBACK}`;
+      <button type="button" class="link-button" data-prompt-reset>${text('account.browser.reset')}</button>
+    </details>
+    <div class="browser-type-link"><p class="field-hint">${text('account.browser.hint')}</p>
+      <a href="/notifications?tab=choices">${text('account.browser.types')}${icon('chevron')}</a>
+    </div>`;
     const controls = $$('[data-alert]', panel);
     const request = $('[data-device-request]', panel);
     const test = $('[data-device-test]', panel);
@@ -176,7 +303,11 @@
     let busy = false;
     function paint() {
       const permission = browserAlerts.permission();
-      $('[data-device-status]', panel).textContent = current.allowed ? t(`account.browser.${permission}`) : t('account.browser.disabled');
+      const ready = current.allowed && current.enabled && permission === 'granted';
+      panel.dataset.alertStatus = !current.allowed || ['denied','unsupported'].includes(permission) ? 'blocked' : ready ? 'ready' : 'off';
+      $('[data-device-status]', panel).textContent = !current.allowed ? t('account.browser.disabled')
+        : !current.enabled && panel.dataset.alertStatus !== 'blocked' ? t('account.browser.off')
+        : t(`account.browser.${permission}`);
       const policy = current.allowed ? [t('account.browser.policy', {
         priority: t('account.notify.priority_' + current.priorityFloor), seconds: current.minCooldownSeconds
       }), !current.previewAllowed && t('account.browser.private'), !current.promptAllowed && t('account.browser.no_prompt')] : [t('account.browser.disabled')];
@@ -199,8 +330,9 @@
           }
         }
       }
-      request.hidden = !current.enabled || permission !== 'default';
-      if (compact && !request.hidden) $('.browser-details', panel).open = true;
+      request.hidden = !current.enabled || permission !== 'default' || !current.allowed;
+      test.hidden = !request.hidden;
+      $('.browser-master span', panel).textContent = t(current.enabled ? 'account.browser.on' : 'account.browser.stopped');
       reset.hidden = !current.promptDismissed;
       request.disabled = busy || !current.allowed;
       reset.disabled = busy || !current.allowed || !current.promptAllowed;
@@ -220,6 +352,9 @@
       for (const input of [...controls, request, reset, test]) input.disabled = true;
       try {
         if (control === test) {
+          test.dataset.pending = 'true';
+          test.setAttribute('aria-busy','true');
+          feedback(panel, t('account.loading'));
           const sent = await browserAlerts.test();
           return feedback(panel, t(sent ? 'account.browser.sent' : 'account.browser.failed'), !sent);
         }
@@ -236,6 +371,10 @@
       } catch (error) {
         feedback(panel, error.message, true);
       } finally {
+        if (control === test) {
+          delete test.dataset.pending;
+          test.removeAttribute('aria-busy');
+        }
         busy = false;
         paint();
         if (document.activeElement === document.body && panel.contains(focused)) {
@@ -281,7 +420,7 @@
         </fieldset>
         <p role="status" data-current-preset></p>
         <div class="button-row"><button type="button" class="primary" data-apply-preset disabled>${text('account.notify.preset.apply')}</button></div>
-      </section><p class="field-hint">${text('account.notify.email_hint')} <a href="/account/privacy#messages">${text('page.account.privacy')}</a></p>${groups.map((group) => `<section class="panel">${dataTable({
+      </section><p class="field-hint">${text('account.notify.email_hint')} <a href="/account/privacy#messages">${text('page.account.privacy')}</a></p>${channelColumns()}${groups.map((group) => `<section class="panel">${dataTable({
       caption: texts[`account.notify.group.${group}`] || pretty(group),
       columns: [
         { label: t('account.notify.kind'), html: (type) => `${escapeHtml(nameOf(type))}${type.mandatory ? ` <small>${text('account.notify.mandatory')}</small>` : ''}` },
@@ -296,7 +435,9 @@
     let savingType = false;
     let browserAllowed = false;
     const browserTypes = $$('input[data-channel="browser"]', root);
+    let syncColumns;
     function syncBrowserTypes() {
+      syncColumns?.();
       for (const input of browserTypes) input.disabled = !browserAllowed || savingType;
     }
     syncBrowserTypes();
@@ -320,6 +461,7 @@
     const save = async (type, change) => {
       const controls = $$('input, select', root).filter((control) => !control.disabled && !control.hasAttribute('data-popup') && !control.hasAttribute('data-alert'));
       savingType = true;
+      syncColumns();
       controls.forEach((control) => { control.disabled = true; });
       apply.disabled = true;
       try {
@@ -339,6 +481,7 @@
         apply.disabled = !selected() || selected() === active;
       }
     };
+    syncColumns = wireChannelColumns(root, () => types, channel => savingType || (channel === 'browser' && !browserAllowed), change => save(null,change));
     apply.addEventListener('click', () => withButtonLock(apply, async () => {
       const preset = selected();
       if (!preset || preset === active) return;

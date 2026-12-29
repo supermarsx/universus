@@ -474,7 +474,7 @@
   /** Tabs that load their panel when it is first opened. `?tab=` names one. */
   function tabbedView(root, label, entries, query = {}) {
     const allowed = entries.filter(({ needs = [] }) => !needs.length || needs.some(can));
-    const wanted = new URLSearchParams(window.location.search).get('tab');
+    const wanted = staffAddress().searchParams.get('tab');
     const first = Math.max(0, allowed.findIndex(({ name }) => name === wanted));
     root.innerHTML = `<div class="tabs" role="tablist" aria-label="${escapeHtml(label)}">${allowed.map(({ name, title }, index) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${index === first}">${escapeHtml(title)}</button>`).join('')}</div>${allowed.map(({ name }, index) => `<div role="tabpanel" id="panel-${name}" aria-labelledby="tab-${name}" tabindex="-1"${index === first ? '' : ' hidden'}></div>`).join('')}`;
     const loaded = new Set();
@@ -487,10 +487,10 @@
     };
     wireTabs($('[role="tablist"]', root), (tab) => {
       const name = tab.id.slice(4);
-      const address = new URL(window.location.href);
+      const address = staffAddress();
       address.search = new URLSearchParams(query);
       address.searchParams.set('tab', name);
-      history.replaceState(history.state, '', address);
+      replaceStaffAddress(address);
       open(name);
     });
     if (allowed.length) open(allowed[first].name);

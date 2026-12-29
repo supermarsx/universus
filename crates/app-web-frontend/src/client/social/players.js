@@ -171,8 +171,8 @@
       const wornLabels = cosmetics.filter(item => item.kind !== 'badge');
       root.innerHTML = `
         <section class="panel player-head">${profilePicture(cosmetics)}<div><h2>${playerName(player.username)}${player.staffBadge ? ' ' + chatBadge(player.staffBadge) : ''}<span data-profile-flag>${profileFlag(player.flag)}</span></h2><p class="profile-rank">${escapeHtml(t('page.leaderboard'))} · ${profileRank(player, 'total')}${profileViewCount(player)}</p>${awards.length ? `<div class="profile-awards">${awards.join('')}</div>` : ''}<p>${player.alliance ? allianceLink(player.alliance.id, player.alliance.tag, player.alliance.name) : escapeHtml(t('social.no_alliance'))}</p>${wornLabels.length ? `<ul class="chip-row" aria-label="${escapeHtml(t('social.profile.wears'))}">${wornLabels.map((item) => `<li>${rarityChip(item.rarity)} ${escapeHtml(cosmeticName(item))}</li>`).join('')}</ul>` : ''}</div>
-          <div class="button-row">${isMe && player.viewVisibility && !meta('staff-view') ? `<button type="button" class="secondary compact-button" data-visibility>${icon('privacy')}${escapeHtml(t('social.profile.visibility'))}</button>` : ''}${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button><button type="button" class="secondary" data-report>${escapeHtml(t('social.report.name'))}</button>`}${!isMe && me.reviewTools ? staffReview.control(me, Number(player.id)) : ''}</div></section>
-        ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio aria-controls="profile-editor">${escapeHtml(t('social.profile.edit_bio'))}</button>` : `<button type="button" class="secondary compact-button" data-report-bio>${escapeHtml(t('social.report.bio_action'))}</button>`)}
+          <div class="button-row">${isMe && player.viewVisibility && !meta('staff-view') ? `<button type="button" class="secondary compact-button" data-visibility>${icon('privacy')}${escapeHtml(t('social.profile.visibility'))}</button>` : ''}${isMe ? `<a class="button secondary" href="/achievements?tab=badges">${escapeHtml(t('social.profile.choose_badges'))}</a>` : `<a class="button" href="/messages?to=${id(player.username)}">${escapeHtml(t('social.profile.write'))}</a><button type="button" class="secondary" data-block>${escapeHtml(block ? t('social.block.edit', { scope: Object.fromEntries(BLOCK_SCOPES())[block.scope] }) : t('social.block.open'))}</button>${reportFlag(t('social.report.name'))}`}${!isMe && me.reviewTools ? staffReview.control(me, Number(player.id)) : ''}</div></section>
+        ${isMe || player.bio ? `<section class="panel community-panel">${panelHead(t('social.profile.bio'), null, isMe ? `<button type="button" class="secondary compact-button" data-edit-bio aria-controls="profile-editor">${escapeHtml(t('social.profile.edit_bio'))}</button>` : reportFlag(t('social.report.bio_action'), 'data-report-bio'))}
           <div class="community-output" data-bio>${player.bio ? communityText(player.bio, true) : emptyState(t('social.profile.empty_bio'))}</div>${isMe ? '<form id="profile-editor" method="post" hidden novalidate></form>' : ''}</section>` : ''}
         <div data-relationships></div>
         ${isMe ? '' : profileReports(player.spyReports)}
@@ -314,14 +314,14 @@
     const claim = t('social.check_in.claim');
     return `<section class="panel daily-steps"><div class="panel-heading">
       <h2>${escapeHtml(t('commerce.ledger_kind.daily_check_in'))}</h2>
-      <span class="daily-count" role="status">${claimed} / ${steps.length}</span></div>
+      <span class="daily-count" role="status">${claimed} / ${steps.length}</span>
+      <small class="field-hint">${escapeHtml(t('social.check_in.reset'))}</small></div>
       <ol>${steps.map((step, index) => `<li${step.done ? ' class="is-claimed"' : ''}>
         <span class="daily-index" aria-hidden="true">${step.done ? icon('check') : index + 1}</span>
         <div><a href="${step.href}">${escapeHtml(step.name)}</a><div class="daily-reward">${step.reward}</div></div>
         ${step.done ? statusChip(t('social.check_in.done'), 'good')
           : `<button type="button" class="compact-button" ${step.action} aria-label="${escapeHtml(claim + ' · ' + step.name)}">${escapeHtml(claim)}</button>`}
-      </li>`).join('')}</ol>
-      <small class="field-hint">${escapeHtml(t('social.check_in.reset'))}</small></section>`;
+      </li>`).join('')}</ol></section>`;
   }
 
   function showCheckIn(root) {

@@ -34,7 +34,7 @@ pub fn router() -> Router<AppState> {
 // The player web process also runs on the shared proxy network, where its
 // metrics listener is disabled. Publish only this fixed snapshot during the
 // existing internal policy poll. Telemetry never drives enforcement or access.
-type Snapshot = (std::time::Instant, [u64; 5]);
+type Snapshot = (std::time::Instant, [u64; 8]);
 static LAST: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
 static REPORTS: platform_observability::metrics::Counter =
     platform_observability::metrics::Counter::new(
@@ -43,9 +43,9 @@ static REPORTS: platform_observability::metrics::Counter =
         &[],
     );
 
-fn parse_counts(raw: &str) -> Option<[u64; 5]> {
+fn parse_counts(raw: &str) -> Option<[u64; 8]> {
     let mut fields = raw.split(',');
-    let mut counts = [0; 5];
+    let mut counts = [0; 8];
     for count in &mut counts {
         *count = fields.next()?.parse().ok()?;
     }
@@ -53,10 +53,11 @@ fn parse_counts(raw: &str) -> Option<[u64; 5]> {
 }
 
 pub(crate) fn scanner_counts() -> Option<serde_json::Value> {
-    let (at, [path, agent, anonymous, denied, blocks]) = (*LAST.lock().ok()?)?;
+    let (at, [path, agent, anonymous, denied, blocks, unusual, geo, trusted]) =
+        (*LAST.lock().ok()?)?;
     (at.elapsed().as_secs() < 90).then(|| {
         json!({
-            "path":path, "agent":agent, "anonymous":anonymous, "denied":denied, "blocks":blocks
+            "path":path, "agent":agent, "anonymous":anonymous, "denied":denied, "blocks":blocks,"unusual":unusual,"geo":geo,"trusted":trusted!=0
         })
     })
 }
@@ -133,14 +134,17 @@ pub async fn sign_out_elsewhere(router: &ShardRouter) -> Result<(), StaffError> 
 
 #[test]
 fn aggregate_snapshot_is_exact_and_expires() {
-    assert_eq!(parse_counts("1,2,3,4,5"), Some([1, 2, 3, 4, 5]));
+    assert_eq!(
+        parse_counts("1,2,3,4,5,6,7,1"),
+        Some([1, 2, 3, 4, 5, 6, 7, 1])
+    );
     for bad in ["1,2,3,4", "1,2,3,4,5,6", "1,-2,3,4,5", "1,2,3,4,agent"] {
         assert!(parse_counts(bad).is_none());
     }
     let now = std::time::Instant::now();
-    *LAST.lock().unwrap() = Some((now, [1, 2, 3, 4, 5]));
+    *LAST.lock().unwrap() = Some((now, [1, 2, 3, 4, 5, 6, 7, 1]));
     assert_eq!(scanner_counts().unwrap()["blocks"], 5);
-    *LAST.lock().unwrap() = Some((now - std::time::Duration::from_secs(91), [0; 5]));
+    *LAST.lock().unwrap() = Some((now - std::time::Duration::from_secs(91), [0; 8]));
     assert!(scanner_counts().is_none());
     *LAST.lock().unwrap() = None;
 }

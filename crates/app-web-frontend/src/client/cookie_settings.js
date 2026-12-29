@@ -40,11 +40,14 @@
         [`cookie:${prefix}universus_daytime`, ['preference', 'shell.cookie.daytime']]
       ]),
       ['sessionStorage:universus.staff-view-tab', ['required', 'shell.cookie.staff']],
+      ['localStorage:universus.device-security', ['preference', 'account.device.title']],
+      ['localStorage:universus.last-input', ['required', 'account.device.logout']],
       ['sessionStorage:universus.shop-return', ['required', 'page.shop']],
       ['sessionStorage:universus.page-again', ['required', 'shell.cookie.retry']],
       ['sessionStorage:universus.language', ['preference', 'shell.language.label']],
       ['sessionStorage:universus.language-synced', ['preference', 'shell.cookie.sync']],
       ['sessionStorage:universus.language-change', ['preference', 'shell.cookie.resume']],
+      ['sessionStorage:universus.quick-start', ['preference', 'shell.tour.title']],
       ['sessionStorage:universus.homeworld', ['preference', 'shell.cookie.map']],
       ['sessionStorage:universus.colony', ['preference', 'shell.cookie.colony']]
     ]);

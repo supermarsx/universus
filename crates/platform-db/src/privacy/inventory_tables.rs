@@ -786,6 +786,14 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         )])
         .months(Category::GameHistory, "created_at")
         .codes(&["kind", "command_id"]),
+    table("fair_play_transfers", "Direct transports and outstanding repayments.")
+        .people(&["user_id", "recipient_id"])
+        .query("directTransfers", "SELECT to_jsonb(t) - ARRAY['user_id','recipient_id','observed']
+            || jsonb_build_object('sent',user_id=$1) FROM fair_play_transfers t
+            WHERE $1 IN (user_id,recipient_id) ORDER BY delivered_at,fleet_id")
+        .erase(&[Erase::Delete("user_id=$1 OR recipient_id=$1")])
+        .months_if(Category::GameHistory, "delivered_at", "loan_cents=0 AND return_by < now() AND delivered_at < now() - INTERVAL '7 days'")
+        .codes(&["fleet_id", "direction", "observed"]),
     table("market_listings", "Offers and trades.")
         .people(&["seller_id", "buyer_id"])
         .query(
@@ -1014,6 +1022,12 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("phalanxScans", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .months(Category::GameHistory, "scanned_at"),
+    table("player_sitting","Consent to perform defensive actions while another player is away.")
+        .people(&["owner_id","sitter_id"])
+        .personal(&["token_hash"])
+        .rows("sitting","owner_id=$1 OR sitter_id=$1",&["token_hash"])
+        .erase(&[Erase::Delete("owner_id=$1 OR sitter_id=$1")])
+        .account(),
     table("planet_relocations", "Planet moves used for the account limit and cooldown.")
         .people(&["user_id"])
         .rows("planetRelocations", MINE, &[])
@@ -1502,11 +1516,26 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         ])
         .months_if(Category::Moderation, "closed_at", "status = 'closed'")
         .codes(&["subject_kind", "subject_id", "status", "decision"]),
+    table("handover_reviews", "Verified requests for a review of gameplay assets and consent withdrawals.")
+        .people(&["owner_id", "recipient_id", "revoked_by"])
+        .query("handoverReviews","SELECT to_jsonb(h) - ARRAY['owner_id','recipient_id','owner_epoch','recipient_epoch','revoked_by']
+                || jsonb_build_object('sent',owner_id=$1,'withdrew',revoked_by=$1)
+                FROM handover_reviews h WHERE $1 IN (owner_id,recipient_id) ORDER BY id")
+        .erase(&[Erase::Delete("owner_id=$1 OR recipient_id=$1")])
+        .account()
+        .codes(&["case_id", "owner_epoch", "recipient_epoch"]),
     table("support_cases", "Private support requests, declarations and staff replies.")
-        .people(&["user_id"])
-        .personal(&["order_id", "full_name", "confirmation_email", "contract", "details", "response"])
-        .rows("supportCases", MINE, &[])
-        .erase(&[Erase::Delete(MINE)])
+        .people(&["user_id", "excluded_reviewers", "reviewed_by"])
+        .personal(&["order_id", "full_name", "confirmation_email", "contract", "details", "response", "moderator_name", "related_case_id"])
+        .rows("supportCases", MINE, &["excluded_reviewers", "reviewed_by"])
+        .erase(&[
+            Erase::Delete(MINE),
+            Erase::Change(
+                "moderator_name=CASE WHEN $1=ANY(excluded_reviewers) THEN '[removed]' ELSE moderator_name END,
+                 excluded_reviewers=array_remove(excluded_reviewers,$1), reviewed_by=array_remove(reviewed_by,$1)",
+                "$1=ANY(excluded_reviewers) OR $1=ANY(reviewed_by)",
+            ),
+        ])
         .account()
         .codes(&["category", "subject", "status"]),
     table("profile_daily_visits", "One counter increment per visitor and profile per UTC day.")
@@ -1535,6 +1564,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::Delete(MINE)])
         .months(Category::Moderation, "added_at")
         .codes(&["tag_name", "tag_category", "tag_color"]),
+    table("universe_antiabuse_rule_versions", "Local rules against cheating.").staff(&["changed_by"])
+        .codes(&["rule_key", "mode", "action", "params", "reason"]),
     table("antiabuse_rule_versions", "The rules against cheating.").staff(&["changed_by"])
         .codes(&["rule_key", "mode", "action", "params", "reason"]),
     table("antiabuse_scan_state", "How far the checks have come.")
@@ -1688,7 +1719,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .erase(&[Erase::With("users")])
         .account()
         .codes(&["source"]),
-    table("promotion_attempts", "Wrong codes, against guessing.")
+    table("promotion_attempts", "Code attempts, rate limiting and temporary shop code locks.")
         .people(&["user_id"])
         .rows("promotionAttempts", MINE, &[])
         .erase(&[Erase::With("users")])
@@ -1825,7 +1856,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["code", "category", "effect_group", "effects"]),
     table("promotion_codes", "Discount codes.").staff(&["created_by"])
         .codes(&["code", "kind", "area", "currency", "items", "reward_code", "description", "max_uses_per_player"]),
-    table("promotion_settings", "Limits for codes."),
+    table("promotion_settings", "Limits for codes.").codes(&["new_account_days"]),
     table("shop_sales", "Sales.").staff(&["created_by"])
         .codes(&["target_kind", "target_code", "currency"]),
     table("shop_bundles", NOT_IN_USE)
@@ -1842,6 +1873,8 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["promo_code", "name", "description", "promotion_type", "applicable_items", "max_uses_per_user", "banner_image_url"]),
     table("shop_revenue_analytics", NOT_IN_USE)
         .codes(&["most_popular_item", "revenue_by_category"]),
+    table("cosmetic_sales", "Total sales per universe and cosmetic, without players.")
+        .codes(&["item_code"]),
     table("cosmetics", "The list of looks.")
         .codes(&["code", "kind", "rarity", "name", "description", "style", "target"]),
     table("matrix_levels", "The levels of the Matrix event.")

@@ -40,6 +40,7 @@
     notices.start();
     takeFirstAnswers();
     wireAuthentication();
+    siteContent.start();
     shell.start();
     if ($('#resource-bar')) startForecasts();
     // The short script of the pages without a session has none.

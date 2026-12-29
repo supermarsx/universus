@@ -466,3 +466,114 @@ async fn staff_say_which_groups_give_which_role() {
         .unwrap();
     assert_eq!(map, None);
 }
+
+#[tokio::test]
+async fn branding_is_global_and_needs_a_real_superadmin() {
+    let site = Site::open().await;
+    let boss = site.staff("Boss", "superadmin").await;
+    let other = site.staff("Second", "game_master").await;
+    let set = |id: &str, key: &str, value: &str| command(id, json!({"key": key, "value": value}));
+    let patch = "PATCH /api/admin/settings";
+    let blank = site.database.branding().await.unwrap();
+    assert_eq!(
+        blank,
+        json!({"name":"","logo":"","accent":"","theme":"","css":"","js":"","cache_seconds":20,"blocks":[]})
+    );
+    let published = json!({"id":"first","title":"Welcome","text":"Example","image":"","alt":"","action":"Open","link":"/overview","page":"*","position":"top","locale":"","start":"","end":"","enabled":true,"universe":0});
+    let mut draft = published.clone();
+    draft["id"] = json!("draft");
+    draft["enabled"] = json!(false);
+    let list = json!([published, draft]).to_string();
+    assert_eq!(
+        site.call(patch, &other, set("cms-deny", "content.blocks", &list))
+            .await
+            .0,
+        403
+    );
+    let (status, reply) = site
+        .call(patch, &boss, set("cms-apply", "content.blocks", &list))
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(
+        site.database.branding().await.unwrap()["blocks"],
+        json!([published])
+    );
+    assert_eq!(
+        site.call(
+            "POST /api/admin/settings/reset",
+            &boss,
+            command("cms-reset", json!({"category":"content"}))
+        )
+        .await
+        .0,
+        200
+    );
+    let (status, response) = site
+        .call(
+            "GET /api/admin/settings?category=branding",
+            &boss,
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(
+        response["data"]["brandingJsAllowed"],
+        platform_db::branding_js_allowed()
+    );
+    assert_eq!(response["data"]["settings"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        site.call(patch, &other, set("brand-1", "branding.name", "Other"))
+            .await
+            .0,
+        403
+    );
+    assert!(matches!(
+        site.database
+            .set_setting("branding.name", "Legacy", 1, None)
+            .await,
+        Err(platform_db::SettingChangeError::NotEditable)
+    ));
+    for (key, value) in [
+        ("branding.name", "<strong>"),
+        ("branding.accent", "#345"),
+        ("branding.theme", "matrix-complete"),
+        ("branding.logo", "https://example.test/x.jpg"),
+        ("branding.css", "body{background:url(//example.test/x);}"),
+    ] {
+        let (status, reply) = site.call(patch, &boss, set(key, key, value)).await;
+        assert_eq!(status, 400, "{reply}");
+    }
+    let (status, reply) = site
+        .call(patch, &boss, set("brand-2", "branding.name", "Astra"))
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    let css = ".logo{color:#abcdef;}".repeat(150);
+    let (status, reply) = site
+        .call(patch, &boss, set("brand-3", "branding.css", &css))
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    let (status, reply) = site
+        .call(patch, &boss, set("brand-4", "branding.js", "void 0"))
+        .await;
+    assert_eq!(
+        status,
+        if platform_db::branding_js_allowed() {
+            200
+        } else {
+            400
+        },
+        "{reply}"
+    );
+    let result = site.database.branding().await.unwrap();
+    assert_eq!(result["name"], "Astra");
+    assert_eq!(result["css"], css);
+    let (status, reply) = site
+        .call(
+            "POST /api/admin/settings/reset",
+            &boss,
+            command("brand-reset", json!({"category":"branding"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(site.database.branding().await.unwrap(), blank);
+}

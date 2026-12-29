@@ -11,6 +11,8 @@ use game_fleet::{FleetPlanningConfig, MovementSettings};
 use game_moon::mechanics::MoonRules;
 use tokio_postgres::{error::SqlState, GenericClient, Row, Transaction};
 
+mod branding;
+pub use branding::branding_js_allowed;
 mod funding;
 pub(crate) use funding::load as load_funding_settings;
 pub use funding::{FundingLink, FundingSettings};
@@ -518,6 +520,7 @@ impl BalanceValues {
 /// What a setting accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SettingRule {
+    fair_exceptions: bool,
     data_type: String,
     chat_filter: bool,
     notification_preset: bool,
@@ -567,6 +570,7 @@ impl SettingRule {
         };
         Ok(Self {
             data_type: row.get("data_type"),
+            fair_exceptions: row.get::<_, &str>("parameter_key") == "fair_play.exceptions",
             chat_filter: matches!(
                 row.get::<_, &str>("parameter_key"),
                 "chat.filter_action" | "chat.blocked_words"
@@ -614,6 +618,19 @@ impl SettingRule {
                 "false" | "0" => Ok("false".to_string()),
                 _ => Err("must be true or false".to_string()),
             },
+            "string" if self.fair_exceptions => {
+                if value.trim().is_empty() {
+                    return Ok(String::new());
+                }
+                let mut entries: Vec<_> = value.split(',').map(str::trim).collect();
+                if value.len()>MAX_TEXT_LENGTH || !entries.iter().all(|item|{
+                    let parts=item.split(':').collect::<Vec<_>>();
+                    matches!(parts.as_slice(),[rule,user,date] if matches!(*rule,"bash"|"transfer"|"language") && user.parse::<i32>().is_ok_and(|n|n>=0 && n.to_string()==*user) && valid_bonus_day(date))
+                }){return Err("Use rule:playerID:YYYY-MM-DD, separated by commas".into());}
+                entries.sort_unstable();
+                entries.dedup();
+                Ok(entries.join(","))
+            }
             "string" if self.chat_filter => game_chat::FilterAction::parse(value)
                 .map(|_| value.to_string())
                 .ok_or_else(|| "use hide, refuse or report".to_string()),
@@ -796,6 +813,16 @@ pub(crate) enum SettingChange<'a> {
     Reset,
 }
 
+pub struct AiPolicy {
+    pub help_model: String,
+    pub help_timeout: i64,
+    pub review_enabled: bool,
+    pub review_model: String,
+    pub review_limit: i64,
+    pub review_tokens: i64,
+    pub review_timeout: i64,
+}
+
 impl Database {
     /// The rule settings in force, for an operation without a transaction.
     pub async fn balance_settings(&self) -> Result<BalanceSettings, SettingsError> {
@@ -816,7 +843,27 @@ impl Database {
         read_settings(&**client, category, None).await
     }
 
-    /// The settings players may see. No secret is among them.
+    /// Live limits for the two operator-configured providers.
+    pub async fn ai_policy(&self) -> Result<AiPolicy, SettingChangeError> {
+        let rows = self.settings(Some("ai")).await?;
+        let text = |key: &str| {
+            rows.iter()
+                .find(|r| r.key == key)
+                .and_then(|r| r.value.clone())
+                .unwrap_or_default()
+        };
+        let number = |key: &str| text(key).parse::<i64>().unwrap_or(1);
+        Ok(AiPolicy {
+            help_model: text("ai.help_model"),
+            help_timeout: number("ai.help_timeout"),
+            review_enabled: text("ai.review_enabled") == "true",
+            review_model: text("ai.review_model"),
+            review_limit: number("ai.review_limit"),
+            review_tokens: number("ai.review_tokens"),
+            review_timeout: number("ai.review_timeout"),
+        })
+    }
+
     pub async fn public_settings(&self) -> Result<Vec<SettingRow>, SettingChangeError> {
         let mut settings = self.settings(None).await?;
         settings.retain(|setting| setting.is_public && !setting.is_secret);
@@ -976,6 +1023,12 @@ impl Database {
         changed_by: i32,
         reason: Option<&str>,
     ) -> Result<Vec<SettingRow>, SettingChangeError> {
+        // Branding requires an audited, interactive staff session.
+        if matches!(category, Some("branding" | "content"))
+            || key.is_some_and(|k| k.starts_with("branding.") || k.starts_with("content."))
+        {
+            return Err(SettingChangeError::NotEditable);
+        }
         let mut client = self.pool.get().await.map_err(change_database_error)?;
         let transaction = client.transaction().await.map_err(change_database_error)?;
         let settings =
@@ -1041,6 +1094,19 @@ pub(crate) async fn apply_setting_change(
         }
         change_one(transaction, row, &change, changed_by, reason).await?;
     }
+    if rows.iter().any(|row| {
+        row.get::<_, &str>("parameter_key")
+            .starts_with("flex_shop.")
+    }) && !transaction
+        .query_one("SELECT valid_flex_settings()", &[])
+        .await
+        .map_err(change_database_error)?
+        .get::<_, bool>(0)
+    {
+        return Err(SettingChangeError::Invalid(
+            "Shop minimum cannot exceed maximum in any universe".into(),
+        ));
+    }
     if rows
         .iter()
         .any(|row| row.get::<_, &str>("parameter_key").starts_with("funding."))
@@ -1098,7 +1164,31 @@ async fn change_one(
         SettingChange::Set(value) => ("set", *value),
         SettingChange::Reset => ("reset", default_value.as_str()),
     };
-    let new_value = rule.accept(wanted).map_err(refused)?;
+    let new_value = if key.starts_with("branding.") || key == "content.blocks" {
+        branding::validate(&key, wanted)
+    } else {
+        rule.accept(wanted)
+    }
+    .map_err(refused)?;
+    if matches!(key.as_str(), "ai.review_model" | "ai.help_model")
+        && (new_value.len() > 120
+            || !new_value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-:_/".contains(&b)))
+    {
+        return Err(refused("invalid model identifier".into()));
+    }
+    if key.starts_with("security.scanner_geo_")
+        && !new_value.is_empty()
+        && !new_value
+            .split(',')
+            .map(str::trim)
+            .all(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
+        return Err(refused(
+            "use comma-separated two-letter country codes".into(),
+        ));
+    }
     if key == "chat.floating_position" && !crate::CHAT_POSITIONS.contains(&new_value.as_str()) {
         return Err(refused("must be left or right".into()));
     }
@@ -1126,7 +1216,7 @@ async fn change_one(
         return Err(refused("must be an HTTPS URL".into()));
     }
     let old_value = row.get::<_, String>("current_value");
-    if rule.accept(&old_value).as_ref() == Ok(&new_value) {
+    if old_value == new_value || rule.accept(&old_value).as_ref() == Ok(&new_value) {
         return Ok(());
     }
     let parameter_id = row.get::<_, i32>("parameter_id");
@@ -1262,6 +1352,7 @@ mod tests {
     fn number(is_integer: bool, min: Option<i64>, max: Option<i64>) -> SettingRule {
         SettingRule {
             data_type: "number".to_string(),
+            fair_exceptions: false,
             chat_filter: false,
             paid_boosts: false,
             bonus_dates: false,

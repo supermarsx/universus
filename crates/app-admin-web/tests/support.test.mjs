@@ -74,10 +74,22 @@ test('support copy is available in all admin languages', () => {
     for (const key of [...Object.keys(topics), ...Object.values(topics).flat()]) {
       assert.ok(texts['configuration.support.kind.' + key], tag + ' ' + key);
     }
-    for (const key of 'category subject title note empty contract acknowledged updated answer required edit save state.open state.reviewing state.resolved state.declined kind.withdrawal kind.refund kind.nonconformity kind.privacy kind.other'.split(' ')) {
+    for (const key of 'category subject title note empty contract acknowledged updated answer required edit save state.open state.reviewing state.resolved state.declined kind.withdrawal kind.refund kind.nonconformity kind.privacy kind.other independent moderator_name related'.split(' ')) {
       assert.ok(texts['configuration.support.' + key], tag + ' ' + key);
     }
   }
+});
+
+test('staff can distinguish escalations from suggestions and inspect the submitted reference', async () => {
+  const rows = ['moderator_report','resolution_report','appeal','suggestion'].map((category,i) => ({
+    ...sample, id:i+1, category, subject:category, moderatorName:i===0?'<name>':'', relatedCaseId:i===1?52:null
+  }));
+  const panel={};
+  await fixture(['privacy:manage'],rows).supportList(panel,{id:7},'');
+  assert.match(panel.innerHTML,/configuration.support.related #52/);
+  assert.doesNotMatch(panel.innerHTML,/<name>/);
+  for (const id of ['1','2','3']) assert.equal(panel.actions.reply(id).text,'configuration.support.independent');
+  assert.equal(panel.actions.reply('4').text,'configuration.support.note');
 });
 
 test('staff distinguish queued receipts from withdrawals needing manual confirmation', async () => {
@@ -130,4 +142,17 @@ test('support topic filters follow the selected category locally, retain scope a
   category.change();
   assert.equal(subject.disabled, true);
   assert.deepEqual(visible(), [1, 2, 3, 4, 5, 6, 7]);
+});
+
+test('handover review distinguishes confirmed consent from a subsequent withdrawal', async () => {
+  const handover = { ownerId: 95, recipientId: 60, acceptedAt: 42, requestedAt: 32, expiresAt: 300, valid: true };
+  const panel = {};
+  const view = fixture(['privacy:manage'], [{ ...sample, handover }]);
+  await view.supportList(panel, { id: 7 }, 'open');
+  assert.match(panel.innerHTML, /configuration.support.consent/);
+  assert.match(panel.innerHTML, /#60/);
+  Object.assign(handover, { valid: false, revokedAt: 80, revokedBy: 60 });
+  await view.supportList(panel, { id: 7 }, 'open');
+  assert.match(panel.innerHTML, /configuration.support.withdrawn/);
+  assert.doesNotMatch(panel.innerHTML, /configuration.support.consent/);
 });

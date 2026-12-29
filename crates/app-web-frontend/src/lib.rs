@@ -25,6 +25,8 @@ use tower_http::services::ServeDir;
 use platform_auth::{AuthConfig, TrustedProxies};
 use platform_observability::Monitor;
 
+mod brand;
+mod branding;
 mod client;
 mod i18n;
 mod install;
@@ -37,6 +39,7 @@ mod objects;
 mod page_changes;
 mod pages;
 mod planet_images;
+mod player_paths;
 mod provider_sign_in;
 mod proxy;
 mod scanner;
@@ -300,6 +303,9 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .merge(install::routes())
         .merge(mcp_relay::routes())
         .merge(staff_view::routes())
+        .route("/branding/media/:file", get(branding::media))
+        .route("/branding/site.css", get(branding::css))
+        .route("/branding/site.js", get(branding::js))
         .merge(pages::help::routes())
         // Renews and asks like the admin pages do, which would differ otherwise.
         .fallback(get(pages::errors::unknown_page).layer(renew_session))
@@ -309,10 +315,13 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .layer(middleware::from_fn(move |request, next| {
             scanner::check(guard.clone(), request, next)
         }))
+        .layer(middleware::from_fn(branding::decorate))
+        .layer(Extension(branding::Cache::default()))
         .layer(Extension(shared))
         .layer(middleware::from_fn(move |request, next| {
             security::add_headers(https, captcha, request, next)
         }));
+    let site = player_paths::with_aliases(site);
     let Some(admin_site) = admin_site else {
         return site;
     };
@@ -578,7 +587,7 @@ mod tests {
                     .body(Body::empty())
                     .unwrap();
                 let status = test_router().oneshot(request).await.unwrap().status();
-                assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+                assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
             }
         }
     }

@@ -77,10 +77,7 @@ pub enum PromotionChange {
     /// Creates or replaces a code.
     Code(PromotionCodeInput),
     /// Creates a sale, or replaces the one with this number.
-    Sale {
-        id: Option<i64>,
-        sale: SaleInput,
-    },
+    Sale { id: Option<i64>, sale: SaleInput },
     /// Creates or replaces a cosmetic. Its kind never changes.
     Cosmetic(Cosmetic),
     /// Replaces the whole track.
@@ -90,11 +87,13 @@ pub enum PromotionChange {
     },
     AttemptLimit {
         per_hour: i32,
+        lock_threshold: Option<i32>,
+        lock_hours: Option<i32>,
+        max_lock_hours: Option<i32>,
+        new_account_days: Option<i32>,
     },
     /// Takes a cosmetic back and returns what was paid for it.
-    RefundCosmetic {
-        purchase_id: i64,
-    },
+    RefundCosmetic { purchase_id: i64 },
 }
 
 /// A purchase for Dark Matter, as staff see it.
@@ -200,7 +199,23 @@ impl PromotionChange {
             Self::Sale { id, sale } => save_sale(work, *id, sale).await,
             Self::Cosmetic(cosmetic) => save_cosmetic(work, cosmetic).await,
             Self::Matrix { sources, levels } => save_matrix(work, sources, levels).await,
-            Self::AttemptLimit { per_hour } => save_attempt_limit(work, *per_hour).await,
+            Self::AttemptLimit {
+                per_hour,
+                lock_threshold,
+                lock_hours,
+                max_lock_hours,
+                new_account_days,
+            } => {
+                save_attempt_limit(
+                    work,
+                    *per_hour,
+                    *lock_threshold,
+                    *lock_hours,
+                    *max_lock_hours,
+                    *new_account_days,
+                )
+                .await
+            }
             Self::RefundCosmetic { purchase_id } => refund(work, *purchase_id).await,
         }
     }
@@ -796,27 +811,40 @@ async fn save_matrix(
     Ok(Done::new(old, matrix_json(sources, levels)))
 }
 
-async fn save_attempt_limit(work: &Work<'_>, per_hour: i32) -> Result<Done, StaffError> {
-    if !(1..=100).contains(&per_hour) {
+async fn save_attempt_limit(
+    work: &Work<'_>,
+    per_hour: i32,
+    threshold: Option<i32>,
+    hours: Option<i32>,
+    cap: Option<i32>,
+    days: Option<i32>,
+) -> Result<Done, StaffError> {
+    let old = before(work,"SELECT shop_code_policy(NULL)-'lockedUntil' FROM promotion_settings WHERE id=$1 FOR UPDATE",&true).await?;
+    let setting = |wanted: Option<i32>, field: &str| {
+        wanted.unwrap_or_else(|| old[field].as_i64().unwrap_or(-1) as i32)
+    };
+    let threshold = setting(threshold, "lockThreshold");
+    let hours = setting(hours, "lockHours");
+    let cap = setting(cap, "maxLockHours");
+    let days = setting(days, "newAccountDays");
+    if !(1..=100).contains(&per_hour)
+        || !(1..=1000).contains(&threshold)
+        || !(1..=144).contains(&hours)
+        || !(hours..=144).contains(&cap)
+        || !(0..=365).contains(&days)
+    {
         return Err(StaffError::Invalid("attemptsPerHour"));
     }
-    let old = before(
-        work,
-        "SELECT to_jsonb(attempts_per_hour) FROM promotion_settings WHERE id = $1 FOR UPDATE",
-        &true,
-    )
-    .await?;
     work.transaction
         .execute(
-            "INSERT INTO promotion_settings (id, attempts_per_hour) VALUES (TRUE, $1)
-             ON CONFLICT (id) DO UPDATE SET attempts_per_hour = EXCLUDED.attempts_per_hour,
-                 updated_at = now()",
-            &[&per_hour],
+            "UPDATE promotion_settings SET attempts_per_hour=$1,lock_threshold=$2,lock_hours=$3,
+         max_lock_hours=$4,new_account_days=$5,updated_at=now() WHERE id=TRUE",
+            &[&per_hour, &threshold, &hours, &cap, &days],
         )
         .await?;
     Ok(Done::new(
-        json!({ "attemptsPerHour": old }),
-        json!({ "attemptsPerHour": per_hour }),
+        old,
+        json!({"attemptsPerHour":per_hour,"lockThreshold":threshold,"lockHours":hours,"maxLockHours":cap,"newAccountDays":days}),
     ))
 }
 
@@ -923,8 +951,8 @@ impl Database {
                 &[],
             )
             .await?;
-        let attempts: i32 = client
-            .query_one("SELECT attempts_per_hour FROM promotion_settings", &[])
+        let attempts: Value = client
+            .query_one("SELECT shop_code_policy(NULL)-'lockedUntil' ", &[])
             .await?
             .get(0);
         let list = |rows: &[tokio_postgres::Row]| -> Vec<Value> {
@@ -939,7 +967,8 @@ impl Database {
                 &read_sources(&**client).await.map_err(shop_error)?,
                 &read_levels(&**client).await.map_err(shop_error)?,
             ),
-            "attemptsPerHour": attempts,
+            "attemptsPerHour": attempts["attemptsPerHour"],
+            "codePolicy": attempts,
         }))
     }
 

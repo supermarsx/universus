@@ -161,7 +161,7 @@
         limits.edit > 0 ? action('mail-edit', t('social.messages.edit'), 'M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4') : '',
         limits.retract > 0 ? action('mail-retract', t('social.messages.retract'), 'M6 4v5h5M6 9a8 8 0 1 1-1 6M10 11l5 5m0-5-5 5') : '',
         action('delete', t('social.messages.delete'), 'M3 6h18M9 6V3h6v3m-9 0 1 15h10l1-15m-8 5v6m4-6v6'),
-        !isMine && isPlayer ? action('report', t('social.report.open'), 'M5 21V4q4-3 8 0t7 0v10q-3 3-7 0t-8 0') : '',
+        !isMine && isPlayer ? reportFlag(t('social.report.message_title')) : '',
         !isMine && other.player && other.name ? action('block', t('social.block.open'), 'M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0M6 6l12 12') : ''
       ].join('');
       const report = item.report && REPORT_PAGES[item.report.kind];
@@ -264,6 +264,7 @@
 
     wireTabs($('.tabs', root), (tab) => {
       root.dataset.tab = tab.dataset.tab;
+      playerPaths.select('tab', tab.dataset.tab, ['message', 'to']);
       const isBlocked = tab.dataset.tab === 'blocked';
       $('#panel-inbox', root).hidden = isBlocked;
       $('#panel-blocked', root).hidden = !isBlocked;

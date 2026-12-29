@@ -1608,3 +1608,270 @@ async fn specialist_surveyors_can_explore_and_bring_metal_home() {
         1
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bash_limit_serializes_competing_orders_and_preserves_replay() {
+    let world = World::create().await;
+    world.stock(world.attacker.planet_id, "cruiser = 10").await;
+    world.setting("fair_play.bash_enabled", "true").await;
+    world.setting("fair_play.bash_limit", "1").await;
+    let attack = |key| world.mission(key, "attack", "planet", &[("cruiser", 1)]);
+    let (one, two) = tokio::join!(
+        world.database.launch_fleet(attack("first")),
+        world.database.launch_fleet(attack("second"))
+    );
+    let (success, refused, key) = if one.is_ok() {
+        (one, two, "first")
+    } else {
+        (two, one, "second")
+    };
+    let fleet = success.unwrap().mission;
+    let denied = FleetWriteError::Invalid("repeated attack limit reached".into());
+    assert_eq!(refused.unwrap_err(), denied);
+    let remaining = world.holdings(&world.attacker).await;
+    assert!(
+        world
+            .database
+            .launch_fleet(attack(key))
+            .await
+            .unwrap()
+            .idempotent_replay
+    );
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(attack("again"))
+            .await
+            .unwrap_err(),
+        denied
+    );
+    assert_eq!(world.holdings(&world.attacker).await, remaining);
+    assert_eq!(world.number("SELECT count(*) FROM fleets").await, 1);
+
+    world
+        .database
+        .recall_fleet(&world.attacker.id, world.universe_id, &fleet.id)
+        .await
+        .unwrap();
+    world
+        .database
+        .preview_fleet(attack("recalled"))
+        .await
+        .unwrap();
+    world.setting("fair_play.bash_count_recalls", "true").await;
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(attack("strict"))
+            .await
+            .unwrap_err(),
+        denied
+    );
+    world.setting("fair_play.bash_observe_only", "true").await;
+    world.database.preview_fleet(attack("watch")).await.unwrap();
+    let flagged = "SELECT count(*) FROM player_activity_log WHERE activity_type='fleet_dispatch' AND activity_data->'bashing'->>'limit'='1'";
+    assert_eq!(world.number(flagged).await, 0);
+    for _ in 0..2 {
+        world.database.launch_fleet(attack("watch")).await.unwrap();
+    }
+    assert_eq!(world.number(flagged).await, 1);
+}
+
+#[tokio::test]
+async fn bash_limit_counts_escorts_and_moon_destruction_but_not_pure_probes() {
+    let world = World::create().await;
+    world
+        .stock(
+            world.attacker.planet_id,
+            "cruiser=10,espionage_probe=20,deathstar=5",
+        )
+        .await;
+    world.moon_for(&world.defender, 9000).await;
+    world
+        .client
+        .batch_execute(
+            "UPDATE universes SET game_settings=game_settings ||
+        '{\"fair_play.bash_enabled\":\"true\",\"fair_play.bash_limit\":\"1\"}'::jsonb",
+        )
+        .await
+        .unwrap();
+    let pure = world.mission("probe", "espionage", "planet", &[("espionage_probe", 1)]);
+    let escorted = world.mission(
+        "escort",
+        "espionage",
+        "planet",
+        &[("espionage_probe", 1), ("cruiser", 1)],
+    );
+    world.launch(pure.clone()).await.unwrap();
+    world.launch(escorted.clone()).await.unwrap();
+    let denied = FleetWriteError::Invalid("repeated attack limit reached".into());
+    world.database.preview_fleet(pure).await.unwrap();
+    assert_eq!(
+        world.database.preview_fleet(escorted).await.unwrap_err(),
+        denied
+    );
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(world.mission("attack", "attack", "planet", &[("cruiser", 1)]))
+            .await
+            .unwrap_err(),
+        denied
+    );
+
+    let destroy = world.mission("destroy", "destroy", "moon", &[("deathstar", 1)]);
+    world.setting("fair_play.bash_per_player", "true").await;
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(destroy.clone())
+            .await
+            .unwrap_err(),
+        denied
+    );
+    world.setting("fair_play.bash_per_player", "false").await;
+    world.launch(destroy).await.unwrap();
+    let attack = world.mission("moon", "attack", "moon", &[("cruiser", 1)]);
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(attack.clone())
+            .await
+            .unwrap_err(),
+        denied
+    );
+    world
+        .setting(
+            "fair_play.exceptions",
+            &format!("bash:{}:2099-12-31", world.attacker.id),
+        )
+        .await;
+    world.database.preview_fleet(attack.clone()).await.unwrap();
+    world
+        .setting("fair_play.exceptions", "bash:0:2000-01-01")
+        .await;
+    assert_eq!(
+        world.database.preview_fleet(attack).await.unwrap_err(),
+        denied
+    );
+}
+
+#[tokio::test]
+async fn bash_limit_only_exempts_defender_victories_and_inactivity_when_configured() {
+    let world = World::create().await;
+    world
+        .stock(world.attacker.planet_id, "light_fighter=10")
+        .await;
+    world
+        .stock(world.defender.planet_id, "rocket_launcher=20000")
+        .await;
+    let attack = world.mission("fighter", "attack", "planet", &[("light_fighter", 1)]);
+    world.launch(attack.clone()).await.unwrap();
+    world.setting("fair_play.bash_enabled", "true").await;
+    world.setting("fair_play.bash_limit", "1").await;
+    world
+        .setting("fair_play.bash_count_defender_wins", "false")
+        .await;
+    let denied = FleetWriteError::Invalid("repeated attack limit reached".into());
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(attack.clone())
+            .await
+            .unwrap_err(),
+        denied
+    );
+    world.make_due().await;
+    world.tick().await;
+    assert_eq!(
+        world
+            .number("SELECT count(*) FROM fleets WHERE result->>'winner'='defender'")
+            .await,
+        1
+    );
+    world.database.preview_fleet(attack.clone()).await.unwrap();
+    world
+        .setting("fair_play.bash_count_defender_wins", "true")
+        .await;
+    world
+        .setting("fair_play.bash_exempt_inactive", "true")
+        .await;
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(attack.clone())
+            .await
+            .unwrap_err(),
+        denied
+    );
+    world.client.execute("UPDATE users SET created_at=now()-interval '10 days',last_login=NULL,last_login_at=NULL WHERE id=$1",&[&world.defender.user_id]).await.unwrap();
+    world.database.preview_fleet(attack.clone()).await.unwrap();
+    world.setting("fair_play.bash_inactive_days", "12").await;
+    assert_eq!(
+        world.database.preview_fleet(attack).await.unwrap_err(),
+        denied
+    );
+}
+
+#[tokio::test]
+async fn bash_window_counts_launch_times_and_does_not_exempt_bots_by_default() {
+    let world = World::create().await;
+    world.stock(world.attacker.planet_id, "cruiser=20").await;
+    let input = world.mission("first", "attack", "planet", &[("cruiser", 1)]);
+    world.launch(input.clone()).await.unwrap();
+    // Insert another launch as it stood 25 hours ago without changing the
+    // immutable facts of the real one or relying on a particular time of day.
+    world
+        .client
+        .batch_execute(
+            "INSERT INTO fleets
+         SELECT archived.* FROM fleets f CROSS JOIN LATERAL
+         jsonb_populate_record(NULL::fleets, to_jsonb(f) || jsonb_build_object(
+             'id',nextval(pg_get_serial_sequence('fleets','id')),
+             'command_id','yesterday',
+             'departed_at',f.departed_at-interval '25 hours',
+             'unadjusted_arrives_at',f.unadjusted_arrives_at-interval '25 hours',
+             'arrives_at',f.arrives_at-interval '25 hours',
+             'returns_at',f.returns_at-interval '25 hours',
+             'phase_due_at',f.phase_due_at-interval '25 hours',
+             'departure_time',f.departure_time-interval '25 hours',
+             'arrival_time',f.arrival_time-interval '25 hours',
+             'return_time',f.return_time-interval '25 hours'
+         )) archived WHERE f.command_id='first'",
+        )
+        .await
+        .unwrap();
+    world.setting("fair_play.bash_enabled", "true").await;
+    world.setting("fair_play.bash_limit", "2").await;
+    world.database.preview_fleet(input.clone()).await.unwrap();
+    world.setting("fair_play.bash_window_hours", "26").await;
+    let denied = FleetWriteError::Invalid("repeated attack limit reached".into());
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(input.clone())
+            .await
+            .unwrap_err(),
+        denied
+    );
+    world.setting("bots.raids_per_bot_per_day", "0").await;
+    world.setting("bots.raids_by_player_per_day", "0").await;
+    world
+        .client
+        .execute(
+            "UPDATE users SET is_bot=true,show_bot_badge=false WHERE id=$1",
+            &[&world.defender.user_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        world
+            .database
+            .preview_fleet(input.clone())
+            .await
+            .unwrap_err(),
+        denied
+    );
+    world.setting("fair_play.bash_exempt_bots", "true").await;
+    world.database.preview_fleet(input).await.unwrap();
+}

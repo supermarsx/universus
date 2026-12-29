@@ -102,7 +102,7 @@ function effectFrame() {
   const events = {};
   const images = [];
   const frame = {
-    dataset: {}, isConnected: true, querySelectorAll: () => images, contains: image => images.includes(image)
+    dataset: {}, matches: () => false, isConnected: true, querySelectorAll: () => images, contains: image => images.includes(image)
   };
   const make = src => {
     const pending = Promise.withResolvers();

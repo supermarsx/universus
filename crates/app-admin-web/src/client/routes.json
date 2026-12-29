@@ -1,0 +1,20 @@
+{
+  "players": ["id", "id shard"],
+  "universes": ["id", "tab"],
+  "anticheat": ["case", "case shard", "list"],
+  "reports": ["case", "case shard"],
+  "approvals": ["request", "request shard"],
+  "privacy": ["request", "request shard"],
+  "registrations": ["universe"],
+  "player-notices": ["universe"],
+  "score-checks": ["universe"],
+  "support": ["universe"],
+  "anticheat-rules": ["tab", "universe", "universe tab"],
+  "settings": ["tab", "universe", "universe tab"],
+  "seasons": ["tab", "universe", "universe tab"],
+  "payments": ["tab", "universe tab order"],
+  "shop": ["tab"],
+  "staff": ["tab"],
+  "ads": ["tab"],
+  "statistics": ["days", "days shard"]
+}

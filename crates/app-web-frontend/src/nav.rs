@@ -204,8 +204,12 @@ pub(crate) async fn template_page(
         1,
     );
     let html = match &answers {
-        // Staff who look at a player get each page from the server.
-        None => html,
+        // Staff share the navigation shell, never player session marks or install metadata.
+        None => html.replacen("</head>", &format!(
+            r#"<meta name="site-version" content="{}"><meta name="page-changes" content="{}"></head>"#,
+            *crate::static_files::VERSION,
+            if ads.frames.is_empty() { "on" } else { "off" },
+        ), 1),
         Some(_) => html.replacen("</head>", &marks(&state, locale, &claims, &ads), 1),
     };
     let page = match answers {
@@ -224,12 +228,14 @@ fn marks(state: &AppState, locale: &Locale, claims: &Claims, ads: &pages::ads::P
     format!(
         r#"  {}
   <meta name="session-mark" content="{}">
+  <meta name="login-mark" content="{}">
   <meta name="site-version" content="{}">
   <meta name="page-changes" content="{}">
   <meta name="mcp-relay" content="{}">
 </head>"#,
         crate::install::head(state, locale),
         crate::session::mark(&claims.sub),
+        crate::session::mark(claims.sid.as_deref().unwrap_or(&claims.sub)),
         *crate::static_files::VERSION,
         if ads.frames.is_empty() { "on" } else { "off" },
         if state.mcp_gateway_url.is_some() {

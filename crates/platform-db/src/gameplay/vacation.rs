@@ -142,6 +142,15 @@ impl Database {
         user_id: &str,
         end_at: Option<i64>,
     ) -> Result<GameplayVacationRow, GameplayVacationError> {
+        self.vacation_with_sitter(user_id, end_at, None).await
+    }
+
+    pub(crate) async fn vacation_with_sitter(
+        &self,
+        user_id: &str,
+        end_at: Option<i64>,
+        sitter: Option<(i64, i32)>,
+    ) -> Result<GameplayVacationRow, GameplayVacationError> {
         let user_id = parse_id(user_id)?;
         let mut client = self
             .pool
@@ -150,6 +159,14 @@ impl Database {
             .map_err(|error| GameplayVacationError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
         let state = read_state(&transaction, user_id, true).await?;
+        if let Some((grant, actor)) = sitter {
+            if !crate::sitting::authorize(&transaction, grant, actor, user_id, false)
+                .await
+                .map_err(map_write_db_error)?
+            {
+                return Err(GameplayVacationError::NotFound);
+            }
+        }
         if state.row.active {
             return Err(GameplayVacationError::AlreadyActive);
         }

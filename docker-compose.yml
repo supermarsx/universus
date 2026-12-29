@@ -331,6 +331,7 @@ services:
       AUTH_STAFF_TOKEN_AUDIENCES: app-api-gateway,app-admin-api,app-admin-web,app-bot-api
       AUTH_PASSWORD_PEPPER_BASE64: ${AUTH_PASSWORD_PEPPER_BASE64:-}
       AUTH_JWT_SIGNING_KEY_ID: ${AUTH_JWT_SIGNING_KEY_ID:?AUTH_JWT_SIGNING_KEY_ID must select the active signing key}
+      UNIVERSUS_ALLOW_BRANDING_JS: ${UNIVERSUS_ALLOW_BRANDING_JS:-false}
       HELPBOT_LLM_PROVIDER: ${HELPBOT_LLM_PROVIDER:-off}
       HELPBOT_LLM_API_KEY: ${HELPBOT_LLM_API_KEY:-}
       HELPBOT_LLM_API_KEY_FILE: ${HELPBOT_LLM_API_KEY_FILE:-}
@@ -444,6 +445,7 @@ services:
       # The site passes /mcp and /.well-known/oauth-* on to the server for players,
       # never to the one for staff.
       MCP_GATEWAY_URL: http://rust-mcp-gateway:3020
+      UNIVERSUS_TRUST_COUNTRY_PROXY: ${UNIVERSUS_TRUST_COUNTRY_PROXY:-false}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       # The admin site at its secret address on this port as well.
       ADMIN_SITE_SHARED_PORT: ${ADMIN_SITE_SHARED_PORT:-false}
@@ -537,6 +539,7 @@ services:
       # again that could not be delivered.
       COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64: ${COMMUNICATION_EVIDENCE_HMAC_KEY_BASE64:-}
       # Opinions of a language model on anti-cheat cases, off by default.
+      UNIVERSUS_ALLOW_BRANDING_JS: ${UNIVERSUS_ALLOW_BRANDING_JS:-false}
       ANTICHEAT_LLM_PROVIDER: ${ANTICHEAT_LLM_PROVIDER:-off}
       ANTICHEAT_LLM_API_KEY: ${ANTICHEAT_LLM_API_KEY:-}
       ANTICHEAT_LLM_MODEL: ${ANTICHEAT_LLM_MODEL:-}

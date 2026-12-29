@@ -331,6 +331,12 @@ pub enum StaffChange {
         key: RuleKey,
         expected_version: i32,
     },
+    UniverseAntiabuseRule {
+        universe_id: i64,
+        rule: Rule,
+        // Present only when reverting to a reviewed global rule.
+        reset_to: Option<i32>,
+    },
     /// Whether a finding of a rule was a breach.
     JudgeFinding {
         finding_id: i64,
@@ -484,7 +490,12 @@ impl StaffChange {
             Self::StartView { .. } => "player.view",
             Self::EndView { .. } => "player.view_end",
             Self::Payment(change) => change.name(),
-            Self::SetAntiabuseRule { .. } => "antiabuse.rule_set",
+            Self::UniverseAntiabuseRule {
+                reset_to: Some(_), ..
+            } => "antiabuse.rule_reset",
+            Self::UniverseAntiabuseRule { .. } | Self::SetAntiabuseRule { .. } => {
+                "antiabuse.rule_set"
+            }
             Self::ResetAntiabuseRule { .. } => "antiabuse.rule_reset",
             Self::JudgeFinding { .. } => "finding.judge",
             Self::ReleaseRuleBan { .. } => "case.release_ban",
@@ -511,9 +522,9 @@ impl StaffChange {
             | Self::Unban { .. }
             | Self::ReleaseRuleBan { .. }
             | Self::DecideAppeal { .. } => Permission::UserBan,
-            Self::SetAntiabuseRule { .. } | Self::ResetAntiabuseRule { .. } => {
-                Permission::SecurityManage
-            }
+            Self::UniverseAntiabuseRule { .. }
+            | Self::SetAntiabuseRule { .. }
+            | Self::ResetAntiabuseRule { .. } => Permission::SecurityManage,
             Self::Warn { .. } => Permission::UserWarn,
             Self::Mute { .. } | Self::Unmute { .. } => Permission::UserMute,
             Self::SetChatSlowMode { .. } | Self::ClearChat { .. } | Self::DeleteChatLine { .. } => {
@@ -604,6 +615,7 @@ impl StaffChange {
             | Self::SendFleetHome { .. }
             | Self::RefundOrder { .. }
             | Self::StartView { .. }
+            | Self::UniverseAntiabuseRule { .. }
             | Self::SetAntiabuseRule { .. }
             | Self::ResetAntiabuseRule { .. }
             | Self::ReleaseRuleBan { .. }
@@ -857,6 +869,7 @@ impl StaffChange {
                 owned("view", view_id.to_string(), row)
             }
             Self::Payment(change) => change.target(&**client).await,
+            Self::UniverseAntiabuseRule {universe_id,rule,..}=>Ok(StaffTarget::in_universe(*universe_id,"antiabuse_rule",rule.key.as_str(),None)),
             Self::SetAntiabuseRule { rule } => {
                 Ok(StaffTarget::platform("antiabuse_rule", rule.key.as_str()))
             }
@@ -1095,7 +1108,12 @@ impl StaffChange {
             Self::StartView { user_id } => views::start(work, *user_id).await,
             Self::EndView { view_id } => views::end(work, *view_id).await,
             Self::Payment(change) => change.apply(work).await,
-            Self::SetAntiabuseRule { rule } => anticheat::set_rule(work, rule).await,
+            Self::SetAntiabuseRule { rule } => anticheat::set_rule(work, rule, None).await,
+            Self::UniverseAntiabuseRule {
+                universe_id,
+                rule,
+                reset_to,
+            } => anticheat::set_rule(work, rule, Some((*universe_id, *reset_to))).await,
             Self::ResetAntiabuseRule {
                 key,
                 expected_version,
@@ -1197,6 +1215,7 @@ impl Database {
                 name: change.name(),
                 permission,
                 destructive: change.is_destructive()
+                    || (change.setting().is_some() && permission == Permission::AdminManage)
                     || (target.player_id() == Some(staff_id) && about.is_player_edit()),
                 target: target.clone(),
                 reason: Some(reason.to_string()),

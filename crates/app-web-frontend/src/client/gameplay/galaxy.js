@@ -222,7 +222,7 @@
       if (!position) { target.innerHTML = ''; return; }
       const slot = slotAt(position);
       const at = { galaxy: view.galaxy, system: view.system, position };
-      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2>${galaxyPlayer(slot)}${slot.moon ? `<p>${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}</p>` : ''}<p class="idle">${worldName(slot) ? `${tipWord(escapeHtml(worldName(slot)), tipCard(worldCard(slot)))} · ` : ''}${escapeHtml(t('gameplay.galaxy.orbit', { distance: numeric(view.star.orbits[position - 1]) }))}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}${slot.playerId && !slot.isOwn ? `<button type="button" class="secondary compact-button" data-world-report>${escapeHtml(t('social.report.world'))}</button>` : ''}</section>`;
+      target.innerHTML = `<section class="panel slot-card" tabindex="-1" aria-label="${escapeHtml(place(at))}">${globe(slot)}<div><h2 dir="auto">${escapeHtml(slot.planetName || t('gameplay.galaxy.free'))} <small>${place(at)}</small></h2>${galaxyPlayer(slot)}${slot.moon ? `<p>${icon('moons')} ${escapeHtml(t('gameplay.galaxy.moon', { name: slot.moon.name, diameter: numeric(slot.moon.diameter) }))}</p>` : ''}<p class="idle">${worldName(slot) ? `${tipWord(escapeHtml(worldName(slot)), tipCard(worldCard(slot)))} · ` : ''}${escapeHtml(t('gameplay.galaxy.orbit', { distance: numeric(view.star.orbits[position - 1]) }))}</p>${sum(debrisOf(slot)) ? costList(debrisOf(slot)) : ''}</div>${actionLinks(slot, true)}${slot.playerId && !slot.isOwn ? reportFlag(t('social.report.world'), 'data-world-report') : ''}</section>`;
       if (planet && !slot.planetName && !slot.occupant && !slot.moon && !slot.playerId) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -422,14 +422,14 @@
     function queue(body, lunar, kind) {
       const rows = snapshot.orders.filter(order => order.kind === kind && String(lunar ? order.moon : order.planet) === String(body.id));
       const first = rows[0];
-      const label = `<span>${first && queuePortrait(first) || icon(kind)}${escapeHtml(heading(kind))}</span>`;
+      const label = `<span>${icon(kind)}${escapeHtml(heading(kind))}</span>`;
       if (!first) return `<li>${label}<small>${escapeHtml(t('gameplay.idle'))}</small></li>`;
       const name = kind === 'research' ? techName : kind === 'shipyard' ? unitName : buildingName;
       const item = order => (order.demolition ? '↓ ' : '') + name(order.item) + (kind === 'shipyard'
         ? ' × ' + formatNumber(order.amount) : ' · ' + t('gameplay.level', { level: numeric(order.amount) }));
       const clock = first.status === 'paused' ? escapeHtml(t('gameplay.paused')) : first.status === 'waiting'
         ? escapeHtml(t('shell.queue.waiting')) : `<time data-ends="${numeric(first.ends) * 1000}"></time>`;
-      return `<li>${label}<strong tabindex="0"${tipText(rows.map(item).join(' → '))}>${escapeHtml(item(first))}${rows.length > 1 ? ' +' + (rows.length - 1) : ''}</strong>${clock}</li>`;
+      return `<li>${label}<strong tabindex="0"${tipText(rows.map(item).join(' → '))}>${queuePortrait(first)}${escapeHtml(item(first))}${rows.length > 1 ? ' +' + (rows.length - 1) : ''}</strong>${clock}</li>`;
     }
     function site(body, lunar) {
       const title = lunar ? `<a href="/moons?moon=${id(body.id)}"><bdi>${escapeHtml(body.name)}</bdi></a>` : `<bdi>${escapeHtml(body.name)}</bdi>`;

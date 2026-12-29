@@ -1102,3 +1102,148 @@ fn traders_compete_on_lot_size_and_price_without_dumping_stock() {
     assert!(full.0 > busy.0);
     assert_eq!(full.1, 1000);
 }
+
+#[test]
+fn distant_home_does_not_strand_ships_on_local_colonies() {
+    let mut world = fleet_world();
+    let mut base = world.planets[0].clone();
+    base.id = 2;
+    base.place.system = 70;
+    world.planets.push(base);
+    let at = Place {
+        position: 9,
+        system: 70,
+        ..HOME
+    };
+    world.targets = vec![Target {
+        place: at,
+        report: Some(report([80_000; 3], &[])),
+    }];
+    let raider = profile(Personality::Aggressive);
+    let local = decide(&world, &raider, 3);
+    assert_affordable(&world, &local.action);
+    assert!(matches!(
+        local.action,
+        Action::Launch {
+            planet_id: 2,
+            mission: "attack",
+            ..
+        }
+    ));
+    world.planets[1].stock[2] = 0;
+    assert!(matches!(
+        decide(&world, &raider, 3).action,
+        Action::Launch {
+            planet_id: 1,
+            mission: "attack",
+            ..
+        }
+    ));
+    world.planets[1].stock[2] = 100_000;
+    world.planets[0].units.clear();
+    world.targets[0].report.as_mut().unwrap().ships = None;
+    world.targets[0].report.as_mut().unwrap().age_seconds = 600;
+    assert!(matches!(
+        decide(&world, &raider, 3).action,
+        Action::Launch {
+            planet_id: 2,
+            mission: "espionage",
+            ..
+        }
+    ));
+    world.targets.clear();
+    world.debris.push((at, 50_000));
+    assert!(matches!(
+        decide(&world, &raider, 3).action,
+        Action::Launch {
+            planet_id: 2,
+            mission: "harvest",
+            ..
+        }
+    ));
+    world.free_fleet_slots = 1;
+    assert_eq!(decide(&world, &raider, 3).action, Action::Rest);
+}
+
+#[test]
+fn settlers_take_seed_materials_to_a_nearby_available_slot() {
+    let mut world = fleet_world();
+    let near = Place {
+        position: 6,
+        ..HOME
+    };
+    let far = Place {
+        system: 111,
+        ..HOME
+    };
+    world.free_colony_slots = 1;
+    world.empty_places = vec![far, near];
+    let miner = profile(Personality::Miner);
+    let decision = decide(&world, &miner, 0);
+    world.empty_places.reverse();
+    assert_eq!(decision, decide(&world, &miner, 0));
+    assert_affordable(&world, &decision.action);
+    let Action::Launch {
+        mission: "colonize",
+        target,
+        cargo,
+        ..
+    } = decision.action
+    else {
+        panic!("no colony flight");
+    };
+    assert_eq!(target, near);
+    assert!(cargo[0] > cargo[1] && cargo[1] > 0 && cargo[2] == 0);
+    assert!(cargo.iter().sum::<i64>() < Unit::ColonyShip.spec().cargo);
+    world.avoid.insert(decision.action.key());
+    assert!(matches!(decide(&world,&miner,0).action,Action::Launch{target,..} if target==far));
+}
+
+#[test]
+fn shipments_cover_actual_shortfalls_only_when_safe_and_useful() {
+    let mut world = fleet_world();
+    world.planets[0].units = [(Unit::LargeCargo, 5)].into();
+    let mut colony = world.planets[0].clone();
+    colony.id = 2;
+    colony.place.position = 9;
+    colony.stock = [0, 80_000, 20_000];
+    colony.per_hour = [0, 100, 100];
+    colony.units.clear();
+    let cost = Building::MetalMine.cost(16).unwrap();
+    colony.buildings.push(Offer {
+        item: Building::MetalMine,
+        cost,
+    });
+    let target = colony.place;
+    world.planets.push(colony);
+    let miner = profile(Personality::Miner);
+    let action = decide(&world, &miner, 0).action;
+    assert_affordable(&world, &action);
+    assert!(
+        matches!(action,Action::Launch{mission:"transport",planet_id:1,target:at,cargo,expected,..}
+        if at==target && cargo==[cost.metal,0,0] && expected==worth(&cargo))
+    );
+    let off = Capabilities {
+        trade: false,
+        ..Capabilities::default()
+    };
+    assert_eq!(
+        decide_with_capabilities(&world, &miner, 0, &off).action,
+        Action::Rest
+    );
+    world.fleets.push(Fleet {
+        mission: "transport".into(),
+        target,
+        ships: BTreeMap::new(),
+    });
+    assert_eq!(decide(&world, &miner, 0).action, Action::Rest);
+    world.fleets.clear();
+    world.planets[1].attack_in = Some(300);
+    assert_eq!(decide(&world, &miner, 0).action, Action::Rest);
+    world.planets[1].attack_in = None;
+    world.planets[1].per_hour[0] = cost.metal;
+    assert_eq!(decide(&world, &miner, 0).action, Action::Rest);
+    world.planets[1].per_hour[0] = 0;
+    world.planets[0].stock[0] = cost.metal;
+    assert_eq!(decide(&world, &miner, 0).action, Action::Rest);
+}

@@ -223,7 +223,7 @@ await part('reports', async () => {
   check('reports: Cleo reports it', report.status < 300, report.text);
   const caseId = await oneThere("SELECT MAX(id) FROM moderation_cases WHERE subject_kind = 'chat_line'");
   await boss.show('reports');
-  await boss.follow(`main a[href*="case=${caseId}"]`);
+  await boss.follow(`main a[href$="/reports/${caseId}/shard-2"]`);
   check('reports: the case opens from the list', await boss.has('you fool'), await boss.text());
   await boss.act('open-talk');
   await boss.send({ reason: REASON });
@@ -258,7 +258,7 @@ await part('anticheat', async () => {
   await there(`INSERT INTO antiabuse_findings (universe_id, user_id, rule_key, rule_version, severity, action, is_trial, evidence, covers_until) VALUES (${far.id}, ${id.Cleo}, 'automation', 0, 2, 'flag', TRUE, '{"hours": 23}', now())`);
   const caseId = await oneThere("SELECT MAX(id) FROM moderation_cases WHERE subject_kind = 'anticheat'");
   await boss.show('anticheat');
-  await boss.follow(`main a[href*="case=${caseId}"]`);
+  await boss.follow(`main a[href$="/anticheat/${caseId}/shard-2"]`);
   check('anticheat: the case opens from the list', await boss.has(`Dora${RUN}`), await boss.text());
   await boss.act('dismiss');
   await boss.send({ reason: REASON });
@@ -293,14 +293,14 @@ await part('privacy', async () => {
   const state = () => oneThere(`SELECT status FROM gdpr_requests WHERE id = ${request}`);
   await there(`UPDATE gdpr_requests SET cooling_off_until = now() - INTERVAL '1 minute' WHERE id = ${request}`);
   await boss.show('privacy');
-  await boss.follow(`main a[href*="request=${request}"]`);
+  await boss.follow(`main a[href$="/privacy/${request}/shard-2"]`);
   await boss.act('approve');
   await boss.send({ code: 'identity_verified' });
   check('privacy: the first of two approvals', await state() === 'in_review', [await state(), await boss.dialog(), await boss.text()]);
   check('privacy: one alone has no second button', !await boss.js("!!document.querySelector('[data-act=approve]')"));
   await boss.look('privacy-request-on-shard-2');
   await second.show('privacy');
-  await second.follow(`main a[href*="request=${request}"]`);
+  await second.follow(`main a[href$="/privacy/${request}/shard-2"]`);
   await second.act('approve');
   await second.send({ code: 'request_valid' });
   check('privacy: two approve it', ['approved', 'queued', 'processing', 'completed'].includes(await state()), [await state(), await second.dialog(), await second.text()]);
@@ -321,7 +321,7 @@ await part('statistics', async () => {
   await shows('all servers together come first', /galaxy 11/i);
   await boss.set('#statistics-server', 'shard-2');
   await shows('one of them alone', /galaxy 5/i);
-  check('statistics: the address keeps the choice', (await boss.js('location.search')).includes('shard=shard-2'));
+  check('statistics: the address keeps the choice', (await boss.js('location.pathname')).endsWith('/shard-2'));
   await boss.set('#statistics-server', 'shard-1');
   await shows('and the other one', /galaxy 6/i);
   // One less there: its part is withheld, and so is the sum.
@@ -394,7 +394,7 @@ await part('approvals', async () => {
     INSERT INTO mcp_approvals (universe_id, user_id, token_id, client, tool, permission, command_id, arguments)
     SELECT person.universe_id, person.id, token.id, 'Test client', 'ban_player', 'user:ban', '${command}', '${args}' FROM person, token RETURNING id`);
   await boss.show('approvals');
-  await boss.follow(`main a[href*="request=${request}"]`);
+  await boss.follow(`main a[href$="/approvals/${request}/shard-2"]`);
   check('approvals: it says whom it is about', await boss.has(`Hugo${RUN}`) && await boss.has(asker), await boss.text());
   await boss.act('approve');
   const left = await boss.send();

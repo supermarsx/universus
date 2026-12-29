@@ -10,6 +10,8 @@
 //! an effect ends when it should although nobody signs in, and never acts on
 //! the time before it was bought (ECO-008).
 
+mod flex_shop;
+pub use flex_shop::{CustomConfirmation, CustomOrder, FlexShop};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -459,6 +461,7 @@ pub struct PremiumEffectRow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PremiumShopView {
+    pub flex_shop: FlexShop,
     /// Base travel factors for one-way shop estimates, before premium effects.
     pub travel: Option<(i32, i32)>,
     pub paid_boosts: String,
@@ -631,6 +634,7 @@ impl Database {
             None
         };
         Ok(PremiumShopView {
+            flex_shop: flex_shop::policy(&**client, player.get("universe_id")).await?,
             travel,
             paid_boosts,
             requires_two_factor,
@@ -712,7 +716,8 @@ impl Database {
             )
             .await?
         {
-            let same = before.get::<_, String>("item_code") == input.item_code
+            let same = before.get::<_, Value>("answer").get("quoteId").is_none()
+                && before.get::<_, String>("item_code") == input.item_code
                 && before.get::<_, Option<i32>>("planet_id") == planet
                 && before.get::<_, Option<i32>>("recipient_id") == recipient;
             return if same {
@@ -1052,6 +1057,17 @@ async fn deliver_pack(
     purchase_id: Option<i64>,
     item: &PremiumItem,
 ) -> Result<(), PremiumShopError> {
+    check_pack_limit(transaction, user_id, purchase_id, item).await?;
+    add_resources(transaction, Site::Planet(planet_id), item.resources()).await?;
+    Ok(())
+}
+
+async fn check_pack_limit(
+    transaction: &crate::cached::Transaction<'_>,
+    user_id: i32,
+    purchase_id: Option<i64>,
+    item: &PremiumItem,
+) -> Result<(), PremiumShopError> {
     let bought = transaction
         .query_opt(
             "SELECT 1 FROM premium_purchases
@@ -1070,7 +1086,6 @@ async fn deliver_pack(
     if bought.is_some() {
         return Err(PremiumShopError::Conflict("once_per_day"));
     }
-    add_resources(transaction, Site::Planet(planet_id), item.resources()).await?;
     Ok(())
 }
 

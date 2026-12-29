@@ -1198,6 +1198,55 @@ fn helpbot_contact(text: &str) -> bool {
 }
 
 /// Return the filtered text and whether the moderation team needs a case.
+// Only distinct common words vote. Short, ambiguous, and mixed lines pass.
+fn likely_foreign(text: &str, required: i32, minimum: i32) -> bool {
+    const WORDS:[&str;6]=[
+        "the this these those and how are can you my for from have with would need your where about what when looking want trade hello there please everyone any some that should will does not",
+        "ich du der die das ein eine uns und ist sind haben wie kann bitte für suche wer was mein diese hier mir mit nicht möchte hallo tauschen jemand noch auch",
+        "hola buenos tengo estoy necesito puede alguien ayuda para por donde dónde quiero esto que con una las los cómo esta cambiar gracias hay quién algún puede vender quisiera",
+        "bonjour salut merci je suis nous vous mon mes cherche cette comment des est avec pour faire besoin peux qui peut échanger dans aide pas les une quel voudrais sur",
+        "ciao buongiorno grazie sono cerco qualcuno questa questo che per come mio miei della delle non chi può aiuto scambiare vorrei dove posso avete ho bisogno vendere",
+        "olá bom obrigado obrigada eu tenho estou alguém por uma para como onde preciso isto dos das com meu meus quero trocar ajuda que pode vender vocês quem não está são"
+    ];
+    let lower = text.to_lowercase();
+    let mut words = lower
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    if words.len() < minimum as usize {
+        return false;
+    }
+    words.sort_unstable();
+    words.dedup();
+    let scores = WORDS.map(|terms| {
+        terms
+            .split_whitespace()
+            .filter(|w| words.binary_search(w).is_ok())
+            .count()
+    });
+    let Some(own) = required.checked_sub(1).and_then(|n| scores.get(n as usize)) else {
+        return false;
+    };
+    let best = scores.iter().copied().max().unwrap_or_default();
+    best >= 4 && best >= own + 3 && scores.iter().filter(|&&s| s == best).count() == 1
+}
+
+#[test]
+fn language_review_leaves_uncertain_messages_alone() {
+    assert!(likely_foreign(
+        "Hallo ich möchte bitte mit jemand tauschen",
+        1,
+        5
+    ));
+    assert!(!likely_foreign(
+        "Hallo ich möchte bitte mit jemand tauschen",
+        2,
+        5
+    ));
+    assert!(!likely_foreign("hello hello hello hello hello", 2, 5));
+    assert!(!likely_foreign("3:42:1 12k crystal", 1, 5));
+}
+
 async fn filtered_chat_text(
     transaction: &Transaction<'_>,
     user_id: i32,
@@ -1219,13 +1268,40 @@ async fn filtered_chat_text(
         ));
     }
     let (filter, action) = keyword_filter(transaction, user_id).await?;
+    let mut language_report = false;
+    if channel.kind != ChatChannelKind::Alliance {
+        let row = transaction
+            .query_one(
+                "SELECT fair_play_value(universe_id,'language')::int AS lang,
+           fair_play_value(universe_id,'language_min_words')::int AS minimum,
+           fair_play_value(universe_id,'language_report_only')::bool AS review,
+           fair_play_exempt(id,universe_id,'language') AS exempt FROM users WHERE id=$1",
+                &[&user_id],
+            )
+            .await?;
+        let required: i32 = row.get("lang");
+        if required != 0
+            && !row.get::<_, bool>("exempt")
+            && likely_foreign(&text, required, row.get("minimum"))
+        {
+            if !row.get::<_, bool>("review") {
+                return Err(ChatError::Invalid(
+                    "Use the public chat language listed in Universe rules".into(),
+                ));
+            }
+            language_report = true;
+        }
+    }
     let blocked = filter.matches(&text);
     let text = match action {
         FilterAction::Refuse if blocked => return Err(ChatError::BlockedWord),
         FilterAction::Hide if blocked => filter.hide(&text),
         _ => text,
     };
-    Ok((text, blocked && action == FilterAction::Report))
+    Ok((
+        text,
+        language_report || (blocked && action == FilterAction::Report),
+    ))
 }
 
 /// One line per player, channel and pause. Deleted rows still count.

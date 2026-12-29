@@ -866,7 +866,7 @@ mod tests {
         let mut answers = Vec::new();
         for path in [
             "/no-such-page",
-            "/admin",
+            "/another-unknown-page",
             "/abcdefghijklmnopqrstuvwxyz234567",
         ] {
             for cookies in [cookie.as_str(), "", "universus_refresh=old"] {

@@ -34,7 +34,7 @@
     show(buttons.some((button) => button.dataset.kind === initial) ? initial : 'all');
     buttons.forEach((button) => button.addEventListener('click', () => {
       show(button.dataset.kind);
-      const url = new URL(window.location.href);
+      const url = playerPaths.expand();
       if (button.dataset.kind === 'all') url.searchParams.delete(field);
       else url.searchParams.set(field, button.dataset.kind);
       window.history.replaceState(window.history.state, '', url);
@@ -121,34 +121,57 @@
       const grid = $('[data-matrix-grid]', root);
       const cards = new Map($$('[data-card]', grid).map(card => [card.dataset.card, card]));
       for (const item of sortedCosmetics(items, select.value)) grid.append(cards.get(item.code));
-      const url = new URL(window.location.href);
+      const url = playerPaths.expand();
       if (select.value === 'level') url.searchParams.delete('sort');
       else url.searchParams.set('sort', select.value);
       window.history.replaceState(window.history.state, '', url);
     });
   }
 
+  function cosmeticStock(item) {
+    if (item.owned || !Number.isInteger(item.stockRemaining)) return '';
+    return item.stockRemaining <= 0 ? statusChip(t('commerce.sold_out'), 'bad')
+      : statusChip(t('commerce.limited', { left: numeric(item.stockRemaining), total: numeric(item.stockLimit) }), 'warn');
+  }
+
   function cosmeticCard(item, wornCode = null) {
-    const limited = item.kind === 'avatar' && Number.isInteger(item.stockRemaining);
-    const soldOut = limited && item.stockRemaining === 0;
-    const stock = limited && !item.owned ? statusChip(soldOut ? t('commerce.sold_out') :
-      t('commerce.limited', { left: numeric(item.stockRemaining), total: numeric(item.stockLimit) }), soldOut ? 'bad' : 'warn') : '';
+    const soldOut = Number.isInteger(item.stockRemaining) && item.stockRemaining <= 0;
+    const stock = soldOut ? '' : cosmeticStock(item);
     const isLocked = !item.owned && !item.unlocked;
     const sale = item.sale;
-    const price = item.price === null || item.price === undefined ? '' : `<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatter(sale?.price ?? item.price)}</p>`;
+    const price = item.price === null || item.price === undefined ? '' : `<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatterNamed(sale?.price ?? item.price)}</p>`;
     const symbol = COSMETIC_ICONS[item.kind] || 'star';
     const target = item.target ? ` · ${escapeHtml(item.kind === 'building_skin' ? buildingName(item.target) : unitName(item.target))}` : '';
     const deal = sale && !item.owned ? saleNote({ regular: sale.regularPrice ? darkMatterText(sale.regularPrice) : '', endsAt: sale.endsAt ?? sale.saleEndsAt, stockLeft: sale.stockLeft }) : '';
-    const requirement = !item.matrixLevel ? '' : isLocked
+    const requirement = !item.matrixLevel || item.owned || soldOut ? '' : isLocked
       ? `<p class="order-reason">${icon('lock')}<span>${escapeHtml(t('commerce.needs_level', { level: numeric(item.matrixLevel) }))}</span></p>`
       : statusChip(matrixLevel(item.matrixLevel), 'good');
+    const kind = `<span class="cosmetic-kind">${icon(symbol)}${escapeHtml(cosmeticKind(item.kind))}${target}</span>`;
+    const wearable = ['avatar', 'ship_skin', 'building_skin', 'decoration'].includes(item.kind) || LIGHT_EFFECTS.has(item.kind);
+    const worn = item.code === wornCode;
+    const ownership = item.owned && wearable && !worn ? statusChip(t('commerce.owned'), 'good') : '';
+    let action = '';
+    if (item.owned) {
+      action = wearable ? wearControl({ ...item, worn }) : statusChip(t('commerce.owned'), 'good');
+    } else if (soldOut) {
+      action = cosmeticStock(item);
+    } else if (isLocked && item.matrixLevel) {
+      action = `<a class="button secondary" href="/matrix-shop?tab=matrix">${escapeHtml(t('commerce.matrix.sources'))}</a>`;
+    } else if (price && !isLocked) {
+      action = `<button type="button" data-cosmetic="${escapeHtml(item.code)}" aria-label="${escapeHtml(t('commerce.get_named', { name: cosmeticName(item) }))}">${escapeHtml(t('commerce.get'))}</button>`;
+    }
+    if (item.kind === 'theme' && previewPalettes(item.code)) {
+      action = `<div class="matrix-theme-actions"><button type="button" class="secondary" data-theme-preview aria-haspopup="dialog"
+        aria-label="${escapeHtml(t('commerce.theme.preview') + ' · ' + cosmeticName(item))}">${escapeHtml(t('commerce.theme.preview'))}</button>${action}</div>`;
+    }
+    const traits = stock + requirement + ownership;
     return orderCard({
       symbol, thing: '', portrait: shopArt(item.code, 'cosmetic'), title: cosmeticName(item), about: cosmeticAbout(item),
-      key: item.code, locked: isLocked, badge: rarityChip(item.rarity),
-      body: `<div class="shop-specs"><div class="shop-traits"><p class="cosmetic-kind">${icon(symbol)}${escapeHtml(cosmeticKind(item.kind))}${target}</p>
-        ${stock}${requirement}</div>${item.code === 'neon-fleet-trail' ? '<progress class="neon-preview" aria-hidden="true" value="74" max="100"></progress>' : ''}${deal}${item.owned || soldOut ? '' : price}</div>`,
-      action: item.owned && (['avatar', 'ship_skin', 'building_skin', 'decoration'].includes(item.kind) || LIGHT_EFFECTS.has(item.kind)) ? wearControl({ ...item, worn: item.code === wornCode })
-        : item.owned ? statusChip(t('commerce.owned'), 'good') : price && !soldOut && !isLocked ? `<button type="button" data-cosmetic="${escapeHtml(item.code)}" aria-label="${escapeHtml(t('commerce.get_named', { name: cosmeticName(item) }))}">${escapeHtml(t('commerce.get'))}</button>` : ''
+      key: item.code, locked: isLocked, badge: kind + rarityChip(item.rarity),
+      body: `<div class="shop-specs">${traits ? `<div class="shop-traits">${traits}</div>` : ''}
+        ${item.code === 'neon-fleet-trail' ? '<progress class="neon-preview" aria-hidden="true" value="74" max="100"></progress>' : ''}
+        ${item.owned || soldOut ? '' : deal + price}</div>`,
+      action
     });
   }
 
@@ -184,14 +207,15 @@
         ${tabPanel('cosmetics', chosen, `<section class="panel balance-head"><div><p class="field-hint">${escapeHtml(t('commerce.balance'))}</p><p class="big-number">${darkMatter(account.darkMatter)}</p></div><p>${escapeHtml(t('commerce.cosmetics_text'))}</p></section><section class="order-section"><h2 class="sr-only">${escapeHtml(t('commerce.tab.cosmetics'))}</h2>${categoryPicker(cosmetics, 'cosmetics')}${sortControl}<ul class="order-grid" data-matrix-grid>${sortedCosmetics(cosmetics, order).map(item => cosmeticCard(item, worn.get(item.kind))).join('')}</ul></section>`)}
         ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('commerce.tab.mine'), mine.length)}<p>${escapeHtml(t('commerce.wear.text'))}</p>${categoryPicker(mine, 'mine')}${mine.length ? wornKinds.map((kind) => `<div data-category="${kind}"><h3>${escapeHtml(cosmeticKind(kind))}</h3><ul class="${kind === 'avatar' ? 'picture-choices' : 'plain-list'}">${mine.filter((item) => item.kind === kind).map(collectionRow).join('')}</ul></div>`).join('') : emptyState(t('commerce.wear.none'))}</section>`)}
         ${tabPanel('matrix', chosen, matrixPanel(progress))}
-        ${tabPanel('codes', chosen, `<div class="columns"><section class="panel"><h2>${escapeHtml(t('commerce.code.redeem'))}</h2><p>${escapeHtml(t('commerce.code.text'))}</p><form method="post" id="redeem-form" class="rename-form" novalidate>${fieldHtml({ fieldId: 'redeem-code', name: 'code', label: t('commerce.code.name'), max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="submit">${escapeHtml(t('commerce.code.use'))}</button><p class="form-feedback" role="status"></p></form><div id="code-prices"></div></section>
+        ${tabPanel('codes', chosen, `<div class="columns"><section class="panel"><h2>${escapeHtml(t('commerce.code.redeem'))}</h2><p>${escapeHtml(t('commerce.code.text'))}</p><form method="post" id="redeem-form" class="rename-form" novalidate>${fieldHtml({ fieldId: 'redeem-code', hint: codeWarning(policy.value?.codePolicy), name: 'code', label: t('commerce.code.name'), max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="submit">${escapeHtml(t('commerce.code.use'))}</button><p class="form-feedback" role="status"></p></form><div id="code-prices"></div></section>
           <section class="panel">${panelHead(t('commerce.promo.title'), promotions.length)}${promotions.length ? `<ul class="plain-list">${promotions.map((promotion) => `<li><span class="shop-line">${promotion.reward ? rewardArt(promoReward(promotion)) : shopArt(':code')}<span><strong><code>${escapeHtml(promotion.promoCode)}</code></strong> ${escapeHtml(discountText(promotion))}${promotion.description ? `<small dir="auto">${escapeHtml(promotion.description)}</small>` : ''}<small>${isMoment(promotion.endsAt) ? `${escapeHtml(t('commerce.sale.until'))} ${momentOf(promotion.endsAt)}` : escapeHtml(t('commerce.promo.no_end'))}</small></span></span></li>`).join('')}</ul>` : emptyState(t('commerce.promo.none'))}</section>
           <section class="panel">${panelHead(t('commerce.sale.list'), sales.length)}${sales.length ? `<ul class="plain-list">${sales.map(saleRow).join('')}</ul>` : emptyState(t('commerce.sale.none'))}</section></div>`)}`;
       if (policy.value?.needsTwoFactor) $$('[data-cosmetic]', root).forEach(button => { button.disabled = true; });
       keepTab(root);
       wireCategories(root, 'cosmetics', cosmetics);
       wireCategories(root, 'mine', mine);
-      $$('[data-cosmetic]', root).forEach((button) => button.addEventListener('click', () => openCosmetic(cosmetics.find((item) => item.code === button.dataset.cosmetic), account.darkMatter, keys.buy, reload)));
+      $$('[data-cosmetic]', root).forEach((button) => button.addEventListener('click', () => openCosmetic(cosmetics.find((item) => item.code === button.dataset.cosmetic), account.darkMatter, keys.buy, reload, policy.value?.codePolicy)));
+      wireThemePreviews(root);
       resumeShopItem(root, 'data-cosmetic');
       wireMatrixSort(root, cosmetics);
       wireWearControls(root, mine, reload);
@@ -357,7 +381,54 @@
     }));
   }
 
+  // Reuse the published, site-owned palette swatches. No user CSS or server
+  // preference changes are necessary to compare versions inside a dialog.
+  function previewPalettes(code) {
+    if (code === 'matrix-complete' || code === 'architect-theme') return [code, code + '-light'];
+    if (!/^(spring|summer|autumn|winter|oled|terminal|underground|heroes|pop)-dark$/.test(code)) return null;
+    return [code, code.replace(/-dark$/, '-light')];
+  }
+
+  function wireThemePreviews(root) {
+    $$('[data-theme-preview]', root).forEach(button => button.addEventListener('click', () =>
+      button.closest('[data-card]').querySelector('[data-thing]')?.click()));
+  }
+
+  function themeSample() {
+    const choices = [t('account.look.variant.dark'), t('account.look.variant.light'), t('commerce.theme.current')];
+    return `<section class="matrix-sample">
+      <div role="group" aria-label="${escapeHtml(t('commerce.theme.preview'))}">
+        ${choices.map((name,index) => `<button type="button" class="secondary compact-button" data-try-palette="${index}" aria-pressed="false">${escapeHtml(name)}</button>`).join('')}
+      </div>
+      <div class="sample-panel" aria-hidden="true">
+        <strong>${escapeHtml(t('page.overview'))}</strong><span>${escapeHtml(t('page.buildings'))}</span>
+        <div>${icon('metal')}${escapeHtml(t('shell.resource.metal'))} · ${formatNumber(1260)}</div>
+        <div>${icon('crystal')}${escapeHtml(t('shell.resource.crystal'))} · ${formatNumber(840)}</div>
+        <b>${escapeHtml(t('gameplay.build_level', { level: 2 }))}</b>
+      </div><small>${escapeHtml(t('commerce.theme.hint'))}</small>
+    </section>`;
+  }
+
+  function wireThemeSample(dialog, code) {
+    const pair = previewPalettes(code);
+    if (!pair || !dialog) return;
+    const sample = dialog.querySelector('.matrix-sample');
+    if (!sample) return;
+    const buttons = sample.querySelectorAll('[data-try-palette]');
+    let applied = '';
+    function paint(index) {
+      if (applied) dialog.classList.remove(applied);
+      applied = pair[index] ? 'swatch-' + pair[index] : '';
+      if (applied) dialog.classList.add(applied);
+      buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+    }
+    buttons.forEach((button,index) => button.addEventListener('click', () => paint(index)));
+    dialog.addEventListener('close', () => paint(2), { once: true });
+    paint(0);
+  }
+
   function skinPreview(code) {
+    if (previewPalettes(code)) return themeSample();
     const targets = new Map([
       ['solar-foundry', ['building-skin', 'metal_mine']],
       ['signal-facade', ['building-skin', 'metal_mine']],
@@ -375,14 +446,18 @@
     return portrait ? `<div class="skin-preview" data-${slot}="${code}" aria-hidden="true">${portrait}</div>` : '';
   }
 
-  function openCosmetic(item, balance, keys, reload) {
+  function openCosmetic(item, balance, keys, reload, codePolicy) {
+    if (item.owned || item.unlocked === false || (Number.isInteger(item.stockRemaining) && item.stockRemaining <= 0)) return;
     const regular = numeric(item.sale?.price ?? item.price);
     const price = regular;
     let quote;
     formDialog({
       title: t('commerce.purchase.title', { name: cosmeticName(item) }), submit: t('commerce.purchase.pay', { price: darkMatterText(price) }),
-      fields: `<div class="shop-preview">${shopArt(item.code, 'cosmetic')}<p>${escapeHtml(cosmeticAbout(item))}</p></div>${skinPreview(item.code)}<dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd data-balance>${darkMatter(balance)}</dd></div></dl><div class="rename-form">${fieldHtml({ fieldId: 'cosmetic-code', name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
-      opened: form => { quote = wirePurchasePrice(form, item, regular, numeric(balance), true); },
+      fields: `<div class="shop-preview">${shopArt(item.code, 'cosmetic')}<p>${escapeHtml(cosmeticAbout(item))}</p></div>${cosmeticStock(item)}${skinPreview(item.code)}<dl class="plan-facts"><div>${icon('shop')}<dt>${escapeHtml(t('commerce.price'))}</dt><dd data-price>${darkMatter(price)}</dd></div><div>${icon('darkMatter')}<dt>${escapeHtml(t('commerce.balance'))}</dt><dd data-balance>${darkMatter(balance)}</dd></div></dl><div class="rename-form">${fieldHtml({ fieldId: 'cosmetic-code', hint: codeWarning(codePolicy), name: 'code', label: t('commerce.code.label'), required: false, max: 50, more: 'autocomplete="off" autocapitalize="characters" spellcheck="false"' })}<button type="button" class="secondary" data-try>${escapeHtml(t('commerce.code.try'))}</button></div>`,
+      opened: form => {
+        if (item.kind === 'theme') wireThemeSample(form.closest('dialog'), item.code);
+        quote = wirePurchasePrice(form, item, regular, numeric(balance), true);
+      },
       task: async (fields, form) => {
         const price = quote.current();
         if (price === null) return false;

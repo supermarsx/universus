@@ -12,18 +12,24 @@
     sales: [...supportSalesActions, 'payment_error', 'duplicate_charge', 'missing_delivery', 'unauthorized_charge', 'other'],
     privacy: ['access', 'correction', 'erasure', 'portability', 'restriction', 'objection', 'consent', 'other'],
     abuse: ['harassment', 'cheating', 'impersonation', 'phishing', 'spam', 'inappropriate_content', 'other'],
+    suggestion: ['suggestion'], moderator_report: ['moderator_report'],
+    resolution_report: ['resolution_report'], appeal: ['appeal'],
     other: ['account', 'technical', 'gameplay', 'other']
   };
 
   function supportTypes() {
     return {
       sales: t('social.support.sales'), privacy: t('social.support.gdpr'),
-      abuse: t('social.support.abuse'), other: t('social.support.miscellaneous')
+      abuse: t('social.support.abuse'), suggestion: t('social.support.suggestion'),
+      moderator_report: t('social.support.moderator_report'),
+      resolution_report: t('social.support.resolution_report'), appeal: t('social.support.appeal'),
+      other: t('social.support.miscellaneous')
     };
   }
 
   function supportSubjectLabels() {
     return {
+      ...supportTypes(),
       withdrawal: t('social.support.withdraw'), refund: t('social.support.refund'),
       nonconformity: t('social.support.nonconformity'), other: t('social.support.other'),
       payment_error: t('social.support.payment_error'),
@@ -53,19 +59,22 @@
   function supportChoice(category, subject, fallback = 'other') {
     if (supportSalesActions.includes(category)) return { group: 'sales', subject: category };
     const group = Object.hasOwn(supportSubjects, category) ? category : fallback;
+    if (supportSubjects[group].length === 1) return { group, subject: group };
     return { group, subject: supportSubjects[group].includes(subject) ? subject : 'other' };
   }
 
   function supportTitle(item) {
     const { group, subject } = supportChoice(item.category, item.subject);
     const label = supportTypes()[group];
-    return !item.subject && group === item.category ? label : `${label} · ${supportSubjectLabels()[subject]}`;
+    return group === subject && group !== 'other' || !item.subject && group === item.category ? label : `${label} · ${supportSubjectLabels()[subject]}`;
   }
 
   function supportSummary(item) {
     return [
       supportTitle(item),
       item.category === 'withdrawal' && t('social.support.statement'),
+      item.moderatorName && `${t('social.support.moderator_name')} — ${item.moderatorName}`,
+      item.relatedCaseId && `${t('social.support.related')} — #${item.relatedCaseId}`,
       item.fullName && `${t('social.support.name')} — ${item.fullName}`,
       item.confirmationEmail && `${t('social.support.email')} — ${item.confirmationEmail}`,
       item.orderId && `${t('commerce.order.number')} — #${item.orderId}`,
@@ -96,6 +105,8 @@
           <label>${e(t('social.support.category'))}<select name="category">${Object.entries(types).map(([key, label]) => `<option value="${key}">${e(label)}</option>`).join('')}</select></label>
           <label>${e(t('social.support.subject'))}<select name="subject"></select></label>
         </div>
+        <label hidden>${e(t('social.support.moderator_name'))}<input name="moderatorName" maxlength="64" type="text"></label>
+        <label hidden>${e(t('social.support.related'))}<select name="relatedCaseId"></select></label>
         <div class="support-commerce">
           ${order ? `<p><a href="/shop?order=${order}">${e(t('commerce.order.number'))} #${order}</a></p>` : ''}
           <label>${e(t('social.support.contract'))}<input name="contract" maxlength="240" type="text"></label>
@@ -128,7 +139,19 @@
     function selectTopic() {
       const purchase = fields.category.value === 'sales';
       const withdrawal = purchase && fields.subject.value === 'withdrawal';
-      const hint = fields.category.value === 'abuse' ? t('social.support.abuse_tip')
+      const category = fields.category.value;
+      const linked = ['resolution_report', 'appeal'].includes(category);
+      const moderator = category === 'moderator_report';
+      fields.subject.parentElement.hidden = supportSubjects[category].length === 1;
+      for (const [field, needed] of [[fields.relatedCaseId, linked], [fields.moderatorName, moderator]]) {
+        field.parentElement.hidden = field.disabled = !needed;
+        field.required = needed;
+      }
+      fields.details.required = linked || moderator || category === 'suggestion';
+      const hint = linked ? t('social.support.review_tip')
+        : moderator ? t('social.support.moderator_tip')
+        : category === 'suggestion' ? t('social.support.suggest_tip')
+        : fields.category.value === 'abuse' ? t('social.support.abuse_tip')
         : fields.category.value === 'privacy' ? t('social.support.privacy_tip')
         : withdrawal ? t('social.support.withdraw_tip')
         : purchase && !order ? t('social.support.sales_tip') : '';
@@ -161,15 +184,31 @@
       feedback.textContent = '';
     });
     function draw(recent = null) {
+      const prior = fields.relatedCaseId.value;
+      const closed = records.filter(row => ['resolved','declined'].includes(row.status));
+      fields.relatedCaseId.replaceChildren(new Option(t('social.support.select_case'), ''),
+        ...closed.map(row => new Option(`#${row.id} · ${supportTitle(row)}`, row.id)));
+      if (closed.some(row => String(row.id) === prior)) fields.relatedCaseId.value = prior;
       list.innerHTML = records.map((item, index) => `<details${item.id === recent ? ' open' : ''}>
         <summary>#${e(item.id)} · ${e(supportTitle(item))} <span class="status-chip">${e(status[item.status])}</span> ${momentOf(item.submittedAt)}</summary>
         <p class="support-copy">${e(supportSummary(item))}</p>
         ${item.dueAt && ['open', 'reviewing'].includes(item.status) ? `<p>${e(t('social.support.due'))} ${momentOf(item.dueAt)}</p>` : ''}
         ${item.response ? `<h3>${e(t('social.support.response'))} · ${momentOf(item.updatedAt)}</h3><p class="support-copy">${e(item.response)}</p>` : ''}
+        ${['resolved', 'declined'].includes(item.status) ? ['resolution_report', 'appeal'].map(kind =>
+          `<button type="button" class="secondary" data-review="${kind}" data-case="${e(item.id)}">${e(types[kind])}</button>`).join('') : ''}
         <button type="button" class="secondary" data-receipt="${index}">${e(t('social.support.receipt'))}</button>
       </details>`).join('') || `<p>${e(t('social.support.empty'))}</p>`;
     }
     list.addEventListener('click', event => {
+      const review = event.target.closest('[data-review]');
+      if (review) {
+        choose(supportChoice(review.dataset.review));
+        fields.relatedCaseId.value = review.dataset.case;
+        feedback.textContent = '';
+        form.scrollIntoView({ block: 'start' });
+        fields.details.focus({ preventScroll: true });
+        return;
+      }
       const button = event.target.closest('[data-receipt]');
       if (!button) return;
       const item = records[Number(button.dataset.receipt)];
@@ -196,7 +235,7 @@
         const { group, subject } = choice;
         const category = group === 'sales' && supportSalesActions.includes(subject) ? subject : group;
         const body = { category, subject };
-        for (const field of [fields.fullName, fields.confirmationEmail, fields.contract, fields.details]) {
+        for (const field of [fields.fullName, fields.confirmationEmail, fields.contract, fields.details, fields.moderatorName]) {
           if (field.disabled) continue;
           if (!field.value.trim() && field.required) {
             field.setCustomValidity(t('social.support.required'));
@@ -205,6 +244,7 @@
           }
           if (field.value.trim()) body[field.name] = field.value.trim();
         }
+        if (!fields.relatedCaseId.disabled) body.relatedCaseId = Number(fields.relatedCaseId.value);
         if (order && !fields.contract.disabled) body.orderId = order;
         if (body.category === 'withdrawal' && !await confirmAction({
           title: t('social.support.review'), text: supportSummary(body), confirm: t('social.support.confirm')

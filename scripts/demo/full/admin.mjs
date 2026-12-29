@@ -25,6 +25,8 @@ function practiceScript(script) {
   between('  let staffLinkGeneration', '  /** The answer to a list in pages', runtime);
   between('  const typedCode =', '  /** Runs a request for a form');
   between('  async function signOut()', '  function registerStaffViews(page)');
+  // The static snapshot contains only base pages and stores its view parameters in the hash.
+  between('  const staffRoutes = ', '  // Page routes only.', '  const staffRoutes = {};');
   between('  // Only the chosen tab opens', '  // Keep the authenticated shell.');
   between('  /** Saves the language and opens', '  function start()');
   between("    $$('[data-sign-out]')", "    $('[data-reload]')", '    practiceStaffShell();');

@@ -27,7 +27,7 @@ function view(language, universe) {
     registerView() {}, $: element, location, finish() {},
     t: key => { assert.ok(texts[key], key); return texts[key]; },
     escapeHtml: text => String(text).replaceAll('<', '&lt;'),
-    history: { replaceState: (_, __, url) => { location.href = url.href; } },
+    staffAddress: () => new URL(location.href), replaceStaffAddress: url => { location.href = url.href; },
     tabbedView: (_, __, tabs, query) => { root.tabs = tabs.map(tab => tab.name); root.query = query; }
   };
   const browse = new Function(...Object.keys(helpers), source + '\nreturn browseSettings;')(...Object.values(helpers));

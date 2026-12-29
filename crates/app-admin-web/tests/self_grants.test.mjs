@@ -14,7 +14,7 @@ const sent = values => ({ values:Object.fromEntries(Object.entries(values).map((
 function fixture(can = () => true) {
   const calls = [];
   const env = {
-    can, window:{location:{search:'?shard=alpha'}}, apiPrefix:'/staff', t:String, escapeHtml:String, formatNumber:String,
+    can, staffAddress: () => ({searchParams:new URLSearchParams('?shard=alpha')}), apiPrefix:'/staff', t:String, escapeHtml:String, formatNumber:String,
     pretty:String, numeric:n=>Number(n)||0, shardOf:({shardId})=>({shardId}), RESOURCE_LABELS:{ metal:String, crystal:String, deuterium:String },
     staffApi: async path => { calls.push(path); return { items:[{active:true,code:'pack',category:'officer',price:5}], cosmetics:[] }; },
     texts:{}

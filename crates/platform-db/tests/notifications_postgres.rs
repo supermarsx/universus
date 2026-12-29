@@ -253,6 +253,30 @@ async fn presets_inherit_live_scoped_defaults_and_preserve_unrelated_channels() 
             }
         }
     }
+    for (channel, value) in [
+        ("inApp", false),
+        ("sound", true),
+        ("email", true),
+        ("browser", false),
+        ("sms", false),
+    ] {
+        database
+            .set_notification_channel(owner, channel, value)
+            .await
+            .unwrap();
+    }
+    for row in database.list_notification_preferences(owner).await.unwrap() {
+        assert_eq!(row.in_app, row.mandatory);
+        assert!(row.sound && row.email && !row.browser && !row.sms);
+    }
+    assert!(database
+        .set_notification_channel(owner, "other", true)
+        .await
+        .is_err());
+    database
+        .apply_notification_preset(owner, "default")
+        .await
+        .unwrap();
     assert!(database
         .apply_notification_preset(owner, "invalid")
         .await

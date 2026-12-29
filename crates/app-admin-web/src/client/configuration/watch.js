@@ -65,7 +65,7 @@
   // people is withheld by the server (ANA-003). The page shows what it gets.
   registerView('statistics', (root) => loadPanel(root, serverNames, (servers) => {
     const periods = [7, 30, 90, 184];
-    const asked = new URLSearchParams(window.location.search);
+    const asked = staffAddress().searchParams;
     const wanted = Number(asked.get('days'));
     const days = periods.includes(wanted) ? wanted : 30;
     const server = servers.includes(asked.get('shard')) ? asked.get('shard') : '';
@@ -102,9 +102,9 @@
         ${table('days_table', [...found.days].reverse(), { label: t('watch.statistics.day'), value: (row) => showDay(row.day) })}`;
     });
     $$('select', root).forEach((field) => field.addEventListener('change', () => {
-      const address = new URL(window.location.href);
+      const address = staffAddress();
       Object.entries(chosen()).forEach(([name, value]) => value ? address.searchParams.set(name, value) : address.searchParams.delete(name));
-      history.replaceState(null, '', address);
+      replaceStaffAddress(address);
       show();
     }));
     show();

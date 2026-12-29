@@ -425,7 +425,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | COS-003 | `db/promotions::cosmetics_are_owned_once_and_seen_by_others` |
 | COS-004 | `db/promotions::codes_that_cannot_be_used_are_refused` |
 | COS-005 | `db/promotions::a_single_use_code_works_once_for_fifty_players` |
-| COS-006 | `db/promotions::ten_wrong_codes_an_hour` |
+| COS-006 | `db/promotions::five_wrong_codes_an_hour` |
 | COS-007 | `db/promotions::a_sale_price_counts_only_in_its_window`, `db/promotions::the_stock_of_a_sale_never_goes_below_zero` |
 | COS-008 | `db/promotions::a_code_and_a_sale_do_not_add_up` |
 | COS-009 | `db/promotions::the_matrix_pays_each_level_once` |

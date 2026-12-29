@@ -87,7 +87,9 @@
       caption: t('account.sessions.caption'),
       columns: [
         { label: t('account.sessions.device'), html: (session) => `${escapeHtml(device(session))}${session.current ? ` ${statusChip(t('account.sessions.this'), 'good')}` : ''}${session.staffSite ? ` ${statusChip(t('account.sessions.staff'))}` : ''}` },
-        { label: t('account.sessions.network'), value: (session) => session.address || t('account.sessions.unknown_network') },
+        { label: t('account.sessions.network'), html: (session) => deviceSecurity.mask() && session.address
+          ? `<details><summary>${escapeHtml(t('account.device.reveal'))}</summary><bdi>${escapeHtml(session.address)}</bdi></details>`
+          : escapeHtml(session.address || t('account.sessions.unknown_network')) },
         { label: t('account.sessions.started'), value: (session) => date(session.createdAtUnix) },
         { label: t('account.sessions.used'), value: (session) => date(session.lastUsedAtUnix) },
         { label: t('account.sessions.end'), html: (session) => session.current ? '' : `<button type="button" class="secondary compact-button" data-end="${escapeHtml(session.sessionId)}" aria-label="${escapeHtml(t('account.sessions.end_name', { name: device(session) }))}">${escapeHtml(t('account.sessions.end'))}</button>` }
@@ -102,8 +104,14 @@
     let links;
     let factor;
     let sessions;
-    try { [links, factor, sessions] = await Promise.all([api('/api/auth/oauth/links'), api('/api/auth/second-factor'), api('/api/auth/sessions')]); }
-    catch (error) { return failure(root, error, () => loadSecurity(root)); }
+    let me;
+    try {
+      [links, factor, sessions, me] = await Promise.all([
+        api('/api/auth/oauth/links'), api('/api/auth/second-factor'), api('/api/auth/sessions'),
+        meta('staff-view') ? null : captureApi('/api/users/me')
+      ]);
+    } catch (error) { return failure(root, error, () => loadSecurity(root)); }
+    if (me?.ok) deviceSecurity.start(me.value);
     const { linked, offered, hasPassword } = links;
     const nameOf = (id) => [...linked, ...offered].find((provider) => provider.id === id).label;
     const text = (key, values) => escapeHtml(t(key, values));
@@ -115,7 +123,9 @@
       ${row(t('page.account.2fa'), factor.enrolled ? `${t('account.on')}. ${t('account.two_step.codes_left', { count: factor.recoveryCodesLeft })}` : t('account.off'), `<a href="/account/2fa">${text(factor.enrolled ? 'account.two_step.manage' : 'account.two_step.start')}</a>`)}
       ${linked.map((provider) => row(provider.label, `${t('account.sign_in.linked', { date: formatDateTime(provider.linkedAtUnix * 1000) })}${provider.available ? '' : ` ${t('account.sign_in.not_offered')}`}`, button('unlink', provider.id, t('account.sign_in.unlink', { name: provider.label }), 'danger'))).join('')}
       </dl><div class="button-row">${offered.filter(({ id }) => !isLinked(id)).map(({ id, label }) => button('link', id, t('account.sign_in.link', { name: label }), 'secondary')).join('')}</div>${FORM_FEEDBACK}</section>
-      <section class="panel" data-sessions><h2>${text('account.sessions.title')}</h2><p>${text('account.sessions.text')}</p>${sessionsHtml(sessions)}<div class="button-row"><button type="button" class="danger" data-end-all>${text('account.sessions.end_all')}</button></div>${FORM_FEEDBACK}</section>`;
+      ${deviceSecurity.panel()}
+      <section class="panel" data-sessions><h2>${text('account.sessions.title')}</h2><p>${text('account.sessions.text')}</p><div data-session-list>${sessionsHtml(sessions)}</div><div class="button-row"><button type="button" class="danger" data-end-all>${text('account.sessions.end_all')}</button></div>${FORM_FEEDBACK}</section>`;
+    deviceSecurity.wire(root, () => { $('[data-session-list]', root).innerHTML = sessionsHtml(sessions); });
     finish(root);
     takeProviderResult();
 

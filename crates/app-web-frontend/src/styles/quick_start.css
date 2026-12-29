@@ -21,10 +21,33 @@ dialog.quick-start:has(.tour-focus[hidden]) { background: var(--shade); }
 .tour-focus:not([hidden]) + .tour-body { margin: 0; inset: auto; }
 .tour-top, .tour-actions, .tour-settings { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
 .tour-top, .tour-settings { justify-content: space-between; }
-.tour-top strong { font-size: .85rem; color: var(--ice); }
+.tour-top { gap: .25rem; }
+.tour-top strong { font-size: .85rem; color: var(--ice); margin-inline-end: auto; }
+.tour-top button { padding-inline: .4rem; }
 .tour-body progress { display: block; width: 100%; height: .3rem; margin-block: .55rem 1rem; accent-color: var(--sun); }
 .tour-body h2 { font-size: 1.3rem; margin-block-end: .5rem; }
 .tour-body p { line-height: 1.55; }
+#tour-example {
+  margin: .75rem 0 0; padding: .6rem .8rem; border-inline-start: .2rem solid var(--ice);
+  background: var(--deck); font-size: .9rem; border-radius: .25rem;
+}
+#tour-example b { color: var(--ice); margin-inline-end: .3rem; }
+.tour-resume {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;
+  padding: .5rem .75rem; margin-block: .6rem; border-radius: var(--radius);
+  background: var(--lit), var(--surface); border: 1px solid var(--line-strong);
+}
+.tour-resume[hidden] { display: none; }
+.tour-resume div { display: grid; flex: 1 1 9rem; font-size: .9rem; overflow-wrap: anywhere; }
+.tour-resume span { font-size: .8rem; color: var(--muted); }
+.tour-resume button { white-space: normal; min-height: 2.6rem; }
+@media (max-width: 32rem) {
+  .tour-resume div { flex-basis: 100%; }
+  .tour-top strong { flex-basis: 100%; }
+  .tour-top { justify-content: flex-start; }
+  .tour-body { font-size: .94rem; }
+  .tour-body progress { margin-block: .25rem .6rem; }
+}
 .tour-actions { margin-block-start: 1rem; justify-content: flex-end; }
 .tour-actions [data-back] { margin-inline-end: auto; }
 .tour-body button, .tour-settings button { min-height: 2.6rem; white-space: normal; }

@@ -78,6 +78,79 @@ test('underfunded shop reviews use validated prices, preserve consent and never 
   assert.equal(await evaluate('calls.some(x=>x.path.includes("payments"))'), false);
 });
 
+test('custom orders require a server quote and fresh consent, including full-balance delivery', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  await page.size(320,740);
+  const evaluate = s => page.js(s);
+  await evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const texts = ${JSON.stringify(words)}, language = 'en-US';
+    const t = (k, vars = {}) => (texts[k]?.other || texts[k] || k).replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]);
+    const $ = window.q = (s,r=document) => r.querySelector(s), $$ = (s,r=document) => [...r.querySelectorAll(s)];
+    const named = (k,fallback) => texts[k] || fallback, numeric = Number, escapeHtml = String, id = encodeURIComponent;
+    const icon = () => '', formatNumber = String, jsonBody = JSON.stringify, validateForm = form => form.checkValidity();
+    const openDialog = dialog => dialog.showModal(), withButtonLock = (_,fn) => fn();
+    const feedback = (form,text) => $('.form-feedback',form).textContent = text;
+    const costList = r=>Object.values(r).join(' '), place = () => '[1:2:3]', notify=()=>{}, shell={refresh(){}};
+    window.calls = [];
+    const send = async (path,body) => {
+      calls.push({path,body});
+      if (path === '/api/shop/quote') return {...body, quoteId:'q'+calls.length, balance:1200,
+        price:body.planetId?1200:body.days*100, premiumPercent:4.25,
+        resources:body.planetId?{metal:900,crystal:200,deuterium:20}:null};
+      if (window.stale) throw Object.assign(new Error('stale'),{code:'price_changed'});
+      return {};
+    };
+    ${scripts}
+    const planets = [1,2].map(id=>({id,name:'Home '+id,metal:30,crystal:20,deuterium:10}));
+    const flexShop = {officers:true,boosters:true,packs:true,minDays:1,maxDays:30,shortPremium:20,packMin:200,packMax:2000,packPremium:4};
+    const shop = {flexShop,balance:1200};
+    const pack = {code:'pack-starter',category:'resource_pack'};
+    const pilot = {code:'ad-free',category:'officer'};
+    const keys = {sign:order=>({...order,commandId:'command'}),done(){}};
+    window.buttons = [flexShopButton(pack,shop,true),flexShopButton(pack,{...shop,balance:99},false),
+      flexShopButton(pilot,{...shop,needsTwoFactor:true},false),flexShopButton({...pilot,category:'booster'},shop,false)];
+    window.start = isPack => openCustomPurchase(isPack?pack:pilot,{shop,home:{planet:planets[0],planets},keys,reload(){}});
+    start(false);
+  })()`);
+  const pay = () => page.click('[type=submit]');
+  assert.equal(await evaluate('buttons[0]+buttons[2]'),'');
+  assert.match(await evaluate('buttons[1]'),/disabled/);
+  assert.match(await evaluate('buttons[3]'),/Choose duration/);
+  await page.click('[data-days="30"]');
+  await pay();
+  assert.match(await evaluate('q("[data-flex-quote]").textContent'),/short by 1800/);
+  await page.click('[data-days="7"]');
+  await pay();
+  assert.match(await evaluate('q("[data-flex-quote]").textContent'),/4.25%.*500 Dark Matter/s);
+  await pay();
+  assert.equal(await evaluate('calls.length'),2);
+  await page.click('[name=confirmPrice]');
+  await page.click('[data-days="1"]');
+  assert.equal(await evaluate('!!q("[name=confirmPrice]")'),false);
+  await pay();
+  await page.click('[name=confirmPrice]');
+  await pay();
+  assert.deepEqual(await evaluate('calls.at(-1)'),{path:'/api/shop/custom-purchases',body:{item:'ad-free',days:1,price:100,quoteId:'q3',commandId:'command'}});
+  assert(await page.until('!document.querySelector("dialog")'));
+  await evaluate('start(true)');
+  await pay();
+  assert.match(await evaluate('q("[data-flex-quote]").textContent'),/Home 1.*930.*0 Dark Matter/s);
+  assert.equal(await evaluate('q("dialog").scrollWidth <= q("dialog").clientWidth'),true);
+  await evaluate('(q("select").value="2",q("select").dispatchEvent(new Event("change")))');
+  assert.equal(await evaluate('!!q("[name=confirmPrice]")'),false);
+  await pay();
+  await page.click('[name=confirmPrice]');
+  await evaluate('window.stale=true');
+  await pay();
+  assert.deepEqual(await evaluate('calls.at(-1).body'),{item:'pack-starter',planetId:2,price:1200,quoteId:'q6',commandId:'command'});
+  assert.equal(await evaluate('!!q("[name=confirmPrice]")'),false);
+  assert.match(await evaluate('q(".form-feedback").textContent'),/price has changed/);
+  assert.deepEqual(page.errors,[]);
+});
+
 test('return shortcuts are limited to the matching credited order and a local product code', () => {
   const storage = new Map();
   const {rememberTopUp,topUpReturn,topUpPack} = new Function('sessionStorage','t','escapeHtml','id','numeric',

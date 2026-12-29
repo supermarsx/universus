@@ -10,6 +10,37 @@
   let researchTab = 'list';
   let treeChoice = '';
 
+  // The same bonuses as the card, expressed as totals for each quoted level.
+  function researchLevelRows(levels, key, nodes) {
+    if (!levels?.length) return levels;
+    const { direct } = buildingUnlocks(nodes, key);
+    const gains = {
+      combustion_drive: [10, 'gameplay.levels.speedMultiplier'],
+      impulse_drive: [20, 'gameplay.levels.speedMultiplier'],
+      hyperspace_drive: [30, 'gameplay.levels.speedMultiplier'],
+      weapons_technology: [10, 'gameplay.spec.attack'],
+      shielding_technology: [10, 'gameplay.spec.shield'],
+      armour_technology: [10, 'gameplay.spec.integrity']
+    }[key];
+    return levels.map(row => {
+      const n = numeric(row.level);
+      const benefits = [];
+      const stat = (title, amount) => benefits.push(t(title) + ' ' + formatNumber(amount));
+      if (gains) benefits.push(t(gains[1]) + ' +' + formatNumber(n * gains[0]) + '%');
+      if (key === 'computer_technology') stat('gameplay.benefit.fleets', n + 1);
+      if (key === 'intergalactic_research_network') stat('gameplay.benefit.labs', n + 1);
+      if (key === 'energy_technology') benefits.push(t('gameplay.benefit.fusion') + ' (5) ' + formatNumber(Math.floor(150 * Math.pow(1.05 + .01 * n, 5))));
+      if (key === 'astrophysics') {
+        stat('gameplay.benefit.planets', 1 + Math.ceil(n / 2));
+        stat('gameplay.benefit.expeditions', Math.floor(Math.sqrt(n)));
+      }
+      if (key === 'espionage_technology') stat('gameplay.benefit.intel', n);
+      const unlocks = direct.filter(({ need }) => numeric(need.level) === n).map(({ node }) => nodeName(node));
+      if (unlocks.length) benefits.push(t('gameplay.research.unlocks') + ' · ' + unlocks.join(', '));
+      return { ...row, benefits };
+    });
+  }
+
   // Amounts explain one research level. Direct unlocks always come from the
   // selected universe's tree, including technologies with no numeric bonus.
   function researchBenefits(key, level, nodes) {
@@ -97,6 +128,7 @@
       const isOpen = (tech) => (nodes.get(ruleKey(tech.techId))?.requirements || []).every((item) => item.met);
       const quotes = new Map(costs.map((cost) => [ruleKey(cost.techId), cost]));
       const wanted = query().get('for');
+      if (!root._orderSite) researchTab = query().get('tab') === 'tree' ? 'tree' : 'list';
       if (!root._orderSite && wanted && nodes.has(ruleKey(wanted))) { treeChoice = ruleKey(wanted); researchTab = 'tree'; }
       const grouped = TECH_GROUPS.flatMap(([, keys]) => keys || []);
       const card = (tech) => {
@@ -104,7 +136,7 @@
         const quote = quotes.get(key);
         const node = nodes.get(key);
         const level = numeric(tech.level);
-        const { levels: table, badge, tree: treeButton } = catalogueInfo(quote?.levels, node, techName(key), level);
+        const { levels: table, badge, tree: treeButton } = catalogueInfo(researchLevelRows(quote?.levels, key, nodes), node, techName(key), level);
         const info = researchBenefits(key, level, nodes) + table;
         if (!isOpen(tech)) return orderCard({
           symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, locked: true,
@@ -139,7 +171,10 @@
         <div id="panel-tree" role="tabpanel" aria-labelledby="tab-tree"${researchTab === 'tree' ? '' : ' hidden'}></div>`);
       wireCatalogueTrees(root, nodes);
       drawTree($('#panel-tree', root), nodes);
-      wireTabs($('.tabs', root), (chosen) => { researchTab = chosen.dataset.tab; });
+      wireTabs($('.tabs', root), (chosen) => {
+        researchTab = chosen.dataset.tab;
+        playerPaths.select('tab', researchTab, ['for']);
+      });
       wireOrder(root, '[data-research]', async (button) => {
         const answer = await sendOnce('/api/research/start', { technologyType: button.dataset.research }, button.getAttribute('aria-label'));
         return t('gameplay.research.started', { name: techName(answer.technologyType), level: numeric(answer.levelTarget), time: formatDuration(answer.finishesInSeconds) });
@@ -180,6 +215,7 @@
       <section class="panel tree-panel" aria-live="polite"><div class="panel-heading"><h2>${escapeHtml(nodeName(chosen))}</h2><span class="status-chip ${isOpen(chosen) ? 'good' : 'locked'}">${escapeHtml(isOpen(chosen) ? t('gameplay.research.unlocked') : t('gameplay.locked'))}</span></div>${chosen.requirements.length ? `<div class="tech-tree">${branch(chosen, [treeChoice])}</div>` : emptyState(t('gameplay.research.no_needs'))}</section></div>`;
     $$('[data-node]', panel).forEach((button) => button.addEventListener('click', () => {
       treeChoice = button.dataset.node;
+      playerPaths.select('for', treeChoice, ['tab']);
       const top = $('.tree-list', panel).scrollTop;
       drawTree(panel, nodes);
       $('.tree-list', panel).scrollTop = top;

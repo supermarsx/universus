@@ -12,6 +12,52 @@ Only what is in this chapter up to [Not passed on by Compose](#not-passed-on-by-
 
 `node scripts/check-documents.mjs` compares these tables with the Compose files and the programs: a name that is missing here, a name that nothing reads, and a wrong default all fail.
 
+## Player site and content
+
+A global superadmin can open **Game settings → Site branding** to set the player site name, a square raster logo, an accent, a default theme and a stylesheet. Existing theme choices take priority. Review scripts as production code before authorizing them on the host. A script runs with a signed-in player's privileges. It stays off the sign-in, staff-view and Admin pages. Never put secrets into public assets.
+
+Open **Game settings → Site content** to add and reorder blocks. Choose a page, placement, language and universe. Use UTC for schedules. Keep work in progress disabled. A published block, including its text, schedule and image, is public even when its placement filters hide it. Do not use this feature for confidential notices. The editor supports up to 50 blocks and a combined 128 KiB. Uploaded raster files share that budget. Links point to local game pages.
+
+The web service caches branding and content together for 20 seconds by default. Choose 0 to fetch on every page request or up to 900 seconds for an infrequently changed site. Changes take effect after the previous cache expires and the next document opens. Loaded blocks enter and leave their scheduled slots without a refresh.
+
+## Fair play
+
+**Game settings → Fair play** sets server defaults. Select a universe to override individual values. Start in observation mode to understand how the rules affect the players. Repeated-attack limits, direct transfer restrictions, language checks, account sitting and empire handover requests ship disabled.
+
+- Repeated attacks use a rolling window. Choose individual targets or combine a defender's sites. Configure war exceptions and the treatment of recalls. Pure espionage probes do not count.
+- Direct transport policies cover player deliveries, trade balances, repayment and restrictions on transfers between players of different standings. Review cases before applying sanctions.
+- Public language checks use common words as evidence, leave uncertain messages alone and exclude private conversations and alliance chat. The initial setting sends likely mismatches for review.
+- Temporary exceptions use comma-separated entries such as `bash:42:2027-01-31`. The middle field is the player ID. Zero covers the entire universe. Dates include the full UTC day. Available rules are `bash`, `transfer` and `language`.
+- Account sitting requires a named invite and acceptance. Grant only the emergency actions required. A sitter can start vacation under the normal restrictions or deploy a fleet between the owner's colonies. Either participant can end access.
+- Empire handover requests record consent and a staff decision. Approval does not move assets, passwords or account history.
+
+## Protection and assistants
+
+Open **Game settings → Security / scanner protection** for probe, client, unusual request and country counters. Scanner counts are a recent snapshot from the reporting web process. Login counts show active account and address limits. Start with monitor mode. Verify the trusted proxy strips any client-supplied country header, test a known country and check the unknown-country policy before enforcing it. Deny rules take precedence. Health endpoints remain reachable. Probe rejections use HTTP 429. Quarantine is temporary and process-local.
+
+**Shop → Codes** sets the redemption limits. The default allows five failed entries per hour. Repeated guesses reaching 25 in 24 hours trigger a two-hour lock. The initial duration doubles during the first seven days of an account. Repeat incidents within 30 days increase the lock up to six days. Attempts while locked do not extend it. Sign-in remains available.
+
+**Game settings → AI assistants** separates guide questions from optional staff opinions. Configure provider connections on the host. Select model identifiers and lower timeouts or budgets in Admin. HelpBot returns published guide passages and staff remain responsible for reviewing suspected cheating. Computer players use a separate strategy engine.
+
+## Flexible shop and limited editions
+
+In Game settings, choose **Flexible shop and limited editions**. Each universe inherits the server defaults until you override them. Reset an override to follow the defaults again.
+
+| Rarity | Sales per cosmetic in each universe |
+| --- | ---: |
+| Common | Unlimited |
+| Rare | 1,000 |
+| Epic | 100 |
+| Legendary | 10 |
+
+Zero removes a tier limit. A separate global stock limit still applies if set. The shop displays the smaller remaining quantity. Each sale counts once, including purchases before a limit was lowered. Owners keep their items. Gifts issued by staff and earned rewards use only global stock. Anonymous totals survive account deletion. The initial count uses existing purchase records and each buyer’s universe at migration.
+
+Flexible officers, flexible boosters and custom resource packs each start disabled. Enabling one leaves fixed offers in place. Custom orders are personal and require a fresh price confirmation when the offer changes.
+
+- Contracts run for 1 to 60 days by default. The daily rate starts at 50% above the catalogue rate. The surcharge falls with the square of the fraction of the interval left, reaching zero at 60 days.
+- A custom pack spends the entire Dark Matter balance when it falls within the configured range (100 to 100,000 by default). The price per unit uses the starter pack as a baseline. The markup falls from 40% to 20% over that range using the same curve. Resource quantities round down.
+- If the minimum and maximum coincide, the longest contract or largest pack rate applies. Check inherited limits before changing a server default.
+
 ## Planet relocation
 
 In **Game settings → Planets**, turn on relocation only if players should be able to move their own planets. Each universe inherits the server settings until you override individual values.
@@ -32,6 +78,8 @@ Players can choose a vacant slot in Galaxy or enter coordinates from Overview. T
 | --- | --- | --- |
 | `PUBLIC_SITE_URL` | empty | Where players open the site: `https://` and the name, no path. Links in mails and the return addresses of sign-in and payment providers begin with it |
 | `REALTIME_ALLOWED_ORIGINS` | required | Address of the site once more. Live updates accept only pages from there |
+| `UNIVERSUS_ALLOW_BRANDING_JS` | `false` | Permit a global superadmin to publish JavaScript on signed-in player pages. This code has the privileges of the game client. Leave off unless you trust and review every script. |
+| `UNIVERSUS_TRUST_COUNTRY_PROXY` | `false` | Accept the two-letter `X-Universus-Country` header from trusted proxy peers for country rules. The proxy must strip incoming copies and set its own value. Unknown locations use XX. |
 | `TRUSTED_PROXIES` | empty | Addresses, networks or names of the reverse proxy, with commas. Only what it writes into `X-Forwarded-For` is believed. If it is empty behind a proxy, all players share one limit for sign-ins |
 | `TERMS_VERSION` | empty | Version of your terms. Every player is asked again when it changes. Empty: players accept a "draft" |
 | `TERMS_URL`, `PRIVACY_POLICY_URL` | empty | Your texts: `https://...`, or a path of the site. Empty: a placeholder |

@@ -60,17 +60,19 @@ impl Database {
     /// stays while the case about it is open.
     pub async fn forget_old_antiabuse_data(&self) -> Result<u64, StaffError> {
         let rules = self.current_antiabuse_rules().await?;
-        let days = (rules
-            .get(game_antiabuse::RuleKey::SharedAccess)
-            .window_hours
-            + 23)
-            / 24;
+        let retention = |set: &rules::RuleSet| {
+            (set.get(game_antiabuse::RuleKey::SharedAccess).window_hours + 23) / 24
+        };
+        let days = retention(&rules.global);
+        let worlds: Vec<i64> = rules.scoped.keys().copied().collect();
+        let scoped: Vec<i32> = rules.scoped.values().map(retention).collect();
         let client = self.pool.get().await?;
         let mut deleted = client
             .execute(
                 "DELETE FROM antiabuse_access
-                 WHERE day < (now() AT TIME ZONE 'UTC')::DATE - LEAST($1::INTEGER, 179)",
-                &[&days],
+                 WHERE day < (now() AT TIME ZONE 'UTC')::DATE - LEAST(COALESCE(
+                  ($3::INTEGER[])[array_position($2::BIGINT[],universe_id)],$1::INTEGER),179)",
+                &[&days, &worlds, &scoped],
             )
             .await?;
         for sql in [

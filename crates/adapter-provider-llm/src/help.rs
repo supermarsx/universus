@@ -15,6 +15,18 @@ pub struct HelpBot {
 }
 
 impl HelpBot {
+    pub fn configured(&self, model: &str, timeout: i64) -> Result<Self, String> {
+        let mut config = self.config.clone();
+        if !model.is_empty() {
+            config.model = model.to_owned();
+        }
+        config.timeout = config
+            .timeout
+            .min(std::time::Duration::from_secs(timeout.max(1) as u64));
+
+        Self::new(config)
+    }
+
     pub fn from_environment() -> Result<Option<Self>, String> {
         LlmConfig::read_for(|name| std::env::var(name).ok(), "HELPBOT_LLM")?
             .map(Self::new)

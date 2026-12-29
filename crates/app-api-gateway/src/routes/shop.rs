@@ -24,6 +24,8 @@ const PAGE: i64 = 50;
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/shop", ActorPolicy::Player),
     rule!("GET", "/api/shop/dark-matter", ActorPolicy::Player),
+    rule!("POST", "/api/shop/quote", ActorPolicy::Player),
+    rule!("POST", "/api/shop/custom-purchases", ActorPolicy::Player),
     rule!("POST", "/api/shop/purchases", ActorPolicy::Player),
     rule!("GET", "/api/shop/gifts", ActorPolicy::Player),
     rule!("POST", "/api/shop/gifts/:id", ActorPolicy::Player),
@@ -33,6 +35,8 @@ pub fn router() -> Router {
     Router::new()
         .route("/api/shop", get(shop_handler))
         .route("/api/shop/dark-matter", get(ledger_handler))
+        .route("/api/shop/quote", post(custom_quote))
+        .route("/api/shop/custom-purchases", post(custom_purchase))
         .route("/api/shop/purchases", post(purchase_handler))
         .route("/api/shop/gifts", get(gifts_handler))
         .route("/api/shop/gifts/:id", post(answer_gift_handler))
@@ -104,6 +108,11 @@ pub(super) fn failed(error: PremiumShopError) -> Rejection {
             })),
         )
             .into_response(),
+        PremiumShopError::Conflict("shop_codes_locked") => refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            "shop_codes_locked",
+            "Shop codes temporarily locked after repeated attempts",
+        ),
         PremiumShopError::Conflict("too_many_attempts") => refusal(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_attempts",
@@ -153,13 +162,15 @@ async fn shop_handler(
     AuthUser(user): AuthUser,
     Extension(database): Extension<Option<Database>>,
 ) -> Handled {
-    let view = connected(database)?
-        .premium_shop(player(&user)?)
-        .await
-        .map_err(failed)?;
+    let database = connected(database)?;
+    let id = player(&user)?;
+    let policy = database.shop_code_policy(id).await.map_err(failed)?;
+    let view = database.premium_shop(id).await.map_err(failed)?;
     Ok(success(json!({
+        "codePolicy":policy,
         "balance": view.balance,
         "paidBoosts": view.paid_boosts,
+        "flexShop": view.flex_shop,
         "travel": view.travel.map(|(speed, milli)| json!({
             "universeSpeed": speed, "fleetSpeedMilli": milli
         })),
@@ -252,6 +263,68 @@ async fn purchase_handler(
         .await
         .map_err(failed)?;
     Ok(success(answer))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CustomRequest {
+    item: String,
+    days: Option<i32>,
+    planet_id: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CustomPurchase {
+    item: String,
+    days: Option<i32>,
+    planet_id: Option<i32>,
+    command_id: String,
+    quote_id: String,
+    price: i32,
+}
+
+async fn custom_quote(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    body: Result<Json<CustomRequest>, JsonRejection>,
+) -> Handled {
+    let Json(input) = body.map_err(|_| bad_request("Invalid purchase"))?;
+    let order = platform_db::CustomOrder {
+        item: &input.item,
+        days: input.days,
+        planet_id: input.planet_id,
+    };
+    Ok(success(
+        connected(database)?
+            .custom_premium_order(player(&user)?, &order, None)
+            .await
+            .map_err(failed)?,
+    ))
+}
+
+async fn custom_purchase(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    body: Result<Json<CustomPurchase>, JsonRejection>,
+) -> Handled {
+    let Json(input) = body.map_err(|_| bad_request("Invalid purchase"))?;
+    let order = platform_db::CustomOrder {
+        item: &input.item,
+        days: input.days,
+        planet_id: input.planet_id,
+    };
+    let confirmation = platform_db::CustomConfirmation {
+        command_id: &input.command_id,
+        quote_id: &input.quote_id,
+        price: input.price,
+    };
+    Ok(success(
+        connected(database)?
+            .custom_premium_order(player(&user)?, &order, Some(&confirmation))
+            .await
+            .map_err(failed)?,
+    ))
 }
 
 async fn gifts_handler(

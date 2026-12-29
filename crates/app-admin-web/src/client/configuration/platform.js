@@ -539,13 +539,56 @@
   const RULE_CHOICES = { automation: RULE_ACTIONS, repeated_notes: ['flag'], repeated_violations: ['temporary_ban'], repeated_bans: ['permanent_ban'] };
   const ruleChoices = (key) => RULE_CHOICES[key] || ['note', 'flag'];
   const MODE_TONES = { active: 'good', observe: 'info', off: '' };
-  const readRules = () => staffApi('/api/admin/anticheat/rules');
+  async function showRuleScope(panel, params) {
+    let places;
+    try { places = await readPlaces(); }
+    catch (error) { return failure(panel, error, () => showRuleScope(panel, params)); }
+    const worlds = places.universes.filter(world => !world.mergedInto);
+    const wanted = staffAddress().searchParams.get('universe');
+    const invalid = wanted !== null && !worlds.some(world => String(world.id) === wanted);
+    panel.innerHTML = `<div class="toolbar"><label for="rule-scope">${escapeHtml(t('configuration.settings.scope'))}
+      <select id="rule-scope" aria-describedby="rule-hint">
+        ${invalid ? `<option value="missing" selected disabled>${escapeHtml(t('configuration.settings.unavailable'))}</option>` : ''}
+        <option value="">${escapeHtml(t('configuration.settings.global'))}</option>
+        ${worlds.map(world => `<option value="${Number(world.id)}"${String(world.id) === wanted ? ' selected' : ''}>${escapeHtml(world.name)} (#${Number(world.id)})</option>`).join('')}
+      </select></label><p class="field-hint" id="rule-hint"></p></div><div data-scoped-rules></div>`;
+    const select = $('#rule-scope', panel);
+    const refresh = () => {
+      const target = document.createElement('div');
+      $('[data-scoped-rules]', panel).replaceChildren(target);
+      const world = worlds.find(item => String(item.id) === select.value);
+      const hint = $('#rule-hint', panel);
+      if (select.value && !world) {
+        hint.textContent = t('configuration.settings.unavailable');
+        return;
+      }
+      hint.textContent = world ? t('configuration.anticheat.inheritance', { name: world.name }) : t('configuration.settings.global_hint');
+      return showRules(target, world);
+    };
+    select.addEventListener('change', () => {
+      const url = staffAddress();
+      if (select.value) {
+        params.universe = select.value;
+        url.searchParams.set('universe', select.value);
+      } else {
+        delete params.universe;
+        url.searchParams.delete('universe');
+      }
+      replaceStaffAddress(url);
+      refresh();
+    });
+    await refresh();
+  }
   const ruleName = (key) => wordFor('safety.rule', key);
 
-  registerView('anticheat-rules', (root) => tabbedView(root, t('configuration.anticheat.title'), [
-    { name: 'rules', title: t('configuration.anticheat.rules'), needs: ['reports:read'], load: showRules },
-    { name: 'trials', title: t('configuration.anticheat.trials'), needs: ['reports:read'], load: showTrials }
-  ]));
+  registerView('anticheat-rules', (root) => {
+    const wanted = staffAddress().searchParams.get('universe');
+    const params = wanted === null ? {} : { universe: wanted };
+    return tabbedView(root, t('configuration.anticheat.title'), [
+      { name: 'rules', title: t('configuration.anticheat.rules'), needs: ['reports:read'], load: panel => showRuleScope(panel, params) },
+      { name: 'trials', title: t('configuration.anticheat.trials'), needs: ['reports:read'], load: showTrials }
+    ], params);
+  });
 
   /** `ever`: also what older versions of the rule may hold. */
   const cheatFields = (entry, ever = false) => [
@@ -559,18 +602,28 @@
   ];
   const cheatValues = (rule) => ({ mode: rule.mode, action: rule.action, banHours: rule.banHours ?? null, severity: rule.severity, windowHours: rule.windowHours, strongEvidence: rule.strongEvidence, ...Object.fromEntries(Object.entries(rule.params).map(([name, value]) => [`param_${name}`, value])) });
 
-  function showRules(target) {
+  function showRules(target, world) {
+    const scope = world ? { universeId: Number(world.id) } : {};
+    const shard = universeOf(scope);
+    const suffix = world ? '?universeId=' + scope.universeId : '';
+    const readRules = async () => {
+      const data = await staffApi('/api/admin/anticheat/rules' + suffix, { headers: shard });
+      if ((data.universeId ?? undefined) !== scope.universeId) throw new Error(t('configuration.settings.unavailable'));
+      return data;
+    };
+    const reset = t(world ? 'configuration.settings.use_global' : 'configuration.settings.use_default');
+    const namedRule = key => ruleName(key) + ' · ' + (world ? world.name + ' #' + world.id : t('configuration.settings.global'));
     return loadPanel(target, readRules, ({ rules, opinions }, seen, reload) => {
       const allowed = can('security:manage');
       target.innerHTML = `${section(t('configuration.anticheat.rules'), dataTable({ caption: t('configuration.anticheat.rules_caption'), rows: rules, empty: '', columns: [
-        { label: t('configuration.anticheat.rule'), html: (entry) => `<span class="row-title">${escapeHtml(ruleName(entry.rule.key))}</span><span class="row-note">${escapeHtml(t('configuration.anticheat.version', { version: entry.rule.version }))}</span>${entry.isValid ? '' : statusChip(t('configuration.anticheat.invalid'), 'danger')}` },
+        { label: t('configuration.anticheat.rule'), html: (entry) => `<span class="row-title">${escapeHtml(ruleName(entry.rule.key))}</span><span class="row-note">${escapeHtml(t('configuration.anticheat.version', { version: entry.rule.version }))}</span>${world ? statusChip(t(entry.inherited ? 'configuration.settings.inherited' : 'configuration.settings.override'), entry.inherited ? '' : 'warn') : ''}${entry.isValid ? '' : statusChip(t('configuration.anticheat.invalid'), 'danger')}` },
         { label: t('configuration.anticheat.mode'), about: t('configuration.anticheat.mode_hint'), html: (entry) => statusChip(t(`configuration.anticheat.mode.${entry.rule.mode}`), MODE_TONES[entry.rule.mode]) },
         { label: t('configuration.anticheat.action'), value: (entry) => t(`configuration.anticheat.action.${entry.rule.action}`) },
         { label: t('configuration.anticheat.severity'), about: t('configuration.anticheat.severity_hint'), number: true, value: (entry) => formatNumber(entry.rule.severity) },
         { label: t('configuration.anticheat.window'), number: true, value: (entry) => t('configuration.hours', { count: entry.rule.windowHours }) },
         { label: t('configuration.actions'), html: (entry) => actions(
           allowed && actButton('edit', entry.rule.key, t('configuration.change'), ruleName(entry.rule.key)),
-          allowed && !same(cheatValues(entry.rule), cheatValues(entry.default)) && actButton('reset', entry.rule.key, t('configuration.settings.use_default'), ruleName(entry.rule.key)),
+          allowed && (world ? !entry.inherited : !same(cheatValues(entry.rule), cheatValues(entry.default))) && actButton('reset', entry.rule.key, reset, ruleName(entry.rule.key)),
           actButton('history', entry.rule.key, t('configuration.history'), ruleName(entry.rule.key))
         ) }
       ] }), { text: t('configuration.anticheat.rules_text') })}
@@ -581,9 +634,9 @@
           const entry = find(key);
           let base = entry.rule.version;
           return changeSomething({
-            title: ruleName(key), seen, command: true, reload, fields: cheatFields(entry), values: cheatValues(entry.rule),
+            title: namedRule(key), seen, command: true, reload, shard, seenOnShard: true, fields: cheatFields(entry), values: cheatValues(entry.rule),
             request: (values) => ({ path: `/api/admin/anticheat/rules/${key}`, method: 'PUT', body: {
-              expectedVersion: base, mode: values.mode, action: values.action, severity: values.severity, windowHours: values.windowHours, banHours: values.banHours ?? null,
+              ...scope, expectedVersion: base, mode: values.mode, action: values.action, severity: values.severity, windowHours: values.windowHours, banHours: values.banHours ?? null,
               strongEvidence: values.strongEvidence ?? false, params: Object.fromEntries(entry.params.map(({ name }) => [name, values[`param_${name}`]]))
             } }),
             current: async () => { const { rule } = (await readRules()).rules.find((one) => one.rule.key === key); base = rule.version; return cheatValues(rule); },
@@ -596,26 +649,29 @@
           const [now, usual] = [cheatValues(entry.rule), cheatValues(entry.default)];
           const fields = cheatFields(entry, true);
           return changeSomething({
-            title: `${t('configuration.settings.use_default')}: ${ruleName(key)}`, seen, command: true, reload,
-            rows: fields.filter(({ name }) => !same(now[name], usual[name])).map((field) => [field.label, showValue(field, now[field.name]), showValue(field, usual[field.name])]),
-            request: () => ({ path: `/api/admin/anticheat/rules/${key}/reset`, body: { expectedVersion: base } }),
-            current: async () => { const { rule } = (await readRules()).rules.find((one) => one.rule.key === key); base = rule.version; const values = cheatValues(rule); return Object.fromEntries(fields.map((field) => [field.label, showValue(field, values[field.name])])); }
+            title: `${reset} · ${namedRule(key)}`, seen, command: true, reload, shard, seenOnShard: true,
+            ...(world ? { text: t('configuration.anticheat.inheritance', { name: world.name }) } : {}),
+            rows: [...(world ? [[t('configuration.settings.scope'), t('configuration.settings.override'), t('configuration.settings.inherited')]] : []),
+              ...fields.filter(({ name }) => !same(now[name], usual[name])).map((field) => [field.label, showValue(field, now[field.name]), showValue(field, usual[field.name])])],
+            request: () => ({ path: `/api/admin/anticheat/rules/${key}/reset`, body: { ...scope, expectedVersion: base, ...(world ? { expectedGlobalVersion: entry.default.version } : {}) } }),
+            current: world ? null : async () => { const { rule } = (await readRules()).rules.find((one) => one.rule.key === key); base = rule.version; const values = cheatValues(rule); return Object.fromEntries(fields.map((field) => [field.label, showValue(field, values[field.name])])); }
           });
         },
         history: async (key) => {
           const entry = find(key);
           let versions;
-          try { ({ versions } = await staffApi(`/api/admin/anticheat/rules/${key}/history`)); }
+          try { ({ versions } = await staffApi(`/api/admin/anticheat/rules/${key}/history${suffix}`, { headers: shard })); }
           catch (error) { return notify({ tone: 'danger', text: error.message }); }
           const fields = cheatFields(entry, true);
           const changed = (index) => {
+            if (world && versions[index].change.isReset) return reset;
             const now = versions[index].rule;
             const old = versions[index + 1]?.rule || entry.default;
             if (!now) return t('configuration.anticheat.invalid');
             const [after, before] = [cheatValues(now), cheatValues(old)];
             return fields.filter(({ name }) => !same(after[name], before[name])).map((field) => `${field.label}: ${showValue(field, before[field.name])} → ${showValue(field, after[field.name])}`).join('\n') || t('configuration.none');
           };
-          showDetails(t('configuration.settings.history_of', { name: ruleName(key) }), dataTable({ caption: t('configuration.settings.history_caption'), rows: versions, empty: t('configuration.settings.no_history'), columns: [
+          showDetails(t('configuration.settings.history_of', { name: namedRule(key) }), dataTable({ caption: t('configuration.settings.history_caption'), rows: versions, empty: t('configuration.settings.no_history'), columns: [
             { label: t('configuration.mcp.version'), number: true, value: ({ change }) => String(change.version) },
             { label: t('configuration.when'), value: ({ change }) => when(change.changedAtUnix) },
             { label: t('configuration.who'), value: ({ change }) => change.changedBy ? `#${change.changedBy}` : t('configuration.system') },
@@ -624,7 +680,7 @@
           ] }));
         }
       });
-    });
+    }, shard);
   }
 
   function showTrials(target) {
@@ -730,7 +786,7 @@
           }, t('configuration.shards.move_started'));
       }
       // The page for merges sends staff here to move a universe first.
-      const wanted = new URLSearchParams(location.search);
+      const wanted = staffAddress().searchParams;
       if (wanted.has('move') && !moveOffered) {
         moveOffered = true;
         askMove({ universeId: wanted.get('move'), targetShardId: wanted.get('to') });

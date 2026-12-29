@@ -13,7 +13,7 @@ function load(manage = true, move = false) {
     texts, t: key => texts[key] || key, numeric: n => Number(n) || 0, pretty: String, formatNumber: String,
     formatDuration: seconds => seconds + 's', formatDateTime: String, icon: String, statusChip: String,
     apiPrefix: '/staff', can: permission => (manage && permission === 'game:resources') || (move && permission === 'user:write'),
-    escapeHtml: text => String(text).replaceAll('<', '&lt;'), window: { location: { search: '' } },
+    escapeHtml: text => String(text).replaceAll('<', '&lt;'), staffAddress: () => ({searchParams:new URLSearchParams('')}),
     dataTable: ({ rows, columns }) => rows.map(item => columns.map(c => c.html(item)).join(' ')).join(' ')
   };
   const script = read('common.js').split('  const change =')[0] + '  const change = (path, options) => ({path, ...options});\n'

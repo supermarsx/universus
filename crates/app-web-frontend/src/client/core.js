@@ -333,6 +333,7 @@
     const { timeout = REQUEST_TIMEOUT, ...init } = options;
     const headers = new Headers(init.headers || {});
     headers.set('Accept', 'application/json');
+    if (meta('staff-view') && meta('view-mark')) headers.set('X-View-Mark', meta('view-mark'));
     if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     const changes = changesSomething(init);
     const controller = new AbortController();

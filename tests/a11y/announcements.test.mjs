@@ -52,6 +52,8 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
       rows.forEach(row=>{if(ids.includes(row.id))row.unread=false;});
       return {unread:unread()};
     };
+    const playerPathRules = ${read('src/client/player_paths.json')};
+    ${client('player_paths')}
     window.history.replaceState=()=>{};
     function wireTabs${part('components','function wireTabs','/** Opens a')}
     const tabStrip${part('social/shared','const tabStrip','const panelHead')}

@@ -670,6 +670,7 @@ enum TurnBack {
     ChangedHands,
     /// Its owner is in vacation (VAC-004).
     Protected,
+    TransferLimit,
     /// The owner of the fleet may not take part (ACS-009).
     Restricted,
     /// The owner of the fleet is now allied with the target (ACS-009).
@@ -682,6 +683,7 @@ impl TurnBack {
             Self::Gone => "target_gone",
             Self::ChangedHands => "target_changed_hands",
             Self::Protected => "target_protected",
+            Self::TransferLimit => "transfer_limit",
             Self::Restricted => "account_restricted",
             Self::Allied => "target_allied",
         }
@@ -836,6 +838,24 @@ async fn resolve_fleet_arrival(
     };
     match mission.mission_type {
         FleetMissionType::Transport => {
+            if super::transfer::check(
+                transaction,
+                mission.universe_id,
+                mission.user_id,
+                target.owner_id,
+                [
+                    mission.cargo_metal,
+                    mission.cargo_crystal,
+                    mission.cargo_deuterium,
+                ],
+                Some(mission.id),
+            )
+            .await
+            .map_err(|error| error.to_string())?
+            .is_some()
+            {
+                return turn_back(transaction, mission, TurnBack::TransferLimit).await;
+            }
             transfer_cargo_to_target(transaction, mission, &target).await?;
             let delivered = cargo_json(mission);
             notify_fleet_owner(

@@ -11,7 +11,7 @@ use game_antiabuse::{
 };
 use serde_json::{json, Value};
 
-use super::scan::{daily_value, in_order, prices, About, Accused, Batch, History, Look, HOUR, MAX};
+use super::scan::{daily_value, in_order, prices, About, Accused, History, Look, HOUR, MAX};
 use super::AntiabusePass;
 use crate::gameplay::settle::hourly_income;
 use crate::StaffError;
@@ -153,8 +153,7 @@ impl Look<'_> {
 
     /// Battles in which these accounts were attacked, debris that they collected,
     /// and fuel that they gave from a depot.
-    pub(super) async fn battles(&self, batch: &mut Batch) -> Result<(), StaffError> {
-        let accounts = self.next_accounts(batch).await?;
+    pub(super) async fn battles(&self, accounts: Vec<i32>) -> Result<(), StaffError> {
         if accounts.is_empty() || self.no_rule_on_detours() {
             return Ok(());
         }
@@ -436,10 +435,9 @@ impl Look<'_> {
     /// several accounts to one of them.
     pub(super) async fn detours(
         &self,
-        batch: &mut Batch,
+        accounts: Vec<i32>,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
-        let accounts = self.next_accounts(batch).await?;
         if self.no_rule_on_detours() {
             return Ok(());
         }
@@ -753,10 +751,9 @@ impl Look<'_> {
     /// Programs that hide. Every account is looked at once a day.
     pub(super) async fn hidden(
         &self,
-        batch: &mut Batch,
+        mut accounts: Vec<i32>,
         pass: &mut AntiabusePass,
     ) -> Result<(), StaffError> {
-        let mut accounts = self.next_accounts(batch).await?;
         let Some(rule) = self.rule(RuleKey::HiddenAutomation) else {
             return Ok(());
         };
