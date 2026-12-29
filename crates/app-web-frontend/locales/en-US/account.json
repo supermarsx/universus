@@ -370,7 +370,7 @@
   "account.look.chat_side": "Button position",
   "account.look.chat_side.right": "Bottom right",
   "account.look.chat_side.left": "Bottom left",
-  "account.look.chat_unread": "Show a dot for new messages",
+  "account.look.chat_unread": "Show unread chat indicators",
   "account.look.reading": "Easier to read",
   "account.look.contrast": "High contrast",
   "account.look.contrast_text": "Black backgrounds, white text and clear borders.",

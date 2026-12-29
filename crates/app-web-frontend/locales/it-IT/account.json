@@ -371,7 +371,7 @@
   "account.look.chat_side": "Posizione del pulsante",
   "account.look.chat_side.right": "In basso a destra",
   "account.look.chat_side.left": "In basso a sinistra",
-  "account.look.chat_unread": "Mostra un puntino per i nuovi messaggi",
+  "account.look.chat_unread": "Mostra indicatori dei messaggi non letti",
   "account.look.reading": "Lettura più facile",
   "account.look.contrast": "Contrasto elevato",
   "account.look.contrast_text": "Sfondi neri, testo bianco e bordi netti.",

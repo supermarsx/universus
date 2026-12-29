@@ -456,7 +456,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 | BOT-008 | `db/bots::a_bot_is_marked_and_can_do_nothing_but_play` |
 | BOT-009 | `db/bots::rules_leave_bots_alone_but_see_people_who_live_on_them` |
 | BOT-010 | `db/bots::staff_make_change_and_remove_bots`, `adm/privacy_admin::staff_approve_only_the_bot_removals_they_were_shown`, `adm/two_shards::bot_removals_are_approved_on_the_server_of_the_bots`, `tests/admin-pages/browser.mjs`, `tests/admin-configuration/two-shards.mjs` |
-| BOT-011 | `db/bot_rewards::achievement_rewards_require_active_opt_in_and_survive_pause_and_reenable`, `db/bots::daily_requires_an_active_planned_bot_and_pays_once`, `db/bot_rewards::a_bot_earns_nothing_and_a_person_everything`, `db/bot_rewards::an_upgrade_takes_back_what_bots_have` |
+| BOT-011 | `db/bot_rewards::achievement_rewards_require_active_opt_in_and_survive_pause_and_reenable`, `db/bots::daily_requires_an_active_planned_bot_and_pays_once`, `db/bot_rewards::an_opted_out_bot_earns_nothing_and_a_person_everything`, `db/bot_rewards::bot_defaults_recheck_old_statistics_once_and_respect_opt_outs`, `db/bot_rewards::an_upgrade_takes_back_what_bots_have` |
 
 ## Pictures, site, languages, accessibility
 

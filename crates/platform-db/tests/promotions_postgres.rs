@@ -1665,6 +1665,17 @@ async fn rarity_caps_serialize_purchases_and_keep_the_stricter_global_supply() {
             .cosmetic
             .as_json()
     };
+    let owned = || async {
+        shop.database
+            .owned_cosmetics(players[0])
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.cosmetic.code == "comet-avatar")
+            .unwrap()
+            .cosmetic
+            .as_json()
+    };
     assert_eq!(offer().await["stockRemaining"], 2);
     let results = futures_join(
         players[1..]
@@ -1700,8 +1711,10 @@ async fn rarity_caps_serialize_purchases_and_keep_the_stricter_global_supply() {
     shop.redeem(players[0], "award-limited", "BADGE-GIFT")
         .await
         .unwrap();
+    assert_eq!(owned().await, offer().await);
     shop.sql(r#"UPDATE universes SET game_settings=game_settings||'{"flex_shop.rare":"0"}'::jsonb WHERE id=1"#).await;
     let item = offer().await;
+    assert_eq!(owned().await, item);
     assert_eq!(item["stockLimit"], 4);
     assert_eq!(item["stockRemaining"], 1);
     // Restoring inheritance counts historical purchases, including before a cap was lowered.
@@ -1711,4 +1724,65 @@ async fn rarity_caps_serialize_purchases_and_keep_the_stricter_global_supply() {
     )
     .await;
     assert_eq!(offer().await["stockRemaining"], 0);
+}
+
+#[tokio::test]
+async fn rarity_caps_lower_inherited_defaults_and_keep_admin_choices_and_sales() {
+    let shop = Bazaar::open().await;
+    let user = shop.player("Collector").await;
+    let limits = || async {
+        shop.client
+            .query_one(
+                "SELECT ARRAY(SELECT cap FROM unnest(ARRAY['common','rare','epic','legendary'])
+                 WITH ORDINALITY AS r(tier,n)
+                 CROSS JOIN LATERAL cosmetic_edition($1,'comet-avatar',tier) ORDER BY n)",
+                &[&user],
+            )
+            .await
+            .unwrap()
+            .get::<_, Vec<i32>>(0)
+    };
+    assert_eq!(limits().await, [0, 250, 75, 5]);
+    let offers = shop.database.cosmetic_shop(user).await.unwrap();
+    for (code, rarity, price, remaining) in [
+        ("space-mate-avatar", "rare", 500, 250),
+        ("programmer-socks-avatar", "epic", 800, 75),
+    ] {
+        let item = offers
+            .iter()
+            .find(|row| row.cosmetic.code == code)
+            .unwrap()
+            .cosmetic
+            .as_json();
+        assert_eq!(item["rarity"], rarity);
+        assert_eq!(item["price"], price);
+        assert_eq!(item["stockRemaining"], remaining);
+    }
+    shop.sql(r#"
+        UPDATE config_parameters AS p SET current_value=t.chosen, default_value=t.old_cap
+        FROM (VALUES ('flex_shop.rare','1000','1000'), ('flex_shop.epic','100','42'),
+                     ('flex_shop.legendary','10','10')) AS t(key,old_cap,chosen)
+        WHERE p.parameter_key=t.key;
+        INSERT INTO config_change_history(parameter_id,change_kind,old_value,new_value,change_reason)
+            SELECT parameter_id,'set','7','10','Custom cap' FROM config_parameters
+            WHERE parameter_key='flex_shop.legendary';
+        UPDATE universes SET game_settings=game_settings||'{"flex_shop.epic":"0","flex_shop.rare":"1000"}'::jsonb WHERE id=1;
+        INSERT INTO cosmetic_sales(universe_id,item_code,sold) VALUES (1,'comet-avatar',251);
+    "#).await;
+    let step = include_str!("../../../database/sql/steps/450_cosmetic_edition_defaults.sql");
+    shop.sql(step).await;
+    assert_eq!(limits().await, [0, 1000, 0, 10]);
+    shop.sql("UPDATE universes SET game_settings=game_settings-'flex_shop.epic'-'flex_shop.rare' WHERE id=1").await;
+    assert_eq!(limits().await, [0, 250, 42, 10]);
+    shop.sql(step).await;
+    assert_eq!(limits().await, [0, 250, 42, 10]);
+    assert_eq!(
+        shop.number(
+            "SELECT sold FROM cosmetic_sales WHERE universe_id=1 AND item_code='comet-avatar'"
+        )
+        .await,
+        251
+    );
+    shop.sql("UPDATE config_parameters SET current_value=default_value WHERE parameter_key IN ('flex_shop.epic','flex_shop.legendary')").await;
+    assert_eq!(limits().await, [0, 250, 75, 5]);
 }

@@ -23,7 +23,7 @@ test('map shapes keep distinct, stable system targets within the canvas', () => 
   assert.equal(layouts.size, 9);
   assert.equal(galaxyForm(10), 'flocculent');
   assert.equal(galaxyForm(1, 5, 'bad'), 'flocculent');
-  assert.doesNotMatch(src, /<select id="galaxy-shape"/);
+  assert.doesNotMatch(src, /galaxy-shape|gameplay\.galaxy\.form\./);
 });
 
 test('observed maps are repeatable and vary across universes with the intended frequencies', () => {

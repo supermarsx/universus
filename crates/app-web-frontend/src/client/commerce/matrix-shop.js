@@ -87,14 +87,16 @@
   function collectionRow(item) {
     const picture = shopArt(item.code, 'cosmetic');
     const name = escapeHtml(cosmeticName(item));
-    const details = `${rarityChip(item.rarity)}<small>${momentOf(item.obtainedAt)}</small>`;
+    const details = `${rarityChip(item.rarity)}${cosmeticStock(item)}<small>${momentOf(item.obtainedAt)}</small>`;
     if (item.kind === 'avatar') {
       return `<li class="picture-choice${item.worn ? ' is-worn' : ''}">
         <button type="button" class="thing-link" data-thing="p-${escapeHtml(item.code)}" aria-haspopup="dialog">${picture}<strong>${name}</strong></button>
         <span class="order-about" hidden>${escapeHtml(cosmeticAbout(item))}</span>${details}${wearControl(item)}</li>`;
     }
     const effect = LIGHT_EFFECTS.has(item.kind) ? `<small>${escapeHtml(cosmeticAbout(item))}</small>` : '';
-    return `<li><span class="shop-line">${picture}<span><strong>${name}</strong> ${details}${effect}</span></span>${wearControl(item)}</li>`;
+    return `<li><span class="shop-line">${picture}<span>
+      <button type="button" class="thing-link" data-thing="p-${escapeHtml(item.code)}" aria-haspopup="dialog"><strong>${name}</strong></button>
+      <span class="order-about" hidden>${escapeHtml(cosmeticAbout(item))}</span> ${details}${effect}</span></span>${wearControl(item)}</li>`;
   }
 
   const matrixSorts = () => ({
@@ -129,14 +131,16 @@
   }
 
   function cosmeticStock(item) {
-    if (item.owned || !Number.isInteger(item.stockRemaining)) return '';
-    return item.stockRemaining <= 0 ? statusChip(t('commerce.sold_out'), 'bad')
-      : statusChip(t('commerce.limited', { left: numeric(item.stockRemaining), total: numeric(item.stockLimit) }), 'warn');
+    if (!Number.isInteger(item.stockRemaining)) return '';
+    const left = Math.max(0, item.stockRemaining);
+    const count = t('commerce.limited', { left, total: numeric(item.stockLimit) });
+    const label = left ? count : t('commerce.sold_out') + ' · ' + count;
+    return `<span data-stock-left="${left}">${statusChip(label, left ? 'warn' : 'bad')}</span>`;
   }
 
   function cosmeticCard(item, wornCode = null) {
     const soldOut = Number.isInteger(item.stockRemaining) && item.stockRemaining <= 0;
-    const stock = soldOut ? '' : cosmeticStock(item);
+    const stock = soldOut && !item.owned ? '' : cosmeticStock(item);
     const isLocked = !item.owned && !item.unlocked;
     const sale = item.sale;
     const price = item.price === null || item.price === undefined ? '' : `<p class="item-price premium-price"><span>${escapeHtml(t('commerce.price'))}</span>${darkMatterNamed(sale?.price ?? item.price)}</p>`;

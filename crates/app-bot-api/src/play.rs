@@ -171,6 +171,26 @@ async fn take_turn(database: &Database, turn: &BotTurn) -> Result<Outcome, Strin
                 .await;
             }
         }
+        if slot == 2 && turn.capabilities.daily {
+            if let Some(plan) = database.bot_matrix_plan(turn).await? {
+                let level = plan.action["level"].as_i64().map(|value| value as i32);
+                return errand(database, turn, plan, async {
+                    if let Some(level) = level {
+                        database
+                            .claim_matrix_level(turn.user_id, level)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    } else {
+                        database
+                            .visit_matrix(turn.user_id)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
+                })
+                .await;
+            }
+        }
         if slot == 4 && (turn.capabilities.badges || turn.capabilities.avatar) {
             if let Some(choice) = crate::profile::plan(database, turn).await? {
                 return errand(

@@ -10,6 +10,7 @@
       if (!picker && !count) return '';
       const mine = !!line.myReactions?.includes(key);
       const name = label();
+      if (picker) return `<button type="button" class="reaction" data-react="${key}" aria-label="${escapeHtml(name)}" aria-pressed="${mine}"><span aria-hidden="true">${symbol}</span></button>`;
       return `<button type="button" class="reaction" data-react="${key}" aria-label="${escapeHtml(name)} · ${count}" aria-pressed="${mine}"${tipText(name)}><span aria-hidden="true">${symbol}</span>${count ? ' ' + formatNumber(count) : ''}</button>`;
     }).join('');
   }
@@ -180,6 +181,7 @@
     let replying = null;
     function reset(expected = replying) {
       if (expected !== replying) return;
+      closePicker();
       replying = null;
       preview.hidden = true;
       label.textContent = '';
@@ -249,12 +251,65 @@
       }, options);
       window.addEventListener('resize', () => closeTools(), options);
     }
-    let menu;
-    function closePicker() {
+    let menu, dismissPicker;
+    function closePicker(restore = false) {
       if (!menu) return;
-      menu.closest('[data-line]')?.querySelector('[data-reaction-picker]')?.setAttribute('aria-expanded', 'false');
-      menu.remove();
+      dismissPicker.abort();
+      const panel = menu;
       menu = null;
+      const toggle = panel.closest('[data-line]')?.querySelector('[data-reaction-picker]');
+      toggle?.setAttribute('aria-expanded', 'false');
+      panel.remove();
+      if (restore) toggle?.focus({ preventScroll: true });
+    }
+    function openPicker(row, toggle) {
+      const mine = $$('[data-react][aria-pressed="true"]', row).map(chip => chip.dataset.react);
+      toggle.setAttribute('aria-expanded', 'true');
+      menu = document.createElement('div');
+      menu.className = 'chat-reactions reaction-options';
+      menu.setAttribute('popover', 'manual');
+      menu.setAttribute('role', 'group');
+      menu.setAttribute('aria-label', t('social.chat.react'));
+      menu.innerHTML = chatReactionHtml({ myReactions: mine }, true);
+      row.append(menu);
+      menu.showPopover?.();
+      $('button', menu).focus({ preventScroll: true });
+      const viewport = window.visualViewport;
+      function placePicker() {
+        const anchor = toggle.getBoundingClientRect();
+        const { width, height } = menu.getBoundingClientRect();
+        const gap = 6;
+        const left = (viewport?.offsetLeft || 0) + gap;
+        const top = (viewport?.offsetTop || 0) + gap;
+        const right = left + (viewport?.width || innerWidth) - gap * 2;
+        const bottom = top + (viewport?.height || innerHeight) - gap * 2;
+        const above = anchor.top - height - gap;
+        const y = above >= top ? above : anchor.bottom + gap;
+        menu.style.left = Math.max(left, Math.min(right - width, anchor.left + (anchor.width - width) / 2)) + 'px';
+        menu.style.top = Math.max(top, Math.min(bottom - height, y)) + 'px';
+      }
+      placePicker();
+      dismissPicker = new AbortController();
+      const options = { capture: true, signal: dismissPicker.signal };
+      document.addEventListener('pointerdown', event => {
+        if (!menu.contains(event.target) && !toggle.contains(event.target)) closePicker();
+      }, options);
+      document.addEventListener('scroll', event => {
+        if (!event.target.contains(toggle)) return;
+        const anchor = toggle.getBoundingClientRect();
+        const clip = log.closest('.chat-scroll').getBoundingClientRect();
+        if (anchor.bottom < Math.max(0, clip.top) || anchor.top > Math.min(innerHeight, clip.bottom)) closePicker(true);
+        else placePicker();
+      }, options);
+      window.addEventListener('resize', placePicker, options);
+      viewport?.addEventListener('resize', placePicker, options);
+      viewport?.addEventListener('scroll', placePicker, options);
+      const observer = new MutationObserver(() => {
+        if (!toggle.isConnected) closePicker();
+        else placePicker();
+      });
+      observer.observe(log, { childList: true, subtree: true });
+      dismissPicker.signal.addEventListener('abort', () => observer.disconnect());
     }
     const writes = new WeakSet();
     const pending = new Map();
@@ -279,7 +334,7 @@
     }
     root.addEventListener('focusout', event => {
       if (expanded && event.relatedTarget && !expanded.contains(event.relatedTarget)) closeTools();
-      if (menu && !menu.contains(event.relatedTarget) && !event.relatedTarget?.closest?.('[data-reaction-picker]')) closePicker();
+      if (menu && event.relatedTarget && !menu.contains(event.relatedTarget) && !event.relatedTarget.closest?.('[data-reaction-picker]')) closePicker();
     });
     log.addEventListener('keydown', event => {
       if (expanded && event.key === 'Escape') {
@@ -288,8 +343,18 @@
         return closeTools(true);
       }
       if (menu && event.key === 'Escape') {
-        menu.closest('[data-line]')?.querySelector('[data-reaction-picker]').focus();
-        closePicker();
+        event.preventDefault();
+        event.stopPropagation();
+        return closePicker(true);
+      }
+      if (menu?.contains(event.target) && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const buttons = $$('button', menu);
+        const step = event.key === 'ArrowRight' ? 1 : -1;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+          : (buttons.indexOf(event.target) + buttons.length + step) % buttons.length;
+        buttons[next].focus({ preventScroll: true });
         return;
       }
       if (event.key === 'Escape' && event.target.closest('[data-chat-player][aria-expanded="true"]')) return;
@@ -324,16 +389,7 @@
         return;
       }
       if (channel().kind !== 'global') return;
-      if (picker && !same) {
-        const mine = $$('[data-react][aria-pressed="true"]', row).map(chip => chip.dataset.react);
-        button.setAttribute('aria-expanded', 'true');
-        menu = document.createElement('div');
-        menu.className = 'chat-reactions reaction-options';
-        menu.innerHTML = chatReactionHtml({ myReactions: mine }, true);
-        row.append(menu);
-        $('button', menu).focus();
-        return;
-      }
+      if (picker && !same) return openPicker(row, button);
       const reaction = button.dataset.react;
       if (!reaction || writes.has(row)) return;
       if (fromMenu) $('[data-reaction-picker]', row).focus({ preventScroll: true });

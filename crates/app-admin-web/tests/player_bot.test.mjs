@@ -55,11 +55,11 @@ test('a player sheet edits bot and colony names with the same scoped editor as t
   assert.equal(actions.remove().danger, true);
 });
 
-test('daily claims, achievements and owned avatars require separate opt-ins in every locale', async () => {
+test('earned badges and owned avatars default on without daily claims or spending and can be disabled independently', async () => {
   const keys = ['daily', 'badges', 'avatar'];
   const edit = (await open()).actions.edit();
   for (const key of keys) {
-    assert.equal(edit.values[key], false);
+    assert.equal(edit.values[key], key !== 'daily');
     const field = edit.fields.find(field => field.name === key);
     assert.equal(field.type, 'check');
     assert.equal(field.label, 'configuration.bots.allow_' + key);
@@ -67,12 +67,13 @@ test('daily claims, achievements and owned avatars require separate opt-ins in e
       const strings = JSON.parse(readFileSync(new URL('../locales/' + locale + '/configuration.json', import.meta.url)));
       assert.ok(strings[field.label]?.trim(), locale + ' ' + key);
     }
-    const body = edit.request({ ...edit.values, [key]: true }).body;
+    const body = edit.request({ ...edit.values, [key]: !edit.values[key] }).body;
     assert.equal(body[key], undefined);
-    for (const other of keys) assert.equal(body.capabilities[other], key === other);
-    const enabled = (await open({ found: { ...bot, capabilities: body.capabilities } })).actions.edit();
-    assert.equal(enabled.values[key], true);
-    assert.equal(enabled.request({ ...enabled.values, [key]: false }).body.capabilities[key], false);
+    for (const other of keys) assert.equal(body.capabilities[other], key === other ? !edit.values[other] : edit.values[other]);
+    assert.equal(body.capabilities.shop, false);
+    const changed = (await open({ found: { ...bot, capabilities: body.capabilities } })).actions.edit();
+    assert.equal(changed.values[key], !edit.values[key]);
+    assert.equal(changed.request({ ...changed.values, [key]: edit.values[key] }).body.capabilities[key], edit.values[key]);
   }
 });
 

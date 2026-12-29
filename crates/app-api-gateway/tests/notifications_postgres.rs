@@ -264,6 +264,41 @@ async fn notification_presets_are_personal_and_preserve_delivery_choices() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    for group in [json!("unknown"), json!(null)] {
+        let (status, _) = call(
+            &app,
+            "PUT",
+            path,
+            &player,
+            Some(json!({"channel":"email","enabled":true,"group":group})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, body) = call(
+        &app,
+        "PUT",
+        path,
+        &player,
+        Some(json!({"channel":"email","enabled":true,"group":"fleet_and_combat"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body["data"].as_array().unwrap();
+    assert!(rows.iter().any(|r| r["group"] == "fleet_and_combat"));
+    assert!(rows.iter().any(|r| r["group"] != "fleet_and_combat"));
+    for row in rows {
+        assert_eq!(row["email"], row["group"] == "fleet_and_combat");
+    }
+    let (status, _) = call(
+        &app,
+        "PUT",
+        path,
+        &player,
+        Some(json!({"channel":"email","enabled":false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
     for preset in [
         "quiet",
         "everything",

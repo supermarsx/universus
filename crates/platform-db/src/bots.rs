@@ -514,6 +514,14 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
             crate::bot_society::recover(connection, user_id, &kind, &action).await?
         } else {
             match kind.as_str() {
+            "matrix_visit" => connection.query_opt(
+                "SELECT 1 FROM matrix_progress WHERE user_id=$1 AND source='visit' AND last_day=$2::TEXT::date",
+                &[&user_id, &item("day")],
+            ).await,
+            "matrix_claim" => connection.query_opt(
+                "SELECT 1 FROM matrix_claims WHERE user_id=$1 AND level=$2::BIGINT AND answer->'reward'->>'code'=$3",
+                &[&user_id, &action["level"].as_i64(), &item("code")],
+            ).await,
             "daily" => connection.query_opt(
                 "SELECT 1 FROM dark_matter_ledger WHERE user_id=$1
                    AND kind='daily_check_in' AND reference=$2",

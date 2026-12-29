@@ -894,6 +894,17 @@ impl Database {
         channel: &str,
         enabled: bool,
     ) -> Result<(), NotificationPreferenceError> {
+        self.set_notification_channel_for(user_id, channel, enabled, None)
+            .await
+    }
+
+    pub async fn set_notification_channel_for(
+        &self,
+        user_id: i32,
+        channel: &str,
+        enabled: bool,
+        types: Option<&[String]>,
+    ) -> Result<(), NotificationPreferenceError> {
         let column = match channel {
             "inApp" => "enabled",
             "sound" => "sound_enabled",
@@ -915,9 +926,9 @@ impl Database {
             (user_id,notification_type_id,enabled,sound_enabled,desktop_enabled,email_enabled,sms_enabled)
             SELECT $1,id, CASE WHEN $2='inApp' THEN $3::boolean END, CASE WHEN $2='sound' THEN $3::boolean END,
               $2='browser' AND $3, $2='email' AND $3, $2='sms' AND $3
-            FROM notification_types WHERE $2<>'inApp' OR NOT is_mandatory ORDER BY id
+            FROM notification_types WHERE ($2<>'inApp' OR NOT is_mandatory) AND ($4::text[] IS NULL OR type_name=ANY($4)) ORDER BY id
             ON CONFLICT (user_id,notification_type_id) DO UPDATE SET {column}=EXCLUDED.{column},updated_at=now()"),
-            &[&user_id,&channel,&enabled]).await.map_err(|e|NotificationPreferenceError::Database(e.to_string()))?;
+            &[&user_id,&channel,&enabled,&types]).await.map_err(|e|NotificationPreferenceError::Database(e.to_string()))?;
         Ok(())
     }
 

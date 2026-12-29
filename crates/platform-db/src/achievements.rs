@@ -40,7 +40,7 @@ const BOT_MILESTONE: &str = "entry.stat IN (
     'alliances_joined','alliance_wars_won')
     AND NOT EXISTS (SELECT 1 FROM badges WHERE id=entry.badge_id AND matrix_shop_badge(code))";
 
-// A bot that earned anything under the opt-in rule keeps it even after a
+// A bot that earned anything under the event rules keeps it even after a
 // pause or opt-out. Recheck under lock before reversing any legacy awards.
 const LEGACY_BOT: &str = "users.is_bot AND users.privacy_erased_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM bots WHERE user_id = users.id AND capabilities @> jsonb_build_object('badges',true))
@@ -344,9 +344,17 @@ impl Database {
     pub async fn process_achievements(&self) -> DbResult<AchievementRun> {
         self.take_back_from_bots().await?;
         self.process_players(
-            "SELECT user_id FROM player_events
-             WHERE processed_at IS NULL AND user_id <> ALL ($1)
-             GROUP BY user_id ORDER BY MIN(id) LIMIT $2",
+            "SELECT user_id FROM (
+                 SELECT user_id, MIN(id) AS oldest FROM player_events
+                 WHERE processed_at IS NULL AND user_id <> ALL ($1)
+                 GROUP BY user_id
+                 UNION ALL
+                 SELECT b.user_id, NULL::BIGINT FROM bots b
+                 JOIN users u ON u.id = b.user_id
+                 WHERE b.achievement_recheck AND b.state = 'active'
+                   AND NOT COALESCE(u.is_locked,false) AND b.user_id <> ALL ($1)
+                   AND bot_society_enabled(b.user_id,'badges')
+             ) pending GROUP BY user_id ORDER BY MIN(oldest) NULLS LAST, user_id LIMIT $2",
         )
         .await
     }
@@ -379,7 +387,7 @@ impl Database {
                 &format!(
                     "SELECT id FROM users WHERE {LEGACY_BOT} AND (
                      EXISTS (SELECT 1 FROM user_achievements WHERE user_id = users.id)
-                     OR EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id)
+                     OR EXISTS (SELECT 1 FROM user_badges WHERE user_id = users.id AND NOT from_cosmetic)
                      OR EXISTS (SELECT 1 FROM user_rewards WHERE user_id = users.id))
                  ORDER BY id LIMIT $1"
                 ),
@@ -516,12 +524,13 @@ async fn take_back(client: &mut deadpool_postgres::Client, user_id: i32) -> DbRe
         // Busy: the next run finds it again.
         return Ok(());
     };
-    for table in ["user_achievements", "user_badges", "user_rewards"] {
+    for statement in [
+        "DELETE FROM user_achievements WHERE user_id = $1",
+        "DELETE FROM user_badges WHERE user_id = $1 AND NOT from_cosmetic",
+        "DELETE FROM user_rewards WHERE user_id = $1",
+    ] {
         transaction
-            .execute(
-                &format!("DELETE FROM {table} WHERE user_id = $1"),
-                &[&user_id],
-            )
+            .execute(statement, &[&user_id])
             .await
             .map_err(text)?;
     }
@@ -635,6 +644,30 @@ async fn process_player(client: &mut deadpool_postgres::Client, user_id: i32) ->
     if !account.get::<_, bool>("may_earn") {
         transaction.commit().await.map_err(text)?;
         return Ok(0);
+    }
+    // An ordinary event, a retroactive scan or an explicit recheck can all
+    // settle the same bot. Clear the marker only in the award transaction.
+    // A bot being configured may be locked; let the next tick retry then.
+    if account.get::<_, bool>("is_bot") {
+        let recheck = transaction
+            .execute(
+                "UPDATE bots SET achievement_recheck=false
+             WHERE user_id IN (SELECT user_id FROM bots WHERE user_id=$1
+               AND achievement_recheck FOR UPDATE SKIP LOCKED)",
+                &[&user_id],
+            )
+            .await
+            .map_err(text)?;
+        if recheck != 0 {
+            transaction.execute(
+                &format!("INSERT INTO user_badges (user_id,badge_id,earned_at)
+                 SELECT mine.user_id, entry.badge_id, mine.unlocked_at
+                 FROM user_achievements mine JOIN achievements entry ON entry.id=mine.achievement_id
+                 WHERE mine.user_id=$1 AND mine.unlocked_at IS NOT NULL AND mine.granted_by='bot_events'
+                   AND entry.badge_id IS NOT NULL AND entry.is_active AND {BOT_MILESTONE}
+                 ON CONFLICT DO NOTHING"), &[&user_id]
+            ).await.map_err(text)?;
+        }
     }
     let mut earned = transaction
         .query(

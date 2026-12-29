@@ -10,34 +10,61 @@
   let researchTab = 'list';
   let treeChoice = '';
 
+  const researchGains = {
+    combustion_drive: [10, 'gameplay.levels.speedMultiplier'],
+    impulse_drive: [20, 'gameplay.levels.speedMultiplier'],
+    hyperspace_drive: [30, 'gameplay.levels.speedMultiplier'],
+    weapons_technology: [10, 'gameplay.spec.attack'],
+    shielding_technology: [10, 'gameplay.spec.shield'],
+    armour_technology: [10, 'gameplay.spec.integrity']
+  };
+
+  const reportSections = [['page.fleet', 2], ['page.defences', 4], ['page.buildings', 7], ['page.research', 10]];
+
+  function researchLevelNote(key) {
+    if (researchGains[key]) return t('gameplay.benefit.base');
+    const hint = {
+      computer_technology: 'gameplay.benefit.slots',
+      intergalactic_research_network: 'gameplay.benefit.network',
+      energy_technology: 'gameplay.benefit.reactor',
+      espionage_technology: 'gameplay.research.spy_example'
+    }[key];
+    return t(hint || 'gameplay.benefit.unlock');
+  }
+
   // The same bonuses as the card, expressed as totals for each quoted level.
   function researchLevelRows(levels, key, nodes) {
     if (!levels?.length) return levels;
     const { direct } = buildingUnlocks(nodes, key);
-    const gains = {
-      combustion_drive: [10, 'gameplay.levels.speedMultiplier'],
-      impulse_drive: [20, 'gameplay.levels.speedMultiplier'],
-      hyperspace_drive: [30, 'gameplay.levels.speedMultiplier'],
-      weapons_technology: [10, 'gameplay.spec.attack'],
-      shielding_technology: [10, 'gameplay.spec.shield'],
-      armour_technology: [10, 'gameplay.spec.integrity']
-    }[key];
+    const gains = researchGains[key];
     return levels.map(row => {
       const n = numeric(row.level);
-      const benefits = [];
-      const stat = (title, amount) => benefits.push(t(title) + ' ' + formatNumber(amount));
+      const benefits = [], changes = [];
+      const stat = (title, value) => {
+        const amount = value(n);
+        benefits.push(t(title) + ' ' + formatNumber(amount));
+        const increase = n > 0 ? amount - value(n - 1) : 0;
+        changes.push(increase ? '+' + formatNumber(increase) : '');
+      };
       if (gains) benefits.push(t(gains[1]) + ' +' + formatNumber(n * gains[0]) + '%');
-      if (key === 'computer_technology') stat('gameplay.benefit.fleets', n + 1);
-      if (key === 'intergalactic_research_network') stat('gameplay.benefit.labs', n + 1);
-      if (key === 'energy_technology') benefits.push(t('gameplay.benefit.fusion') + ' (5) ' + formatNumber(Math.floor(150 * Math.pow(1.05 + .01 * n, 5))));
+      if (key === 'computer_technology') stat('gameplay.benefit.fleets', level => level + 1);
+      if (key === 'intergalactic_research_network') stat('gameplay.benefit.labs', level => level + 1);
+      if (key === 'energy_technology') stat('gameplay.benefit.fusion', level => Math.floor(150 * Math.pow(1.05 + .01 * level, 5)));
       if (key === 'astrophysics') {
-        stat('gameplay.benefit.planets', 1 + Math.ceil(n / 2));
-        stat('gameplay.benefit.expeditions', Math.floor(Math.sqrt(n)));
+        stat('gameplay.benefit.planets', level => 1 + Math.ceil(level / 2));
+        stat('gameplay.benefit.expeditions', level => Math.floor(Math.sqrt(level)));
       }
-      if (key === 'espionage_technology') stat('gameplay.benefit.intel', n);
+      if (key === 'espionage_technology') {
+        const visible = reportSections.filter(([, lead]) => n >= lead).map(([name]) => t(name));
+        benefits.push([t('shell.resources'), ...visible].join(', '));
+      }
       const unlocks = direct.filter(({ need }) => numeric(need.level) === n).map(({ node }) => nodeName(node));
       if (unlocks.length) benefits.push(t('gameplay.research.unlocks') + ' · ' + unlocks.join(', '));
-      return { ...row, benefits };
+      if (!benefits.length) {
+        const next = direct.find(({ need }) => numeric(need.level) > n);
+        benefits.push(next ? t('gameplay.research.next_unlock', { level: next.need.level, name: nodeName(next.node) }) : t('gameplay.research.no_unlock'));
+      }
+      return { ...row, benefits, changes };
     });
   }
 
@@ -54,14 +81,7 @@
       (unlock ? unlocks : badges).push(`<button type="button" class="tip-word research-benefit${unlock ? ' is-unlock' : ''}"${card}>${icon(symbol)}<span>${escapeHtml(label)}</span></button>`);
     };
     const compare = (value) => [[at(level), value(level)], [at(level + 1), value(level + 1), 'good']];
-    const gain = {
-      combustion_drive: [10, 'gameplay.levels.speedMultiplier'],
-      impulse_drive: [20, 'gameplay.levels.speedMultiplier'],
-      hyperspace_drive: [30, 'gameplay.levels.speedMultiplier'],
-      weapons_technology: [10, 'gameplay.spec.attack'],
-      shielding_technology: [10, 'gameplay.spec.shield'],
-      armour_technology: [10, 'gameplay.spec.integrity']
-    }[key];
+    const gain = researchGains[key];
     if (gain) {
       const [step, label] = gain;
       const bonus = n => '+' + percent.format(n * step / 100);
@@ -83,7 +103,7 @@
       capacity('fleet', t('gameplay.benefit.expeditions'), n => Math.floor(Math.sqrt(n)), (Math.floor(Math.sqrt(level)) + 1) ** 2);
     } else if (key === 'espionage_technology') {
       add('u-espionage_probe', t('gameplay.benefit.intel'),
-        [['page.fleet', 2], ['page.defences', 4], ['page.buildings', 7], ['page.research', 10]].map(([label, lead]) => [t(label), '+' + lead]),
+        reportSections.map(([label, lead]) => [t(label), '+' + lead]),
         t('gameplay.benefit.probe'));
     }
     const { direct } = buildingUnlocks(nodes, key);

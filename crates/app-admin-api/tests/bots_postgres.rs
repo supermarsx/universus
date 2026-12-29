@@ -155,8 +155,8 @@ async fn staff_run_the_bots_over_http() {
     assert_eq!(list["data"]["bots"][0]["canViewGame"], true, "{list}");
     for bot in list["data"]["bots"].as_array().unwrap() {
         assert_eq!(bot["capabilities"]["daily"], true);
-        assert_eq!(bot["capabilities"]["badges"], false);
-        assert_eq!(bot["capabilities"]["avatar"], false);
+        assert_eq!(bot["capabilities"]["badges"], true);
+        assert_eq!(bot["capabilities"]["avatar"], true);
     }
     for (query, expected) in [
         ("", None),
@@ -201,7 +201,7 @@ async fn staff_run_the_bots_over_http() {
             &chief,
             command(json!({
                 "personality": "trader", "showBadge": false, "activeFromHour": 6, "activeHours": 12,
-                "capabilities":{"spy":false,"daily_shop_budget":250,"badges":true,"avatar":true}
+                "capabilities":{"spy":false,"daily_shop_budget":250,"badges":false,"avatar":false}
             })),
         )
         .await;
@@ -261,8 +261,8 @@ async fn staff_run_the_bots_over_http() {
     assert_eq!(changed["capabilities"]["shop"], false);
     assert_eq!(changed["capabilities"]["daily"], true);
     for key in ["badges", "avatar"] {
-        assert_eq!(changed["capabilities"][key], true);
-        assert_eq!(all["bots"][1]["capabilities"][key], false);
+        assert_eq!(changed["capabilities"][key], false);
+        assert_eq!(all["bots"][1]["capabilities"][key], true);
     }
     assert_eq!(changed["capabilities"]["spy"], false);
     assert_eq!(changed["capabilities"]["attack"], false);

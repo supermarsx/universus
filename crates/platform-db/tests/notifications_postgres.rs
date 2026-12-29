@@ -269,6 +269,17 @@ async fn presets_inherit_live_scoped_defaults_and_preserve_unrelated_channels() 
         assert_eq!(row.in_app, row.mandatory);
         assert!(row.sound && row.email && !row.browser && !row.sms);
     }
+    let selected = database.list_notification_preferences(owner).await.unwrap()[0]
+        .type_name
+        .clone();
+    database
+        .set_notification_channel_for(owner, "email", false, Some(std::slice::from_ref(&selected)))
+        .await
+        .unwrap();
+    for row in database.list_notification_preferences(owner).await.unwrap() {
+        assert_eq!(row.email, row.type_name != selected);
+        assert!(row.sound);
+    }
     assert!(database
         .set_notification_channel(owner, "other", true)
         .await

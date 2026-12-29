@@ -236,15 +236,16 @@
     const options = ['role', 'group', 'staff'].map(key =>
       `<option value="${key}"${style === key ? ' selected' : ''}>${escapeHtml(t('account.look.badge_style.' + key))}</option>`);
     return `<fieldset data-staff-badge><legend>${escapeHtml(t('account.look.badge_places'))}</legend>
-      <div class="field"><label for="look-badge-style">${escapeHtml(t('account.look.badge_style'))}</label>
+      <div class="badge-controls"><div class="field"><label for="look-badge-style">${escapeHtml(t('account.look.badge_style'))}</label>
         <select id="look-badge-style" aria-describedby="badge-preview">${options.join('')}</select>
         <span class="field-hint" id="badge-preview" aria-live="polite" aria-atomic="true">${escapeHtml(t('account.look.badge_preview'))} <span data-badge-preview>${badgePreview(look, style)}</span></span>
       </div>
       ${switchRow({ label, detail: t('account.look.badge_hint'), checked: look.showStaffBadge, data: { flag: 'showStaffBadge' } })}
+      </div>
       <fieldset><legend>${escapeHtml(t('page.chat'))}</legend>
-        <div class="button-row">${chats.map(place => toggle(place, 'social.chat.channel_' + place)).join('')}</div>
+        <div class="badge-switches">${chats.map(place => toggle(place, 'social.chat.channel_' + place)).join('')}</div>
       </fieldset>
-      <div class="button-row">${toggle('profile', 'page.players')}${toggle('leaderboard', 'page.leaderboard')}${toggle('messages', 'page.messages')}</div>
+      <div class="badge-switches">${toggle('profile', 'page.players')}${toggle('leaderboard', 'page.leaderboard')}${toggle('messages', 'page.messages')}</div>
     </fieldset>`;
   }
 
@@ -286,14 +287,25 @@
 
   function messageSettings(look, choice) {
     if (meta('staff-view')) return '';
-    return `<section class="panel stacked-form" id="message-settings"><h2>${escapeHtml(t('account.look.messages'))}</h2>
-      ${choice('dmPrivacy')}
+    const text = key => escapeHtml(t(key));
+    return `<section class="panel" id="message-settings"><h2>${text('account.look.messages')}</h2>
+      <div class="communication-options">
+        <section class="message-options">
+          <h3><a href="/messages">${text('page.messages')}</a></h3>
+          ${choice('dmPrivacy')}
+          <div class="account-links">
+            <a href="/messages?tab=blocked">${text('social.block.list')}</a>
+            <a href="/account/notifications">${text('page.notifications')}</a>
+          </div>
+        </section>
+        ${chatSettings(look,choice)}
+      </div>
       ${staffBadgeSettings(look)}</section>`;
   }
 
   function chatSettings(look, choice) {
     if ((!look.chatAllowed && !look.chatAutoScrollAllowed) || meta('staff-view')) return '';
-    return `<section class="panel stacked-form"${look.chatAllowed ? ' data-chat-settings' : ''}><h2>${escapeHtml(t('account.look.chat'))}</h2>
+    return `<section class="chat-options"${look.chatAllowed ? ' data-chat-settings' : ''}><h3><a href="/chat">${escapeHtml(t('account.look.chat'))}</a></h3>
       ${look.chatAutoScrollAllowed ? switchRow({ label: t('account.look.chat_scroll'), checked: look.chatAutoScroll, data: { flag: 'chatAutoScroll' } }) : ''}
       ${look.chatAllowed ? `
       ${switchRow({ label: t('account.look.chat_show'), checked: look.floatingChat, data: { flag: 'floatingChat' } })}
@@ -339,7 +351,6 @@
         <p class="field-hint">${text('account.look.reset_notices_hint')}</p></section>
       ${look.reviewMode && staffReview.supported() ? `<section class="panel">${choice('reviewMode')}</section>` : ''}
       ${messageSettings(look, choice)}
-      ${chatSettings(look, choice)}
       <section class="panel"><h2>${text('account.look.own')}</h2><p>${text('account.look.css_text')}</p><p class="callout" role="note">${text('account.look.css_warning')}</p>
         ${cssGuide()}
         <form method="post" class="stacked-form" data-css novalidate><div class="field"><label for="own-css">${text('account.look.css_label')}</label><textarea id="own-css" class="code-field" name="css" rows="12" spellcheck="false" autocapitalize="off" dir="ltr" aria-describedby="own-css-hint own-css-error"></textarea><p class="field-hint" id="own-css-hint">${text('account.look.css_hint', { max: Math.round(numeric(own.maxBytes) / 1024) })}</p><p class="field-error" id="own-css-error" hidden></p></div>

@@ -84,6 +84,13 @@ If both sides still have units after the last round, or if both lose everything 
 
 ## Try it first
 
+Use **Simulator** to compare plans before committing ships or changing production. Switching tabs keeps the fleets you entered.
+
+- **Combat** can import a spy report or combine your fleets. Open **Compare strategies** below the form to compare your attack with a smaller fleet, a fleet without cargo ships and an extra weapons level. Each plan gets one random battle. Rerun close calls before deciding.
+- **Expedition planner** accepts hypothetical ship counts. It estimates the flight, expected rewards and losses using the selected colony and its research. Averages describe many trips. A single expedition may return empty.
+- **Flight plan** checks a fleet you have stationed against a destination at 50%, 80% and 100% speed. Compare travel time, fuel and available cargo space. This never launches the fleet.
+- **Production** compares current and proposed output over a chosen period. Its totals assume constant hourly production and ignore storage limits. Save actual changes from Buildings.
+
 The Simulator fights a battle without risk, with the real rules of your universe. Fill in your ships and what your [probes](espionage.md) have seen, and press Fight. Do it several times: if you win only sometimes, you do not have enough. A side can have up to 10 fleets and 1,000,000 units.
 
 ## The report

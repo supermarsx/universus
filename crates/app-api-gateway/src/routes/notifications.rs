@@ -444,8 +444,18 @@ async fn list_preferences_handler(
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum PresetRequest {
-    Preset { preset: String },
-    Channel { channel: String, enabled: bool },
+    Preset {
+        preset: String,
+    },
+    Channel {
+        channel: String,
+        enabled: bool,
+    },
+    Section {
+        channel: String,
+        enabled: bool,
+        group: NotificationGroup,
+    },
 }
 
 async fn preset_handler(
@@ -463,6 +473,24 @@ async fn preset_handler(
     let saved = match input {
         PresetRequest::Preset { preset } => {
             database.apply_notification_preset(user_id, &preset).await
+        }
+        PresetRequest::Section {
+            channel,
+            enabled,
+            group,
+        } => {
+            let rows = match database.list_notification_preferences(user_id).await {
+                Ok(rows) => rows,
+                Err(error) => return unavailable(&error),
+            };
+            let types: Vec<_> = rows
+                .into_iter()
+                .filter(|row| NotificationGroup::of_category(&row.category) == group)
+                .map(|row| row.type_name)
+                .collect();
+            database
+                .set_notification_channel_for(user_id, &channel, enabled, Some(&types))
+                .await
         }
         PresetRequest::Channel { channel, enabled } => {
             database

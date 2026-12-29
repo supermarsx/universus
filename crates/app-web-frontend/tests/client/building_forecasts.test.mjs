@@ -151,15 +151,15 @@ test('planetary defense totals only use completed units and current combat stats
     FLYING: [], DEFENCES: ['rocket_launcher', 'gauss_cannon', 'ion_cannon'],
     combatFields: [['attack'], ['shield'], ['structure']], statLabel: String,
     statNumber: String, formatNumber: String, thingLink: String, unitName: String,
-    queuePortrait: row => row.shipType, t: String, escapeHtml: String, emptyState: String
+    tipCard: () => '', queuePortrait: row => row.shipType, t: String, escapeHtml: String, emptyState: String
   };
   const render = new Function(...Object.keys(env), script + '\nreturn defenceInventory;')(...Object.values(env));
   const held = new Map([['rocket_launcher', 3], ['gauss_cannon', 2], ['ion_cannon', 0], ['cruiser', 12]]);
-  const rows = new Map([['rocket_launcher', {stats: {attack: 80, shield: 20, structure: 2000}}],
-    ['gauss_cannon', {stats: {attack: 1100, shield: 220, structure: 35000}}]]);
+  const rows = new Map([['rocket_launcher', {stats: {attack: 80, shield: 20, structure: 2000, hull: 200}}],
+    ['gauss_cannon', {stats: {attack: 1100, shield: 220, structure: 35000, hull: 3500}}]]);
   const html = render(held, rows);
   assert.match(html, /count-badge">5</);
   assert.doesNotMatch(html, /ion_cannon|cruiser/);
-  assert.deepEqual([...html.matchAll(/<dd>(\d+)<\/dd>/g)].map(m => Number(m[1])), [2440, 500, 76000]);
+  assert.deepEqual([...html.matchAll(/<dd>(\d+)<\/dd>/g)].map(m => Number(m[1])), [2440, 500, 76000, 7600]);
   assert.match(render(new Map(), rows), /no_defences/);
 });

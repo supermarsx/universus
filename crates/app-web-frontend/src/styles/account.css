@@ -55,6 +55,8 @@
   .browser-actions { width: 100%; }
 }
 .channel-columns { display:grid; gap:.5rem; margin-block: .8rem; min-width:0; padding: .8rem; border: 1px solid var(--line); border-radius:var(--radius); }
+.channel-columns.is-section { margin-block:.45rem; padding:.35rem 0; border:0; }
+.channel-columns.is-section label { padding:.28rem .4rem; font-size:.84rem; }
 .channel-columns legend { padding-inline:.25rem; font-size: .95rem; font-weight:600; }
 .channel-columns > div { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8.6rem),1fr)); gap: .4rem; }
 .channel-columns label {
@@ -65,19 +67,19 @@
 .channel-columns label:has(input:disabled) { background:var(--deck); cursor:default; }
 .channel-columns small { color:var(--muted); margin-inline-start:auto; font-variant-numeric:tabular-nums; }
 .channel-columns input { flex:none; margin:0; }
-#browser-notifications input[role="switch"] {
+:is(#browser-notifications,#message-settings) input[role="switch"] {
   appearance:none; padding: 2px; margin:0; width:2.4rem; height:1.4rem; flex:none;
   border:1px solid var(--line-strong); border-radius:1rem; background:var(--raised); cursor:pointer;
 }
-#browser-notifications input[role="switch"]::after {
+:is(#browser-notifications,#message-settings) input[role="switch"]::after {
   content:""; display:block; width:1rem; height:1rem; background:var(--muted); border-radius:50%;
 }
-#browser-notifications input[role="switch"]:checked { background:var(--sun); border-color:var(--sun); }
-#browser-notifications input[role="switch"]:checked::after { margin-inline-start:auto; background:var(--on-sun); }
-#browser-notifications input[role="switch"]:disabled { cursor:not-allowed; opacity:.65; }
+:is(#browser-notifications,#message-settings) input[role="switch"]:checked { background:var(--sun); border-color:var(--sun); }
+:is(#browser-notifications,#message-settings) input[role="switch"]:checked::after { margin-inline-start:auto; background:var(--on-sun); }
+:is(#browser-notifications,#message-settings) input[role="switch"]:disabled { cursor:not-allowed; opacity:.65; }
 @media (forced-colors: active) {
-  #browser-notifications input[role="switch"] { appearance:auto; }
-  #browser-notifications input[role="switch"]::after { display:none; }
+  :is(#browser-notifications,#message-settings) input[role="switch"] { appearance:auto; }
+  :is(#browser-notifications,#message-settings) input[role="switch"]::after { display:none; }
 }
 .account-identity, .account-tools { align-items:stretch; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); }
 .account-identity > section, .account-tools > section { min-width:0; }
@@ -93,6 +95,39 @@
 }
 .account-household [data-household] .form-feedback { grid-column:1/-1; }
 .account-household [data-household] .form-feedback:empty { display:none; }
+#message-settings { overflow-wrap:anywhere; container: communication / inline-size; }
+#message-settings .communication-options, #message-settings .badge-controls {
+  display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,19rem),1fr));
+  gap:.8rem; margin-block-start:.8rem;
+}
+#message-settings :is(.field,fieldset,select,section) { min-width:0; max-width:100%; }
+#message-settings select { width:100%; }
+#message-settings .communication-options section {
+  display:flex; flex-direction:column; padding:.85rem 1rem; gap:.3rem;
+  background:var(--deck); border-radius:var(--radius); border:1px solid var(--line);
+}
+#message-settings h3 { margin:0 0 .45rem; font-size:1rem; }
+#message-settings .account-links { margin-block-start:auto; padding-block-start:.75rem; }
+#message-settings .field-hint { color:var(--muted); line-height:1.55; }
+#message-settings .switch-row {
+  align-items:center; grid-template-columns:minmax(0,1fr) auto; gap:.7rem;
+  min-height:2.5rem; font-size:.875rem;
+}
+#message-settings .switch-row strong { font-weight:500; }
+#message-settings .switch-row small { margin-top:.3rem; line-height:1.5; color:var(--muted); }
+#message-settings .switch-row input { order:1; }
+#message-settings .chat-options .switch-row + .switch-row { border-top:1px solid var(--line); }
+#message-settings .chat-options .field { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:.5rem; align-items:center; }
+#message-settings [data-staff-badge] { margin:1rem 0 0; border-top:1px solid var(--line); padding:0; }
+#message-settings [data-staff-badge] legend { font-weight:600; padding-inline-end:.65rem; }
+#message-settings [data-staff-badge] fieldset { margin:.75rem 0 .5rem; padding:0; }
+#message-settings .badge-switches { display:grid; gap:.45rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); }
+#message-settings .badge-switches label { padding:.5rem .65rem; border-radius:.4rem; border:1px solid var(--line); background:var(--deck); }
+#message-settings .badge-switches label:has(:checked) { border-color:var(--ice); }
+[id="badge-preview"] { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
+@container communication (max-width: 22rem) {
+  #message-settings .chat-options .field { grid-template-columns:minmax(0,1fr); }
+}
 .settings-frame {
   container-type: inline-size;
   min-width: 0;

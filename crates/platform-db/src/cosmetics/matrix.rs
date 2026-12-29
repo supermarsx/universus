@@ -179,7 +179,67 @@ pub(crate) async fn take_purchase_points(
     Ok(())
 }
 
+async fn check_matrix_plan(
+    tx: &Transaction<'_>,
+    user: i32,
+    level: Option<i32>,
+) -> Result<(), PremiumShopError> {
+    let kind = if level.is_some() {
+        "matrix_claim"
+    } else {
+        "matrix_visit"
+    };
+    let allowed: bool = tx
+        .query_one(
+            "SELECT CASE WHEN NOT is_bot THEN TRUE ELSE COALESCE(
+           bot_society_planned(id,$2,bot_matrix_next(id)) AND
+           (bot_matrix_next(id)->>'level')::integer IS NOT DISTINCT FROM $3::integer, FALSE)
+         END FROM users WHERE id=$1",
+            &[&user, &kind, &level],
+        )
+        .await?
+        .get(0);
+    if !allowed {
+        return Err(PremiumShopError::Conflict("not_allowed"));
+    }
+    Ok(())
+}
+
 impl Database {
+    pub async fn bot_matrix_plan(
+        &self,
+        turn: &crate::BotTurn,
+    ) -> crate::DbResult<Option<crate::BotPlan>> {
+        if !turn.capabilities.daily || turn.alert || turn.removing {
+            return Ok(None);
+        }
+        let client = self.pool.get().await.map_err(|e| e.to_string())?;
+        let action: Option<Value> = client
+            .query_one("SELECT bot_matrix_next($1)", &[&turn.user_id])
+            .await
+            .map_err(|e| e.to_string())?
+            .get(0);
+        Ok(action.map(|action| {
+            let (kind, key) = if let Some(level) = action["level"].as_i64() {
+                ("matrix_claim", format!("matrix-reward-{level}"))
+            } else {
+                (
+                    "matrix_visit",
+                    format!(
+                        "matrix-visit-{}",
+                        action["day"].as_str().unwrap_or_default()
+                    ),
+                )
+            };
+            crate::BotPlan {
+                kind,
+                key,
+                action,
+                why: "follow_the_signal",
+            }
+        }))
+    }
+
     pub async fn matrix_progress(&self, user_id: i32) -> Result<MatrixProgress, PremiumShopError> {
         let client = self.cosmetic_client().await?;
         let levels = read_levels(&**client).await?;
@@ -231,6 +291,7 @@ impl Database {
             let mut client = self.cosmetic_client().await?;
             let transaction = client.transaction().await?;
             lock_player(&transaction, user_id).await?;
+            check_matrix_plan(&transaction, user_id, None).await?;
             transaction
                 .execute(
                     "INSERT INTO matrix_progress AS held (user_id, source, points, last_day)
@@ -286,6 +347,7 @@ impl Database {
         {
             return Ok(claim.get("answer"));
         }
+        check_matrix_plan(&transaction, user_id, Some(level)).await?;
         let step = read_levels(&*transaction)
             .await?
             .into_iter()

@@ -119,6 +119,7 @@
         </div>
         <label>${e(t('gameplay.details'))}<textarea name="details" maxlength="2000" rows="4" aria-describedby="case-tip"></textarea></label>
         <small id="case-tip">${e(t('social.support.tip'))}</small>
+        <p id="case-review-warning" class="field-hint" hidden>${e(t('social.support.review_warning'))}</p>
         <div><button type="submit"></button></div>
         <p role="status" tabindex="-1"></p>
       </form>
@@ -142,6 +143,8 @@
       const category = fields.category.value;
       const linked = ['resolution_report', 'appeal'].includes(category);
       const moderator = category === 'moderator_report';
+      $('#case-review-warning', form).hidden = !(linked || moderator);
+      fields.details.setAttribute('aria-describedby', linked || moderator ? 'case-tip case-review-warning' : 'case-tip');
       fields.subject.parentElement.hidden = supportSubjects[category].length === 1;
       for (const [field, needed] of [[fields.relatedCaseId, linked], [fields.moderatorName, moderator]]) {
         field.parentElement.hidden = field.disabled = !needed;

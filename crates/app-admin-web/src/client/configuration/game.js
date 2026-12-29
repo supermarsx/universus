@@ -1515,7 +1515,7 @@
   const personalityOptions = () => PERSONALITIES.map((name) => [name, t(`configuration.bots.personality.${name}`)]);
   const botDefaults = {
     colonize: true, attack: true, expedition: true, defend: true, spy: true, recycle: true, trade: true,
-    alliance_create: false, alliance_join: false, daily: false, badges: false, avatar: false,
+    alliance_create: false, alliance_join: false, daily: false, badges: true, avatar: true,
     shop: false, daily_shop_budget: 0
   };
   function botPayload(values) {
@@ -1536,7 +1536,8 @@
     ...Object.keys(botDefaults).map(name => ({
       name, label: t(`configuration.bots.allow_${name}`),
       ...(name === 'daily_shop_budget' ? { type: 'whole', min: 0, max: 1000000, hint: t('configuration.bots.allow_shop_hint') }
-        : { type: 'check', hint: name === 'attack' ? t('configuration.bots.allow_hint') : undefined })
+        : { type: 'check', hint: name === 'attack' ? t('configuration.bots.allow_hint')
+          : name === 'avatar' ? t('configuration.bots.profile_hint') : undefined })
     }))
   ];
   const BOT_TONES = { active: 'good', paused: 'warn', removing: 'danger', removed: '' };
@@ -2281,7 +2282,7 @@
       if (!bot) { target.replaceChildren(); return; }
       const tools = actions(
         actButton('turns', bot.id, t('configuration.bots.what')),
-        can('bot:config') && manageableBot(bot) && actButton('edit', bot.id, t('configuration.change') + ' · ' + t('configuration.bots.names')),
+        can('bot:config') && manageableBot(bot) && actButton('edit', bot.id, t('configuration.bots.edit_bot')),
         bot.state === 'active' && actButton('pause', bot.id, t('configuration.bots.pause_one')),
         bot.state === 'paused' && actButton('resume', bot.id, t('configuration.bots.resume_one')),
         manageableBot(bot) && actButton('remove', bot.id, t('configuration.bots.remove'), '', 'danger')
@@ -2290,7 +2291,11 @@
         [t('configuration.bots.state'), statusChip(t(`configuration.bots.state.${bot.state}`), BOT_TONES[bot.state])],
         [t('configuration.bots.personality'), escapeHtml(t(`configuration.bots.personality.${bot.personality}`))],
         [t('configuration.bots.difficulty'), escapeHtml(formatNumber(bot.difficulty))],
-        [t('configuration.bots.pace'), escapeHtml(formatNumber(bot.actionsPerHour))]
+        [t('configuration.bots.pace'), escapeHtml(formatNumber(bot.actionsPerHour))],
+        ...['badges', 'avatar', 'shop'].map(key => [
+          t(`configuration.bots.allow_${key}`),
+          escapeHtml(t((bot.capabilities?.[key] ?? botDefaults[key]) ? 'configuration.on' : 'configuration.off'))
+        ])
       ]), { action: tools });
       wireActions(target, botRowActions(() => bot, seen, () => target.isConnected && reload()));
     }, headers);

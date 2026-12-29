@@ -231,6 +231,29 @@ test('technology badges show base bonuses, next capacity milestones and actual r
   assert.doesNotMatch(researchBenefits('laser_technology', 3, nodes), />Effects</);
 });
 
+test('level tables explain every technology, base limits and direct unlocks in each language', () => {
+  for (const language of ['en-US','de-DE','es-ES','fr-FR','it-IT','pt-PT']) {
+    const { researchLevelRows } = page('', language);
+    const local = translations(language);
+    const rows = Array.from({length: 11}, (_, level) => ({level, effects:{}}));
+    const tree = new Map([['heavy_laser', { id: 'heavyLaser', kind: 'unit', requirements: [{ id: 'laserTechnology', level: 6 }] }]]);
+    const check = key => researchLevelRows(rows, key, tree);
+    for (const key of Object.keys(local).filter(key => key.startsWith('gameplay.tech.'))) {
+      assert.ok(check(key.split('.').at(-1)).every(row => row.benefits[0]), key);
+    }
+    const fleets = check('computer_technology');
+    assert.equal(fleets[0].benefits[0],local['gameplay.benefit.fleets'] + ' 1');
+    assert.equal(fleets[7].benefits[0],local['gameplay.benefit.fleets'] + ' 8');
+    assert.equal(fleets[7].changes[0],'+1');
+    assert.deepEqual(check('astrophysics')[4].changes,['','+1']);
+    assert.ok(check('espionage_technology')[10].benefits[0].includes(local['page.research']));
+    const laser = check('laser_technology');
+    assert.ok(laser[5].benefits[0].includes('6'));
+    assert.ok(laser[6].benefits[0].includes(local['gameplay.research.unlocks']));
+    assert.equal(laser[7].benefits[0],local['gameplay.research.no_unlock']);
+  }
+});
+
 test('locked cards explain each outstanding facility and research level', () => {
   const { requirementList, tips } = page();
   const needs = [{ id: 'researchLab', currentLevel: 1, level: 4, met: false },

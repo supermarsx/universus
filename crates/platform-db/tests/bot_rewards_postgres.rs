@@ -1,4 +1,4 @@
-//! Bots earn ordinary achievement rewards only with explicit permission.
+//! Bots earn ordinary gameplay rewards by default, unless explicitly disabled.
 
 mod bot_support;
 
@@ -52,9 +52,11 @@ async fn ledger_is_right(yard: &Yard) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_bot_earns_nothing_and_a_person_everything() {
+async fn an_opted_out_bot_earns_nothing_and_a_person_everything() {
     let yard = Yard::create().await;
     let bot = yard.bots(1, None, 5).await[0];
+    yard.run("UPDATE bots SET capabilities=jsonb_build_object('badges',false)")
+        .await;
     let person = yard.person("Person").await.id;
     let before = (
         dark_matter(&yard, bot).await,
@@ -105,6 +107,8 @@ async fn a_bot_earns_nothing_and_a_person_everything() {
 async fn an_upgrade_takes_back_what_bots_have() {
     let yard = Yard::create().await;
     let bot = yard.bots(1, None, 5).await[0];
+    yard.run("UPDATE bots SET capabilities=jsonb_build_object('badges',false)")
+        .await;
     let person = yard.person("Person").await.id;
     let before = dark_matter(&yard, bot).await;
     // As it was: the bot was treated like the person.
@@ -229,5 +233,74 @@ async fn achievement_rewards_require_active_opt_in_and_survive_pause_and_reenabl
     assert_eq!(dark_matter(&yard, bot).await, paid + 100);
     assert_eq!(db.process_achievements().await.unwrap().unlocked, 0);
     assert_eq!(dark_matter(&yard, bot).await, paid + 100);
+    assert!(ledger_is_right(&yard).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bot_defaults_recheck_old_statistics_once_and_respect_opt_outs() {
+    let yard = Yard::create().await;
+    let db = &yard.database;
+    let bots = yard.bots(3, None, 5).await;
+    let (old, opted_out, fresh) = (bots[0], bots[1], bots[2]);
+    assert_eq!(yard.number("SELECT COUNT(*) FROM bots WHERE bot_society_enabled(user_id,'badges') AND bot_society_enabled(user_id,'avatar')").await,3);
+    let migration = include_str!("../../../database/sql/steps/447_bot_achievements.sql");
+    // Simulate pre-447 rows with one missing setting and one deliberate refusal.
+    // Experience comes from real queue completion triggers, not starter levels.
+    yard.run(&format!(r#"
+        DROP TRIGGER bot_profile_defaults ON bots;
+        UPDATE bots SET capabilities='{{"avatar":false,"spy":false}}' WHERE user_id={old};
+        UPDATE bots SET capabilities='{{"badges":false}}' WHERE user_id={opted_out};
+        UPDATE achievements SET is_active=code IN ('architect','first_fleet');
+        INSERT INTO construction_queue (planet_id,building_type,level,end_time,metal_cost,
+            crystal_cost,deuterium_cost,status)
+        SELECT id,'metal_mine',15,now(),0,0,0,'processing' FROM planets WHERE user_id IN ({old},{opted_out});
+        UPDATE construction_queue SET status='completed' WHERE status='processing';
+    "#)).await;
+    assert_eq!(db.process_achievements().await.unwrap().unlocked, 0);
+    assert_eq!(yard.number_of(format!("SELECT value FROM player_statistics WHERE user_id={old} AND stat='highest_building_level'")).await,15);
+    let before = dark_matter(&yard, old).await;
+    yard.run(migration).await;
+    assert_eq!(
+        yard.number_of(format!(
+            "SELECT COUNT(*) FROM bots WHERE user_id={old}
+        AND bot_society_enabled(user_id,'badges') AND NOT bot_society_enabled(user_id,'avatar')
+        AND capabilities->>'spy'='false'"
+        ))
+        .await,
+        1
+    );
+    yard.run("UPDATE universes SET bots_paused=true WHERE id=1")
+        .await;
+    assert_eq!(db.process_achievements().await.unwrap().unlocked, 0);
+    yard.run("UPDATE universes SET bots_paused=false WHERE id=1")
+        .await;
+    let (a, b) = tokio::join!(db.process_achievements(), db.process_achievements());
+    assert_eq!(a.unwrap().unlocked + b.unwrap().unlocked, 1);
+    assert_eq!(earned(&yard, old).await, [1, 1, 1, 0]);
+    assert_eq!(dark_matter(&yard, old).await, before + 300);
+    assert_eq!(earned(&yard, opted_out).await, [0; 4]);
+    assert_eq!(
+        yard.number("SELECT COUNT(*) FROM bots WHERE achievement_recheck")
+            .await,
+        0
+    );
+
+    // Repair a missing badge without replaying the reward or inflating progress.
+    yard.run(&format!("DELETE FROM user_badges WHERE user_id={old}"))
+        .await;
+    yard.run(migration).await;
+    assert_eq!(db.process_achievements().await.unwrap().unlocked, 0);
+    assert_eq!(earned(&yard, old).await, [1, 1, 1, 0]);
+    assert_eq!(dark_matter(&yard, old).await, before + 300);
+    assert_eq!(earned(&yard, opted_out).await, [0; 4]);
+    yard.run(&format!(
+        "SELECT note_game_event({fresh},'fleets_sent','test:launch');
+        UPDATE bots SET capabilities=jsonb_build_object('badges',true) WHERE user_id={opted_out}"
+    ))
+    .await;
+    assert_eq!(db.process_achievements().await.unwrap().unlocked, 2);
+    assert_eq!(earned(&yard, fresh).await, [1, 1, 1, 0]);
+    assert_eq!(earned(&yard, opted_out).await, [1, 1, 1, 0]);
+    assert_eq!(db.process_past_achievements().await.unwrap().unlocked, 0);
     assert!(ledger_is_right(&yard).await);
 }

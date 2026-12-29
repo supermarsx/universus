@@ -58,11 +58,11 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
   await page.size(1024, 800);
   await page.js(`(async () => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    document.body.innerHTML = '<output id="galaxy-shape"></output><form id="galaxy-controls"><input name="galaxy"><input name="system"></form>' +
+    document.body.innerHTML = '<form id="galaxy-controls"><input name="galaxy"><input name="system"></form>' +
       '<div class="map-frame">${map.match(/<canvas id="system-map".*?<\/button>/)[0]}</div>' +
       ['galaxy-prev','galaxy-next','galaxy-own','star-choice','panel-colonies','galaxy-status','system-list','slot-choice'].map(id => '<div id="'+id+'"></div>').join('');
     const texts = ${read('locales/en-US/gameplay.json')};
-    const language='en-US', numeric=n=>Number(n)||0, t=k=>typeof texts[k]==='string'?texts[k]:k;
+    const language='en-US', numeric=n=>Number(n)||0, t=(k,p)=>typeof texts[k]==='string'?texts[k]:texts[k]?.[p?.count===1?'one':'other']?.replace('{count}',p.count) || k;
     const escapeHtml=String, icon=()=>'', moves=()=>false, globe=()=>'', worldTip=()=>'', worldName=()=>'', BOT_MARK=' [BOT]';
     const $=(key,root=document)=>root.querySelector(key), $$=(key,root=document)=>[...root.querySelectorAll(key)];
     const wireTabs=()=>{}, playerName=String, daytime={ look:()=> 'day' }, safeAssetPath=()=>null;
@@ -92,6 +92,7 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
   const inhabited = 'JSON.parse(document.querySelector(".system-sun").dataset.tipCard).rows[2][1]';
   assert(await page.until(chosen + '.innerText.includes("Haven")', 8000));
   assert.equal(await page.js(inhabited), '1 / 3');
+  assert.deepEqual(await page.js("Array.from(document.querySelectorAll('#galaxy-status bdi'), el=>el.textContent)"), ['1 planet','0 planets','0 players','5900 K']);
   assert.equal(await page.js("document.querySelectorAll('[data-orbit-player]').length"), 2);
   await page.click('#slot-choice [data-orbit-player]');
   assert.ok(await page.until("document.querySelector('dialog[open]')?.innerText.includes('Tessa #3')"));
@@ -104,6 +105,7 @@ test('visible orbit, actions and sun follow a colonization and departure in plac
   await page.js('(() => {window.slots=[];news({data:{eventType:"planet.moved"}})})()');
   assert(await page.until(chosen + '.querySelector("a[href*=colonize]") !== null', 2000));
   assert.equal(await page.js(inhabited), '0 / 3');
+  assert.equal(await page.js("document.querySelector('#galaxy-status bdi').textContent"), '0 planets');
   assert.ok(await page.js("document.activeElement.value === '3'"));
   assert.deepEqual(page.errors, []);
 });

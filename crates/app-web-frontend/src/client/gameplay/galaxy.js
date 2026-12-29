@@ -103,14 +103,13 @@
           <button type="button" class="secondary" id="galaxy-next" aria-label="${escapeHtml(t('gameplay.galaxy.next'))}"><span class="turn-on">${icon('chevron')}</span></button>
           <button type="submit">${escapeHtml(t('gameplay.galaxy.go'))}</button>
           <div class="field own-target"><label for="galaxy-own">${escapeHtml(t('gameplay.galaxy.own'))}</label><select id="galaxy-own"><option value="">${escapeHtml(t('gameplay.fleet.choose'))}</option>${planets.map((item) => `<option value="${placeKey(item)}">${escapeHtml(item.name)} ${place(item)}</option>`).join('')}</select></div>
-          <p class="field-hint" id="galaxy-status" role="status"></p>
         </form>
+        <div class="galaxy-summary" id="galaxy-status" role="status" aria-atomic="true"></div>
         <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.galaxy'))}">${tab('system', t('gameplay.galaxy.system_map'), true)}${tab('stars', t('gameplay.galaxy.galaxy_map'), false)}${tab('colonies', t('gameplay.galaxy.colonies'), false)}${tab('debris', t('gameplay.galaxy.debris'), false)}</div>
         <div id="panel-system" role="tabpanel" aria-labelledby="tab-system"><div class="map-frame"><canvas id="system-map" aria-hidden="true"></canvas><button type="button" class="tip-word system-sun" hidden></button></div><div id="slot-choice" aria-live="polite"></div><section class="panel" id="system-list"></section></div>
         <div id="panel-stars" role="tabpanel" aria-labelledby="tab-stars" hidden><p class="play-note">${icon('info')}<span>${escapeHtml(t('gameplay.galaxy.stars_text'))}</span></p>
           <div class="inline-form">
             <label>${escapeHtml(t('gameplay.galaxy.system'))}<select id="star-system" required></select></label>
-            <div class="field"><span>${escapeHtml(t('gameplay.galaxy.shape'))}</span><output id="galaxy-shape"></output></div>
             <div><button type="button" id="star-choice">${escapeHtml(t('gameplay.galaxy.go'))}</button></div>
           </div>
           <div class="map-frame"><canvas id="galaxy-map" aria-hidden="true"></canvas></div></div>
@@ -161,13 +160,9 @@
     const { galaxy: galaxyField, system: systemField } = form.elements;
     const systemMap = systemCanvas($('#system-map', root), (position) => choose(position, true));
     const starMap = starCanvas($('#galaxy-map', root), planets, (system) => { here.system = system; here.position = 0; open(); });
-    const shapeLabel = $('#galaxy-shape', root);
     function drawGalaxy() {
       const about = galaxies.find((item) => item.galaxy === here.galaxy);
       const shape = galaxyForm(here.galaxy, universeId, policy);
-      const frequency = (GALAXY_WEIGHTS[shape] / GALAXY_TOTAL).toLocaleString(language,
-        { style: 'percent', maximumSignificantDigits: 3 });
-      shapeLabel.textContent = t(`gameplay.galaxy.form.${shape}`) + (policy === 'observed' ? ' · ' + frequency : '');
       starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '', shape });
     }
     const phalanxes = moons.filter((moon) => numeric(moon.buildings?.sensorPhalanx) > 0);
@@ -288,7 +283,17 @@
 
     function drawSystem(moved) {
       const about = galaxies.find((item) => item.galaxy === here.galaxy);
-      $('#galaxy-status', root).textContent = `${t('gameplay.galaxy.found', { count: view.slots.filter((slot) => slot.planetName).length })} ${t('gameplay.galaxy.about', { planets: t('gameplay.galaxy.planets', { count: numeric(about?.planets) }), players: t('gameplay.galaxy.players', { count: numeric(about?.players) }) })} ${t('gameplay.galaxy.star', { star: t(`gameplay.galaxy.star_${view.star.letter.toLowerCase()}`), kelvin: numeric(view.star.kelvin) })}`;
+      const occupied = view.slots.filter(slot => slot.planetName).length;
+      const stat = (label, values) => `<div><span>${escapeHtml(label)}</span><strong>${values.map(value =>
+        `<bdi>${escapeHtml(value)}</bdi>`).join('')}</strong></div>`;
+      $('#galaxy-status', root).innerHTML = [
+        stat(t('gameplay.galaxy.system') + ' ' + view.system, [t('gameplay.galaxy.planets', {count:occupied})]),
+        stat(t('gameplay.galaxy.galaxy') + ' ' + view.galaxy, [
+          t('gameplay.galaxy.planets', {count:numeric(about?.planets)}),
+          t('gameplay.galaxy.players', {count:numeric(about?.players)})
+        ]),
+        stat(t(`gameplay.galaxy.star_${view.star.letter.toLowerCase()}`), [formatNumber(numeric(view.star.kelvin)) + ' K'])
+      ].join('');
       systemMap.draw(view, moved);
       drawList();
       choose(here.position && here.position <= view.positions ? here.position : 0, false);

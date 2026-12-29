@@ -18,10 +18,25 @@
   function defenceInventory(held, options) {
     const keys = DEFENCES.filter(key => held.get(key) > 0);
     const count = keys.reduce((n, key) => n + held.get(key), 0);
-    const rows = keys.map(key => `<li>${queuePortrait({ shipType: key })}<span>${thingLink('u-' + key, unitName(key))}</span><strong>${formatNumber(held.get(key))}</strong></li>`);
-    const totals = keys.length && combatFields.map(([field, name]) => {
-      const total = keys.reduce((n, key) => n + held.get(key) * options.get(key)?.stats?.[field], 0);
-      return `<div><dt>${statLabel(field, name)}</dt><dd>${Number.isFinite(total) ? statNumber(total) : '–'}</dd></div>`;
+    const metrics = keys.length ? [...combatFields, ['hull', 'spec.hp']] : [];
+    const amount = value => Number.isFinite(value) ? statNumber(value) : '–';
+    const rows = keys.map(key => {
+      const quantity = held.get(key);
+      const option = options.get(key);
+      const breakdown = metrics.map(([field, label]) => {
+        const base = option?.baseStats?.[field];
+        const current = option?.stats?.[field];
+        return [t('gameplay.' + label), `${amount(base)} → ${amount(current)} × ${formatNumber(quantity)} = ${amount(current * quantity)}`];
+      });
+      const tip = tipCard({ title: unitName(key), portrait: key, rows: breakdown,
+        text: t('gameplay.spec.base') + ' → ' + t('gameplay.spec.current') + ' × ' + t('gameplay.spec.owned') });
+      return `<li><button type="button" class="thing-link" data-thing="u-${key}" aria-haspopup="dialog"${tip}>${queuePortrait({ shipType: key })}<span>${escapeHtml(unitName(key))}</span><strong>${formatNumber(quantity)}</strong></button></li>`;
+    });
+    const totals = metrics.map(([field, name]) => {
+      const parts = keys.map(key => held.get(key) * options.get(key)?.stats?.[field]);
+      const total = parts.reduce((n, value) => n + value, 0);
+      const tip = tipCard({ title: t('gameplay.' + name), rows: keys.map((key, index) => [unitName(key), amount(parts[index])]) });
+      return `<div tabindex="0"${tip}><dt>${statLabel(field, name)}</dt><dd>${amount(total)}</dd></div>`;
     });
     return `<section class="panel defence-inventory">
       <div class="panel-heading"><h2>${escapeHtml(t('gameplay.shipyard.installed'))}</h2><span class="count-badge">${formatNumber(count)}</span></div>
@@ -58,7 +73,7 @@
       const chosen = wantedTab(root, tabs);
       const orders = queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) });
       orderBoard(root, planet.id, `
-        ${view.inventory ? `<div class="play-top defence-board">${orders}${view.inventory(held, byKey)}</div>` : orders}
+        ${view.inventory ? `<div class="play-top defence-board">${view.inventory(held, byKey)}${orders}</div>` : orders}
         ${preferences && preferences.value?.showSiloNotice !== false ? view.note() : ''}
         ${tabStrip(view.title(), tabs, chosen)}
         ${tabPanel('units', chosen, `        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0, { queue, builds })).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>

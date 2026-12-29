@@ -44,4 +44,6 @@ Explore the game as Vela, a top-ranked player in Aurora. Switch between eight pl
 
 The opening image shows the International Space Station photographed from Crew Dragon Endeavour. Credit [NASA, ISS066-E-080432](https://images-assets.nasa.gov/image/iss066e080432/iss066e080432~orig.jpg). NASA does not endorse this game.
 
+The Moons page uses a cropped photograph taken from the International Space Station on October 18, 2024. Credit [NASA Johnson Space Center, ISS072-E-068280](https://images.nasa.gov/details/iss072e068280).
+
 Support uses generated day and night scenes adapted from NASA’s [Houston flight control room](https://images.nasa.gov/details/jsc2015e076004) and [STS-125 controllers](https://images.nasa.gov/details/jsc2009e121509). Announcements shows the Deep Space Network at [Goldstone](https://images.nasa.gov/details/PIA23214) and [Madrid](https://images.nasa.gov/details/PIA25137). Antenna photography courtesy of NASA/JPL-Caltech.

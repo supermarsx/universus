@@ -249,8 +249,37 @@ test('public replies, private replies, reports, staff labels, trade shortcuts, m
   assert.equal(await page.js(global + '.firstChild.nodeValue'), '2');
   await hit('#channel-1');
   assert(await page.until(global + '.hidden'));
+  const lineSize = () => page.js(`[document.querySelector('[data-line]').offsetHeight, document.querySelector('.chat-scroll').scrollHeight]`);
+  for (const width of [320, 1200]) {
+    await page.size(width, 720);
+    await page.js(`document.querySelector('#root').style.cssText = ${JSON.stringify(width === 320 ? '' : 'position:fixed;right:4px;bottom:4px;width:365px;transform:translateZ(0);overflow:hidden')}`);
+    await page.js('document.querySelector("[data-reaction-picker]").focus({ preventScroll: true })');
+    await page.js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const before = await lineSize();
+    await page.key('Enter');
+    assert.equal(await page.js('document.activeElement.dataset.react || document.activeElement.outerHTML.slice(0,200)'), 'thumbs_up');
+    assert.deepEqual(await lineSize(), before);
+    assert(await page.js(`(() => {
+      const box = document.querySelector('.reaction-options').getBoundingClientRect();
+      const anchor = document.querySelector('[data-reaction-picker]').getBoundingClientRect();
+      const choices = Array.from(document.querySelectorAll('.reaction-options button'));
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+        Math.min(Math.abs(box.bottom - anchor.top), Math.abs(box.top - anchor.bottom)) <= 7 &&
+        choices.length === 6 && choices.every(choice => {
+          const r = choice.getBoundingClientRect();
+          return r.width >= 36 && r.top === choices[0].getBoundingClientRect().top &&
+            choice.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        });
+    })()`));
+    await page.key('ArrowLeft');
+    assert.equal(await page.js('document.activeElement.dataset.react'), 'cry');
+    await page.key('Escape');
+    assert(await page.js(`document.activeElement.matches('[data-reaction-picker][aria-expanded="false"]') && !document.querySelector('.reaction-options')`));
+  }
+  await page.js('document.querySelector("#root").removeAttribute("style")');
+  await page.size(320, 720);
   await hit('[data-reaction-picker]');
-  await hit('[data-react="clap"]');
+  await page.click('[data-react="clap"]');
   assert.equal(await page.js(`document.querySelector('[data-react="clap"]').getAttribute('aria-pressed')`), 'true');
   await hit('.chat-meta [data-chat-player="7"]');
   assert(await page.until('!!document.querySelector(".chat-card .mention-medal")'));

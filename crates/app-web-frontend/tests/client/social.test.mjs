@@ -792,12 +792,12 @@ test('abandoned notification loads stop, failures and repeated cursors leave the
 });
 
 test('avatar sheets match the same tiles when previewed, purchased, equipped and worn', () => {
-  const sheets = [['avatars', '360_matrix_avatars', 15], ['legends', '373_legend_avatars', 12]];
-  const portraits = sheets.flatMap(([sheet, migration, count]) => {
+  const sheets = [['avatars', '360_matrix_avatars', 15], ['legends', '373_legend_avatars', 12], ['legends', '451_meme_avatars', 2, 13]];
+  const portraits = sheets.flatMap(([sheet, migration, count, offset = 0]) => {
     const sql = read('../../database/sql/steps/' + migration + '.sql');
-    const codes = [...sql.matchAll(/\('([a-z]+-avatar)',/g)].map(match => match[1]);
+    const codes = [...sql.matchAll(/\('([a-z-]+-avatar)',/g)].map(match => match[1]);
     assert.equal(codes.length, count);
-    return codes.map((code, index) => ({ code, index, sheet }));
+    return codes.map((code, index) => ({ code, index: index + offset, sheet }));
   });
   let preview, purchase;
   const shop = functions(['gameplay/shared.js', 'gameplay/details.js', 'commerce/shared.js', 'commerce/matrix-shop.js', 'social/players.js'],

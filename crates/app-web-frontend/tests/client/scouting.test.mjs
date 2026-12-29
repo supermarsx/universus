@@ -158,3 +158,28 @@ test('combined fleet shares round once, never duplicate a source or move fixed d
   assert.deepEqual(simulationSelection([first], 100, 'attackers', 0).units, { cruiser: 3 });
   assert.match(simulationProblem({ attackers: [combined, { units: { cruiser: 999999 } }], defenders: [combined] }), /1,000,000/);
 });
+
+test('strategies preserve each attacking fleet and skip empty, duplicate or capped plans', () => {
+  const { strategyPlans } = page(['shared','simulator_strategy','simulator'].map(file=>'src/client/gameplay/'+file+'.js'), 'strategyPlans');
+  const current = {
+    attackers:[{units:{battleship:1},weapons:1000,admiral:true}],
+    defenders:[{units:{rocket_launcher:12},engineer:true}], stock:{metal:1000},protection:true
+  };
+  assert.equal(strategyPlans(current).length,1);
+  current.attackers[0].weapons=10;
+  current.attackers.push({units:{large_cargo:20,heavy_fighter:8},weapons:3,armour:7});
+  const snapshot=structuredClone(current);
+  const plans=strategyPlans(current);
+  assert.equal(plans.length,4);
+  assert.deepEqual(plans[1].battle.attackers[1].units,{large_cargo:15,heavy_fighter:6});
+  assert.deepEqual(plans[2].battle.attackers[1].units,{heavy_fighter:8});
+  assert.deepEqual(plans[3].battle.attackers.map(row=>row.weapons),[11,4]);
+  for(const {battle} of plans){
+    assert.deepEqual(battle.defenders,current.defenders);
+    assert.deepEqual(battle.stock,current.stock);
+    assert.equal(battle.protection,true);
+    assert.equal(battle.attackers[0].admiral,true);
+    assert.equal(battle.attackers[1].armour,7);
+  }
+  assert.deepEqual(current,snapshot);
+});

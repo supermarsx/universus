@@ -74,42 +74,67 @@ impl Database {
         lock_group_to_join(&transaction, &normalized).await?;
         let (account, target_owner) = lock_launch_players(&transaction, &normalized).await?;
         let launch = prepare_launch(&transaction, &normalized, &account, target_owner).await?;
-        let now_unix = launch_time(&transaction).await?;
-        let plan = &launch.plan;
-        let schedule = join_schedule(
+        let result = preview_schedule(&transaction, &normalized, &launch).await?;
+        transaction.rollback().await.map_err(map_fleet_db_error)?;
+        Ok(result)
+    }
+
+    /// Hypothetical, empty expedition. Use the same ownership, movement and
+    /// play calendar checks as a preview, but never accrue resources, reserve
+    /// ships or require a free slot to compare different compositions.
+    pub async fn calculate_expedition(
+        &self,
+        mut input: FleetLaunchInput,
+    ) -> Result<(FleetPreview, serde_json::Value), FleetWriteError> {
+        input.command_id = "calculator".to_string();
+        input.mission_type = "expedition".to_string();
+        input.target_kind = "expedition_slot".to_string();
+        input.acs_group_id = None;
+        input.hold_seconds = 0;
+        input.cargo_metal = 0;
+        input.cargo_crystal = 0;
+        input.cargo_deuterium = 0;
+        let mut input = normalize_launch_input(input)?;
+        let mut client = self
+            .pool
+            .get()
+            .await
+            .map_err(|error| FleetWriteError::Database(error.to_string()))?;
+        let transaction = client.transaction().await.map_err(map_fleet_db_error)?;
+        let account = lock_launch_account(&transaction, &input).await?;
+        let config = load_fleet_server_config(&transaction, account.universe_id).await?;
+        input.target_position = config.rules.max_positions + 1;
+        let source = lock_source_location(&transaction, &input, &account).await?;
+        let mission_type = FleetMissionType::Expedition;
+        let target_kind = FleetTargetKind::ExpeditionSlot;
+        let (plan, cargo) = plan_flight(
             &transaction,
-            &normalized,
-            now_unix,
-            now_unix + plan.travel_time_seconds,
+            &input,
+            &account,
+            &config,
+            &source.coordinates,
+            mission_type,
+            target_kind,
         )
         .await?;
-        let deadlines = transaction.query_one(
-            "SELECT unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($3::bigint))),
-                    unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($4::bigint))),
-                    unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($5::bigint)))
-             FROM universes WHERE id=$1",
-            &[&account.universe_id, &now_unix, &schedule.arrival,
-              &(schedule.arrival + plan.applied_hold_seconds + plan.travel_time_seconds), &schedule.latest_departure],
-        ).await.map_err(map_fleet_db_error)?;
+        let launch = PreparedLaunch {
+            bashing: None,
+            mission_type,
+            target_kind,
+            source,
+            target: None,
+            cargo,
+            plan,
+        };
+        let preview = preview_schedule(&transaction, &input, &launch).await?;
+        let (slots, active) = expedition_slots(&transaction, &account).await?;
         transaction.rollback().await.map_err(map_fleet_db_error)?;
-        let arrives_at_unix = deadlines.get(0);
-        Ok(FleetPreview {
-            now_unix,
-            arrives_at_unix,
-            returns_at_unix: (launch.mission_type != FleetMissionType::Deploy)
-                .then(|| deadlines.get(1)),
-            latest_departure_unix: deadlines.get(2),
-            distance: plan.distance,
-            fleet_speed: plan.fleet_speed,
-            duration_seconds: plan.travel_time_seconds,
-            hold_seconds: plan.applied_hold_seconds,
-            fuel_required: plan.fuel_required,
-            cargo_capacity: plan.cargo_capacity,
-            free_cargo: plan.usable_cargo_capacity
-                - launch.cargo.metal
-                - launch.cargo.crystal
-                - launch.cargo.deuterium,
-        })
+        let mut estimates =
+            super::expedition::estimates(&config.rules, &input.ships, preview.cargo_capacity);
+        estimates["expeditionSlots"] = slots.into();
+        estimates["activeExpeditions"] = active.into();
+        estimates["targetPosition"] = input.target_position.into();
+        Ok((preview, estimates))
     }
 
     /// Bring the balance of the starting planet up to date. The transaction
@@ -561,6 +586,93 @@ async fn prepare_launch(
     }
     ensure_destroy_pause(transaction, account.user_id, mission_type, target.as_ref()).await?;
     ensure_source_inventory(&source, &input.ships)?;
+    let (plan, cargo) = plan_flight(
+        transaction,
+        input,
+        account,
+        &config,
+        &source.coordinates,
+        mission_type,
+        target_kind,
+    )
+    .await?;
+    ensure_source_resources(&source, &cargo, plan.fuel_required)?;
+    if let (FleetMissionType::Transport, Some(target)) = (mission_type, &target) {
+        if let Some(reason) = super::transfer::check(
+            transaction,
+            account.universe_id,
+            account.user_id,
+            target.owner_id,
+            [cargo.metal, cargo.crystal, cargo.deuterium],
+            None,
+        )
+        .await?
+        {
+            return Err(FleetWriteError::Invalid(reason.to_string()));
+        }
+    }
+    Ok(PreparedLaunch {
+        bashing,
+        mission_type,
+        target_kind,
+        source,
+        target,
+        cargo,
+        plan,
+    })
+}
+
+async fn preview_schedule(
+    transaction: &Transaction<'_>,
+    input: &FleetLaunchInput,
+    launch: &PreparedLaunch,
+) -> Result<FleetPreview, FleetWriteError> {
+    let now_unix = launch_time(transaction).await?;
+    let plan = &launch.plan;
+    let schedule = join_schedule(
+        transaction,
+        input,
+        now_unix,
+        now_unix + plan.travel_time_seconds,
+    )
+    .await?;
+    let deadlines = transaction.query_one(
+            "SELECT unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($3::bigint))),
+                    unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($4::bigint))),
+                    unix_seconds(play_deadline(play_hours,to_timestamp($2::bigint),to_timestamp($5::bigint)))
+             FROM universes WHERE id=$1",
+            &[&input.universe_id, &now_unix, &schedule.arrival,
+              &(schedule.arrival + plan.applied_hold_seconds + plan.travel_time_seconds), &schedule.latest_departure],
+        ).await.map_err(map_fleet_db_error)?;
+    let arrives_at_unix = deadlines.get(0);
+    Ok(FleetPreview {
+        now_unix,
+        arrives_at_unix,
+        returns_at_unix: (launch.mission_type != FleetMissionType::Deploy)
+            .then(|| deadlines.get(1)),
+        latest_departure_unix: deadlines.get(2),
+        distance: plan.distance,
+        fleet_speed: plan.fleet_speed,
+        duration_seconds: plan.travel_time_seconds,
+        hold_seconds: plan.applied_hold_seconds,
+        fuel_required: plan.fuel_required,
+        cargo_capacity: plan.cargo_capacity,
+        free_cargo: plan.usable_cargo_capacity
+            - launch.cargo.metal
+            - launch.cargo.crystal
+            - launch.cargo.deuterium,
+    })
+}
+
+async fn plan_flight(
+    transaction: &Transaction<'_>,
+    input: &FleetLaunchInput,
+    account: &AccountState,
+    config: &FleetServerConfig,
+    origin: &Coordinates,
+    mission_type: FleetMissionType,
+    target_kind: FleetTargetKind,
+) -> Result<(AuthoritativeMissionPlan, Resources), FleetWriteError> {
     if input.speed_percent % 10 != 0 {
         return Err(FleetWriteError::Invalid(
             "speed must be 10 to 100 percent in steps of 10".to_string(),
@@ -589,7 +701,7 @@ async fn prepare_launch(
         MissionRequest {
             mission_type,
             target_kind,
-            origin: &source.coordinates,
+            origin,
             target: &Coordinates::new(
                 input.target_galaxy,
                 input.target_system,
@@ -603,30 +715,7 @@ async fn prepare_launch(
     )
     .map_err(|error| FleetWriteError::Invalid(error.0))?
     .base;
-    ensure_source_resources(&source, &cargo, plan.fuel_required)?;
-    if let (FleetMissionType::Transport, Some(target)) = (mission_type, &target) {
-        if let Some(reason) = super::transfer::check(
-            transaction,
-            account.universe_id,
-            account.user_id,
-            target.owner_id,
-            [cargo.metal, cargo.crystal, cargo.deuterium],
-            None,
-        )
-        .await?
-        {
-            return Err(FleetWriteError::Invalid(reason.to_string()));
-        }
-    }
-    Ok(PreparedLaunch {
-        bashing,
-        mission_type,
-        target_kind,
-        source,
-        target,
-        cargo,
-        plan,
-    })
+    Ok((plan, cargo))
 }
 
 /// Trade and treasury fleets carry what others have agreed to, so only the
@@ -1364,17 +1453,11 @@ pub(crate) async fn ensure_fleet_slots(
     Ok(())
 }
 
-/// EXP-001: astrophysics 1 for one expedition, 4 for two, 9 for three.
-async fn ensure_expedition_slot(
+async fn expedition_slots(
     transaction: &Transaction<'_>,
     account: &AccountState,
-) -> Result<(), FleetWriteError> {
+) -> Result<(i64, i64), FleetWriteError> {
     let limit = i64::from(account.astrophysics.max(0).unsigned_abs().isqrt());
-    if limit == 0 {
-        return Err(FleetWriteError::Invalid(
-            "an expedition needs astrophysics level 1".to_string(),
-        ));
-    }
     let active = transaction
         .query_one(
             "SELECT COUNT(*)::BIGINT AS count FROM fleets
@@ -1385,6 +1468,20 @@ async fn ensure_expedition_slot(
         .await
         .map_err(map_fleet_db_error)?
         .get::<_, i64>("count");
+    Ok((limit, active))
+}
+
+/// EXP-001: astrophysics 1 for one expedition, 4 for two, 9 for three.
+async fn ensure_expedition_slot(
+    transaction: &Transaction<'_>,
+    account: &AccountState,
+) -> Result<(), FleetWriteError> {
+    let (limit, active) = expedition_slots(transaction, account).await?;
+    if limit == 0 {
+        return Err(FleetWriteError::Invalid(
+            "an expedition needs astrophysics level 1".to_string(),
+        ));
+    }
     if active >= limit {
         return Err(FleetWriteError::Invalid(format!(
             "astrophysics level allows {limit} expeditions at once"

@@ -1,5 +1,6 @@
 import { withFonts } from '../browser-fonts.mjs';
 import { test } from 'node:test';
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { browser } from '../admin-configuration/driver.mjs';
@@ -12,16 +13,25 @@ const translations = Object.fromEntries(['en-US','de-DE','es-ES','fr-FR','it-IT'
   .map(name => [name, JSON.parse(read('locales/' + name + '/commerce.json'))]));
 
 test('Matrix filters align counts, wrap localized names and preserve independent selections', async t => {
+  const server = createServer((_, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end('<!doctype html><title>Matrix</title>');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
   const b = await browser();
   t.after(() => b.close());
   const page = await b.tab();
+  await page.go('http://127.0.0.1:' + server.address().port + '/matrix-shop');
   await page.js(`(() => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const $ = (s, root = document) => root.querySelector(s), $$ = (s, root = document) => [...root.querySelectorAll(s)];
     const texts = ${JSON.stringify(translations)};
     let locale;
     const named = key => texts[locale][key], t = named, escapeHtml = String, formatNumber = String;
-    const query = () => new URLSearchParams(location.search);
+    const playerPathRules = ${read('src/client/player_paths.json')};
+    ${read('src/client/player_paths.js')}
+    const query = () => playerPaths.expand().searchParams;
     ${matrix}
     const items = COSMETIC_KINDS.flatMap((kind, n) =>
       Array.from({length: n === 2 ? 30 : n + 1}, (_, i) => ({kind, code:kind+i})));
@@ -57,5 +67,6 @@ test('Matrix filters align counts, wrap localized names and preserve independent
   assert.equal(await page.js('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
   await page.click('#panel-mine [data-kind=building_skin]');
   assert.deepEqual(await page.js(selected), ['avatar','building_skin']);
+  assert.deepEqual(await page.js('Object.fromEntries(new URLSearchParams(location.search))'), {kind:'avatar',collection:'building_skin'});
   assert.deepEqual(page.errors, []);
 });

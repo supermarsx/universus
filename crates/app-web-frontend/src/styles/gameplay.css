@@ -45,6 +45,9 @@
   margin: 0; font-size: 1rem; line-height: 1.3;
 }
 .fields-panel { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .75rem; }
+@media (min-width: 48rem) {
+  .play-top:has(> .fields-panel) { grid-template-columns: minmax(0, 1fr) clamp(11rem, 27%, 15rem); }
+}
 .fields-panel .big-number {
   margin: 0 0 0 auto; font-size: 1rem; font-weight: 650;
   font-variant-numeric: tabular-nums; color: var(--ice);
@@ -64,7 +67,12 @@
 .wide-dialog h3 { color: var(--muted); font-size: var(--text-s); }
 .empty-page { display: grid; justify-items: center; gap: var(--space-3); padding-block: clamp(2rem, 9vh, 5rem); text-align: center; }
 .empty-page > .icon { width: 4rem; height: 4rem; color: var(--ice); stroke-width: 1; }
-.empty-moon { width: clamp(5rem, 12vw, 7rem); aspect-ratio: 1; background: url(static:sky-moon.webp) center / contain no-repeat; }
+.empty-moon {
+  width: min(100%, clamp(7.5rem, 18vw, 11rem));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: url(static:lunar-disc.webp) center / 103% no-repeat;
+}
 .empty-page p { color: var(--muted); max-width: 48ch; }
 .back-link { margin-block-end: var(--space-3); }
 a.compact { min-height: 2rem; padding: .25rem .65rem; font-size: var(--text-s); }
@@ -461,7 +469,16 @@ td .storage-line { min-width: 6.5rem; }
 .galaxy-controls .field { width: 6rem; }
 .galaxy-controls .field > * { min-width: 0; width: 100%; }
 .galaxy-controls .own-target { width: 14rem; }
-.galaxy-controls .field-hint { flex: 1 1 14rem; align-self: center; text-align: end; }
+.galaxy-summary { display:grid; grid-template-columns:1fr 1.6fr 1fr; gap:1px; border-block:1px solid var(--line); background:var(--line); margin-block-end:var(--gap); font-variant-numeric:tabular-nums; }
+.galaxy-summary > div { background:var(--deck); padding:.48rem clamp(.35rem,1.5vw,.9rem); overflow-wrap:anywhere; }
+.galaxy-summary span { display:block; font-size:.78rem; color:var(--muted); }
+.galaxy-summary span::first-letter { text-transform:uppercase; }
+.galaxy-summary strong { display:flex; flex-wrap:wrap; gap:.1rem .75rem; font-size:.9rem; font-weight:600; }
+.galaxy-summary > div:last-child strong { color:var(--ice); }
+@media (max-width: 34rem) {
+  .galaxy-summary { grid-template-columns:1fr 1fr; }
+  .galaxy-summary > div:nth-child(2) { grid-row:2; grid-column:1 / -1; display:flex; align-items:baseline; gap:.65rem; flex-wrap:wrap; }
+}
 .turn-back, .turn-on { display: grid; rotate: 90deg; }
 .turn-on { rotate: -90deg; }
 .turn-back:dir(rtl) { rotate: -90deg; }
@@ -654,7 +671,7 @@ td .storage-line { min-width: 6.5rem; }
   .work-list li > time { grid-area: 1 / 3; }
   .galaxy-controls { display: grid; grid-template-columns: auto 1fr 1fr auto auto; }
   .galaxy-controls .field { width: auto; }
-  .galaxy-controls .own-target, .galaxy-controls .field-hint { grid-column: 1 / -1; width: auto; text-align: start; }
+  .galaxy-controls .own-target { grid-column: 1 / -1; width: auto; text-align: start; }
   .timeline li { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .vacation-panel { grid-template-columns: minmax(0, 1fr); }
   .replay .panel-heading { flex-wrap: wrap; }
@@ -731,12 +748,13 @@ td .storage-line { min-width: 6.5rem; }
 .production-summary button { width: 100%; white-space: normal; }
 @media (pointer: coarse) { .production-summary button.compact-button { min-height: 2.75rem; } }
 @media (min-width: 48rem) {
-  .building-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .building-summary > :first-child { grid-column: 1 / -1; }
+  .building-summary:has(> .fields-panel) { grid-template-columns: minmax(0, 1fr) clamp(14rem, 36%, 19rem); }
+  .building-summary > :first-child { grid-row: span 2; }
+  .building-summary > .fields-panel { width: min(100%, 15rem); justify-self: end; }
 }
 @media (min-width: 68rem) {
-  .building-summary { grid-template-columns: minmax(0, 1.55fr) minmax(14rem, 1.05fr) minmax(12rem, .9fr); }
-  .building-summary > :first-child { grid-column: auto; }
+  .building-summary:has(> .fields-panel) { grid-template-columns: minmax(0, 1fr) clamp(14rem, 27%, 19rem) clamp(11rem, 21%, 15rem); }
+  .building-summary > :first-child { grid-row: auto; }
 }
 dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .output-grid { display: grid; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block-start: 1rem; }
@@ -878,9 +896,9 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 
 .defence-board { align-items: start; }
 .defence-inventory { min-width: 0; padding: .8rem; }
-.defence-inventory ul { list-style: none; padding: 0; margin: .4rem 0; }
-.defence-inventory li { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: .55rem; padding: .2rem 0; font-size: var(--text-s); overflow-wrap: anywhere; }
-.defence-inventory li + li { border-top: 1px solid var(--line); }
+.defence-inventory ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .15rem 1rem; list-style: none; padding: 0; margin: .4rem 0; }
+.defence-inventory li .thing-link { width: 100%; text-align: start; display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: .55rem; padding: .2rem 0; font-size: var(--text-s); overflow-wrap: anywhere; }
+.defence-inventory li { border-bottom: 1px solid var(--line); }
 .defence-inventory .queue-portrait { width: 1.8rem; height: 1.8rem; margin: 0; }
 .defence-inventory strong, .defence-inventory dd { font-variant-numeric: tabular-nums; color: var(--ice); }
 .defence-inventory .unit-summary { margin: 0; padding-bottom: 0; border-bottom: 0; grid-template-columns: 1fr; }
@@ -963,3 +981,46 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .order-short [data-deficit] { min-width: 0; }
 .order-short .order-caption { color: var(--warn); }
 .order-pay .order-wait .wait-mark { text-align: start; }
+
+/* Expedition planner */
+#expedition-form, #expedition-result { min-width: 0; overflow-wrap: anywhere; }
+#expedition-form :is(input, select) { min-width: 0; width: 100%; }
+#expedition-form .level-chip { margin-inline-start: auto; }
+#expedition-form .sim-group h3, #expedition-result h3 { margin-block: 1rem .6rem; font-size: 1rem; }
+.exp-route, .exp-odds, .exp-finds, .exp-loss {
+  display: grid; gap: .75rem; list-style: none; margin-block: 1rem; padding: 0;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr));
+}
+.exp-route { grid-template-columns: minmax(0,2fr) repeat(3,minmax(0,1fr)); }
+.exp-route label { display:grid; gap:.3rem; align-content:end; font-size:var(--text-s); }
+.exp-odds { grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); }
+.exp-finds > div, .exp-odds li {
+  background: var(--deck); border: 1px solid var(--edge); border-radius: var(--radius);
+  padding: .75rem; font-size: var(--text-s); font-variant-numeric: tabular-nums;
+}
+.exp-odds li { display:grid; grid-template-columns: minmax(0,1fr) auto; align-items:end; gap:.35rem; }
+.exp-odds meter { grid-column:1 / -1; width:100%; min-width:0; }
+.exp-finds dt { color:var(--ice); font-weight:600; }
+.exp-finds dd, .exp-loss li {
+  display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,auto);
+  align-items:center; gap:.5rem; margin:.4rem 0 0;
+}
+.exp-loss li { font-size:var(--text-s); }
+.exp-loss strong { color:var(--warn); }
+@media (max-width: 48rem) {
+  .exp-route { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .exp-route label:first-child { grid-column:1 / -1; }
+  .exp-route :is(input,select) { padding-inline:.25rem; }
+}
+
+#compare-flight, .flight-comparison > .panel { min-width:0; overflow-wrap:anywhere; }
+#compare-flight :is(input,select) { min-width:0; width:100%; }
+#compare-flight .sim-tools h3 { margin:.5rem auto .5rem 0; font-size:1rem; }
+#compare-flight .sim-group small { display:block; color:var(--muted); }
+#compare-flight .sim-group .idle { display:block; grid-column:1 / -1; }
+#compare-flight .cargo-row { margin-top:1rem; }
+.flight-route, .flight-comparison { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); }
+.flight-route { margin-top:1rem; }
+.flight-route label { display:grid; align-content:end; gap:.3rem; font-size:var(--text-s); min-width:0; }
+.flight-comparison h3 { color:var(--ice); margin:0; }
+.flight-comparison .facts { margin-bottom:0; font-size:var(--text-s); font-variant-numeric:tabular-nums; }

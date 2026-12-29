@@ -40,6 +40,9 @@
 .shop-legends.shop-y2 { --shop-y: 66.50165%; }
 .shop-legends.shop-y3 { --shop-y: 99.50495%; }
 .shop-legends.shop-x0.shop-y3 { background: var(--deck) url(static:matrix-sentinel.webp) center / cover no-repeat; }
+.shop-legends.shop-x2.shop-y1 { background: var(--deck) url(static:office-outlaw.webp) center / cover no-repeat; }
+.shop-legends.shop-x1.shop-y3 { background: var(--deck) url(static:space-mate.webp) center / cover no-repeat; }
+.shop-legends.shop-x2.shop-y3 { background: var(--deck) url(static:programmer-socks.webp) center / cover no-repeat; }
 .shop-x1 { --shop-x: 33.333333%; }
 .shop-x2 { --shop-x: 66.666667%; }
 .shop-x3 { --shop-x: 100%; }

@@ -75,6 +75,24 @@ impl Cosmetic {
         }
     }
 
+    fn with_edition(row: &Row) -> Self {
+        let mut cosmetic = Cosmetic::read(row);
+        // Display whichever supply runs out first. Grants consume global
+        // stock only, while paid editions apply within one universe.
+        let cap: i32 = row.get("cap");
+        let sold: i64 = row.get("sold");
+        if cosmetic.price.is_some()
+            && cap > 0
+            && cosmetic.stock_limit.is_none_or(|global| {
+                i64::from(cap) - sold < i64::from(global) - cosmetic.stock_used
+            })
+        {
+            cosmetic.stock_limit = Some(cap);
+            cosmetic.stock_used = sold;
+        }
+        cosmetic
+    }
+
     pub fn as_json(&self) -> Value {
         let mut item = self.snapshot();
         // Unlimited editions do not publish sales counts.
@@ -270,19 +288,7 @@ impl Database {
             .await?;
         rows.iter()
             .map(|row| {
-                let mut cosmetic = Cosmetic::read(row);
-                // Display whichever supply runs out first. Grants consume global
-                // stock only, while paid editions apply within one universe.
-                let cap: i32 = row.get("cap");
-                let sold: i64 = row.get("sold");
-                if cap > 0
-                    && cosmetic.stock_limit.is_none_or(|global| {
-                        i64::from(cap) - sold < i64::from(global) - cosmetic.stock_used
-                    })
-                {
-                    cosmetic.stock_limit = Some(cap);
-                    cosmetic.stock_used = sold;
-                }
+                let mut cosmetic = Cosmetic::with_edition(row);
                 let sale = sales
                     .iter()
                     .find(|sale| sale.code == cosmetic.code)
@@ -309,10 +315,11 @@ impl Database {
             .await?
             .query(
                 &format!(
-                    "SELECT {COSMETIC_COLUMNS}, owned.source, owned.worn,
+                    "SELECT {COSMETIC_COLUMNS}, owned.source, owned.worn, edition.cap, edition.sold,
                             EXTRACT(EPOCH FROM owned.obtained_at)::BIGINT AS obtained
                      FROM player_cosmetics AS owned
                      JOIN cosmetics ON cosmetics.code = owned.cosmetic_code
+                     CROSS JOIN LATERAL cosmetic_edition($1, cosmetics.code, cosmetics.rarity) edition
                      WHERE owned.user_id = $1
                      ORDER BY cosmetics.position, cosmetics.code"
                 ),
@@ -322,7 +329,7 @@ impl Database {
         Ok(rows
             .iter()
             .map(|row| OwnedCosmetic {
-                cosmetic: Cosmetic::read(row),
+                cosmetic: Cosmetic::with_edition(row),
                 source: row.get("source"),
                 worn: row.get("worn"),
                 obtained_at_unix: row.get("obtained"),

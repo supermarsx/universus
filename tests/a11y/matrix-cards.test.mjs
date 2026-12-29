@@ -61,19 +61,27 @@ test('Matrix cards keep artwork, availability and actions legible across devices
       const items=[
         {code:'voidwhale-avatar',stockRemaining:9,stockLimit:25},
         {code:'archivist-avatar',unlocked:false,matrixLevel:12},
-        {code:'catpilot-avatar',owned:true},
-        {code:'eclipse-avatar',owned:true},
+        {code:'catpilot-avatar',owned:true,stockRemaining:0,stockLimit:25},
+        {code:'eclipse-avatar',owned:true,stockRemaining:7,stockLimit:25},
         {code:'spore-avatar',stockRemaining:0,stockLimit:25},
         {code:'doomer-avatar',sale:{price:750,regularPrice:1200}}
       ];
       document.querySelector('ul').innerHTML=items.map(row=>cosmeticCard({...base,...row},'catpilot-avatar')).join('');
       window.tiles=[...document.querySelectorAll('li')];
+      for (const [index,left] of [[2,0],[3,7]]) {
+        const card=tiles[index], dialog=document.createElement('dialog');
+        showShopDetails(dialog,card,'','',card.querySelector('.shop-specs'));
+        const label = t('commerce.limited',{left,total:25});
+        if (!card.textContent.includes(label) || !dialog.textContent.includes(label) || dialog.querySelector('[data-shop-continue]')) return false;
+      }
       return ['badge','theme','ship_skin','fleet_beam','decoration'].every(kind=>{
         const item={...base,kind,code:'example',stockRemaining:3,stockLimit:10};
         const html=cosmeticCard(item);
         const empty={...item,stockRemaining:0};
         openCosmetic(empty);
-        return html.includes(t('commerce.limited',{left:3,total:10})) && html.includes('data-cosmetic') &&
+        const owned=cosmeticCard({...item,owned:true});
+        return owned.includes(t('commerce.limited',{left:3,total:10})) && !owned.includes('data-cosmetic') &&
+          html.includes(t('commerce.limited',{left:3,total:10})) && html.includes('data-cosmetic') &&
           !cosmeticCard(empty).includes('data-cosmetic') && cosmeticCard(empty).includes(t('commerce.sold_out'));
       });
     };
@@ -83,6 +91,11 @@ test('Matrix cards keep artwork, availability and actions legible across devices
     const words = Object.assign({},...['shell','commerce','account','gameplay'].map(area=>JSON.parse(read('locales/'+language+'/'+area+'.json'))));
     assert.ok(await tab.js('draw('+JSON.stringify(words)+')'));
     await tab.js('document.fonts.ready.then(()=>true)');
+    assert.ok(await tab.js(`(() => {
+      const price = tiles[0].querySelector('.premium-price .amount');
+      return parseFloat(getComputedStyle(price).fontSize) <= 0.875 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+        && price.scrollWidth <= price.clientWidth + 1;
+    })()`));
     assert.deepEqual(await tab.js(`tiles.map(node=>!!node.querySelector('[data-cosmetic]'))`),[true,false,false,false,false,true]);
     assert.ok(await tab.js(`!!tiles[1].querySelector('.order-reason') && !!tiles[1].querySelector('a') && !!tiles[2].querySelector('[data-off]') && !!tiles[3].querySelector('[data-wear]')`));
     const metrics = await tab.js(`tiles.map(tile=>{

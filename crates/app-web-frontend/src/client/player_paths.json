@@ -10,6 +10,7 @@
   ["/reports", "/reports/missile/:missile"],
   ["/messages", "/messages/:message"],
   ["/simulator", "/simulator/spy/:spy"],
+  ["/simulator", "/simulator/:tab=combat|expeditions|flights|production"],
   ["/moons", "/moons/:moon/:tab=buildings|units|phalanx|gate"],
   ["/moons", "/moons/:moon"],
   ["/moons", "/moons/:tab=buildings|units|phalanx|gate"],

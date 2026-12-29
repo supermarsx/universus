@@ -385,7 +385,7 @@
   85% { opacity: .16; }
 }
 .art[data-art="rocket_launcher"] { --light-at: 19.3% 21.1%; --lamp: var(--sun-bright); }
-.art[data-art="gauss_cannon"] { --light-at: 72% 28%; --lamp: var(--sun-bright); }
+.art[data-art="gauss_cannon"] { --light-at: 77% 20%; --lamp: var(--sun-bright); }
 .art[data-art="small_shield_dome"] { --light-at: 74% 17.85%; }
 .art[data-art="large_shield_dome"] { --light-at: 70.9% 14.6%; }
 .art[data-art="metal"] { --light-at: 42% 31%; }
@@ -803,7 +803,7 @@
   --ray: linear-gradient(162deg, transparent 29%, black 34% 45%, transparent 50%);
 }
 .art[data-art="gauss_cannon"] > .emission {
-  mask-image: radial-gradient(ellipse 16% 18% at 79% 25%, black 57%, transparent);
+  mask-image: radial-gradient(ellipse 19% 19% at 82% 18%, black 57%, transparent);
 }
 .art[data-art="plasma_turret"] > .emission {
   --breech: 47%; --bore: 57%;

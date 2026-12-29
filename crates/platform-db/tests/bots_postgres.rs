@@ -107,7 +107,7 @@ async fn daily_and_profile_capabilities_are_explicit_and_independent_on_each_tur
     yard.bots(1, None, 5).await;
     let first = claim(&yard.database).await;
     let caps = first.capabilities;
-    assert!(!caps.daily && !caps.avatar && !caps.badges);
+    assert!(!caps.daily && caps.avatar && caps.badges);
     first.finish(None).await.unwrap();
     yard.run(
         r#"UPDATE bots SET next_turn_at = now(),

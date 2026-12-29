@@ -9,11 +9,24 @@
     }
     const pictures = result.value.filter(item => item.kind === 'avatar');
     const current = pictures.find(item => item.worn);
-    const alternatives = pictures.filter(item => !item.worn);
+    const alternatives = pictures.filter(item => !item.worn)
+      .sort((a, b) => cosmeticName(a).localeCompare(cosmeticName(b), language));
+    const portrait = item => {
+      const active = item === current;
+      const name = escapeHtml(item ? cosmeticName(item) : t('shell.avatar.default'));
+      const preview = item ? `<button type="button" class="thing-link" data-thing="p-${escapeHtml(item.code)}" aria-haspopup="dialog">${shopArt(item.code, 'cosmetic')}<strong>${name}</strong></button>
+        <span class="order-about" hidden>${escapeHtml(cosmeticAbout(item))}</span>` : `<span class="default-portrait">${icon('account')}<strong>${name}</strong></span>`;
+      return `<tr${active ? ' class="account-portrait"' : ''}>
+        <th scope="row">${preview}${item ? `<span class="portrait-meta">${rarityChip(item.rarity)}${cosmeticStock(item)}${item.obtainedAt ? `<small>${momentOf(item.obtainedAt)}</small>` : ''}</span>` : ''}</th>
+        <td>${item ? wearControl(item) : statusChip(t('commerce.wear.on'), 'good')}</td>
+      </tr>`;
+    };
     panel.innerHTML = `${panelHead(t('shell.avatar.title'), pictures.length, `<a class="button secondary compact-button" href="/matrix-shop?kind=avatar">${escapeHtml(t('shell.avatar.browse'))}</a>`)}
       <p class="field-hint">${escapeHtml(t('shell.avatar.hint'))}</p>
-      <div class="account-portrait">${current ? shopArt(current.code, 'cosmetic') : icon('account')}<strong>${escapeHtml(current ? cosmeticName(current) : t('shell.avatar.default'))}</strong>${current ? wearControl(current) : ''}</div>
-      ${alternatives.length ? `<ul class="picture-choices">${alternatives.map(collectionRow).join('')}</ul>` : ''}`;
+      <table class="portrait-table" aria-label="${escapeHtml(t('shell.avatar.title'))}">
+        <thead><tr><th scope="col">${escapeHtml(t('shell.avatar.title'))}</th><th scope="col">${escapeHtml(t('social.manage.actions'))}</th></tr></thead>
+        <tbody>${portrait(current)}${alternatives.map(portrait).join('')}</tbody>
+      </table>`;
     shell.setAvatar(current?.code);
     wireWearControls(panel, pictures, () => loadAccountAvatars(panel));
   }
@@ -147,23 +160,23 @@
 
   // Column choices are saved independently of this device's permission. Never
   // request it from a bulk action or include mandatory in-game rows in counts.
-  function channelColumns() {
-    return `<fieldset class="channel-columns">
-      <legend>${escapeHtml(t('account.notify.columns'))}</legend>
+  function channelColumns(section = "", title = "") {
+    return `<fieldset class="channel-columns${section ? ' is-section' : ''}" data-channel-section="${escapeHtml(section)}">
+      <legend>${escapeHtml(title || t('account.notify.columns'))}</legend>
       <div>${CHANNELS.map(channel => `<label><input type="checkbox" data-column="${channel}" disabled>
         <span>${escapeHtml(t('account.notify.' + channel))}</span><small></small></label>`).join('')}</div>
-      <p class="field-hint">${escapeHtml(t('account.notify.columns_hint'))}</p>${FORM_FEEDBACK}
+      ${section ? '' : `<p class="field-hint">${escapeHtml(t('account.notify.columns_hint'))}</p>`}${FORM_FEEDBACK}
     </fieldset>`;
   }
 
   function wireChannelColumns(root, rows, locked, save) {
-    const group = $('.channel-columns',root);
-    const controls = $$('[data-column]',group);
+    const controls = $$('.channel-columns [data-column]',root);
     let pending = false;
     function sync() {
       for (const input of controls) {
         const channel = input.dataset.column;
-        const eligible = rows().filter(row => channel !== 'inApp' || !row.mandatory);
+        const section = input.closest('.channel-columns').dataset.channelSection;
+        const eligible = rows().filter(row => (!section || section === row.group) && (channel !== 'inApp' || !row.mandatory));
         const selected = eligible.filter(row=>row[channel]).length;
         input.checked = !!selected && selected === eligible.length;
         input.indeterminate = !!selected && !input.checked;
@@ -174,6 +187,8 @@
     for (const input of controls) input.addEventListener('change',async()=>{
       if (pending || input.disabled) return;
       const change = { channel:input.dataset.column, enabled:input.checked };
+      const group = input.closest('.channel-columns');
+      if (group.dataset.channelSection) change.group = group.dataset.channelSection;
       const focused = document.activeElement === input;
       pending = true;
       group.setAttribute('aria-busy','true');
@@ -421,7 +436,7 @@
         </fieldset>
         <p role="status" data-current-preset></p>
         <div class="button-row"><button type="button" class="primary" data-apply-preset disabled>${text('account.notify.preset.apply')}</button></div>
-      </section><p class="field-hint">${text('account.notify.email_hint')} <a href="/account/privacy#messages">${text('page.account.privacy')}</a></p>${channelColumns()}${groups.map((group) => `<section class="panel">${dataTable({
+      </section><p class="field-hint">${text('account.notify.email_hint')} <a href="/account/privacy#messages">${text('page.account.privacy')}</a></p>${channelColumns()}${groups.map((group) => `<section class="panel">${channelColumns(group, texts[`account.notify.group.${group}`] || pretty(group))}${dataTable({
       caption: texts[`account.notify.group.${group}`] || pretty(group),
       columns: [
         { label: t('account.notify.kind'), html: (type) => `${escapeHtml(nameOf(type))}${type.mandatory ? ` <small>${text('account.notify.mandatory')}</small>` : ''}` },

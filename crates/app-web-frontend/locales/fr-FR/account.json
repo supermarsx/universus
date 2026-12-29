@@ -371,7 +371,7 @@
   "account.look.chat_side": "Position du bouton",
   "account.look.chat_side.right": "En bas à droite",
   "account.look.chat_side.left": "En bas à gauche",
-  "account.look.chat_unread": "Afficher un point pour les nouveaux messages",
+  "account.look.chat_unread": "Afficher les indicateurs de messages non lus",
   "account.look.reading": "Lecture facilitée",
   "account.look.contrast": "Contraste élevé",
   "account.look.contrast_text": "Fonds noirs, texte blanc et bordures nettes.",

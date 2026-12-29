@@ -43,6 +43,8 @@ test('fields and production stay compact next to long queues on narrow and wide 
           f.querySelector('progress').value,p.querySelectorAll('dd').length,p.querySelector('[data-output]').offsetHeight];
       })()`);
       const [fh,ph,wide,used,count,control]=result;
+      if(width>=768) assert.ok(await tab.js('document.querySelector(".fields-panel").offsetWidth<=240 && document.querySelector(".production-summary").offsetWidth<=304'));
+      if(full) assert.equal(await tab.js('document.querySelector(".fields-panel.is-full .field-hint").innerText'),words['gameplay.buildings.fields_full']);
       assert.ok(fh<=150&&ph<=275&&wide<=width&&control>=32,lang+' '+result);
       assert.equal(used,full?188:64);
       assert.equal(count,6);

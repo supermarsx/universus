@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use game_economy::{Building, Cost, Technology, Unit};
 
 /// Administrative limits on what a bot may do. Old configurations retain
-/// ordinary play. Spending, alliances, daily rewards and profile customization
-/// require explicit opt-in and are handled outside the economic or fleet order.
+/// ordinary play and can use earned badges and owned portraits. Spending,
+/// alliances and daily rewards still require explicit opt-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "snake_case")]
 pub struct Capabilities {
@@ -37,8 +37,8 @@ impl Default for Capabilities {
             recycle: true,
             trade: true,
             daily: false,
-            badges: false,
-            avatar: false,
+            badges: true,
+            avatar: true,
             shop: false,
             alliance_create: false,
             alliance_join: false,

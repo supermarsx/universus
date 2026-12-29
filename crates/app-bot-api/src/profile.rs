@@ -185,6 +185,8 @@ mod tests {
             planet_id: None,
             expected_price: 300,
         };
+        yard.run("UPDATE bots SET capabilities=jsonb_build_object('avatar',false)")
+            .await;
         assert!(yard.change(request()).await.is_err());
         yard.run(
             "UPDATE bots SET capabilities=jsonb_build_object('avatar',true);

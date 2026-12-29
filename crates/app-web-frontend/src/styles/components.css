@@ -511,3 +511,22 @@ progress::-moz-progress-bar { background: var(--tone, var(--sun)); }
 }
 .profile-awards .profile-award:is(:hover, :focus-visible) { border-color: var(--ice); }
 .profile-award > :is(.goal-picture, .shop-art) { display: block; width: 2.1rem; height: 2.1rem; flex: none; }
+
+/* Each battle strategy has a fresh result and an independently accessible report. */
+.sim-strategy { margin-block: var(--gap); min-width: 0; overflow-wrap: anywhere; }
+.sim-strategy summary { font-size: 1.05rem; font-weight: 650; color: var(--ice); cursor: pointer; }
+.sim-strategy > p, .sim-choices { margin-block: .65rem; font-size: var(--text-s); line-height: 1.5; }
+.sim-strategy > p { color: var(--muted); }
+.sim-choices { font-weight: 600; }
+.strategy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem; }
+.strategy-grid article {
+  display: flex; flex-direction: column; min-width: 0; gap: .7rem;
+  padding: .8rem; border-radius: var(--radius); background: var(--deck); border: 1px solid var(--line);
+}
+.strategy-grid article > h3 { margin: 0; }
+.strategy-grid article > p { display: flex; align-items: center; gap: .4rem; color: var(--ice); }
+.strategy-grid dl { display: grid; gap: .3rem; margin-block-start: auto; font-size: var(--text-s); }
+.strategy-grid dl div { display: flex; justify-content: space-between; gap: .35rem; }
+.strategy-grid dt { color: var(--muted); }
+.strategy-grid dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.sim-strategy button { white-space: normal; }

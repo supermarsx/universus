@@ -15,7 +15,7 @@
     : escapeHtml(name));
 
   /** The parts of a card that are worth repeating. They have no ids and no controls. */
-  const THING_FACTS = '.order-head > span, .facility-level > .level-chip, .requirements, .effects, .order-reason, .order-prices > .cost, .shop-card > .cost, .item-price, .money-list, .forecast-badge, .cosmetic-kind';
+  const THING_FACTS = '.order-head > span, .facility-level > .level-chip, .requirements, .effects, .order-reason, .order-prices > .cost, .shop-card > .cost, .item-price, .money-list, .forecast-badge, .cosmetic-kind, [data-stock-left]';
 
   /**
    * The large picture once there is one, and until then the small design, only
@@ -79,7 +79,7 @@
       ['current', t('gameplay.levels.current'), '[data-output]'],
       ['next', t('gameplay.levels.next'), technology ? '[data-research]' : '[data-build]']
     ];
-    const rows = levels.map(({ level, cost, seconds, effects: values, benefits = [] }) => {
+    const rows = levels.map(({ level, cost, seconds, effects: values, benefits = [], changes = [] }) => {
       const step = level === target ? 2 : level === current ? 1 : level === current - 1 ? 0 : -1;
       const [state, label, selector] = actions[step] || [];
       const before = state === 'next' && levels.find(row => row.level === level - 1)?.effects;
@@ -95,15 +95,21 @@
       const button = selector && $(selector, source);
       const symbol = state === 'previous' ? 'demolish' : state === 'current' ? 'adjust-output' : technology ? 'research' : 'upgrade';
       const action = button ? `<button type="button" class="secondary compact-button" data-level-action="${state}" aria-label="${escapeHtml(button.getAttribute('aria-label') || label)}">${icon(symbol)}</button>` : '';
+      const benefitList = technology ? benefits.map((item, index) => {
+        const gain = changes[index] ? `<small class="research-gain"><span class="sr-only">${escapeHtml(t('gameplay.change'))} </span>${escapeHtml(changes[index])}</small>` : '';
+        return `<div>${escapeHtml(item)}${gain}</div>`;
+      }).join('') : '';
       return `<tr${state ? ` data-step="${state}"` : ''}><th scope="row">${level}${label ? ` <small>${escapeHtml(label)}</small>` : ''}</th>
+        ${technology ? `<td class="research-level-effects">${benefitList}</td>` : ''}
         <td>${level ? costList(cost) : '—'}</td><td>${seconds ? `<span class="order-time">${icon('clock')}${escapeHtml(formatDuration(seconds))}</span>` : '—'}</td>
-        ${effects.map(key => `<td>${result(key)}</td>`).join('')}${technology ? `<td class="research-level-effects">${benefits.map(escapeHtml).join('<br>') || '—'}</td>` : ''}<td>${action}</td></tr>`;
+        ${effects.map(key => `<td>${result(key)}</td>`).join('')}<td>${action}</td></tr>`;
     });
-    const headings = [t('gameplay.levels.level'), t('gameplay.levels.cost'), t(technology ? 'gameplay.duration' : 'gameplay.levels.time'), ...effects.map(key => titles[key]), ...(technology ? [t('gameplay.effects')] : []), t('gameplay.levels.actions')];
+    const headings = [t('gameplay.levels.level'), ...(technology ? [t('gameplay.effects')] : []), t('gameplay.levels.cost'), t(technology ? 'gameplay.duration' : 'gameplay.levels.time'), ...effects.map(key => titles[key]), t('gameplay.levels.actions')];
+    const note = technology ? ' ' + escapeHtml(researchLevelNote(source.dataset.card)) : '';
     dialog.classList.add('building-window');
     dialog.insertAdjacentHTML('beforeend', `<h3 id="levels-heading">${escapeHtml(t(technology ? 'gameplay.levels.technology' : 'gameplay.levels.title'))}</h3>
-      <p class="field-hint">${escapeHtml(t('gameplay.steps'))}</p>
-      <div class="level-scroll" tabindex="0" role="region" aria-labelledby="levels-heading"><table>
+      <p class="field-hint">${escapeHtml(t('gameplay.steps'))}${note}</p>
+      <div class="level-scroll" tabindex="0" role="region" aria-labelledby="levels-heading"><table${technology ? ' class="research-levels"' : ''}>
       <thead><tr>${headings.map(title => `<th scope="col">${escapeHtml(title)}</th>`).join('')}</tr></thead>
       <tbody>${rows.join('')}</tbody></table></div>${technology ? '' : `<p class="field-hint">${escapeHtml(t('gameplay.levels.potential'))}</p>`}`);
     const observer = new MutationObserver(sync);

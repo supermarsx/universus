@@ -13,7 +13,7 @@
   registerView('missiles', loadMissiles, LIVE);
   registerView('reports', loadReports, { live: true, refresh: refreshReports });
   registerView('vacation', loadVacation, LIVE);
-  registerView('simulator', loadSimulator, { live: true, refresh: () => {} });
+  registerView('simulator', root => loadSimulator(root, simulatorPlanners), { live: true, refresh: () => {} });
   registerView('leaderboard', loadLeaderboard);
   registerView('player', loadPlayer);
   registerView('achievements', loadAchievements, LIVE);

@@ -28,5 +28,9 @@ pub(super) const VIEWS: &str = concat!(
     include_str!("simulator_images.js"),
     include_str!("simulator_own.js"),
     include_str!("simulator_spy.js"),
+    include_str!("simulator_strategy.js"),
+    include_str!("simulator_expedition.js"),
+    include_str!("simulator_flight.js"),
+    include_str!("simulator_planners.js"),
     include_str!("simulator.js"),
 );

@@ -109,6 +109,7 @@ const ROUTES: &[(&Method, &str, &str, u32, u32)] = &[
     (&Method::PUT, "/api/privacy/advertising", "ad-consent", 20, 60),
     // The largest battles keep a processor busy for a moment.
     (&Method::POST, "/api/combat/simulate", "simulator", 10, 60),
+    (&Method::POST, "/api/fleet/expedition-calculator", "expedition-plan", 30, 60),
 ];
 
 /// Requests that change nothing although they are no GET, because the question
@@ -120,6 +121,7 @@ const NO_CHANGES: &[(&Method, &str)] = &[
     (&Method::POST, "/api/combat/simulate"),
     (&Method::POST, "/api/debris/search"),
     (&Method::POST, "/api/fleet/preview"),
+    (&Method::POST, "/api/fleet/expedition-calculator"),
     (&Method::POST, "/api/marketplace/listings/quote"),
     (&Method::POST, "/api/marketplace/listings/auto-match/quote"),
     (&Method::POST, "/api/marketplace/listings/:id/quote"),
@@ -130,6 +132,7 @@ const NO_CHANGES: &[(&Method, &str)] = &[
     (&Method::POST, "/api/privacy/requests/:request_id/download"),
     (&Method::POST, "/api/research/:tech_id/cost"),
     (&Method::POST, "/api/shipyard/:planet_id/build-preview"),
+    (&Method::POST, "/api/shop/quote"),
     (&Method::POST, "/api/shop-enhanced/promotions/validate"),
     // Sent by a page that is only looked at.
     (&Method::POST, "/api/ads/slots"),

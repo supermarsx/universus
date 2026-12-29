@@ -339,3 +339,65 @@ async fn too_many_espionage_launches_are_told_when_to_come_back() {
         .get(0);
     assert_eq!(left, 45);
 }
+
+#[tokio::test]
+async fn expedition_calculator_uses_real_flight_rules_without_changing_the_planet() {
+    let scene = Scene::create().await;
+    let path = "/api/fleet/expedition-calculator";
+    let mut question = json!({
+        "originPlanetId":scene.sender_planet.to_string(),"targetGalaxy":3,"targetSystem":77,
+        "ships":[{"shipType":"smallCargo","count":12},{"shipType":"surveyor","count":1}],"speedPercent":70
+    });
+    let (status, result) = scene.post(path, &question).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    let outcome = &result["data"];
+    assert_eq!(outcome["expeditionSlots"], 0);
+    assert_eq!(outcome["surveyorBonus"], true);
+    assert_eq!(outcome["maxMetal"], 66500);
+    assert_eq!(
+        outcome["losses"],
+        json!([{"shipType":"small_cargo","lost":3},{"shipType":"surveyor","lost":1}])
+    );
+    assert_eq!(
+        outcome["weights"],
+        json!({"nothing":45,"metal":30,"darkMatter":15,"shipLoss":10})
+    );
+    assert_eq!(outcome["expectedDarkMatter"], 19.2);
+    assert_eq!(scene.planet(scene.sender_planet).await, (100000, 5));
+    let dispatched: i64 = scene
+        .client
+        .query_one("SELECT COUNT(*) FROM fleets", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(dispatched, 0);
+    question["originPlanetId"] = json!(scene.receiver_planet.to_string());
+    assert_eq!(scene.post(path, &question).await.0, StatusCode::NOT_FOUND);
+    question["originPlanetId"] = json!(scene.sender_planet.to_string());
+    question["ships"] = json!([{"shipType":"solarSatellite","count":1}]);
+    assert_eq!(scene.post(path, &question).await.0, StatusCode::BAD_REQUEST);
+    scene.client.batch_execute("UPDATE research SET astrophysics=4; UPDATE config_parameters SET current_value='10' WHERE parameter_key='fleet.expedition_max_metal'").await.unwrap();
+    question["ships"] = json!([{"shipType":"small_cargo","count":2}]);
+    let (status, estimate) = scene.post(path, &question).await;
+    assert_eq!(status, StatusCode::OK, "{estimate}");
+    let estimate = &estimate["data"];
+    assert_eq!(estimate["expeditionSlots"], 2);
+    assert_eq!(estimate["activeExpeditions"], 0);
+    assert_eq!(estimate["maxMetal"], 10);
+    assert_eq!(estimate["expectedMetal"], 1.65);
+    question["mission"] = json!("expedition");
+    question["targetPosition"] = estimate["targetPosition"].clone();
+    question["targetKind"] = json!("expedition_slot");
+    let (status, preview) = scene.post("/api/fleet/preview", &question).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    for key in [
+        "fuelRequired",
+        "durationSeconds",
+        "fleetSpeed",
+        "cargoCapacity",
+        "freeCargo",
+        "distance",
+    ] {
+        assert_eq!(estimate[key], preview["data"][key], "{key}");
+    }
+}

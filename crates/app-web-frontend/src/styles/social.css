@@ -322,7 +322,7 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 @container (max-width: 30rem) {
   .chat-line { grid-template-columns: 2.1rem minmax(0, 1fr); padding: .45rem .5rem .3rem; gap: .25rem .55rem; }
   .chat-line .chat-initial { grid-area: 1 / 1; align-self: center; margin: 0; }
-  .chat-line .chat-extra, .chat-line .reaction-options { order: 2; }
+  .chat-line .chat-extra { order: 2; }
   .chat-line > :is([data-chat-body], .chat-quote, .chat-reactions, .chat-extra) { grid-column: 1 / -1; }
   .chat-line[data-continued] .chat-meta { align-self: baseline; justify-content: flex-start; }
   .chat-line[data-continued]:has(.chat-dated) > [data-chat-body] { grid-area: auto / 1 / auto / -1; }
@@ -334,7 +334,19 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 .chat-reactions { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .3rem; }
 .chat-reactions .reaction { background: var(--tint); border: 1px solid var(--edge); color: var(--text); min-height: 1.8rem; padding: .15rem .45rem; border-radius: 1rem; font-size: var(--text-s); }
 .chat-reactions .reaction:is(:hover, [aria-pressed="true"]) { border-color: var(--ice); background: var(--glow); }
-.reaction-options { background: var(--surface); padding: .4rem; border-radius: var(--radius); }
+.chat-reactions.reaction-options {
+  position: fixed; inset: auto; margin: 0; z-index: 6;
+  width: max-content; max-width: calc(100vw - 12px);
+  justify-content: center; gap: .1rem; padding: .3rem;
+  border: 1px solid var(--line-strong); border-radius: 1.65rem;
+  background: var(--raised); color: var(--text);
+  box-shadow: 0 .35rem 1rem var(--shade);
+}
+.reaction-options .reaction {
+  width: 2.5rem; height: 2.5rem; border-radius: 50%; padding: 0;
+  font-size: 1.4rem; line-height: 1; background: transparent; border-color: transparent;
+}
+.reaction-options .reaction:focus-visible { outline-offset: -2px; }
 .chat-line:focus { outline: 1px solid var(--ice); outline-offset: -1px; }
 .chat-helpbot { grid-column: 1 / -1; min-width: 0; font-size: var(--text-s); color: var(--muted); }
 .chat-helpbot > div { display: flex; align-items: center; gap: .45rem; }
@@ -406,12 +418,27 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 /* Shop. */
 .player-portrait > .shop-art { width: 100%; }
 button[aria-controls="account-menu"] > .shop-art { width: 2rem; border-radius: 50%; }
-.rank-player, .account-portrait { display: inline-flex; gap: .55rem; min-width: 0; align-items: center; overflow-wrap: anywhere; }
+.rank-player { display: inline-flex; gap: .55rem; min-width: 0; align-items: center; overflow-wrap: anywhere; }
 .rank-player > .shop-art { width: 2.15rem; }
-.account-portrait { display: flex; flex-wrap: wrap; margin-block-start: var(--space-3); }
-.account-portrait > :is(.shop-art, .icon) { width: 4.5rem; height: 4.5rem; }
-.account-portrait .button-row { margin-inline-start: auto; }
-[data-account-avatars] .picture-choices { grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
+.portrait-table {
+  --portrait-size: clamp(2.75rem, 8vw, 4rem);
+  --portrait-gap: .6rem;
+  table-layout: fixed; margin-block-start: var(--space-3); overflow-wrap: anywhere;
+}
+.portrait-table :is(th, td) { padding: .6rem .35rem; white-space: normal; }
+.portrait-table tr > :last-child { width: min(38%, 14rem); text-align: end; }
+.portrait-table .account-portrait { background: var(--tint); box-shadow: inset 3px 0 var(--ice); }
+.portrait-table :is(.thing-link, .default-portrait) {
+  display: grid; grid-template-columns: var(--portrait-size) minmax(0, 1fr); align-items: center;
+  gap: var(--portrait-gap); padding: 0; width: 100%; text-align: start; white-space: normal;
+}
+.portrait-table :is(.shop-art, .icon) { width: var(--portrait-size); height: var(--portrait-size); }
+.portrait-table .portrait-meta {
+  display: flex; flex-wrap: wrap; gap: .25rem .5rem; align-items: center;
+  margin-inline-start: calc(var(--portrait-size) + var(--portrait-gap)); color: var(--muted);
+}
+.portrait-table .button-row { justify-content: flex-end; gap: .35rem; }
+.portrait-table :is(.rarity, .compact-button, .status-chip) { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
 .matrix-sort { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; font-size: var(--text-s); }
 .matrix-sort label { color: var(--muted); font-weight: 540; }
 .matrix-sort select { width: auto; max-width: 100%; min-width: 0; border-radius: .45rem; }
@@ -484,7 +511,14 @@ button[aria-controls="account-menu"] > .shop-art { width: 2rem; border-radius: 5
   margin-block-start: auto; padding-block-start: var(--space-2); border-top: 1px solid var(--line);
 }
 .premium-price > span:first-child { font-size: var(--text-s); color: var(--muted); font-weight: 500; }
-.premium-price .amount { color: var(--dark-matter); font-size: var(--text-m); font-variant-numeric: tabular-nums; }
+.premium-price .amount { color: var(--dark-matter); }
+:is(.premium-price, .checkout-facts, .plan-facts, .shop-preview) .amount.resource-darkMatter {
+  font-size: .875rem; font-variant-numeric: tabular-nums; line-height: 1.35;
+  white-space: normal; overflow-wrap: anywhere; max-width: 100%;
+}
+:is(.premium-price, .checkout-facts, .plan-facts, .shop-preview, .balance-head) .amount.resource-darkMatter .icon {
+  flex: none; width: 1.1em; height: 1.1em;
+}
 .premium-examples {
   width: 100%; table-layout: fixed; font-variant-numeric: tabular-nums; background: var(--deck);
   border-collapse: collapse; border-block: 1px solid var(--line); border-radius: 0;
@@ -512,7 +546,6 @@ dialog.shop-details { width: min(39rem, 100% - 1.5rem); overflow-wrap: anywhere;
 .shop-overview p { margin-block: var(--space-2) 0; line-height: 1.6; }
 .shop-details > .shop-specs { margin-block-start: var(--space-4); }
 .shop-details .premium-production th:first-child { width: 3rem; }
-.shop-details .premium-price .amount { font-size: 1.15rem; }
 .shop-details > [data-shop-continue] { width: 100%; }
 @media (max-width: 30rem) {
   dialog.shop-details { padding: var(--space-3); }
@@ -548,11 +581,11 @@ dialog.shop-details { width: min(39rem, 100% - 1.5rem); overflow-wrap: anywhere;
   100% { background-position: 0 0; opacity: 0; }
 }
 .balance-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); margin-block-end: var(--space-4); }
-.balance-head .amount .icon { width: 1.5rem; height: 1.5rem; }
+.balance-head .big-number { font-size: 1rem; font-weight: 600; font-stretch: normal; font-variant-numeric: tabular-nums; }
 .effect-list { display: grid; gap: var(--space-1); font-size: var(--text-s); }
 .effect-list strong { margin-inline-end: var(--space-2); }
 .effects { display: grid; gap: .2rem; font-size: var(--text-s); }
-.item-price { font-size: var(--text-l); font-weight: 600; }
+.item-price { font-size: .875rem; font-weight: 600; }
 .sale-note { font-size: var(--text-s); color: var(--muted); }
 .money-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .money-list strong { font-size: var(--text-l); }
@@ -747,7 +780,6 @@ a + .status-chip { margin-inline-start: var(--space-2); }
 [data-matrix-grid] .order-action .button-row button { min-height: 2.75rem; white-space: normal; }
 [data-matrix-grid] .order-action .status-chip { white-space: normal; overflow-wrap: anywhere; }
 [data-matrix-grid] .premium-price { margin-block: 0; }
-[data-matrix-grid] .premium-price .amount { font-size: 1.05rem; }
 [data-matrix-grid] .shop-card:has([data-off]) { border-color: var(--good); }
 [data-matrix-grid] .shop-card.is-locked { border-style: solid; }
 .matrix-theme-actions, .matrix-sample [role="group"] {
@@ -1208,3 +1240,18 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
 .browser-invite p { margin-block: .4rem .65rem; font-size: var(--text-s); }
 .browser-invite .button-row { flex-wrap: wrap; }
 .browser-invite .form-feedback:empty { display: none; }
+
+/* Put the selected level and its effect together, even on a narrow phone. */
+.level-scroll thead th:first-child,
+.level-scroll .research-levels :is(th, td):nth-child(2) { text-align: start; }
+.level-scroll .research-levels :is(td, th) { vertical-align: middle; }
+.level-scroll .research-levels :is(td, th):last-child { text-align: center; }
+.level-scroll .research-levels td.research-level-effects { overflow-wrap: anywhere; min-width: 9.5rem; }
+.research-level-effects > div + div { margin-block-start: .2rem; }
+.level-scroll .research-levels small.research-gain { color: var(--good); font-weight: 650; white-space: nowrap; }
+.level-scroll .research-levels .order-time { display: inline-flex; align-items: center; gap: .25rem; }
+@media (max-width: 40rem) {
+  .level-scroll .research-levels th:first-child { width: 4.5rem; max-width: 4.5rem; white-space: normal; overflow-wrap: anywhere; }
+  .level-scroll .research-levels thead th:first-child { inset-inline-start: 0; z-index: 2; }
+  .level-scroll .research-levels th small { display: block; margin-inline-start: 0; }
+}

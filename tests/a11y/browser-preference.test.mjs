@@ -37,7 +37,7 @@ test('browser notifications require a gesture and preserve choices, privacy limi
           if(window.columnError)throw Error('offline');
           const change=JSON.parse(options.body);
           bulk.push(change);
-          for(const row of types)if(!(row.mandatory&&change.channel==='inApp'))row[change.channel]=change.enabled;
+          for(const row of types)if((!change.group || row.group===change.group) && !(row.mandatory&&change.channel==='inApp'))row[change.channel]=change.enabled;
         }
         return structuredClone(types);
       }
@@ -101,5 +101,12 @@ test('browser notifications require a gesture and preserve choices, privacy limi
   await js('showChoices()');
   await tab.click('[data-column=email]');
   assert.deepEqual(await js('types.map(row=>row.email)'),[true,true]);
+  await js("types.push({type:'offer',group:'trade',email:true}),showChoices()");
+  await tab.click('[data-channel-section="combat"] [data-column=email]');
+  assert.deepEqual(await js('types.map(row=>row.email)'),[false,false,true]);
+  await js('show()');
+  assert.equal(await js('q("[data-column=email]").indeterminate'),true);
+  await tab.click('[data-channel-section="trade"] [data-column=email]');
+  assert.deepEqual(await js('types.map(row=>row.email)'),[false,false,false]);
   assert.deepEqual(tab.errors,[]);
 });

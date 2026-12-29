@@ -249,7 +249,7 @@
     return refresh;
   }
 
-  async function loadSimulator(root) {
+  async function loadSimulator(root, planners) {
     loading(root, t('gameplay.loading'));
     try {
       const [{ planet, planets }, research] = await Promise.all([chosenPlanet(root), api('/api/research')]);
@@ -265,8 +265,19 @@
       };
       draw({ attackers: [mine('attackers', 0)], defenders: [emptyFleet()] });
       let revision = 0;
+      function validatedBattle() {
+        for (const input of $$('input:not([data-share])', form)) if (!input.reportValidity()) return;
+        const battle = readSimulation(form);
+        const missing = simulationProblem(battle);
+        feedback(form, missing, !!missing);
+        if (missing) return;
+        revision++;
+        return battle;
+      }
+      const clearStrategy = wireStrategy(form, $('#simulation-result', root), validatedBattle);
       const changed = () => {
         revision++;
+        clearStrategy();
         $('#simulation-result', root).replaceChildren();
         feedback(form, '');
       };
@@ -288,8 +299,8 @@
           battle[side].splice(Number(index), 1);
           origins.splice(origins.indexOf(origins.filter(item => item.side === side)[index]), 1);
         }
-        changed();
         draw(battle);
+        changed();
         for (const part of $$('[data-side]', fleets)) {
           const saved = origins.filter(item => item.side === part.dataset.side)[part.dataset.index];
           $('.sim-origin', part).textContent = saved?.text || '';
@@ -302,11 +313,10 @@
       });
       form.addEventListener('submit', (event) => {
         event.preventDefault();
-        for (const input of $$('input:not([data-share])', form)) if (!input.reportValidity()) return;
+        const battle = validatedBattle();
+        if (!battle) return;
+        clearStrategy();
         const atRevision = revision;
-        const battle = readSimulation(form);
-        const missing = simulationProblem(battle);
-        if (missing) return feedback(form, missing, true);
         withButtonLock($('[type="submit"]', form), async () => {
           feedback(form, '');
           try {
@@ -318,6 +328,7 @@
           } catch (error) { if (revision === atRevision) feedback(form, error.message, true); }
         });
       });
+      planners?.(root, planet, planets, levels);
       finish(root);
-    } catch (error) { failure(root, error, () => loadSimulator(root)); }
+    } catch (error) { failure(root, error, () => loadSimulator(root, planners)); }
   }

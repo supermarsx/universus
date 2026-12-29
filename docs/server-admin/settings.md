@@ -43,7 +43,7 @@ Open **Game settings → Security / scanner protection** for probe, client, unus
 
 In **Game settings → Gameplay → Galaxy shape**, choose the server default or edit a universe to override it. Reset the universe value to inherit future server changes. The default is **Flocculent spiral** for every galaxy. A fixed shape uses the selected type throughout that universe. The shape only changes the map. System numbers, distances and flight times stay the same.
 
-**Observed mix** assigns a shape from the universe ID and galaxy number. Everyone sees the same map, even after a restart. The percentage beside the shape is its probability across many maps. A small universe may contain several similar galaxies.
+**Observed mix** assigns a shape from the universe ID and galaxy number. Everyone sees the same map, even after a restart. Players see the map without a shape label or probability. A small universe may contain several similar galaxies.
 
 The mix uses the 5,836 nearby galaxies in [Ann et al., Table 2](https://iopscience.iop.org/article/10.1088/0067-0049/217/2/27). Elliptical and dwarf elliptical galaxies share a renderer. The nine visual styles subdivide those broad groups for gameplay. In particular, the weights for rings, interacting pairs and flocculent spirals are design choices.
 
@@ -54,11 +54,11 @@ In Game settings, choose **Flexible shop and limited editions**. Each universe i
 | Rarity | Sales per cosmetic in each universe |
 | --- | ---: |
 | Common | Unlimited |
-| Rare | 1,000 |
-| Epic | 100 |
-| Legendary | 10 |
+| Rare | 250 |
+| Epic | 75 |
+| Legendary | 5 |
 
-Zero removes a tier limit. A separate global stock limit still applies if set. The shop displays the smaller remaining quantity. Each sale counts once, including purchases before a limit was lowered. Owners keep their items. Gifts issued by staff and earned rewards use only global stock. Anonymous totals survive account deletion. The initial count uses existing purchase records and each buyer’s universe at migration.
+Existing custom server limits and explicit universe overrides survive the change to these defaults. Zero removes a tier limit. A separate global stock limit still applies if set. The shop displays the smaller remaining quantity. Each sale counts once, including purchases before a limit was lowered. Owners keep their items. Gifts issued by staff and earned rewards use only global stock. Anonymous totals survive account deletion. The initial count uses existing purchase records and each buyer’s universe at migration.
 
 Flexible officers, flexible boosters and custom resource packs each start disabled. Enabling one leaves fixed offers in place. Custom orders are personal and require a fresh price confirmation when the offer changes.
 

@@ -81,6 +81,11 @@ pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/fleet/:fleet_id/events", ActorPolicy::Player),
     rule!("POST", "/api/fleet/:fleet_id/recall", ActorPolicy::Player),
     rule!("POST", "/api/fleet/preview", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/fleet/expedition-calculator",
+        ActorPolicy::Player
+    ),
     rule!("POST", "/api/fleet/send", ActorPolicy::Player),
 ];
 
@@ -93,6 +98,10 @@ pub fn router() -> Router {
         .route("/api/fleet/:fleet_id/events", get(get_fleet_events_handler))
         .route("/api/fleet/:fleet_id/recall", post(recall_fleet_handler))
         .route("/api/fleet/preview", post(preview_fleet_handler))
+        .route(
+            "/api/fleet/expedition-calculator",
+            post(expedition_calculator_handler),
+        )
         .route("/api/fleet/send", post(send_fleet_handler))
 }
 
@@ -305,6 +314,60 @@ async fn send_fleet_handler(
             "idempotentReplay": result.idempotent_replay,
             "fleet": fleet_payload(result.mission, unix_now(), true)
         })),
+        Err(error) => fleet_error_response(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExpeditionQuestion {
+    origin_planet_id: String,
+    target_galaxy: i32,
+    target_system: i32,
+    ships: Vec<FleetSendShip>,
+    #[serde(default = "default_speed_percent")]
+    speed_percent: i32,
+}
+
+async fn expedition_calculator_handler(
+    AuthUser(user): AuthUser,
+    Extension(database): Extension<Option<Database>>,
+    OrderBody(question): OrderBody<ExpeditionQuestion>,
+) -> Response {
+    let Some(database) = database else {
+        return repository_unavailable();
+    };
+    let Some(universe_id) = user.universe_id else {
+        return bad_request("Fleet actions require a universe-scoped session");
+    };
+    let input = FleetSendRequest {
+        command_id: String::new(),
+        mission: "expedition".into(),
+        source_kind: "planet".into(),
+        origin_planet_id: question.origin_planet_id,
+        origin_moon_id: None,
+        target_kind: "expedition_slot".into(),
+        target_galaxy: question.target_galaxy,
+        target_system: question.target_system,
+        target_position: 0,
+        ships: question.ships,
+        cargo: FleetCargoRequest::default(),
+        speed_percent: question.speed_percent,
+        hold_seconds: 0,
+    };
+    let launch = match launch_input(user.user_id, universe_id, input) {
+        Ok(launch) => launch,
+        Err(rejection) => return rejection.into_response(),
+    };
+    match database.calculate_expedition(launch).await {
+        Ok((preview, mut estimates)) => {
+            if let serde_json::Value::Object(fields) = preview_payload(&preview) {
+                for (key, value) in fields {
+                    estimates[key] = value;
+                }
+            }
+            success(estimates)
+        }
         Err(error) => fleet_error_response(error),
     }
 }
