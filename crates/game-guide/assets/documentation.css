@@ -1,0 +1,5 @@
+.docs-start, .docs-demo { display:flex; flex-wrap:wrap; gap:.7rem; margin-block:1.2rem; }
+.docs-start a, .docs-demo a { font-weight:600; padding:.5rem .85rem; border:1px solid var(--line); background:var(--deck); border-radius:var(--radius); }
+.docs-demo { padding:clamp(.85rem,3vw,1.5rem); background:var(--deck) url(static:brushed-metal.webp); border-block:1px solid var(--line); }
+.guide-article .docs-demo :is(h2,p) { flex:1 0 100%; margin:0; }
+.docs-demo p { color:var(--muted); }

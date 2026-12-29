@@ -7,19 +7,20 @@ import {join,extname,resolve} from 'node:path';
 
 const dir=resolve(process.env.DEMO_OUT||'dist/full');
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.webp':'image/webp','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png'};
-test('signed-in demo shells work below the Pages project path',async t=>{
+test('signed-in demo shells work under /universus/demo/ and return to documentation',async t=>{
   const files=new Map(readdirSync(dir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>{
     const file=join(e.parentPath,e.name);
-    return ['/universus/'+file.slice(dir.length+1).replaceAll('\\','/').replace(/index\.html$/,''),file];
+    return ['/universus/demo/'+file.slice(dir.length+1).replaceAll('\\','/').replace(/index\.html$/,''),file];
   }));
   const server=createServer((req,res)=>{
+    if(req.url==='/universus/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<title>Documentation</title>');
     const f=files.get(req.url.split('?')[0]);
     if(!f)return res.writeHead(404).end();
     res.writeHead(200,{'Content-Type':types[extname(f)]}).end(readFileSync(f));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{server.closeAllConnections();server.close()});
-  const base='http://127.0.0.1:'+server.address().port+'/universus/';
+  const base='http://127.0.0.1:'+server.address().port+'/universus/demo/';
   const b=await browser();
   t.after(()=>b.close());
   for(const role of ['player','admin']){
@@ -29,6 +30,8 @@ test('signed-in demo shells work below the Pages project path',async t=>{
     await new Promise(r=>setTimeout(r,450));
     assert.match(await p.js("document.querySelector('.practice-notice')?.innerText||''"),/limited functionality/);
     await p.click('.practice-notice button');
+    assert.deepEqual(await p.js("[...document.querySelectorAll('#practice-bar a')].map(a=>a.pathname)"),
+      [role==='admin'?'/universus/demo/':'/universus/demo/admin/','/universus/']);
     assert.equal(await p.js("!!document.querySelector('.practice-notice')"),false);
     const links=await p.js("[...new Set([...document.querySelectorAll('.rail a.nav-link')].map(a=>a.pathname))]");
     assert.ok(links.length>=(role==='player'?25:34), role+' navigation');
@@ -90,5 +93,7 @@ test('signed-in demo shells work below the Pages project path',async t=>{
     assert.deepEqual(p.errors,[]);
     assert.deepEqual(p.statuses.filter(([status])=>status>=400),[]);
     assert.deepEqual(p.requests.filter(r=>r.method!=='GET'||!r.url.startsWith(base)&&!r.url.startsWith('data:image/')).map(r=>[r.method,r.url.slice(0,104)]).slice(0,8),[]);
+    await p.click('#practice-bar a[href="/universus/"]');
+    assert.ok(await p.until("location.pathname==='/universus/' && document.title==='Documentation'",3000),role);
   }
 });

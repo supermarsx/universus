@@ -37,15 +37,13 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml down
 
 `docker-compose.local.yml` allows plain HTTP and is for your own machine only.
 
-<details>
-<summary>If something does not work</summary>
+## If something does not work
 
 - **A port is taken.** Change its setting in `.env`, for example `API_PORT`, and start again. The game itself has to stay on 8080, because live updates and links use that address.
 - **A service is not healthy.** Its log names what is missing, for example `docker compose logs rust-api-gateway`.
 - **The password of the database is wrong.** There is a volume `postgres_data` from an earlier `.env`. Put the old `.env` back, or remove the volume if you do not need the data.
 - **You have an older installation.** Read [Upgrading](server-admin/upgrade.md).
 
-</details>
 
 ## Run it on a server
 

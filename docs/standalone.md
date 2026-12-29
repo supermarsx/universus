@@ -2,6 +2,35 @@
 
 Choose **universus-local** for a solo colony or **universus** to operate the multiplayer game. The two programs ship together. Solo saves stay on your machine and cannot be imported into a competitive universe.
 
+## Guided quick start
+
+Choose a terminal below. The command downloads and runs a script from the main branch. Review the [PowerShell script](https://github.com/supermarsx/universus/blob/main/scripts/quick-start.ps1) or [shell script](https://github.com/supermarsx/universus/blob/main/scripts/quick-start.sh) first. Use an ordinary account. Docker access gives the installer control of your Docker host.
+
+Windows PowerShell
+
+```powershell
+irm https://raw.githubusercontent.com/supermarsx/universus/main/scripts/quick-start.ps1 | iex
+```
+
+Linux and macOS
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/supermarsx/universus/main/scripts/quick-start.sh | sh
+```
+
+| Choose | What you need | What starts |
+| --- | --- | --- |
+| Release | A published release for your platform | A solo world using the verified binary |
+| Preview | GitHub CLI signed in with `gh auth login` | A solo world from a successful main build |
+| Source | Git, Rust with Cargo and a native linker | A solo world compiled on your machine |
+| Docker | Git, Docker with Compose and a running daemon | The multiplayer services with PostgreSQL |
+
+Before the first release, choose Preview or Source for a solo world. Preview and Release compare the archive against the published SHA-256 checksum. A checksum detects damaged files but cannot establish who published them.
+
+Solo defaults to the world `alpha` under `Universus` in your home folder. Open http://127.0.0.1:8787/ after startup. Save the printed restart command. Stop with Ctrl+C and use the same save directory to resume. Back up `colony.json` while the server is stopped. A source build runs the solo game without the bundled demo tours.
+
+For Docker, pick a fresh project name and choose prebuilt GHCR images or a local image build. Allow 60 GB of disk space. Confirm the deployment plan before containers start. Choose local for a private trial. On Linux, ports serves a reverse proxy on the host and proxy uses a Docker network shared with a reverse proxy. Configure HTTPS and review the [installation guide](server-admin/install.md) before opening registration. Manage an existing deployment from its checkout instead of starting another project.
+
 ## Download and verify
 
 1. Open [Releases](https://github.com/supermarsx/universus/releases). For a main-branch preview, sign in to GitHub and open a successful [Release binaries run](https://github.com/supermarsx/universus/actions/workflows/release.yml). Download the artifact for your system and unpack the outer artifact ZIP first. Preview artifacts expire after 14 days.

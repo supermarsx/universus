@@ -6,7 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {adminPictures,adminShell} from './admin.mjs';
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 const out=resolve(process.env.DEMO_OUT||'dist/full');
-const mount='/universus';
+const project='/universus';
+const mount=project+'/demo';
 const raw=process.env.DEMO_RAW;
 if(!raw)throw Error('Missing fixture directory');
 const objects=fileURLToPath(new URL('../../../crates/app-web-frontend/static/objects/',import.meta.url));
@@ -78,7 +79,7 @@ async function build(role){
   write(dir+'/practice.js',`window.practice=${pack};\n${read('runtime.js')}\n${admin?'':read('player-actions.js')}`);
   const title=admin?'Admin':'Player';
   const jump=admin?'../':'admin/';
-  const banner=`<div id="practice-bar"><b>${title} demo</b><span>Sample only · Some actions may fail · Changes reset on reload</span><a data-practice-switch href="${jump}">${admin?'Player':'Admin'} demo</a><button type="button" data-practice-reset>Reset</button></div>`;
+  const banner=`<div id="practice-bar"><b>${title} demo</b><span>Sample only · Some actions may fail · Changes reset on reload</span><a data-practice-switch href="${jump}">${admin?'Player':'Admin'} demo</a><a data-practice-switch href="${project}/">Documentation</a><button type="button" data-practice-reset>Reset</button></div>`;
   write(dir+'/index.html',screens[virtual||'/overview'].replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script src="practice.js" defer></script><link rel="stylesheet" href="practice.css">`).replace('</body>',banner+'</body>'));
   write(dir+'/practice.css',read('practice.css'));
   if(!admin){
@@ -108,7 +109,7 @@ async function build(role){
           .replaceAll('document.cookie','window.practiceCookie')
           .replaceAll('localStorage','practiceLocal').replaceAll('sessionStorage','practiceSession')
           .replaceAll('BroadcastChannel','PracticeChannel')
-          .replace('return /^\\/(assets|static)\\/','return /^\\/universus\\/(assets|static)\\/');
+          .replace('return /^\\/(assets|static)\\/','return /^'+mount.replaceAll('/','\\/')+'\\/(assets|static)\\/');
       }
       body=s;
     }

@@ -203,6 +203,7 @@ impl Site {
 <meta name="referrer" content="no-referrer">
 <title>{title} - Universus</title>
 <link rel="icon" type="image/webp" href="{up}world-0.webp">
+<link rel="stylesheet" href="{up}base.css">
 <link rel="stylesheet" href="{up}guide.css">
 </head>
 <body class="public">
@@ -290,15 +291,25 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
     }
     site.page(
         "index.html",
-        "Guides",
+        "Documentation",
         english_texts,
         "en-US",
         &books,
         &|frame| {
             frame.contents(
                 &books,
-                "Guides",
-                "<p class=\"guide-remark\">The player guide exists in six languages; choose one at the end of the page. The other guides are in English.</p>",
+                "Universus documentation",
+                r#"<nav class="docs-start" aria-label="Get started">
+<a href="player/en-US/index.html">Player guide</a>
+<a href="standalone.html">Quick start</a>
+<a href="server-admin/install.html">Host a universe</a>
+</nav>
+<section class="docs-demo"><h2>Explore a sample universe</h2>
+<p>Command eight planets as Vela or open the staff dashboard. These demos simulate selected actions. Some features may fail and reloading resets your changes.</p>
+<a href="https://supermarsx.github.io/universus/demo/">Player demo</a>
+<a href="https://supermarsx.github.io/universus/demo/admin/">Admin demo</a>
+</section>
+<p class="guide-remark">Choose a player guide language at the end of this page. Staff and developer guides are in English.</p>"#,
             )
         },
     );
@@ -321,7 +332,14 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
         site.write(&index_of(book), index.as_bytes());
     }
     site.write("guide.js", site::SCRIPT.as_bytes());
-    site.write("guide.css", style().as_bytes());
+    site.write("base.css", style().as_bytes());
+    site.write(
+        "guide.css",
+        [site::STYLE, include_str!("../assets/documentation.css")]
+            .concat()
+            .replace("static:", "")
+            .as_bytes(),
+    );
     let pictures = root().join("crates/app-web-frontend/static");
     for (name, from) in [
         ("archivo.woff2", "fonts/archivo.woff2"),
@@ -349,7 +367,6 @@ fn style() -> String {
         include_str!("../../app-web-frontend/src/styles/base.css"),
         include_str!("../../app-web-frontend/src/styles/shell.css"),
         include_str!("../../app-web-frontend/src/styles/components.css"),
-        site::STYLE,
     ]
     .concat()
     .replace("static:", "")

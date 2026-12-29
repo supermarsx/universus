@@ -99,6 +99,14 @@ pub const SERVER: Plan = Plan {
                     "Where to begin, how to read the commands, and what comes back regularly.",
                 ),
                 (
+                    "docs/standalone.md",
+                    "Start a solo colony or choose a multiplayer deployment.",
+                ),
+                (
+                    "docs/ghcr.md",
+                    "Deploy prebuilt Docker images for a specific commit.",
+                ),
+                (
                     "docs/server-admin/install.md",
                     "What you need, the installation, the first administrator, the first universe.",
                 ),
@@ -109,6 +117,10 @@ pub const SERVER: Plan = Plan {
                 (
                     "docs/server-admin/settings.md",
                     "Every setting, its default and what it does.",
+                ),
+                (
+                    "docs/server-admin/consumer-support.md",
+                    "Review requests for refunds, withdrawal and data access.",
                 ),
                 (
                     "docs/server-admin/providers.md",
@@ -180,6 +192,11 @@ pub const DEVELOPER: Plan = Plan {
         (
             "How it is built",
             &[
+                ("docs/development.md", "Build, change and test Universus."),
+                (
+                    "docs/local-multiplayer.md",
+                    "Set up a multiplayer trial with Docker Compose.",
+                ),
                 (
                     "docs/architecture.md",
                     "Programs, data, how they fit together, and rules for changes.",
@@ -287,9 +304,12 @@ embedded!(
     "docs/admin-guide.md"
     "docs/assistants.md"
     "docs/server-admin/README.md"
+    "docs/standalone.md"
+    "docs/ghcr.md"
     "docs/server-admin/install.md"
     "docs/server-admin/reverse-proxy.md"
     "docs/server-admin/settings.md"
+    "docs/server-admin/consumer-support.md"
     "docs/server-admin/providers.md"
     "docs/server-admin/backups.md"
     "docs/before-launch.md"

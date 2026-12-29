@@ -1,6 +1,6 @@
-# Documents
+# Universus documentation
 
-[**Player demo**](https://supermarsx.github.io/universus/) · [**Admin demo**](https://supermarsx.github.io/universus/admin/) · [Download binaries](https://github.com/supermarsx/universus/releases) · [Standalone setup](standalone.md) · [Prebuilt Docker images](ghcr.md)
+[**Search the documentation**](https://supermarsx.github.io/universus/) · [**Player demo**](https://supermarsx.github.io/universus/demo/) · [**Admin demo**](https://supermarsx.github.io/universus/demo/admin/) · [Download binaries](https://github.com/supermarsx/universus/releases) · [Standalone setup](standalone.md) · [Prebuilt Docker images](ghcr.md)
 
 Explore the game as Vela, a top-ranked player in Aurora. Switch between eight planets and two moons, queue upgrades, inspect fleets and try the combat simulator. The staff demo opens the administration dashboard for the same fictional universe. Search for Vela, investigate a report or try a warning and check the audit log.
 

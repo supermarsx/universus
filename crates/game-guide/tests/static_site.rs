@@ -61,9 +61,9 @@ fn the_guides_stand_on_their_own() {
             "html" if name.starts_with("specification/") => 180,
             "html" => 100,
             "js" if name == "search/developer.js" => 400,
-            "js" if name == "search/server.js" => 150,
+            "js" if name == "search/server.js" => 170,
             "js" if name.starts_with("search/") => 80,
-            "js" => 20,
+            "js" => 22,
             _ => 100,
         };
         assert!(size <= most * 1024, "{name} has {} KiB", size / 1024);
@@ -74,6 +74,13 @@ fn the_guides_stand_on_their_own() {
     // Six times the player guide with its list, and the other guides.
     assert!(pages.len() > 6 * 27 + 40, "only {} pages", pages.len());
 
+    for link in [
+        "standalone.html",
+        "https://supermarsx.github.io/universus/demo/",
+        "https://supermarsx.github.io/universus/demo/admin/",
+    ] {
+        assert!(values(&pages["index.html"], "href").contains(&link));
+    }
     for (name, html) in &pages {
         assert_eq!(html.matches("<h1").count(), 1, "{name}");
         assert!(
