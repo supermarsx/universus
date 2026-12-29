@@ -884,18 +884,15 @@ test('season notices show the localized cosmetic, paid amount and duplicate stat
   assert.doesNotMatch(duplicate, /Dark Matter/);
 });
 
-test('overview links to the daily reward without claiming it', () => {
-  const { checkInShortcut } = functions(['commerce/shared.js','social/players.js'], ['checkInShortcut']);
-  const state = { enabled: true, amount: 25, claimed: false };
-  assert.equal(checkInShortcut({enabled:false}), '');
-  const open = checkInShortcut(state);
-  assert.ok(open.includes('href="/achievements?check-in=1"'));
-  assert.match(open, /Claim reward/);
-  assert.match(open, /25/);
+test('daily progress counts enabled rewards and never repeats a claimed action', () => {
+  const { checkInPanel } = functions(['commerce/shared.js','social/players.js'], ['checkInPanel'], { statusChip: String });
+  const matrix = { sources: [{ source: 'visit', points: 7 }], visitedToday: false };
+  const open = checkInPanel({enabled:true, amount:25, claimed:true}, matrix);
+  assert.match(open, /1 \/ 2/);
+  assert.match(open, /data-claim-signal/);
   assert.doesNotMatch(open, /data-claim-day/);
-  const closed = checkInShortcut({...state, claimed:true});
-  assert.match(closed, /Claimed today/);
-  assert.doesNotMatch(closed, /Claim reward/);
+  assert.match(checkInPanel({enabled:false}, matrix), /0 \/ 1/);
+  assert.equal(checkInPanel({enabled:false}, {sources:[]}), '');
 });
 
 test('profile visibility keeps the private count and per-connection sharing independent', async () => {

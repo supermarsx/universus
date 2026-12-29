@@ -9,17 +9,18 @@
 
 /* Parts of a page. */
 .play-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem); gap: var(--gap); align-items: start; margin-block-start: var(--gap); }
-.daily-link {
-  display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .8rem;
-  padding: .65rem var(--pad); background: var(--deck); color: inherit;
-  border: 1px solid var(--edge); border-radius: var(--radius); text-decoration: none;
+.daily-steps ol { margin: 0; padding: 0; list-style: none; }
+.daily-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .45rem .75rem; align-items: center; padding-block: .6rem; }
+.daily-steps li + li { border-top: 1px solid var(--line); }
+.daily-count, .daily-index { font-variant-numeric: tabular-nums; color: var(--ice); }
+.daily-index { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid currentColor; border-radius: 50%; }
+.is-claimed .daily-index { color: var(--good); }
+.daily-reward { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; margin-top: .2rem; font-size: var(--text-s); color: var(--muted); }
+.daily-steps { container-type: inline-size; }
+@container (max-width: 24rem) {
+  .daily-steps li { grid-template-columns: auto minmax(0, 1fr); }
+  .daily-steps li > :last-child { grid-column: 2; justify-self: start; }
 }
-.daily-signal a { display: inline-flex; align-items: center; gap: .45rem; color: var(--ice); }
-.daily-signal small { flex-basis: 100%; margin: 0; }
-.daily-link:hover, .daily-link:focus-visible { border-color: var(--sun); text-decoration: none; }
-.daily-link .daily-state { margin-inline-start: auto; display: inline-flex; align-items: center; gap: .35rem; font-size: var(--text-s); color: var(--sun); }
-.daily-link.is-claimed .daily-state { color: var(--good); }
-.daily-link .turn-on { display: inline-flex; color: var(--muted); }
 .play-main, .play-side { display: grid; gap: var(--gap); min-width: 0; }
 .play-main > .panel, .play-side > .panel, .play-top > .panel { margin: 0; }
 .play-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 22rem); gap: var(--gap); align-items: stretch; }

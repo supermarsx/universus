@@ -47,6 +47,7 @@ function practice() {
     '/api/research':[{techId:'laser_technology',level:1}],
     '/api/research/costs':[{techId:'laser_technology',levels,...quote}],
     '/api/research/queue':[],
+    '/api/shop-enhanced/matrix/progress':{points:8,level:0,levels:[{level:1,points:10},{level:2,points:25}],sources:[{source:'visit',points:5}]},
     '/api/achievements/check-in':{enabled:true,claimed:false,amount:10,day:'2026-01-01'}
   };
   const get = path=>responses[path];
@@ -164,6 +165,11 @@ test('missile orders reserve silo space and daily check-in is idempotent', () =>
   assert.equal(claim('2026-01-01'),true);
   assert.equal(claim('2026-01-01'),false);
   assert.equal(planet.accountDarkMatter,410);
+  const visit=()=>act('/api/shop-enhanced/matrix/visit').data;
+  assert.equal(visit().visitedToday,true);
+  assert.equal(visit().points,13);
+  assert.equal(visit().level,1);
+  assert.equal(visit().nextLevelAt,25);
   assert.equal(act('/api/unknown'),undefined);
 });
 

@@ -395,6 +395,21 @@
       return ok({});
     }
     if(path==='/api/achievements/check-in') return daily(get,body);
+    if(path==='/api/shop-enhanced/matrix/visit') {
+      const progress=get('/api/shop-enhanced/matrix/progress');
+      const visit=progress?.sources.find(item=>item.source==='visit');
+      if(!visit) return;
+      if(!progress.visitedToday) {
+        progress.visitedToday=true;
+        progress.points+=visit.points;
+        for(const level of progress.levels) {
+          level.reached=progress.points>=level.points;
+          if(level.reached) progress.level=Math.max(progress.level,level.level);
+        }
+        progress.nextLevelAt=progress.levels.find(level=>!level.reached)?.points ?? null;
+      }
+      return ok(progress);
+    }
     if(path==='/api/research/start') return levelOrder(get,body,null);
     if(path==='/api/shipyard/build') return buildUnits(get,body);
     const build=path.match(/^\/api\/planets\/([^/]+)\/build$/);

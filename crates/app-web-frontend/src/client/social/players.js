@@ -297,70 +297,103 @@
     }
   }
 
-  function checkInShortcut(status) {
-    if (!status.enabled) return '';
-    const action = status.claimed ? icon('check') + escapeHtml(t('social.check_in.done'))
-      : escapeHtml(t('social.check_in.claim'));
-    return `<a href="/achievements?check-in=1" class="daily-link${status.claimed ? ' is-claimed' : ''}">
-      <strong>${escapeHtml(t('commerce.ledger_kind.daily_check_in'))}</strong>
-      ${darkMatter(status.amount)}
-      <span class="daily-state">${action}<span class="turn-on">${icon('chevron')}</span></span></a>`;
-  }
-
-  function checkInPanel(status) {
-    if (!status.enabled) return '';
-    const bonus = !status.claimed && status.bonus > 0
-      ? ' · ' + escapeHtml(t('social.check_in.bonus', { amount: formatNumber(status.bonus) })) : '';
-    const action = status.claimed
-      ? statusChip(t('social.check_in.done'), 'good')
-      : `<button type="button" data-claim-day>${escapeHtml(t('social.check_in.claim'))}</button>`;
-    return `<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('commerce.ledger_kind.daily_check_in'))}</h2>${action}</div>
-      <p>${darkMatterNamed(status.amount)}${bonus}</p>
+  function checkInPanel(status, progress) {
+    const visit = progress?.sources?.find(item => item.source === 'visit');
+    const steps = [];
+    if (status?.enabled) {
+      const bonus = !status.claimed && status.bonus > 0
+        ? ' · ' + escapeHtml(t('social.check_in.bonus', { amount: formatNumber(status.bonus) })) : '';
+      steps.push({ name: t('commerce.ledger_kind.shop'), href: '/shop', reward: darkMatterNamed(status.amount) + bonus,
+        done: status.claimed, action: 'data-claim-day' });
+    }
+    if (visit) steps.push({ name: t('commerce.matrix.visit'), href: '/matrix-shop?tab=matrix',
+      reward: icon('matrix') + '+' + escapeHtml(t('commerce.matrix.points', { points: visit.points })),
+      done: progress.visitedToday, action: 'data-claim-signal' });
+    if (!steps.length) return '';
+    const claimed = steps.filter(step => step.done).length;
+    const claim = t('social.check_in.claim');
+    return `<section class="panel daily-steps"><div class="panel-heading">
+      <h2>${escapeHtml(t('commerce.ledger_kind.daily_check_in'))}</h2>
+      <span class="daily-count" role="status">${claimed} / ${steps.length}</span></div>
+      <ol>${steps.map((step, index) => `<li${step.done ? ' class="is-claimed"' : ''}>
+        <span class="daily-index" aria-hidden="true">${step.done ? icon('check') : index + 1}</span>
+        <div><a href="${step.href}">${escapeHtml(step.name)}</a><div class="daily-reward">${step.reward}</div></div>
+        ${step.done ? statusChip(t('social.check_in.done'), 'good')
+          : `<button type="button" class="compact-button" ${step.action} aria-label="${escapeHtml(claim + ' · ' + step.name)}">${escapeHtml(claim)}</button>`}
+      </li>`).join('')}</ol>
       <small class="field-hint">${escapeHtml(t('social.check_in.reset'))}</small></section>`;
   }
 
   function showCheckIn(root) {
+    root._stopDaily?.();
     const target = $('[data-check-in]', root);
     if (!target || meta('staff-view')) return;
     const compact = target.hasAttribute('data-daily-shortcut');
     const jump = !compact && query().get('check-in') === '1';
     const endpoint = '/api/achievements/check-in';
-    let timer;
-    let revision = 0;
-    async function update(day) {
-      const mine = ++revision;
-      try {
-        const status = day ? await send(endpoint, { day }) : await api(endpoint, { fresh: true });
-        if (mine !== revision || !target.isConnected) return;
-        target.innerHTML = compact ? checkInShortcut(status) : checkInPanel(status);
-        target.hidden = !status.enabled;
-        const button = $('[data-claim-day]', target);
-        if (button) button.addEventListener('click', () => withButtonLock(button, () => update(status.day)));
-        if (jump && status.enabled && !root.dataset.dailyOpened) {
-          root.dataset.dailyOpened = 'true';
-          target.scrollIntoView({ block: 'nearest' });
-          (button || target).focus({ preventScroll: true });
-        }
-        if (day && status.claimed) shell.refresh();
-        if (day) (button || target).focus({ preventScroll: true });
-        clearTimeout(timer);
-        timer = setTimeout(() => update(), 86401000 - serverNow() % 86400000);
-      } catch (error) {
-        if (mine !== revision || !target.isConnected) return;
-        if (compact) {
-          target.hidden = true;
-          timer = setTimeout(() => update(), 60000);
-          return;
-        }
+    const matrix = '/api/shop-enhanced/matrix/';
+    let timer, stopped = false, busy = false, status, progress, retry = false;
+    const live = () => !stopped && target.isConnected;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (live()) timer = setTimeout(load, Math.min(retry ? 60000 : Infinity, 86401000 - serverNow() % 86400000));
+    };
+    function render(focus) {
+      target.innerHTML = checkInPanel(status, progress);
+      target.hidden = !target.innerHTML;
+      if (target.hidden) return;
+      const day = $('[data-claim-day]', target);
+      const signal = $('[data-claim-signal]', target);
+      for (const button of [day, signal]) {
+        if (button) button.addEventListener('click', () => withButtonLock(button, () => claim(button === day)));
+      }
+      if (jump && !root.dataset.dailyOpened) {
+        root.dataset.dailyOpened = 'true';
+        target.scrollIntoView({ block: 'nearest' });
+        focus = true;
+      }
+      if (focus) (day || signal || target).focus({ preventScroll: true });
+    }
+    async function load() {
+      if (!live() || busy) return;
+      busy = true;
+      const [shop, signal] = await Promise.allSettled([api(endpoint, { fresh: true }), api(matrix + 'progress', { fresh: true })]);
+      busy = false;
+      if (!live()) return;
+      status = shop.value;
+      progress = signal.value;
+      retry = shop.status === 'rejected' || signal.status === 'rejected';
+      render(false);
+      if (target.hidden && retry && !compact) {
         target.hidden = false;
-        if (day) tellRefusal(error);
-        else failure(target, error, () => update());
+        failure(target, shop.reason || signal.reason, load);
+      }
+      schedule();
+    }
+    async function claim(day) {
+      if (busy || !live()) return;
+      busy = true;
+      clearTimeout(timer);
+      const today = Math.floor(serverNow() / 86400000);
+      try {
+        if (day) status = await send(endpoint, { day: status.day });
+        else progress = await send(matrix + 'visit');
+        if (!live()) return;
+        render(true);
+        if (day && status.claimed) shell.refresh();
+        if (!day && progress.visitedToday) notify({ tone: 'good', id: 'order', text: t('commerce.matrix.visited') });
+      } catch (error) {
+        if (live()) tellRefusal(error);
+        retry = true;
+      } finally {
+        busy = false;
+        if (live() && today !== Math.floor(serverNow() / 86400000)) load();
+        else schedule();
       }
     }
-    root._stopDaily?.();
-    const stop = root._stopDaily = () => { revision++; clearTimeout(timer); };
+    const stop = root._stopDaily = () => { stopped = true; clearTimeout(timer); };
     whenLeft(root, stop);
-    update();
+    load();
   }
 
   function badgeSettings(visibility, badges) {
