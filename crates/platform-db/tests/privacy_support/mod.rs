@@ -251,8 +251,15 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("fleets", "status", "'legacy_unclassified'"),
     ("gameplay_modifiers", "bonus_percent", "10"),
     ("diplomatic_proposals", "from_alliance_id", "1"),
-    ("staff_chat_lines", "channel_id", "{n} * 100"),
+    ("analytics_page_counts", "day", "CURRENT_DATE - ({n} % 997)"),
     ("season_passes", "price", "5"),
+    ("universe_invitations", "max_uses", "10"),
+    (
+        "event_rule_periods",
+        "rule_overrides",
+        r#"'{"resources.production_multiplier":"2"}'"#,
+    ),
+    ("event_rule_periods", "ends_at", "now() + interval '1 day'"),
     ("timed_player_events", "starts_at", "now()"),
     ("timed_player_events", "ends_at", "now() + interval '1 day'"),
     ("timed_player_events", "reward_dm", "5"),
@@ -323,6 +330,12 @@ fn value(table: &DataTable, column: &Column, number: i64, universe: i64) -> Stri
     let personal = table.personal.contains(&column.name.as_str());
     if let Some(value) = special(table.name, &column.name) {
         return value.replace("{n}", &number.to_string());
+    }
+    match (table.name, column.name.as_str()) {
+        ("staff_chat_channels" | "staff_chat_lines", "scope_id") => return universe.to_string(),
+        ("staff_chat_channels", "id") => return format!("{universe} * 100 + 1 + {number} % 31"),
+        ("staff_chat_lines", "channel_id") => return format!("{universe} * 100"),
+        _ => {}
     }
     if column.name == "universe_id" {
         return literal(&universe.to_string());

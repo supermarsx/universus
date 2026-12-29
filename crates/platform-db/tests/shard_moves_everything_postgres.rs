@@ -226,6 +226,8 @@ fn tidied(universe: i64, person: i32, other: i32, first: i64) -> String {
          JOIN (SELECT id, row_number() OVER (ORDER BY id DESC) AS place
                FROM premium_purchases) AS bought ON bought.place = made.place
          WHERE made.id = gift.id;
+         UPDATE season_passes SET ladder_id = ladders.id FROM ladders
+         WHERE user_id = {person} AND code = 'season-{first}';
          UPDATE ladder_entries SET ladder_id = ladders.id FROM ladders
          WHERE user_id = {person} AND code = 'season-{first}';
          UPDATE shop_discount_uses SET code_id = 900000;

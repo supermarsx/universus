@@ -139,6 +139,7 @@ directory_sync_queue SIUD
 directory_universes SIUD
 email_verifications SIUD
 espionage_reports SIUD
+event_rule_periods SIUD
 fleet_events SIUD
 fleet_mission_events SIUD
 fleet_mission_ships SIUD
