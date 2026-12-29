@@ -412,7 +412,7 @@
     function queue(body, lunar, kind) {
       const rows = snapshot.orders.filter(order => order.kind === kind && String(lunar ? order.moon : order.planet) === String(body.id));
       const first = rows[0];
-      const label = `<span>${icon(kind)}${escapeHtml(heading(kind))}</span>`;
+      const label = `<span>${first && queuePortrait(first) || icon(kind)}${escapeHtml(heading(kind))}</span>`;
       if (!first) return `<li>${label}<small>${escapeHtml(t('gameplay.idle'))}</small></li>`;
       const name = kind === 'research' ? techName : kind === 'shipyard' ? unitName : buildingName;
       const item = order => (order.demolition ? '↓ ' : '') + name(order.item) + (kind === 'shipyard'

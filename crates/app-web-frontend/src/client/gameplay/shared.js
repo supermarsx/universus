@@ -557,7 +557,7 @@
     const name = unitName(order.shipType ?? order.itemType);
     const count = numeric(order.count ?? order.quantity);
     return {
-      title: t('gameplay.count_of', { amount: count, name }),
+      order, title: t('gameplay.count_of', { amount: count, name }),
       detail: t('gameplay.delivered', { delivered: numeric(order.delivered), amount: count }),
       remaining: isRunning(order) ? seconds : null, total: seconds,
       action: cancelButton(order.orderId, name)

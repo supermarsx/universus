@@ -132,7 +132,7 @@
       const showColony = !node.dataset.head.startsWith("settings-") && !['leaderboard', 'notifications', 'announcements', 'support', 'vacation', 'settings', 'shop', 'matrix-shop', 'marketplace', 'alliance', 'wars', 'treasury', 'diplomacy', 'manage', 'find'].includes(node.dataset.head);
       $('.page-place', node).innerHTML = showColony && place ? `<span dir="auto">${escapeHtml(place.name)}</span> ${galaxyLink(place)}` : '';
       const { facts = showColony ? usualFacts(place) : [], running = null, action = null } = filled || {};
-      const work = running ? `<div class="is-running">${icon(running.symbol)}<dt>${escapeHtml(running.text)}</dt><dd><time class="queue-time" data-ends="${serverNow() + numeric(running.endsIn) * 1000}">${escapeHtml(formatDuration(running.endsIn))}</time></dd></div>` : '';
+      const work = running ? `<div class="is-running">${running.order && queuePortrait(running.order) || icon(running.symbol)}<dt>${escapeHtml(running.text)}</dt><dd><time class="queue-time" data-ends="${serverNow() + numeric(running.endsIn) * 1000}">${escapeHtml(formatDuration(running.endsIn))}</time></dd></div>` : '';
       $('.page-facts', node).innerHTML = `${work}${facts.slice(0, running ? 3 : 4).map(([symbol, label, value]) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}${symbol === 'fields' ? fieldShare(place) : ''}</dd></div>`).join('')}`;
       $('.page-action', node).innerHTML = action ? `<a class="button secondary compact-button" href="${escapeHtml(action.path)}">${escapeHtml(action.label)}</a>` : '';
       // The view beside it loads again when its own countdown ends.

@@ -27,7 +27,7 @@
       const demolishing = queue.some((order) => order.isDemolition);
       pageHead.fill({
         place: planet,
-        running: running && { symbol: 'buildings', text: buildingOrderTitle(running), endsIn: running.finishesInSeconds },
+        running: running && { order: running, symbol: 'buildings', text: buildingOrderTitle(running), endsIn: running.finishesInSeconds },
         facts: [
           // The fields have a card of their own below.
           ...(running ? [] : [['buildings', t('gameplay.buildings.queue'), t('gameplay.idle')]]),
@@ -108,7 +108,7 @@
   function buildingQueueItem(order) {
     const title = buildingOrderTitle(order);
     return {
-      title,
+      order, title,
       detail: order.isDemolition ? t('gameplay.buildings.keep_level')
         : isRunning(order) ? t('gameplay.buildings.building') : t('gameplay.buildings.pays_later'),
       remaining: isRunning(order) ? order.finishesInSeconds : null, total: order.finishesInSeconds,

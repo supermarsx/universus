@@ -310,6 +310,21 @@ time.queue-time[data-ends]::before {
 .queue { display: grid; }
 .queue-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .25rem .8rem; padding: .6rem 0; }
 .queue-item + .queue-item { border-top: 1px solid var(--line); }
+.queue-portrait {
+  position: relative; display: inline-block; flex: none; vertical-align: middle;
+  width: 2rem; height: 2rem; margin-inline-end: .35rem;
+}
+.queue-portrait .art, .queue-portrait .art img { width: 100%; height: 100%; object-fit: cover; }
+.queue-portrait .art { overflow: hidden; border-radius: var(--radius); outline: 1px solid var(--line); }
+.queue-item > .queue-portrait, .work-list .queue-portrait {
+  width: 3rem; height: 3rem; margin: 0;
+}
+.queue-portrait .orbit {
+  position: absolute; inset-inline-end: -.25rem; inset-block-end: -.25rem;
+  width: 1.15rem; height: 1.15rem; border-radius: 50%; background: var(--deck);
+}
+.page-facts > .is-running:has(.queue-portrait) { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+.page-facts .queue-portrait { grid-row: 1 / 3; }
 .queue-text { display: grid; min-width: 0; }
 .queue-item > :last-child { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: .375rem; }
 .queue-item.is-waiting { color: var(--muted); }

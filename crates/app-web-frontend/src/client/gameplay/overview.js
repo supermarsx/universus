@@ -302,12 +302,12 @@
 
   function workList(builds, research, units) {
     const rows = [
-      ['/buildings', 'buildings', builds.filter(isRunning).map((order) => [buildingOrderTitle(order), order.finishesInSeconds])],
-      ['/research', 'research', research.filter(isRunning).map((order) => [t('gameplay.to_level', { name: techName(order.techId), level: numeric(order.levelTarget) }), order.finishesInSeconds])],
-      ['/shipyard', 'shipyard', units.filter(isRunning).map((order) => [t('gameplay.count_of', { amount: numeric(order.count), name: unitName(order.shipType) }), order.completesInSeconds])]
+      ['/buildings', 'buildings', builds.filter(isRunning).map((order) => [buildingOrderTitle(order), order.finishesInSeconds, order])],
+      ['/research', 'research', research.filter(isRunning).map((order) => [t('gameplay.to_level', { name: techName(order.techId), level: numeric(order.levelTarget) }), order.finishesInSeconds, order])],
+      ['/shipyard', 'shipyard', units.filter(isRunning).map((order) => [t('gameplay.count_of', { amount: numeric(order.count), name: unitName(order.shipType) }), order.completesInSeconds, order])]
     ];
     const titles = { '/buildings': t('page.buildings'), '/research': t('page.research'), '/shipyard': t('page.shipyard') };
-    return `<ul class="work-list">${rows.map(([path, symbol, [first]]) => `<li>${icon(symbol)}<a href="${path}">${escapeHtml(titles[path])}</a>${first ? `<span>${escapeHtml(first[0])}</span><time class="queue-time" data-ends="${serverNow() + numeric(first[1]) * 1000}">${escapeHtml(formatDuration(first[1]))}</time>` : `<span class="idle">${escapeHtml(t('gameplay.idle'))}</span>`}</li>`).join('')}</ul>`;
+    return `<ul class="work-list">${rows.map(([path, symbol, [first]]) => `<li>${first && queuePortrait(first[2]) || icon(symbol)}<a href="${path}">${escapeHtml(titles[path])}</a>${first ? `<span>${escapeHtml(first[0])}</span><time class="queue-time" data-ends="${serverNow() + numeric(first[1]) * 1000}">${escapeHtml(formatDuration(first[1]))}</time>` : `<span class="idle">${escapeHtml(t('gameplay.idle'))}</span>`}</li>`).join('')}</ul>`;
   }
 
   /** Where production comes from. The amounts in stock are in the bar at the top. */

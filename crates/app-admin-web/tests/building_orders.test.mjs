@@ -18,7 +18,7 @@ function load(manage = true, move = false) {
   };
   const script = read('common.js').split('  const change =')[0] + '  const change = (path, options) => ({path, ...options});\n'
     + read('building_orders.js') + read('player.js').split('  function banHistory')[0]
-    + '  return {queueBuilding, cancelBuilding, playerOrders, colonyTable, BUILDINGS, PLANET_TYPES, editPlanet, planetDetail};})();';
+    + '  return {queueBuilding, cancelBuilding, playerOrders, colonyTable, BUILDINGS, SHIPS, DEFENCES, PLANET_TYPES, editPlanet, planetDetail};})();';
   return new Function(...Object.keys(env), 'return ' + script)(...Object.values(env));
 }
 
@@ -33,7 +33,7 @@ test('next level and cancellation scope distinguish a moon from the parent with 
 });
 
 test('orders show coordinates, thumbnails, queue duration and escaped names, with actions restricted', () => {
-  const { playerOrders, colonyTable, BUILDINGS } = load();
+  const { playerOrders, BUILDINGS, SHIPS, DEFENCES } = load();
   const html = playerOrders(row, false);
   assert.match(html, /shipyard-128.webp/);
   assert.ok(html.includes('[3:2:1]') && html.includes('&lt;Luna>') && html.includes('&lt;Earth>'));
@@ -41,7 +41,13 @@ test('orders show coordinates, thumbnails, queue duration and escaped names, wit
   assert.doesNotMatch(load(false).playerOrders(row, false), /data-act/);
   assert.doesNotMatch(playerOrders(row, true), /data-act/);
   const assets = readFileSync(new URL('../src/assets.rs', import.meta.url), 'utf8');
-  for (const key of BUILDINGS) assert.ok(assets.includes('objects/' + key + '-128.webp'));
+  for (const key of [...BUILDINGS, ...SHIPS, ...DEFENCES]) assert.ok(assets.includes('"' + key + '"'), key);
+  for (const [kind, item] of [['research', 'armor_technology'], ['shipyard', 'cruiser'], ['shipyard', 'interplanetary_missile']]) {
+    const orders = [{ ...row.orders[0], kind, item }];
+    const markup = playerOrders({ ...row, orders, researchOptions: ['armor_technology'] }, false);
+    assert.ok(markup.includes('/staff/assets/' + item.replace('armor_', 'armour_') + '-128.webp'), item);
+    assert.doesNotMatch(markup, /cancel-building/);
+  }
 });
 
 test('colony inventory pairs moons with their planet and keeps action scopes and privileges', () => {

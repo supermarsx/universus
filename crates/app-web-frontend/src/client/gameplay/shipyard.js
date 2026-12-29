@@ -34,7 +34,7 @@
       const running = queue.find(isRunning);
       pageHead.fill({
         place: planet,
-        running: running && { symbol: 'shipyard', text: t('gameplay.count_of', { amount: numeric(running.count), name: unitName(running.shipType) }), endsIn: running.completesInSeconds },
+        running: running && { order: running, symbol: 'shipyard', text: t('gameplay.count_of', { amount: numeric(running.count), name: unitName(running.shipType) }), endsIn: running.completesInSeconds },
         facts: [levelFact(nodes, 'shipyard'), ['fleet', t('gameplay.overview.stationed'), formatNumber(sum(view.held(planet)))]].filter(Boolean),
         action: view.action?.()
       });

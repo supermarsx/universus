@@ -46,8 +46,12 @@
     return controls + dataTable({
       caption: t('people.orders'), rows: row.orders, empty: t('people.orders.none'), columns: [
         { label: t('people.item'), html: (item) => {
-          const image = item.kind === 'building' && BUILDINGS.includes(item.item)
-            ? `<img width="44" height="44" alt="" loading="lazy" src="${escapeHtml(apiPrefix)}/assets/${item.item}-128.webp">` : '';
+          const key = item.item.replace(/^armor_/, 'armour_');
+          const known = item.kind === 'building' ? BUILDINGS.includes(key)
+            : item.kind === 'research' ? row.researchOptions?.includes(item.item)
+            : item.kind === 'shipyard' && (SHIPS.includes(key) || DEFENCES.includes(key));
+          const image = known && /^[a-z_]+$/.test(key)
+            ? `<img width="44" height="44" alt="" loading="lazy" src="${escapeHtml(apiPrefix)}/assets/${key}-128.webp">` : '';
           return `<span class="order-item">${image}<span><strong>${escapeHtml(orderName(item))}</strong><span class="row-note">${escapeHtml(orderType(item))} #${numeric(item.orderId)}</span></span></span>`;
         } },
         { label: t('people.colonies'), html: (item) => orderSite(row, item) },

@@ -87,7 +87,7 @@
       const blocked = queue.length ? t('tooltips.research_busy') : demolishing ? t('gameplay.buildings.demolition_busy') : upgrading ? t('refusals.laboratory_upgrading') : '';
       pageHead.fill({
         place: planets.find(item => String(item.id) === String(running?.planetId ?? labId)) || planet,
-        running: running && { symbol: 'research', text: t('gameplay.to_level', { name: techName(running.techId), level: numeric(running.levelTarget) }), endsIn: running.finishesInSeconds },
+        running: running && { order: running, symbol: 'research', text: t('gameplay.to_level', { name: techName(running.techId), level: numeric(running.levelTarget) }), endsIn: running.finishesInSeconds },
         facts: [
           levelFact(nodes, 'research_lab'),
           !running && ['research', t('gameplay.research.queue'), t(queue.length ? 'gameplay.paused' : upgrading || demolishing ? 'gameplay.buildings.building' : 'gameplay.idle')],
@@ -128,7 +128,7 @@
         ${queuePanel({
           title: t('gameplay.research.queue'), empty: t('gameplay.research.queue_empty'),
           items: queue.map((order) => ({
-            title: t('gameplay.to_level', { name: techName(order.techId), level: numeric(order.levelTarget) }),
+            order, title: t('gameplay.to_level', { name: techName(order.techId), level: numeric(order.levelTarget) }),
             detail: order.status === 'paused' ? t('gameplay.paused') : t('gameplay.research.at', { name: planets.find((item) => String(item.id) === String(order.planetId))?.name ?? '' }),
             remaining: isRunning(order) ? order.finishesInSeconds : null, total: order.finishesInSeconds,
             action: cancelButton(order.queueId, techName(order.techId))
