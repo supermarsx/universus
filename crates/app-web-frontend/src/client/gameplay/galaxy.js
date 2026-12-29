@@ -165,7 +165,7 @@
     function drawGalaxy() {
       const about = galaxies.find((item) => item.galaxy === here.galaxy);
       const shape = galaxyForm(here.galaxy, universeId, policy);
-      const frequency = (GALAXY_WEIGHTS[shape] / GALAXY_TOTAL).toLocaleString(document.documentElement.lang || undefined,
+      const frequency = (GALAXY_WEIGHTS[shape] / GALAXY_TOTAL).toLocaleString(language,
         { style: 'percent', maximumSignificantDigits: 3 });
       shapeLabel.textContent = t(`gameplay.galaxy.form.${shape}`) + (policy === 'observed' ? ' · ' + frequency : '');
       starMap.draw({ systems: most(), galaxy: here.galaxy, system: here.system, stars: about?.stars ?? '', shape });

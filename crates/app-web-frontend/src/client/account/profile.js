@@ -271,7 +271,8 @@
       <div class="browser-actions">
         <label class="browser-master"><input type="checkbox" role="switch" data-alert="enabled" aria-label="${text('account.browser.enable')}" aria-describedby="device-status"><span></span></label>
         <button type="button" class="compact-button" data-device-request>${text('account.browser.request')}</button>
-        <button type="button" class="secondary compact-button" data-device-test aria-describedby="device-status">${icon('m-transport')}${text('account.browser.test')}</button>
+        ${compact ? `<a class="button secondary compact-button" href="/account/notifications#browser-notifications">${icon('adjust-output')}${text('page.account.settings')}</a>`
+          : `<button type="button" class="secondary compact-button" data-device-test aria-describedby="device-status">${icon('m-transport')}${text('account.browser.test')}</button>`}
       </div>
     </div>
     ${FORM_FEEDBACK}
@@ -331,12 +332,12 @@
         }
       }
       request.hidden = !current.enabled || permission !== 'default' || !current.allowed;
-      test.hidden = !request.hidden;
+      if (test) test.hidden = !request.hidden;
       $('.browser-master span', panel).textContent = t(current.enabled ? 'account.browser.on' : 'account.browser.stopped');
       reset.hidden = !current.promptDismissed;
       request.disabled = busy || !current.allowed;
       reset.disabled = busy || !current.allowed || !current.promptAllowed;
-      test.disabled = busy || !current.allowed || !current.enabled || permission !== 'granted';
+      if (test) test.disabled = busy || !current.allowed || !current.enabled || permission !== 'granted';
     }
     function apply(settings) {
       current = settings;
@@ -349,7 +350,7 @@
       if (busy || control.disabled || signedOut) return;
       const focused = document.activeElement;
       busy = true;
-      for (const input of [...controls, request, reset, test]) input.disabled = true;
+      for (const input of [...controls, request, reset, test].filter(Boolean)) input.disabled = true;
       try {
         if (control === test) {
           test.dataset.pending = 'true';
@@ -388,7 +389,7 @@
     });
     reset.addEventListener('click', () => change(reset, { promptDismissed: false }));
     request.addEventListener('click', () => change(request, {}));
-    test.addEventListener('click', () => change(test, {}));
+    test?.addEventListener('click', () => change(test, {}));
   }
 
   async function loadChannels(root) {

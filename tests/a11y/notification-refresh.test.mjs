@@ -58,8 +58,9 @@ test('a live arrival and a read from another tab update the open notification li
   await page.click('[data-alert=enabled]');
   await page.click('.browser-details summary');
   await page.click('[data-alert=silent]');
-  await page.click('[data-device-test]');
-  assert.equal(await page.js('device.enabled && device.silent && tested===1'),true);
+  assert.equal(await page.js('!!document.querySelector("[data-device-test]")'), false);
+  assert.equal(await page.js('document.querySelector(".browser-actions a").getAttribute("href")'), '/account/notifications#browser-notifications');
+  assert.equal(await page.js('device.enabled && device.silent && tested===0'),true);
   await page.click('#only-unread');
   await page.click('[data-notice-sort="subject"]');
   await page.js('rows.unshift({id:2,title:"Zeta",type:"combat_report",createdAt:202}) && push({data:{eventType:"notification.created"}})');
