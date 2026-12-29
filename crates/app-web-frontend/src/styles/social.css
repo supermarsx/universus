@@ -434,6 +434,7 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 .shop-legends.shop-y1 { --shop-y: 33.49835%; }
 .shop-legends.shop-y2 { --shop-y: 66.50165%; }
 .shop-legends.shop-y3 { --shop-y: 99.50495%; }
+.shop-legends.shop-x0.shop-y3 { background: var(--deck) url(static:matrix-sentinel.webp) center / cover no-repeat; }
 .player-portrait > .shop-art { width: 100%; }
 button[aria-controls="account-menu"] > .shop-art { width: 2rem; border-radius: 50%; }
 .rank-player, .account-portrait { display: inline-flex; gap: .55rem; min-width: 0; align-items: center; overflow-wrap: anywhere; }
