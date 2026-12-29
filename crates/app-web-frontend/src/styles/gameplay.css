@@ -562,13 +562,23 @@ td .storage-line { min-width: 6.5rem; }
 .battle-head { padding: var(--pad); margin-block-end: var(--gap); border: 1px solid var(--line); border-block-start: 2px solid var(--tone, var(--sun)); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 96%, var(--tone, var(--sun))) var(--lit); }
 .cargo-row + .field-check, .ship-grid + .cargo-row { margin-block-start: var(--space-3); }
 /* Side-by-side forces collapse to a single column in narrow game frames. */
-#simulated-fleets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
+#simulator-form, #simulation-result { min-width:0; overflow-wrap:anywhere; }
+#simulator-form :is(input[type="number"], select) { width:100%; min-width:0; }
+#simulated-fleets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr)); gap:var(--gap); margin-block:1rem; }
+.sim-side { min-width:0; }
+.sim-side > .panel-heading { border-block-end:1px solid var(--edge); padding-block-end:.6rem; }
+.sim-side > .panel-heading .simulator-image { width:2rem; margin-inline-end:.55rem; }
+.sim-fleet { min-inline-size:0; padding:0; margin:0; border:0; }
+.sim-fleet + .sim-fleet, .sim-stock { margin-block-start:1rem; padding-block-start:1rem; border-block-start:1px solid var(--edge); }
+.sim-fleet > .panel-heading h4 { margin:0 auto 0 0; font-size:var(--text-s); }
+.sim-stock h3 { margin:0 0 .6rem; font-size:1rem; }
+#simulator-form > button[type="submit"] { margin-block-start:.8rem; }
+#simulation-result:not(:empty) { margin-block-start:var(--gap); }
 #simulator-form [hidden] { display: none; }
-#simulated-fleets :is(.order-section, .sim-fleet, input, select) { min-width: 0; }
 #simulated-fleets .panel-heading, .sim-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-#simulated-fleets .panel-heading h3 { margin: 0 auto 0 0; }
-#simulated-fleets .order-section:first-child h2 { color: var(--sun-bright); }
-#simulated-fleets .order-section:last-child h2 { color: var(--ice); }
+#simulated-fleets .panel-heading h3 { margin:0 auto 0 0; font-size:1rem; }
+.sim-side:first-child h3 { color:var(--sun-bright); }
+.sim-side:last-child h3 { color:var(--ice); }
 .simulator-image { display: inline-grid; vertical-align: middle; width: 2.5rem; aspect-ratio: 1; place-items: center; overflow: hidden; border-radius: var(--radius); background: var(--void); }
 .simulator-image > * { grid-area: 1 / 1; }
 .simulator-image > :is(img, .shop-art) { position: relative; width: 100%; height: 100%; object-fit: cover; }

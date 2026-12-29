@@ -37,8 +37,8 @@
     const field = (kind, name, label, value, max) => `<label for="${key}-${name}">${escapeHtml(label)}</label><input id="${key}-${name}" type="number" inputmode="numeric" min="0" max="${max}" step="1" placeholder="0" value="${value || ''}" data-${kind}="${name}">`;
     const check = (officer, label) => `<label class="sim-officer">${simulatorImage(officer)}<input type="checkbox" data-officer="${officer}"${fleet[officer] ? ' checked' : ''}>${escapeHtml(label)}</label>`;
     const group = (title, units) => `<section class="sim-group"><h4>${escapeHtml(title)}</h4><ul>${units.map(unit => `<li>${simulatorImage(unit)}${field('unit', unit, unitName(unit), numeric(fleet.units[unit]), 1000000)}</li>`).join('')}</ul></section>`;
-    return `<fieldset class="panel sim-fleet" data-side="${side}" data-index="${index}"><legend class="sr-only">${escapeHtml(name)}</legend>
-      <div class="panel-heading"><h3>${escapeHtml(name)}</h3><span class="level-chip" data-total>${escapeHtml(t('gameplay.simulator.total'))} · ${formatNumber(sum(fleet.units))}</span>
+    return `<fieldset class="sim-fleet" data-side="${side}" data-index="${index}"><legend class="sr-only">${escapeHtml(name)}</legend>
+      <div class="panel-heading"><h4>${escapeHtml(name)}</h4><span class="level-chip" data-total>${escapeHtml(t('gameplay.simulator.total'))} · ${formatNumber(sum(fleet.units))}</span>
       ${count > 1 && !isGarrison(side, index) ? `<button type="button" class="link-button" data-remove aria-label="${escapeHtml(t('gameplay.simulator.remove_named', { name }))}">${escapeHtml(t('gameplay.simulator.remove'))}</button>` : ''}</div>
       <div class="sim-tools"><button type="button" class="secondary compact-button" data-mine aria-label="${escapeHtml(t('gameplay.simulator.mine_named', { name }))}">${escapeHtml(t('gameplay.simulator.mine'))}</button>
         <button type="button" class="secondary compact-button" data-source="own" aria-expanded="false" aria-controls="${key}-pick">${escapeHtml(t('gameplay.simulator.own'))}</button>
@@ -255,13 +255,16 @@
       const [{ planet, planets }, research] = await Promise.all([chosenPlanet(root), api('/api/research')]);
       const levels = Object.fromEntries(research.map((tech) => [ruleKey(tech.techId), tech.level]));
       const mine = (side, index) => fleetOf({ ...planet.defences, ...planet.ships }, levels, side, index);
-      root.innerHTML = `<p>${escapeHtml(t('gameplay.simulator.about'))}</p><form method="post" id="simulator-form" novalidate><div id="simulated-fleets"></div>
-        <section class="panel"><h2>${escapeHtml(t('gameplay.simulator.stock'))}</h2><div class="cargo-row">${RESOURCE_NAMES.map((name) => `<div class="field resource-${name}"><label for="stock-${name}">${simulatorImage(name)}${escapeHtml(RESOURCE_LABELS[name]())}</label><input id="stock-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>`).join('')}</div><div class="field field-check"><input id="simulator-protection" type="checkbox" name="protection"><label for="simulator-protection">${simulatorImage('protection')}${escapeHtml(t('gameplay.simulator.protection'))}</label></div></section>
+      root.innerHTML = `<form method="post" id="simulator-form" class="panel" novalidate>
+        <h2>${simulatorImage('battleship')}${escapeHtml(t('gameplay.simulator.combat'))}</h2>
+        <p class="field-hint">${escapeHtml(t('gameplay.simulator.about'))}</p>
+        <div id="simulated-fleets"></div>
+        <section class="sim-stock"><h3>${escapeHtml(t('gameplay.simulator.stock'))}</h3><div class="cargo-row">${RESOURCE_NAMES.map((name) => `<div class="field resource-${name}"><label for="stock-${name}">${simulatorImage(name)}${escapeHtml(RESOURCE_LABELS[name]())}</label><input id="stock-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>`).join('')}</div><div class="field field-check"><input id="simulator-protection" type="checkbox" name="protection"><label for="simulator-protection">${simulatorImage('protection')}${escapeHtml(t('gameplay.simulator.protection'))}</label></div></section>
         <p class="form-feedback" role="status"></p><button type="submit">${icon('m-attack')}<span>${escapeHtml(t('gameplay.simulator.fight'))}</span></button></form><div id="simulation-result"></div>`;
       const form = $('#simulator-form', root);
       const fleets = $('#simulated-fleets', root);
       const draw = (battle) => {
-        fleets.innerHTML = ['attackers', 'defenders'].map((side) => `<section class="order-section"><div class="panel-heading"><h2>${simulatorImage(side)}${escapeHtml(t(`gameplay.battle.${side}`))}</h2>${battle[side].length < SIMULATED_FLEETS ? `<button type="button" class="secondary compact-button" data-add="${side}">${escapeHtml(t(side === 'attackers' ? 'gameplay.simulator.add_attacker' : 'gameplay.simulator.add_holder'))}</button>` : ''}</div>${battle[side].map((fleet, index) => simulatedFleet(fleet, side, index, battle[side].length)).join('')}</section>`).join('');
+        fleets.innerHTML = ['attackers', 'defenders'].map((side) => `<section class="sim-side"><div class="panel-heading"><h3>${simulatorImage(side)}${escapeHtml(t(`gameplay.battle.${side}`))}</h3>${battle[side].length < SIMULATED_FLEETS ? `<button type="button" class="secondary compact-button" data-add="${side}">${escapeHtml(t(side === 'attackers' ? 'gameplay.simulator.add_attacker' : 'gameplay.simulator.add_holder'))}</button>` : ''}</div>${battle[side].map((fleet, index) => simulatedFleet(fleet, side, index, battle[side].length)).join('')}</section>`).join('');
       };
       draw({ attackers: [mine('attackers', 0)], defenders: [emptyFleet()] });
       let revision = 0;

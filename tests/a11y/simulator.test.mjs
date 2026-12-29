@@ -69,6 +69,8 @@ test('combined fleet and report imports survive editing, filtering and changing 
   assert.equal(battle.stock.metal, 200);
   assert.equal(await page.js(`document.querySelectorAll('[data-side="attackers"] li:not([hidden]) img').length`), 1);
   await click('[data-side="defenders"] [data-source="own"]');
+  assert.ok(await page.js('!!document.querySelector("#simulator-form.panel > h2 .simulator-image")'));
+  assert.ok(await page.js('!!document.querySelector("#simulator-form.panel > .field-hint")'));
   for (const width of [1220, 320]) {
     await page.size(width, 720);
     assert.ok(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'width ' + width);
