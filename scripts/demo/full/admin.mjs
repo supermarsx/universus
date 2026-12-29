@@ -2,6 +2,15 @@ import { readFileSync } from 'node:fs';
 
 const runtime = readFileSync(new URL('./admin-runtime.js', import.meta.url), 'utf8');
 
+export function adminPictures() {
+  const source = readFileSync(new URL('../../../crates/app-admin-web/src/assets.rs', import.meta.url), 'utf8');
+  const pictures = [...source.matchAll(/"(\w[\w.-]*\.webp)"/g)].map(([, file]) => file);
+  const orders = source.match(/order_portraits!\(([\s\S]*?)\);/)?.[1];
+  if (!orders) throw Error('Missing staff order portraits');
+  for (const [, name] of orders.matchAll(/"(\w+)"/g)) pictures.push(name + '-128.webp');
+  return pictures;
+}
+
 // Change the exported copy only. Fail the build if a future version moves the
 // session boundary instead of shipping login, passkey or live-session behavior.
 function practiceScript(script) {
@@ -21,7 +30,7 @@ function practiceScript(script) {
   between("    $$('[data-sign-out]')", "    $('[data-reload]')", '    practiceStaffShell();');
   between('    wireSteps();', '      mountStaffView();', "    startSky();\n    if (document.body.classList.contains('app')) {\n      startNavigation();");
   return source
-    .replace('${escapeHtml(apiPrefix)}/assets/${item.item}', '${escapeHtml(meta("icons").slice(0, -9))}${item.item}')
+    .replaceAll('${escapeHtml(apiPrefix)}/assets/', '${escapeHtml(meta("icons").slice(0, -9))}')
     .replace(/const windows = typeof BroadcastChannel[^\n]+/, 'const windows = null;')
     .replace("function sessionEnded() { leaveSession(window.location.pathname); }", "function sessionEnded() { practiceUnavailable(); }")
     .replace("      sessionTimes.learn(value('session-idle'), value('session-ends'));", '');

@@ -3,7 +3,7 @@
 import {mkdirSync,writeFileSync,readFileSync,copyFileSync,readdirSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {adminShell} from './admin.mjs';
+import {adminPictures,adminShell} from './admin.mjs';
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 const out=resolve(process.env.DEMO_OUT||'dist/full');
 const mount='/universus';
@@ -25,7 +25,7 @@ async function build(role){
   const remap=s=>admin?s.replaceAll(prefix+'/assets/',base+'/assets/').replaceAll(prefix,virtual)
     :s.replaceAll('/static/',mount+'/static/').replaceAll('/assets/planets/',mount+'/assets/planets/').replaceAll('/look/',mount+'/look/');
   const assets=new Set();
-  if(admin)for(const [,file] of read('../../../crates/app-admin-web/src/assets.rs').matchAll(/"([\w.-]+\.webp)"/g))assets.add('/assets/'+file);
+  if(admin)for(const file of adminPictures())assets.add('/assets/'+file);
   function scan(s){
     for(const [path] of s.matchAll(/\/(?:static|assets(?:\/planets)?)\/[\w.-]+\.(?:js|css|svg|webp|woff2|png)\b/g)){
       if(!path.includes('object-')&&(!admin||path.startsWith('/assets/'))) assets.add(path);
