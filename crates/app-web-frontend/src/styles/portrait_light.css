@@ -338,22 +338,29 @@
 .art[data-art="light_laser"] { --light-at: 58% 26%; }
 .art[data-art="heavy_laser"] {
   --light-at: 59% 26%;
-  --trace: radial-gradient(ellipse 10% 16% at var(--light-at), white, var(--fx-fire-3) 50%, transparent),
-    radial-gradient(ellipse 9% 14% at 75% 31%, white, var(--fx-fire-3) 50%, transparent);
+  --trace: radial-gradient(ellipse 10% 16% at 57% 26%, white, var(--fx-fire-3) 50%, transparent),
+    radial-gradient(ellipse 9% 14% at 74% 33%, white, var(--fx-fire-3) 50%, transparent),
+    linear-gradient(154deg, transparent 31%, var(--fx-fire-3) 38%, white 39%, transparent 46%),
+    linear-gradient(154deg, transparent 45%, var(--fx-fire-3) 50%, white 51%, transparent 58%);
 }
 .art[data-art="ion_cannon"] { --light-at: 86% 17%; --lamp: var(--fx-arc-5); }
 .art[data-art="plasma_turret"] {
   --light-at: 69% 25%; --trace-origin: var(--light-at);
-  --trace: radial-gradient(ellipse 20% 27% at var(--light-at), white, var(--fx-plasma-green) 44%, transparent),
-    radial-gradient(ellipse 29% 14% at 79% 14%, var(--fx-plasma-green), transparent),
-    radial-gradient(ellipse 22% 10% at 75% 94%, var(--fx-plasma-green), transparent);
-  --effect: plasma-burst; --cycle: 8.6s; --phase: 0s; --trace-direction: normal;
+  --trace: radial-gradient(ellipse 13% 17% at var(--light-at), white 9%, var(--fx-plasma-green) 44%, transparent),
+    radial-gradient(ellipse 19% 23% at 79% 15%, var(--fx-plasma-green), transparent),
+    radial-gradient(ellipse 16% 18% at 93% 5%, var(--fx-plasma-green), transparent),
+    radial-gradient(ellipse 24% 20% at 64% 38%, color-mix(in srgb,var(--fx-plasma-green) 50%,transparent), transparent),
+    radial-gradient(ellipse 28% 10% at 75% 94%, color-mix(in srgb,var(--fx-plasma-green) 65%,transparent), transparent);
+  --cycle: 8.6s;
 }
 @keyframes plasma-burst {
-  0%, 40%, 62%, 100% { opacity: 0; }
-  46% { opacity: .22; }
-  49% { opacity: .92; }
-  55% { opacity: .44; }
+  0%, 42%, 68%, 100% { opacity:0; transform:scale(.52); }
+  47% { opacity:.32; transform:scale(.63); }
+  48.5% { opacity:1; transform:scale(1.13); }
+  52% { opacity:.72; transform:scale(.98); }
+  55% { opacity:.88; transform:scale(1.08); }
+  61% { opacity:.26; transform:scale(1.19); }
+  67% { opacity:0; transform:scale(1.28); }
 }
 /* Light only the photographed exhaust. Each soft ellipse follows the
    nozzle axis, with no displacement of the missile, sky or trail. */
@@ -677,7 +684,12 @@
   61%, 100% { opacity: 0; transform: translate(10.2%, 22.2%) rotate(74deg) scale(1.65); }
 }
 :root[data-motion="full"] .art[data-art="gauss_cannon"]::before {
-  --beam: 14% 18%; animation: capacitor 8s linear infinite;
+  --trace-origin: 77% 20%;
+  --trace: radial-gradient(ellipse 9% 12% at 77% 20%, white 24%, var(--lamp) 54%, transparent),
+    radial-gradient(ellipse 13% 10% at 84% 15%, white 5%, var(--lamp) 40%, transparent),
+    radial-gradient(ellipse 7% 6% at 90% 10%, var(--lamp), transparent),
+    radial-gradient(ellipse 24% 31% at 74% 21%, color-mix(in srgb,var(--lamp) 55%,transparent), transparent);
+  animation: capacitor 8s linear infinite;
 }
 /* Local motion uses the same building geometry in both exposures. */
 .art[data-art="deuterium_tank"] {
@@ -831,13 +843,25 @@
   animation: laser-shot 6s linear infinite;
 }
 :root[data-motion="full"] .art[data-art="light_laser"]::before {
-  --light-at: 59% 25%; --beam: 9% 12%;
+  --trace: radial-gradient(ellipse 8% 11% at 59% 25%,white 8%,var(--lamp) 32%,transparent),
+    linear-gradient(160deg, transparent 33%, var(--lamp) 36%, white 37.5%, transparent 42%);
+  mask-image:linear-gradient(90deg,transparent 54%,black 59%);
   animation: laser-pulse 6s linear infinite;
 }
-@keyframes gauss-shot { 0%, 62%, 67%, 100% { opacity: 1; } 62.4%, 63% { opacity: 0; } }
-@keyframes capacitor { 0%, 57%, 67%, 100% { opacity: 0; } 62% { opacity: .14; } 62.4% { opacity: .82; } }
-@keyframes laser-shot { 0%, 26%, 39%, 100% { opacity: 1; } 27%, 36% { opacity: 0; } }
-@keyframes laser-pulse { 0%, 21%, 42%, 100% { opacity: 0; } 27% { opacity: .65; } 36% { opacity: .38; } }
+@keyframes gauss-shot { 0%, 62%, 68%, 100% { opacity:1; } 62.4%, 64% { opacity:0; } }
+@keyframes capacitor {
+  0%, 61%, 100% { opacity:0; transform:scale(.38); }
+  62.4% { opacity:1; transform:scale(.89); }
+  63.4% { opacity:.88; transform:scale(1.33); }
+  65% { opacity:.32; transform:scale(1.48); }
+  69% { opacity:0; transform:scale(1.62); }
+}
+@keyframes laser-shot { 0%, 26%, 31.5%, 100% { opacity:1; } 26.6%, 29.5% { opacity:0; } }
+@keyframes laser-pulse {
+  0%, 24%, 33%, 100% { opacity:0; }
+  26.7% { opacity:1; }
+  29% { opacity:.62; }
+}
 
 /* Restrict each exposure to the barrels and the surfaces catching their light. */
 :root[data-motion="full"] .art[data-art="heavy_laser"] .rest-frame {
@@ -845,10 +869,23 @@
   animation: heavy-shot 7.8s linear infinite;
 }
 :root[data-motion="full"] .art[data-art="heavy_laser"]::before {
+  mask-image: linear-gradient(90deg, transparent 50%, black 57%),
+    linear-gradient(154deg, black 44%, transparent 47%),
+    linear-gradient(90deg, transparent 68%, black 75%);
+  mask-composite: intersect, add;
   animation: twin-charge 7.8s linear infinite;
 }
-@keyframes heavy-shot { 0%, 69%, 81%, 100% { opacity: 1; } 70%, 78% { opacity: 0; } }
-@keyframes twin-charge { 0%, 64%, 83%, 100% { opacity: 0; } 69% { opacity: .4; } 70% { opacity: .8; } 78% { opacity: .25; } }
+@keyframes heavy-shot {
+  0%, 68%, 90%, 100% { opacity:1; }
+  69%, 78%, 86% { opacity:0; }
+  74%, 82% { opacity:.12; }
+}
+@keyframes twin-charge {
+  0%, 64%, 91%, 100% { opacity:0; }
+  68% { opacity:.32; } 69% { opacity:1; }
+  74% { opacity:.53; } 78% { opacity:.87; }
+  82% { opacity:.58; } 86% { opacity:.75; }
+}
 :root[data-motion="full"] .art[data-art="ion_cannon"] .rest-frame {
   mask-image: radial-gradient(ellipse 33% 44% at 98% 12%, black 51%, transparent 85%);
   animation: ion-shot 6.7s linear infinite;
@@ -857,13 +894,16 @@
   --beam: 9% 15%;
   animation: ion-charge 6.7s linear infinite;
 }
-@keyframes ion-shot { 0%, 13%, 23%, 100% { opacity: 1; } 13.8%, 19% { opacity: 0; } }
-@keyframes ion-charge { 0%, 7%, 25%, 100% { opacity: 0; } 13% { opacity: .5; } 14% { opacity: 1; } 19% { opacity: .45; } }
+@keyframes ion-shot { 0%, 13%, 34%, 100% { opacity:1; } 14%, 29% { opacity:0; } }
+@keyframes ion-charge { 0%, 7%, 36%, 100% { opacity:0; } 13% { opacity:.5; } 14% { opacity:1; } 21% { opacity:.56; } 26% { opacity:.85; } 30% { opacity:.4; } }
 :root[data-motion="full"] .art[data-art="plasma_turret"] .rest-frame {
   mask-image: linear-gradient(90deg, transparent 24%, black 47%);
   animation: plasma-shot var(--cycle) linear infinite;
 }
-@keyframes plasma-shot { 0%, 47%, 58%, 100% { opacity: 1; } 49%, 54% { opacity: 0; } }
+:root[data-motion="full"] .art[data-art="plasma_turret"]::before {
+  animation: plasma-burst var(--cycle) linear infinite;
+}
+@keyframes plasma-shot { 0%, 47%, 63%, 100% { opacity:1; } 48.5%, 57% { opacity:0; } }
 
 .art[data-art="alliance_depot"][data-portrait-light="night"] img {
   filter: brightness(1.62) saturate(.92);

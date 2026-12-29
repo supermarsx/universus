@@ -82,6 +82,20 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
   assert.equal(Math.max(...tracks.filter(track => track.name === 'deck-salvo').map(pulses)), 3);
   for (const track of tracks) assert.ok(pulses(track) <= 3, JSON.stringify(track));
   t.diagnostic(`${portraits.length} portraits and ${tracks.length} animation tracks exercised`);
+  const burst = name => {
+    const {duration,frames} = tracks.find(track => track.name === name);
+    const exposed = frames.filter(([,opacity]) => opacity < .5);
+    return duration * (exposed.at(-1)[0] - exposed[0][0]);
+  };
+  assert.ok(burst('laser-shot') < 250);
+  assert.ok(burst('heavy-shot') > 1200);
+  assert.ok(burst('ion-shot') >= 950);
+  assert.ok(burst('plasma-shot') > 700);
+  for (const name of ['laser-pulse','twin-charge','ion-charge','capacitor','plasma-burst']) {
+    const track = tracks.find(track => track.name === name);
+    assert.ok(track, name);
+    assert.equal(Math.max(...track.frames.map(([,v])=>v)),1,name);
+  }
   // The station holds its primary beam while the impact ripple spreads.
   const shot = await page.js(`(() => {
     const station = document.querySelector('[data-art="deathstar"]');

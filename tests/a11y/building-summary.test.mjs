@@ -45,7 +45,24 @@ test('fields and production stay compact next to long queues on narrow and wide 
       const [fh,ph,wide,used,count,control]=result;
       if(width>=768) assert.ok(await tab.js('document.querySelector(".fields-panel").offsetWidth<=240 && document.querySelector(".production-summary").offsetWidth<=304'));
       if(full) assert.equal(await tab.js('document.querySelector(".fields-panel.is-full .field-hint").innerText'),words['gameplay.buildings.fields_full']);
-      assert.ok(fh<=150&&ph<=275&&wide<=width&&control>=32,lang+' '+result);
+      if(width>=1088) {
+        assert.equal(fh,ph,lang+' adjacent cards');
+        assert.ok(await tab.js(`(() => {
+          const fields=document.querySelector('.fields-panel'), production=document.querySelector('.production-summary');
+          return fields.offsetTop===production.offsetTop && [fields,production].every(card=>card.scrollHeight<=card.clientHeight+1);
+        })()`));
+        assert.ok(await tab.js(`(() => {
+          const fields=document.querySelector('.fields-panel'), production=document.querySelector('.production-summary');
+          const queue=production.previousElementSibling;
+          queue.style.height='auto';
+          production.querySelectorAll('dl > div:not(:first-child)').forEach(item=>item.remove());
+          const height=production.offsetHeight;
+          queue.style.height='650px';
+          return fields.offsetHeight===height && production.offsetHeight===height &&
+            [fields,production].every(card=>card.scrollHeight<=card.clientHeight+1);
+        })()`),lang+' a long queue must not stretch either card');
+      } else assert.ok(fh<=150,lang+' stacked fields height');
+      assert.ok(ph<=275&&wide<=width&&control>=32,lang+' '+result);
       assert.equal(used,full?188:64);
       assert.equal(count,6);
     }
