@@ -50,7 +50,7 @@ pub(super) enum SettingOf<'a> {
 
 /// The right that covers a category. Whoever adds a category decides here who
 /// may change it; until then only holders of the general right can.
-fn category_permission(category: &str) -> Permission {
+pub(super) fn category_permission(category: &str) -> Permission {
     match category {
         "economy" | "resources" | "buildings" | "research" => Permission::GameConfigEconomy,
         "combat" | "defense" | "ships" | "acs" => Permission::GameConfigCombat,

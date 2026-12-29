@@ -25,6 +25,7 @@ impl Database {
             "SELECT jsonb_build_object('id',e.id,'title',e.title,'message',e.message,
               'startsAt',ceil(extract(epoch from e.starts_at))::bigint,
               'endsAt',ceil(extract(epoch from e.ends_at))::bigint,
+              'ruleChanges',event_rule_details(e.universe_id,e.rule_overrides),
               'rewardDm',e.reward_dm,'claimed',EXISTS(
                 SELECT 1 FROM dark_matter_ledger WHERE user_id=p.id
                   AND kind='player_event' AND reference=e.id::text))

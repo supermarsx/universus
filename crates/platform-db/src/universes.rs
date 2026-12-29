@@ -777,6 +777,12 @@ pub(crate) async fn apply_universe_change(
     }
     let (action, before, after) = match change {
         UniverseChange::Season { ladder_id, price } => {
+            if transaction.query_opt(
+                "SELECT 1 FROM event_rule_periods WHERE universe_id=$1 AND ends_at>statement_timestamp() LIMIT 1",
+                &[&id],
+            ).await?.is_some() {
+                return Err(UniverseWriteError::Conflict("Disable scheduled rule events before publishing a season".into()));
+            }
             if current.player_count != 0
                 || !(0..=50000).contains(price)
                 || current.state == UniverseState::Closed
@@ -981,7 +987,7 @@ async fn universe_rows<C: GenericClient + Sync>(
                     paid_boosts_policy(id) AS paid_boosts, season_details(id) AS season,
                     COALESCE((SELECT jsonb_object_agg(parameter_key, effective::jsonb)
                        FROM config_parameters AS p
-                       CROSS JOIN LATERAL (SELECT COALESCE(universes.game_settings ->> p.parameter_key,
+                       CROSS JOIN LATERAL (SELECT COALESCE(active_event_rules(universes.id) ->> p.parameter_key, universes.game_settings ->> p.parameter_key,
                                                           p.current_value) AS effective) AS setting
                        WHERE p.parameter_key = ANY($2) AND p.is_public AND NOT p.is_secret
                          AND p.retired_at IS NULL

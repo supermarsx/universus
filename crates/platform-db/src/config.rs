@@ -15,7 +15,8 @@ mod funding;
 pub(crate) use funding::load as load_funding_settings;
 pub use funding::{FundingLink, FundingSettings};
 mod universe;
-pub(crate) use universe::apply_universe_setting;
+pub use universe::event_eligible;
+pub(crate) use universe::{apply_universe_setting, validate_event_rules};
 
 use crate::cached::Cached;
 use crate::{Database, ExpeditionWeights};
@@ -310,15 +311,20 @@ pub(crate) async fn kept_balance_settings(
 
 /// The question of [`load_balance_settings`], for [`BALANCE_KEYS`]. Whoever asks it
 /// together with others gives the rows to [`balance_settings_of`].
-pub(crate) const BALANCE_SETTINGS: &str = "SELECT parameter_key, data_type,
-            COALESCE(scope.game_settings ->> parameter_key, current_value) AS current_value,
+pub(crate) const BALANCE_SETTINGS: &str = "WITH scope AS MATERIALIZED (
+        SELECT game_settings, active_event_rules(id) AS overrides,
+               game_settings_revision + event_rule_revision(id) AS game_settings_revision
+        FROM universes WHERE id = COALESCE($2::BIGINT, (SELECT universe_id FROM users WHERE id=$3))
+     )
+     SELECT parameter_key, data_type,
+            COALESCE(scope.game_settings ->> parameter_key, current_value) AS base_value,
+            COALESCE(scope.overrides ->> parameter_key, scope.game_settings ->> parameter_key, current_value) AS current_value,
             min_value::TEXT AS min_value, max_value::TEXT AS max_value,
             COALESCE((validation_rules->>'integer')::BOOLEAN, FALSE) AS is_integer,
             (SELECT COALESCE(MAX(change_id), 0)::BIGINT FROM config_change_history)
                 + COALESCE(scope.game_settings_revision, 0) AS revision
      FROM config_parameters
-     LEFT JOIN universes scope ON scope.id = COALESCE($2::BIGINT,
-        (SELECT universe_id FROM users WHERE id = $3))
+     LEFT JOIN scope ON TRUE
      WHERE parameter_key = ANY($1)";
 
 pub(crate) fn balance_settings_of(rows: &[Row]) -> Result<BalanceSettings, SettingsError> {
@@ -1114,7 +1120,7 @@ pub(crate) async fn read_settings<C>(
 where
     C: GenericClient + Sync,
 {
-    Ok(read_effective_settings(client, category, key, None)
+    Ok(read_effective_settings(client, category, key, None, false)
         .await?
         .1)
 }
@@ -1125,12 +1131,19 @@ async fn read_effective_settings<C: GenericClient + Sync>(
     category: Option<&str>,
     key: Option<&str>,
     scope: Option<i64>,
+    with_events: bool,
 ) -> Result<(i64, Vec<SettingRow>), SettingChangeError> {
     let rows = client
         .query(
-            "SELECT setting.parameter_key, category.category_name, setting.parameter_name,
+            "WITH scope AS MATERIALIZED (
+                SELECT id,game_settings,
+                    CASE WHEN $4::boolean THEN active_event_rules(id) END AS overrides,
+                    game_settings_revision + CASE WHEN $4 THEN event_rule_revision(id) ELSE 0 END AS game_settings_revision
+                FROM universes WHERE id=$3
+             )
+             SELECT setting.parameter_key, category.category_name, setting.parameter_name,
                     COALESCE(setting.description, '') AS description, setting.data_type,
-                    COALESCE(u.game_settings ->> setting.parameter_key, setting.current_value) AS current_value,
+                    COALESCE(u.overrides ->> setting.parameter_key, u.game_settings ->> setting.parameter_key, setting.current_value) AS current_value,
                     CASE WHEN u.id IS NULL THEN setting.default_value ELSE setting.current_value END AS default_value,
                     u.game_settings ? setting.parameter_key AS pinned,
                     CASE WHEN u.id IS NOT NULL THEN u.game_settings_revision +
@@ -1141,14 +1154,14 @@ async fn read_effective_settings<C: GenericClient + Sync>(
                     setting.is_public, setting.is_secret
              FROM config_parameters AS setting
              JOIN config_categories AS category USING (category_id)
-             LEFT JOIN universes AS u ON u.id = $3
+             LEFT JOIN scope AS u ON u.id = $3
              WHERE ($3::BIGINT IS NULL OR u.id IS NOT NULL)
                AND ($1::TEXT IS NULL OR category.category_name = $1)
                AND ($2::TEXT IS NULL OR setting.parameter_key = $2)
                AND setting.retired_at IS NULL
              ORDER BY category.sort_order, category.category_name,
                       setting.sort_order, setting.parameter_key",
-            &[&category, &key,&scope],
+            &[&category, &key, &scope, &with_events],
         )
         .await
         .map_err(change_database_error)?;

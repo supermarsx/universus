@@ -66,6 +66,10 @@ fn setting_json(setting: &SettingRow, scope: Option<i64>) -> Value {
         result["universeId"] = json!(id);
         result["globalValue"] = json!(setting.default_value);
         result["inherited"] = json!(!setting.is_modified);
+        result["eventEligible"] = json!(
+            platform_db::event_eligible(&setting.key)
+                && matches!(setting.data_type.as_str(), "boolean" | "number")
+        );
     }
     result
 }

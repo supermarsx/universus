@@ -891,6 +891,20 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
 .chat-trade-bar [data-trade="auto"] { margin-inline-start: auto; }
 .chat-line .chat-listing { display: inline-flex; gap: .3rem; align-items: center; vertical-align: middle; }
 
+.event-changes { margin-block: .55rem; font-size: var(--text-s); }
+.event-changes summary { color: var(--sun); cursor: pointer; }
+.event-changes dl { margin-block: .35rem 0; }
+.event-changes dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .15rem .65rem;
+  padding-block: .25rem;
+  border-block-start: 1px solid var(--line);
+}
+.event-changes dt { color: var(--muted); }
+.event-changes dd { margin: 0; font-variant-numeric: tabular-nums; }
 .player-event { overflow-wrap: anywhere; min-width: 0; }
 .player-event + .player-event { border-top: 1px solid var(--line); margin-block-start: 1rem; padding-block-start: 1rem; }
 .player-event .panel-heading { flex-wrap: wrap; gap: .5rem; }

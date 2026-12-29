@@ -116,6 +116,7 @@
       <header>${icon(item.kind === 'event' ? 'star' : 'info')}<h3 dir="auto">${escapeHtml(title)}</h3>
         ${item.unread ? statusChip(t('social.messages.unread'), 'good') : ''}</header>
       ${copy ? `<p class="feed-copy" dir="auto">${escapeHtml(copy)}</p>` : ''}
+      ${item.ruleChanges ? registrationRules(item) : ''}
       <footer>${launch ? `<span>${escapeHtml(t('public.intro.upcoming'))}</span>` : title !== kind ? `<span>${escapeHtml(kind)}</span>` : ''}
         ${item.startsAt != null ? moment(item.startsAt) : ''}
         ${item.endsAt != null ? `<span>${escapeHtml(launch ? t('public.rules.launch') : t('social.feed.until'))} ${moment(item.endsAt)}</span>` : ''}

@@ -347,7 +347,7 @@ where
 {
     let value = client
         .query_opt(
-            "SELECT COALESCE(u.game_settings ->> p.parameter_key,p.current_value) AS current_value
+            "SELECT COALESCE(active_event_rules(u.id) ->> p.parameter_key,u.game_settings ->> p.parameter_key,p.current_value) AS current_value
              FROM config_parameters p JOIN users a ON a.id=$2 JOIN universes u ON u.id=a.universe_id
              WHERE p.parameter_key=$1 AND p.retired_at IS NULL",
             &[&key, &user_id],

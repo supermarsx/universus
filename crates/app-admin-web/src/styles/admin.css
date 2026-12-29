@@ -81,6 +81,14 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .field-row > strong { grid-column: 1 / -1; }
 .field-row > button { justify-self: end; min-height: 2.5rem; }
 .field-group > button { justify-self: start; }
+#edit-ruleOverrides[hidden] { display: none; }
+#edit-ruleOverrides, .event-rules { min-inline-size: 0; }
+.event-rules, .event-rules label, [data-rule-list], [data-rule] { display: grid; gap: .55rem; overflow-wrap: anywhere; }
+[data-rule-picker] { max-block-size: min(16rem, 32vh); overflow: auto; overscroll-behavior: contain; }
+[data-rule-picker] summary { padding: .45rem; cursor: pointer; }
+[data-rule-picker] button { display: grid; justify-items: start; inline-size: 100%; text-align: start; white-space: normal; margin-block-end: .25rem; }
+[data-rule] { padding: .8rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--deck); }
+[data-rule] code, [data-rule-picker] code { font-size: .85em; white-space: normal; overflow-wrap: anywhere; }
 #edit-playHours, .play-window { min-inline-size: 0; }
 .play-editor, [data-windows], .play-window { display: grid; gap: .75rem; min-inline-size: 0; }
 .play-editor input:not([type="checkbox"]) { display: block; min-inline-size: 0; max-inline-size: 100%; }

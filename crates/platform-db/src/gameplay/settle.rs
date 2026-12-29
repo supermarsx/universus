@@ -10,8 +10,8 @@ use game_economy::{Building, Unit, UnitClass};
 use super::buildings::building_columns;
 use super::effects::{
     active_production_bonuses, current_production_bonuses, production_history_of, BonusSums,
-    ProductionBonuses, ProductionHistory, ProductionRate, TimedBonus, HISTORY_LIMIT, RATE_CHANGES,
-    TIMED_BONUSES,
+    ProductionBonuses, ProductionHistory, ProductionRate, TimedBonus, EVENT_RATES, HISTORY_LIMIT,
+    RATE_CHANGES, TIMED_BONUSES,
 };
 use super::production::Percentages;
 use super::types::{
@@ -1007,7 +1007,7 @@ async fn planet_accrual(
         .unwrap_or_default();
     // A statement that waited for the planet still sees other tables as they
     // were before the wait, so the rest is read by new ones after it.
-    let [planet, owner, settings, changes, bonuses] = transaction
+    let [planet, owner, settings, changes, bonuses, event_rates] = transaction
         .query_together([
             (
                 &format!(
@@ -1064,6 +1064,7 @@ async fn planet_accrual(
             // Read last: a change that the present rates miss must be in the history.
             (RATE_CHANGES, &[&planet_id, &HISTORY_LIMIT]),
             (TIMED_BONUSES, &[&planet_id, &HISTORY_LIMIT]),
+            (EVENT_RATES, &[&planet_id, &HISTORY_LIMIT]),
         ])
         .await
         .map_err(map_write_db_error)?;
@@ -1077,7 +1078,8 @@ async fn planet_accrual(
         .map_err(|error| GameplayWriteError::Retryable(error.to_string()))?;
     let loot_fraction = Some(balance.combat.loot_fraction);
     let economy = balance.economy;
-    let history = production_history_of(&changes, &bonuses)?;
+    let mut history = production_history_of(&changes, &bonuses)?;
+    let expiries = history.apply_events(&event_rates, &settings)?;
     let mut materialized = accrue(
         ResourceAccrualSnapshot {
             percentages: Percentages::read(row)?,
@@ -1116,6 +1118,13 @@ async fn planet_accrual(
         materialized.stop_production();
     }
 
+    // Only the forward queue projection needs this history after settlement.
+    history.changes = expiries;
+    history.bonuses.retain(|bonus| bonus.active);
+    for bonus in &mut history.bonuses {
+        bonus.from_seconds = 0.0;
+        bonus.to_seconds -= row.get::<_, i64>("active_seconds") as f64;
+    }
     Ok((
         LockedPlanet {
             metal: materialized.metal.units,
@@ -1505,6 +1514,92 @@ pub(super) mod tests {
             1_000.0 + 30.0 + 33.0 + 33.0 * 0.5 * 0.5,
         );
         approx(output.metal_per_hour, 63.0);
+    }
+
+    #[test]
+    fn event_rate_masks_underlying_changes_and_reactivation_only_credits_active_time() {
+        use super::super::effects::RatePeriod;
+        let mut history = ProductionHistory::default();
+        history.changes.push(RateChange {
+            rate: ProductionRate::All,
+            at_seconds: 1200.0,
+            before: 1.0,
+            after: 2.0,
+        });
+        let expiry = history
+            .overlay_rate(
+                ProductionRate::All,
+                2.0,
+                [
+                    RatePeriod {
+                        begins: 900.0,
+                        ends: 1800.0,
+                        value: 4.0,
+                        remaining: None,
+                    },
+                    RatePeriod {
+                        begins: 2700.0,
+                        ends: 5400.0,
+                        value: 4.0,
+                        remaining: Some(1800.0),
+                    },
+                ]
+                .into_iter(),
+            )
+            .unwrap();
+        assert_eq!(
+            expiry,
+            RateChange {
+                rate: ProductionRate::All,
+                at_seconds: 1800.0,
+                before: 4.0,
+                after: 2.0,
+            }
+        );
+        let mut snapshot = accrual_snapshot();
+        snapshot.metal_mine = 0;
+        snapshot.settings.all = 4.0;
+        let output = accrue(snapshot, &history).unwrap();
+        approx(
+            exact(output.metal),
+            1000.0 + 30.0 * (1.0 + 4.0 + 2.0 + 4.0) / 4.0,
+        );
+        approx(output.metal_per_hour, 120.0);
+    }
+
+    #[test]
+    fn ended_override_only_affects_its_mine_and_stacks_with_an_officer() {
+        use super::super::effects::RatePeriod;
+        let mut history = ProductionHistory::default();
+        assert!(history
+            .overlay_rate(
+                ProductionRate::Metal,
+                1.0,
+                std::iter::once(RatePeriod {
+                    begins: -3600.0,
+                    ends: 1800.0,
+                    value: 3.0,
+                    remaining: None
+                })
+            )
+            .is_none());
+        history.bonuses.push(TimedBonus {
+            effect: ModifierEffect::Metal,
+            bonus_percent: 50.0,
+            from_seconds: 0.0,
+            to_seconds: 1800.0,
+            active: false,
+        });
+        let mut snapshot = accrual_snapshot();
+        snapshot.solar_plant = 20;
+        let output = accrue(snapshot, &history).unwrap();
+        approx(
+            exact(output.metal),
+            1000.0 + 30.0 + 33.0 * (3.0 * 1.5 + 1.0) / 2.0,
+        );
+        approx(output.metal_per_hour, 63.0);
+        let plain = calculate_resource_materialization(snapshot).unwrap();
+        approx(exact(output.crystal), exact(plain.crystal));
     }
 
     #[test]

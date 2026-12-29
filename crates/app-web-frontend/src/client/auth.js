@@ -676,6 +676,33 @@
       ['vacation.attack_window_minutes', 'window', 'min'],
       ['vacation.max_pending_minutes', 'pending', 'min'],
     ];
+    if (item.ruleChanges) {
+      const extra = [
+        ['gameplay.achievement_points_multiplier', 'event_points', 'x'],
+        ['alliance.creation_cost', 'event_alliance_cost'],
+        ['alliance.max_members', 'event_members'],
+        ['alliance.treasury_daily_deposit', 'event_deposit'],
+        ['alliance.treasury_daily_withdrawal', 'event_withdrawal'],
+        ['marketplace.fee_percent', 'event_fee', 'percent'],
+        ['marketplace.listing_duration_hours', 'event_duration', 'h'],
+        ['marketplace.max_ratio_factor', 'event_ratio', 'x'],
+        ['marketplace.max_open_listings', 'event_open'],
+        ['marketplace.listings_per_hour', 'event_listings']
+      ];
+      const changes = [];
+      for (const [parameter, key, unit] of [...fields, ...extra]) {
+        const pair = item.ruleChanges[parameter];
+        if (!key || !Array.isArray(pair)) continue;
+        const pretty = value => {
+          if (value == null) return '';
+          if (value === 'true' || value === 'false') return amount(key, value === 'true', unit);
+          return Number.isFinite(Number(value)) ? amount(key, Number(value), unit) : '';
+        };
+        const before = pretty(pair[0]), during = pretty(pair[1]);
+        if (during) changes.push(row(key, before && before !== during ? before + ' → ' + during : during));
+      }
+      return changes.length ? `<details class="event-changes"${changes.length <= 3 ? ' open' : ''}><summary>${escapeHtml(label('event_effects'))} (${changes.length})</summary><dl>${changes.join('')}</dl></details>` : '';
+    }
     const conditions = [item.invitationOnly && label('invitation'), item.approvalRequired && label('approval')].filter(Boolean).join(' · ');
     const entry = [
       row('players', number.format(item.playerCount)),

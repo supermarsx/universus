@@ -87,3 +87,56 @@ async fn event_audiences_clocks_and_claims_are_server_enforced() {
         75
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn event_overrides_reach_rules_feed_and_restore_latest_defaults() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let sql = db.client().await;
+    sql.batch_execute(r#"UPDATE universes SET game_settings='{"resources.production_multiplier":"1.5"}' WHERE id=1;
+        INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,rule_overrides)
+        VALUES(1,'Foundry','Faster production',now()-interval '2 seconds',now()+interval '1 hour',0,
+        '{"resources.production_multiplier":"2","buildings.time_multiplier":"0.5","combat.rapid_fire_enabled":"false","gameplay.achievement_points_multiplier":"3"}')"#).await.unwrap();
+    let path = "/api/universe/1";
+    let world = call(&app, "GET", path, &ada, None).await.1;
+    let rules = &world["data"]["rules"];
+    assert_eq!(
+        rules["resources.production_multiplier"].as_f64(),
+        Some(2.0),
+        "{world}"
+    );
+    assert_eq!(rules["combat.rapid_fire_enabled"], false);
+    assert_eq!(rules["buildings.time_multiplier"], 0.5);
+    assert_eq!(
+        sql.query_one("SELECT achievement_points_multiplier($1)::int", &[&ada.id])
+            .await
+            .unwrap()
+            .get::<_, i32>(0),
+        3
+    );
+    for (url, key) in [
+        ("/api/achievements/events", "events"),
+        ("/api/universe-feed", "announcements"),
+    ] {
+        let view = call(&app, "GET", url, &ada, None).await.1;
+        let item = view["data"][key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == "Foundry")
+            .unwrap();
+        assert_eq!(
+            item["ruleChanges"]["resources.production_multiplier"],
+            json!(["1.5", "2"]),
+            "{view}"
+        );
+    }
+    sql.batch_execute(r#"UPDATE universes SET game_settings='{"resources.production_multiplier":"1.25"}' WHERE id=1;
+        UPDATE timed_player_events SET enabled=false WHERE title='Foundry'"#).await.unwrap();
+    let restored = call(&app, "GET", path, &ada, None).await.1;
+    assert_eq!(
+        restored["data"]["rules"]["resources.production_multiplier"],
+        1.25
+    );
+}

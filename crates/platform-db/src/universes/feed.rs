@@ -51,7 +51,7 @@ impl Database {
                     unix_seconds(w.maintenance_started_at) AS maintenance_start,
                     (SELECT jsonb_agg(visible ORDER BY visible.starts DESC,visible.id DESC) FROM (
                         SELECT e.id, e.title, e.message, unix_seconds(e.starts_at) AS starts,
-                               unix_seconds(e.ends_at) AS ends
+                               unix_seconds(e.ends_at) AS ends, event_rule_details(e.universe_id,e.rule_overrides) AS rules
                         {ELIGIBLE} AND e.universe_id=$2 AND e.starts_at<=statement_timestamp()
                         ORDER BY e.starts_at DESC,e.id DESC LIMIT 100
                     ) visible) AS events
@@ -68,12 +68,14 @@ impl Database {
         };
         let universe: i64 = row.get("id");
         let mut items = Vec::new();
+        let events: Option<Value> = row.get("events");
         let mut add = |kind: &str,
                        title: &Value,
                        message: &Value,
                        start: &Value,
                        end: &Value,
-                       version: &Value| {
+                       version: &Value,
+                       changes: Option<&Value>| {
             if kind != "launch"
                 && message.as_str().is_none_or(|s| s.trim().is_empty())
                 && !message.as_object().is_some_and(|m| {
@@ -85,8 +87,12 @@ impl Database {
             }
             let key = json!([universe, kind, title, message, start, end, version]);
             let id = format!("{:x}", Sha256::digest(key.to_string().as_bytes()));
-            items.push(json!({"id":id,"kind":kind,"title":title,"message":message,
-                              "startsAt":start,"endsAt":end}));
+            let mut item = json!({"id":id,"kind":kind,"title":title,"message":message,
+                              "startsAt":start,"endsAt":end});
+            if let Some(changes) = changes {
+                item["ruleChanges"] = changes.clone();
+            }
+            items.push(item);
         };
         let null = Value::Null;
         for notice in row
@@ -102,6 +108,7 @@ impl Database {
                 &notice["startsAt"],
                 &null,
                 &notice["version"],
+                None,
             );
         }
         // Derive notices from public schedules. Moving the date invalidates
@@ -120,9 +127,9 @@ impl Database {
                 &null,
                 &world["launch"],
                 &world["id"],
+                None,
             );
         }
-        let events: Option<Value> = row.get("events");
         for event in events
             .as_ref()
             .and_then(Value::as_array)
@@ -136,6 +143,7 @@ impl Database {
                 &event["starts"],
                 &event["ends"],
                 &event["id"],
+                Some(&event["rules"]),
             );
         }
         if let Some(deadline) = row.get::<_, Option<i64>>("deadline") {
@@ -147,6 +155,7 @@ impl Database {
                 &null,
                 &json!(deadline),
                 &null,
+                None,
             );
         }
         if let Some(message) = row.get::<_, Option<Value>>("maintenance_notice") {
@@ -157,6 +166,7 @@ impl Database {
                 &json!(row.get::<_, Option<i64>>("maintenance_start")),
                 &null,
                 &null,
+                None,
             );
         }
         add(
@@ -166,6 +176,7 @@ impl Database {
             &null,
             &null,
             &null,
+            None,
         );
         let notices: Option<Value> = row.get("notices");
         for notice in notices

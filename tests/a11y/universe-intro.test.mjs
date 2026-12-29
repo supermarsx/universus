@@ -166,3 +166,19 @@ test('signup rules follow the chosen world, scroll inside the dialog and leave t
     assert.ok(await p.until('!document.querySelector("dialog")'));
   }
 });
+
+test('event effects compare public values without exposing private defaults or unknown keys', () => {
+  for (const language of ['en-US','de-DE','es-ES','fr-FR','it-IT','pt-PT']) {
+    const texts = JSON.parse(read('locales/' + language + '/public.json'));
+    const html = intro(language).registrationRules({ ruleChanges: {
+      'resources.production_multiplier':['1','2'], 'buildings.time_multiplier':['1','0.5'],
+      'fleet.acs_enabled':['true','false'], 'marketplace.fee_percent':[null,'5'],
+      'unknown.key':['1','<script>'], 'fleet.speed_multiplier':['1','<img>']
+    }});
+    assert.ok(html.includes('1× → 2×'));
+    assert.ok(html.includes(texts['public.rules.enabled'] + ' → ' + texts['public.rules.disabled']));
+    assert.match(html, /<dd>5%<\/dd>/);
+    assert.doesNotMatch(html, /unknown|script|img|null/);
+    assert.equal((html.match(/<dt>/g) || []).length, 4);
+  }
+});

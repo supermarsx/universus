@@ -34,6 +34,7 @@
         <div class="panel-heading"><h3 dir="auto">${escapeHtml(event.title)}</h3>
           ${statusChip(active ? t('social.events.active') : t('social.events.upcoming'), active ? 'good' : 'info')}</div>
         <p dir="auto">${escapeHtml(event.message)}</p>
+        ${event.ruleChanges ? registrationRules(event) : ''}
         <div class="event-schedule"><span>${momentOf(event.startsAt)} – ${momentOf(event.endsAt)}</span>
           <strong>${escapeHtml(label)} <span data-event-until="${limit}">${escapeHtml(formatDuration(Math.ceil((limit - now) / 1000)))}</span></strong></div>
         ${event.rewardDm > 0 ? `<div class="button-row">${darkMatter(event.rewardDm)}${action}</div>` : ''}

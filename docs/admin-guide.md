@@ -27,6 +27,16 @@ Open **Game → Player notices**, choose a universe and edit its public announce
 
 The feed keeps the latest 100 public announcements, including previous wording after an edit. Clearing the announcement retracts the entire bulletin history. Only publish information intended for every player in that universe. Active event messages are restricted to eligible recipients. Maintenance, merge and signup notices appear while configured.
 
+## Temporary universe rules
+
+Open **Universes → Manage events** for the universe, choose **Player events** and expand **Temporary rules**. Set a start and end, then select up to 32 settings. Choose the entire universe as the audience. Targeted events can offer rewards and messages only.
+
+For a foundry weekend, set production to 2× and construction time to 0.5×. These replace the usual values. A universe with 1.5× production will run at 2× during the event. A separate event may change fleet fuel use at the same time. Two enabled schedules cannot overlap on the same setting.
+
+Players see the changes in the event and announcement feed. Production follows the actual active intervals even for offline players. Existing orders keep their booked prices and durations. Disabling, cancelling or reaching the end restores the latest saved settings, including edits made during the event. Re-enabling a preset resumes it for the remaining time only.
+
+Staff need event and rule management permissions for the affected categories. Published season rules are protected. Structural settings such as map dimensions and linked moon diameter limits stay in permanent configuration.
+
 ## Rewards and seasonal dates
 
 In **Gameplay**, choose the daily check-in amount and the extra season bonus. Players claim on **Achievements** once per UTC date. Set extra dates as a comma-separated list such as `2027-01-01,2027-02-14`. A date inside a season earns the bonus once. Check universe overrides before changing the server default.

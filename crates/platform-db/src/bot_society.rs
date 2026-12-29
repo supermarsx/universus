@@ -15,8 +15,8 @@ impl Database {
     pub async fn bot_society_rules(&self, turn: &BotTurn) -> DbResult<Option<Rules>> {
         let client = self.pool.get().await.map_err(text)?;
         let row = client.query_opt(
-            "SELECT COALESCE(w.game_settings ->> cost.parameter_key, cost.current_value)::BIGINT AS cost,
-                    COALESCE(w.game_settings ->> cap.parameter_key, cap.current_value)::BIGINT AS capacity,
+            "SELECT COALESCE(active_event_rules(w.id) ->> cost.parameter_key,w.game_settings ->> cost.parameter_key, cost.current_value)::BIGINT AS cost,
+                    COALESCE(active_event_rules(w.id) ->> cap.parameter_key,w.game_settings ->> cap.parameter_key, cap.current_value)::BIGINT AS capacity,
                     ARRAY(SELECT action_key FROM bot_turns
                           WHERE user_id = u.id AND kind IN ('alliance_create','alliance_apply',
                                 'alliance_join','alliance_accept')

@@ -527,3 +527,121 @@ async fn achievement_editor_and_atomic_bulk_changes() {
     assert_eq!(result["data"]["achievements"][0]["active"], true);
     assert_eq!(result["data"]["achievements"][1]["active"], true);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timed_event_rules_follow_permissions_and_activation_intervals() {
+    let db = TestDatabase::create().await;
+    let app = app_admin_api::build_router(AppState::new(db.database()));
+    let sql = db.client().await;
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (pilot, _) = sign_in(&db, "Pilot", None).await;
+    let (_, gm) = sign_in(&db, "Master", Some("game_master")).await;
+    let settings = call(
+        &app,
+        "GET /api/admin/settings?universeId=1",
+        &boss,
+        Value::Null,
+    )
+    .await
+    .1;
+    let rows = settings["data"]["settings"].as_array().unwrap();
+    for (key, eligible) in [
+        ("resources.production_multiplier", true),
+        ("navigation.keyboard_enabled", false),
+    ] {
+        assert_eq!(
+            rows.iter().find(|r| r["key"] == key).unwrap()["eventEligible"],
+            eligible
+        );
+    }
+    let create = "POST /api/admin/events";
+    let rules = json!({"resources.production_multiplier":"2"});
+    let end = now() + 3600;
+    let input = |command: &str| {
+        json!({"universeId":1,"title":"Speed","message":"Production boost",
+        "startsAt":end-3602,"endsAt":end,"rewardDm":0,"playerIds":[],
+        "commandId":command,"reason":"Launch celebration","ruleOverrides":rules})
+    };
+    assert_eq!(call(&app, create, &gm, input("event-gm-1")).await.0, 403);
+    for (i, (field, value)) in [
+        (
+            "ruleOverrides",
+            json!({"navigation.keyboard_enabled":"false"}),
+        ),
+        (
+            "ruleOverrides",
+            json!({"resources.production_multiplier":"invalid"}),
+        ),
+        (
+            "ruleOverrides",
+            json!({"resources.production_multiplier":"101"}),
+        ),
+        ("playerIds", json!([pilot])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut bad = input(&format!("event-bad-{i}"));
+        bad[field] = value;
+        let (status, result) = call(&app, create, &boss, bad).await;
+        assert_eq!(status, 400, "{result}");
+    }
+    let (status, result) = call(&app, create, &boss, input("event-rules-a")).await;
+    assert_eq!(status, 200, "{result}");
+    let first = result["data"]["id"].as_i64().unwrap();
+    assert_eq!(result["data"]["ruleOverrides"], rules);
+    assert_eq!(
+        call(&app, create, &boss, input("event-rules-b")).await.0,
+        409
+    );
+    let mut next = input("event-adjacent");
+    next["startsAt"] = json!(end);
+    next["endsAt"] = json!(end + 3600);
+    assert_eq!(call(&app, create, &boss, next).await.0, 200);
+    let mut draft = input("event-draft");
+    draft["enabled"] = json!(false);
+    let (status, result) = call(&app, create, &boss, draft).await;
+    assert_eq!(status, 200, "{result}");
+    let second = result["data"]["id"].as_i64().unwrap();
+    let toggle = |id: i64| format!("POST /api/admin/events/{id}/enabled");
+    let switch = |enabled: bool, i: i32| {
+        json!({"universeId":1,"enabled":enabled,
+        "commandId":format!("event-toggle-{i}"),"reason":"Switch events"})
+    };
+    for (i, (id, enabled, expected, active)) in [
+        (second, true, 409, true),
+        (first, false, 200, false),
+        (second, true, 200, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, result) = call(&app, &toggle(id), &boss, switch(enabled, i as i32)).await;
+        assert_eq!(status, expected, "{result}");
+        let row = sql
+            .query_one(
+                "SELECT active_event_rules(id), game_settings FROM universes WHERE id=1",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            row.get::<_, Value>(0),
+            if active { rules.clone() } else { json!({}) }
+        );
+        assert!(row
+            .get::<_, Value>(1)
+            .get("resources.production_multiplier")
+            .is_none());
+    }
+    let cancel = format!("POST /api/admin/events/{second}/cancel");
+    let request = json!({"universeId":1,"commandId":"event-end-test","reason":"End event"});
+    assert_eq!(call(&app, &cancel, &boss, request).await.0, 200);
+    assert_eq!(
+        sql.query_one("SELECT active_event_rules(1)", &[])
+            .await
+            .unwrap()
+            .get::<_, Value>(0),
+        json!({})
+    );
+}

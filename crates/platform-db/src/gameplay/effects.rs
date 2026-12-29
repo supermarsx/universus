@@ -307,6 +307,128 @@ pub(crate) const TIMED_BONUSES: &str = "SELECT modifier.effect, modifier.bonus_p
                 AND period.ends_at > period.starts_at))
      ORDER BY period.ends_at DESC NULLS FIRST, modifier.id DESC LIMIT $2";
 
+/// Production overrides are replacements, not percentage bonuses. Clip a
+/// migrated planet to the periods in each of its two universes. Ignore
+/// unrelated settings before walking the play calendar.
+pub(crate) const EVENT_RATES: &str = "
+    SELECT rule.key, rule.value::double precision AS value,
+        EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,span.begins))::double precision AS begins,
+        EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,span.ends))::double precision AS ends,
+        CASE WHEN span.ends > statement_timestamp() THEN
+            EXTRACT(epoch FROM play_elapsed(p.universe_id,statement_timestamp(),span.ends))::double precision
+        END AS remaining
+    FROM planets p
+    LEFT JOIN universe_merges m ON m.id=p.merge_id AND m.switched_at > p.last_resource_update
+    JOIN event_rule_periods e ON e.universe_id IN (p.universe_id,m.source_id)
+        AND e.ends_at > p.last_resource_update AND e.starts_at <= statement_timestamp()
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN e.universe_id=p.universe_id THEN greatest(e.starts_at,m.switched_at)
+                    ELSE e.starts_at END AS begins,
+               CASE WHEN e.universe_id=m.source_id THEN least(e.ends_at,m.switched_at)
+                    ELSE e.ends_at END AS ends
+    ) span
+    CROSS JOIN LATERAL jsonb_each_text(e.rule_overrides) rule
+    WHERE p.id=$1 AND span.ends > span.begins
+      AND rule.key IN ('resources.production_multiplier','resources.metal_multiplier',
+                       'resources.crystal_multiplier','resources.deuterium_multiplier')
+    ORDER BY span.begins DESC, e.id DESC LIMIT $2";
+
+#[derive(Clone, Copy)]
+pub(super) struct RatePeriod {
+    pub(super) begins: f64,
+    pub(super) ends: f64,
+    pub(super) value: f64,
+    /// Playable seconds from now to expiry, only for a currently active period.
+    pub(super) remaining: Option<f64>,
+}
+
+impl ProductionHistory {
+    /// Event scheduling excludes overlapping periods for each key. Walk base
+    /// changes once in date order. Changes during an override affect the rate
+    /// restored on expiry, never production inside the override.
+    pub(super) fn overlay_rate(
+        &mut self,
+        rate: ProductionRate,
+        base: f64,
+        periods: impl Iterator<Item = RatePeriod>,
+    ) -> Option<RateChange> {
+        let changes = std::mem::take(&mut self.changes);
+        let mut ordinary = changes
+            .iter()
+            .filter(|c| c.rate == rate)
+            .copied()
+            .peekable();
+        let mut underlying = ordinary.peek().map_or(base, |c| c.before);
+        self.changes
+            .extend(changes.iter().copied().filter(|c| c.rate != rate));
+        let mut expiry = None;
+        for period in periods {
+            while let Some(change) = ordinary.next_if(|c| c.at_seconds <= period.begins) {
+                underlying = change.after;
+                self.changes.push(change);
+            }
+            self.changes.push(RateChange {
+                rate,
+                at_seconds: period.begins,
+                before: underlying,
+                after: period.value,
+            });
+            while let Some(change) = ordinary.next_if(|c| c.at_seconds <= period.ends) {
+                underlying = change.after;
+            }
+            let restore = RateChange {
+                rate,
+                at_seconds: period.ends,
+                before: period.value,
+                after: underlying,
+            };
+            if let Some(remaining) = period.remaining {
+                expiry = Some(RateChange {
+                    at_seconds: remaining,
+                    ..restore
+                });
+            } else {
+                self.changes.push(restore);
+            }
+        }
+        self.changes.extend(ordinary);
+        expiry
+    }
+
+    pub(super) fn apply_events(
+        &mut self,
+        events: &[Row],
+        settings: &[Row],
+    ) -> Result<Vec<RateChange>, GameplayWriteError> {
+        let mut by_key = BTreeMap::<String, Vec<RatePeriod>>::new();
+        for row in events.iter().rev() {
+            by_key.entry(row.get("key")).or_default().push(RatePeriod {
+                begins: row.get("begins"),
+                ends: row.get("ends"),
+                value: row.get("value"),
+                remaining: row.get("remaining"),
+            });
+        }
+        let mut expiries = Vec::new();
+        for (key, periods) in by_key {
+            let rate = ProductionRate::parse(&key).ok_or_else(|| {
+                GameplayWriteError::Database(format!("unknown event rate: {key}"))
+            })?;
+            let base = settings
+                .iter()
+                .find(|row| row.get::<_, &str>("parameter_key") == key)
+                .and_then(|row| row.get::<_, &str>("base_value").trim().parse::<f64>().ok())
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| GameplayWriteError::Database(format!("invalid base rate: {key}")))?;
+            if let Some(expiry) = self.overlay_rate(rate, base, periods.into_iter()) {
+                expiries.push(expiry);
+            }
+        }
+        expiries.sort_by(|a, b| a.at_seconds.total_cmp(&b.at_seconds));
+        Ok(expiries)
+    }
+}
+
 /// What [`RATE_CHANGES`] and [`TIMED_BONUSES`] have found.
 pub(crate) fn production_history_of(
     rows: &[Row],

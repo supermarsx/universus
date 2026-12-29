@@ -409,6 +409,13 @@ async fn create_event(
             body,
             |input: platform_db::TimedPlayerEvent| {
                 check_event_scope(&staff, input.universe_id)?;
+                if input
+                    .rule_overrides
+                    .as_ref()
+                    .is_some_and(|rules| !rules.is_empty())
+                {
+                    check_universe(&staff, Permission::GameConfig, input.universe_id)?;
+                }
                 Ok(StaffChange::Reward(GameRewardChange::CreateEvent(input)))
             },
         )

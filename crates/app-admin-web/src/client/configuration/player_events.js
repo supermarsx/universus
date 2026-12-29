@@ -22,7 +22,113 @@
     return now >= event.startsAt ? 'running' : 'scheduled';
   }
 
-  function playerEventEditor(universe) {
+  function eligibleEventRules(universeId, { settings = [], categories = [] }) {
+    return settings.filter(item => item.eventEligible === true && !item.secret && Number(item.universeId) === universeId && mayChangeSetting(item))
+      .map(item => ({ ...item, group: categories.find(c => c.category === item.category)?.displayName || item.category }));
+  }
+
+  function eventRuleSummary(overrides, rules = []) {
+    return Object.entries(overrides || {}).map(([key, value]) => {
+      const rule = rules.find(item => item.key === key);
+      return rule ? `${rule.name} · ${settingValue(rule, rule.value)} → ${settingValue(rule, value)}` : `${key} → ${value}`;
+    }).join('\n');
+  }
+
+  function eventRuleConflict(events, overrides, start, end) {
+    return events.find(event => event.enabled !== false && !event.cancelled && event.startsAt < end && event.endsAt > Math.max(start, playerEventNow()) &&
+      Object.keys(overrides).some(key => Object.hasOwn(event.ruleOverrides || {}, key)));
+  }
+
+  function checkEventRules(rules, overrides) {
+    if (Object.keys(overrides).length > 32) return t('configuration.timed.rules_hint');
+    for (const [key, value] of Object.entries(overrides)) {
+      const rule = rules.find(item => item.key === key);
+      if (!rule || typeof value !== 'string') return t('configuration.field.refused');
+      const field = settingField(rule);
+      if (field.options && !field.options.some(([option]) => value === option)) return rule.name + ' · ' + t('configuration.field.refused');
+      const error = field.check?.(value);
+      if (error) return rule.name + ' · ' + error;
+    }
+    return '';
+  }
+
+  FIELD_TYPES.eventRules = {
+    group: true,
+    input: () => `<div class="event-rules">
+      <label>${escapeHtml(t('configuration.settings.find'))}<input type="search" data-rule-search autocomplete="off"></label>
+      <div data-rule-picker></div><div data-rule-list></div></div>`,
+    read: (field, node) => node.hidden ? {} : Object.fromEntries($$('[data-rule]', node).map(row => {
+      const rule = field.rules[Number(row.dataset.rule)];
+      const input = $('input,select,textarea', row);
+      return [rule.key, input.value.trim()];
+    })),
+    problem: ({ rules, events }, node, overrides) => {
+      const problem = checkEventRules(rules, overrides);
+      if (problem || !Object.keys(overrides).length || !$('#edit-enabled').checked) return problem;
+      const start = $('#edit-when').value === 'later' ? FIELD_TYPES.eventUtc.read({}, $('#edit-startsAt')) : playerEventNow();
+      const duration = $('#edit-duration').value;
+      const end = start + Number(duration === 'custom' ? $('#edit-minutes').value : duration) * 60;
+      const conflict = eventRuleConflict(events, overrides, start, end);
+      return conflict ? t('shell.error.event_rule_overlap') + ' · ' + conflict.title : '';
+    },
+    show: ({ rules }, value) => eventRuleSummary(value, rules) || t('configuration.none')
+  };
+
+  function wireEventRules(dialog, rules) {
+    const node = $('#edit-ruleOverrides', dialog);
+    const audience = $('#edit-audience', dialog);
+    const scope = () => { node.hidden = audience.value !== 'all'; };
+    audience.addEventListener('change', scope);
+    scope();
+    const search = $('[data-rule-search]', node);
+    const picker = $('[data-rule-picker]', node);
+    const list = $('[data-rule-list]', node);
+    const refresh = () => {
+      const selected = new Set($$('[data-rule]', list).map(row => Number(row.dataset.rule)));
+      const query = search.value.toLowerCase().trim();
+      const groups = new Map();
+      rules.forEach((rule, index) => {
+        if (selected.has(index) || ![rule.name, rule.key, rule.group, rule.description].join(' ').toLowerCase().includes(query)) return;
+        if (!groups.has(rule.group)) groups.set(rule.group, []);
+        groups.get(rule.group).push(`<button type="button" class="secondary compact-button" data-pick-rule="${index}">+ ${escapeHtml(rule.name)} · ${escapeHtml(settingValue(rule, rule.value))}<code>${escapeHtml(rule.key)}</code></button>`);
+      });
+      picker.innerHTML = selected.size >= 32 ? escapeHtml(t('configuration.timed.rules_hint')) :
+        [...groups].map(([group, buttons]) => `<details${query ? ' open' : ''}><summary>${escapeHtml(group)} (${buttons.length})</summary>${buttons.join('')}</details>`).join('') || escapeHtml(t('configuration.settings.no_matches'));
+    };
+    search.addEventListener('input', refresh);
+    search.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); $('[data-pick-rule]', picker)?.click(); }
+    });
+    node.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.hasAttribute('data-pick-rule')) {
+        const index = Number(button.dataset.pickRule);
+        const rule = rules[index];
+        const field = settingField(rule);
+        const presets = rule.dataType === 'number' && rule.key.includes('multiplier') ? [1.5, 2, 3, 5]
+          .filter(value => !field.check(String(value)))
+          .map(value => `<button type="button" class="secondary compact-button" data-set-rule="${value}">${escapeHtml(settingValue(rule, value))}×</button>`).join('') : '';
+        const label = `${rule.name} · ${t('configuration.timed.current')} ${settingValue(rule, rule.value)} → ${t('configuration.timed.temporary')}`;
+        list.insertAdjacentHTML('beforeend', `<div data-rule="${index}"><code>${escapeHtml(rule.key)}</code>
+          ${fieldHtml({ ...field, label, hint: [rule.description, field.hint].filter(Boolean).join(' ') }, rule.value, 'event-' + index)}
+          <div class="button-row">${presets}<button type="button" class="secondary compact-button" data-drop-rule>${escapeHtml(t('configuration.field.remove_row'))}</button></div></div>`);
+        refresh();
+        $('input,select,textarea', list.lastElementChild).focus();
+      } else if (button.hasAttribute('data-drop-rule')) {
+        button.closest('[data-rule]').remove();
+        refresh();
+        search.focus();
+      } else if (button.hasAttribute('data-set-rule')) {
+        const input = $('input', button.closest('[data-rule]'));
+        input.value = button.dataset.setRule;
+        input.focus();
+      }
+    });
+    refresh();
+  }
+
+  function playerEventEditor(universe, rules = [], events = []) {
     const universeId = Number(universe.id);
     // A retry after a network error must keep the original start and command.
     let submitted;
@@ -43,13 +149,16 @@
         { name: 'audience', label: t('configuration.timed.audience'), type: 'choice', options: [['all', t('configuration.timed.all')], ['ids', t('configuration.timed.ids')]] },
         { name: 'playerIds', label: t('configuration.timed.ids'), type: 'area', max: 1400, onlyIf: ['audience', 'ids'],
           hint: t('configuration.timed.id_hint'), check: text => playerEventIds(text) ? '' : t('configuration.timed.id_hint') },
+        ...(rules.length ? [{ name: 'ruleOverrides', label: t('configuration.timed.rules'), type: 'eventRules',
+          hint: t('configuration.timed.rules_hint'), rules, events }] : []),
         { name: 'rewardDm', label: t('people.dark_matter'), type: 'whole', min: 0, max: 1000, hint: t('configuration.timed.reward') }
       ],
       values: { enabled: true, when: 'now', duration: 1440, rewardDm: 0 },
+      wire: rules.length ? dialog => wireEventRules(dialog, rules) : null,
       preview: values => {
         submitted = null;
-        const end = values.startsAt && eventUtc(values.startsAt + (values.minutes || values.duration) * 60);
-        return end ? `<p>${escapeHtml(t('configuration.ends'))} ${escapeHtml(end)}</p>` : '';
+        const end = eventUtc((values.startsAt || playerEventNow()) + (values.duration === 'custom' ? values.minutes : values.duration) * 60);
+        return `<p>${escapeHtml(t('configuration.ends'))} ${escapeHtml(end)}</p>`;
       },
       request: values => {
         const { title, message, rewardDm, duration, minutes, audience, playerIds } = values;
@@ -57,7 +166,14 @@
         const endsAt = startsAt + (duration === 'custom' ? minutes : duration) * 60;
         const ids = audience === 'ids' ? playerEventIds(playerIds) : audience === 'all' ? [] : null;
         if (!ids) throw new Error(t('configuration.timed.id_hint'));
-        submitted ||= { universeId, title, message, startsAt, endsAt, rewardDm, playerIds: ids, enabled: values.enabled !== false };
+        const overrides = values.ruleOverrides || {};
+        const hasRules = Object.keys(overrides).length > 0;
+        if (hasRules && ids.length) throw new Error(t('configuration.timed.rules_hint'));
+        const problem = checkEventRules(rules, overrides);
+        if (problem) throw new Error(problem);
+        if (hasRules && !submitted && values.enabled !== false && eventRuleConflict(events, overrides, startsAt, endsAt)) throw new Error(t('shell.error.event_rule_overlap'));
+        submitted ||= { universeId, title, message, startsAt, endsAt, rewardDm, playerIds: ids, enabled: values.enabled !== false,
+          ...(hasRules ? { ruleOverrides: overrides } : {}) };
         return { path: '/api/admin/events', body: submitted };
       }
     };
@@ -78,6 +194,7 @@
       const toggleLabel = event => t(event.enabled === false ? 'configuration.timed.enable' : 'configuration.timed.disable');
       const cancellable = event => !event.cancelled && event.endsAt > playerEventNow();
       const heading = `${t('configuration.timed.title')} · ${universe.name} #${universeId}`;
+      const ruleRows = event => eventRuleSummary(event.ruleOverrides) ? [[t('configuration.timed.rules'), '', eventRuleSummary(event.ruleOverrides)]] : [];
       const audience = event => event.playerIds.length ? event.playerIds.join(', ') : t('configuration.timed.all');
       target.innerHTML = section(heading, dataTable({
         caption: heading, rows: events, empty: t('configuration.timed.empty'), columns: [
@@ -85,6 +202,10 @@
           { label: t('configuration.payments.state'), html: event => statusChip(state(event), SEASON_TONES[playerEventState(event)]) },
           { label: t('configuration.shop.period') + ' (UTC)', html: event => `${eventUtc(event.startsAt)}<span class="row-note">${eventUtc(event.endsAt)}</span>` },
           { label: t('configuration.timed.audience'), html: event => event.playerIds.length ? `<details><summary>${escapeHtml(t('configuration.timed.ids'))} (${event.playerIds.length})</summary><span class="long-text">${escapeHtml(audience(event))}</span></details>` : escapeHtml(audience(event)) },
+          { label: t('configuration.timed.rules'), html: event => {
+            const summary = eventRuleSummary(event.ruleOverrides);
+            return summary ? `<details class="long-text"><summary>${escapeHtml(t('configuration.timed.rules'))} (${Object.keys(event.ruleOverrides).length})</summary><p>${escapeHtml(summary)}</p></details>` : '–';
+          } },
           { label: t('people.dark_matter'), value: event => formatNumber(event.rewardDm), number: true },
           { label: t('configuration.timed.claims'), value: event => formatNumber(event.claims), number: true },
           { label: t('configuration.actions'), html: event => cancellable(event) ? actions(actButton('toggle-event', event.id, toggleLabel(event), event.title), actButton('cancel-event', event.id, t('configuration.timed.cancel'), event.title, 'danger')) : '-' }
@@ -95,18 +216,28 @@
       });
       wireActions(target, {
         'refresh-events': reload,
-        'new-event': () => changeSomething({ ...options, ...playerEventEditor(universe) }),
+        'new-event': async () => {
+          let rules = [];
+          if (can('game:config')) {
+            try { rules = eligibleEventRules(universeId, await readSettings({ universeId })); }
+            catch (error) { notify({ tone: 'warn', text: error.message }); }
+          }
+          return changeSomething({ ...options, ...playerEventEditor(universe, rules, events) });
+        },
         'toggle-event': id => {
           const event = events.find(item => String(item.id) === id);
           if (!event || !cancellable(event)) return reload();
           const enabled = event.enabled === false;
+          if (enabled && eventRuleConflict(events, event.ruleOverrides || {}, event.startsAt, event.endsAt)) {
+            return notify({ tone: 'warn', text: t('shell.error.event_rule_overlap') });
+          }
           return changeSomething({
             ...options, title: `${toggleLabel(event)} · ${universe.name} #${universeId} · ${event.title} #${event.id}`,
             text: t('configuration.timed.toggle_hint'), confirm: toggleLabel(event),
             rows: [[t('configuration.payments.state'), state(event), state({ ...event, enabled })],
               [t('configuration.timed.audience'), '', audience(event)],
               [t('people.dark_matter'), '', formatNumber(event.rewardDm)],
-              [t('configuration.ends'), '', eventUtc(event.endsAt)]],
+              [t('configuration.ends'), '', eventUtc(event.endsAt)], ...ruleRows(event)],
             request: () => ({ path: `/api/admin/events/${event.id}/enabled`, body: { universeId, enabled } })
           });
         },
@@ -116,7 +247,7 @@
           return changeSomething({
             ...options, title: `${t('configuration.timed.cancel')} · ${universe.name} #${universeId} · ${event.title} #${event.id}`,
             text: t('configuration.timed.stop'), danger: true, confirm: t('configuration.timed.cancel'),
-            rows: [[t('configuration.payments.state'), state(event), t('configuration.seasons.state.cancelled')]],
+            rows: [[t('configuration.payments.state'), state(event), t('configuration.seasons.state.cancelled')], ...ruleRows(event)],
             request: () => ({ path: `/api/admin/events/${event.id}/cancel`, body: { universeId } })
           });
         }

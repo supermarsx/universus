@@ -15,6 +15,8 @@ pub struct TimedPlayerEvent {
     pub ends_at: i64,
     pub reward_dm: i32,
     pub player_ids: Vec<i32>,
+    #[serde(default)]
+    pub rule_overrides: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default = "published")]
     pub enabled: bool,
 }
@@ -57,6 +59,65 @@ async fn authorize(work: &Work<'_>, universe_id: i64) -> Result<(), StaffError> 
     Ok(())
 }
 
+/// The settings writer lock taken by validate_event_rules lasts through the
+/// insert/update. Two concurrent activations cannot both reserve the same key.
+async fn check_rules(
+    work: &Work<'_>,
+    universe_id: i64,
+    rules: &Value,
+    schedule: Option<(i64, i64)>,
+    validate_values: bool,
+) -> Result<Value, StaffError> {
+    let (normalized, categories) =
+        crate::config::validate_event_rules(work.transaction, universe_id, rules, validate_values)
+            .await?;
+    if categories.is_empty() {
+        return Ok(normalized);
+    }
+    let mut permissions = vec!["game:config"];
+    for category in categories {
+        let permission = super::settings::category_permission(&category).as_str();
+        if !permissions.contains(&permission) {
+            permissions.push(permission);
+        }
+    }
+    let staff: Vec<_> = std::iter::once(work.staff_id)
+        .chain(work.approved_by)
+        .collect();
+    let allowed: bool = work
+        .transaction
+        .query_one(
+            "SELECT NOT EXISTS (
+            SELECT 1 FROM unnest($1::int[]) AS actor CROSS JOIN unnest($2::text[]) AS permission
+            WHERE staff_can(actor,$3,permission) IS NOT TRUE
+         )",
+            &[&staff, &permissions, &universe_id],
+        )
+        .await?
+        .get(0);
+    if !allowed {
+        return Err(StaffError::PermissionDenied);
+    }
+    if let Some((start, end)) = schedule {
+        let conflict: bool = work
+            .transaction
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM timed_player_events AS event
+              WHERE universe_id=$1 AND enabled AND cancelled_at IS NULL
+              AND starts_at < to_timestamp($3::bigint) AND ends_at > to_timestamp($2::bigint)
+              AND ends_at > clock_timestamp()
+              AND rule_overrides ?| ARRAY(SELECT jsonb_object_keys($4::jsonb)))",
+                &[&universe_id, &start, &end, &normalized],
+            )
+            .await?
+            .get(0);
+        if conflict {
+            return Err(StaffError::Conflict("event_rule_overlap"));
+        }
+    }
+    Ok(normalized)
+}
+
 impl TimedPlayerEvent {
     pub(super) async fn amount(&self, work: &Work<'_>) -> Result<Option<Amount>, StaffError> {
         let now: i64 = work
@@ -93,19 +154,34 @@ impl TimedPlayerEvent {
         {
             return Err(StaffError::Invalid("input"));
         }
+        let rules = self
+            .rule_overrides
+            .as_ref()
+            .map_or_else(|| json!({}), |rules| json!(rules));
+        if !self.player_ids.is_empty() && rules.as_object().is_some_and(|r| !r.is_empty()) {
+            return Err(StaffError::Invalid("input"));
+        }
+        let rules = check_rules(
+            work,
+            self.universe_id,
+            &rules,
+            self.enabled.then_some((self.starts_at, self.ends_at)),
+            true,
+        )
+        .await?;
         validate_audience(work, self.universe_id, &self.player_ids, self.reward_dm).await?;
         // A grant can wait for approval beyond its start, but never past its end.
         let id:i32=work.transaction.query_opt(
-            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by,enabled)
-             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9,$10
+            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by,enabled,rule_overrides)
+             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9,$10,$11
              FROM universes WHERE id=$1 AND unix_seconds(now()) < $5::BIGINT RETURNING id",
-            &[&self.universe_id,&title,&message,&self.starts_at,&self.ends_at,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by,&self.enabled])
+            &[&self.universe_id,&title,&message,&self.starts_at,&self.ends_at,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by,&self.enabled,&rules])
             .await?.ok_or(StaffError::Conflict("state_changed"))?.get(0);
         Ok(Done::new(
             Value::Null,
             json!({"id":id,"universeId":self.universe_id,
             "title":title,"message":message,"startsAt":self.starts_at,"endsAt":self.ends_at,
-            "rewardDm":self.reward_dm,"playerIds":self.player_ids,"enabled":self.enabled,"cancelled":false,"claims":0}),
+            "rewardDm":self.reward_dm,"playerIds":self.player_ids,"ruleOverrides":rules,"enabled":self.enabled,"cancelled":false,"claims":0}),
         ))
     }
 }
@@ -171,7 +247,7 @@ pub(super) async fn set_enabled(
 ) -> Result<Done, StaffError> {
     authorize(work, universe_id).await?;
     let row = work.transaction.query_opt(
-        "SELECT revision,player_ids,reward_dm,title,unix_seconds(starts_at),unix_seconds(ends_at)
+        "SELECT revision,player_ids,reward_dm,title,unix_seconds(starts_at),unix_seconds(ends_at),rule_overrides
          FROM timed_player_events WHERE universe_id=$1 AND id=$2 AND enabled<>$3
          AND cancelled_at IS NULL AND ends_at>clock_timestamp()",
         &[&universe_id,&id,&enabled]).await?.ok_or(StaffError::Conflict("state_changed"))?;
@@ -181,6 +257,21 @@ pub(super) async fn set_enabled(
     }
     let players: Vec<i32> = row.get(1);
     let reward: i32 = row.get(2);
+    let rules: Value = row.get(6);
+    if enabled && !players.is_empty() && rules.as_object().is_some_and(|r| !r.is_empty()) {
+        return Err(StaffError::Invalid("input"));
+    }
+    let checked = check_rules(
+        work,
+        universe_id,
+        &rules,
+        enabled.then_some((row.get(4), row.get(5))),
+        enabled,
+    )
+    .await?;
+    if enabled && checked != rules {
+        return Err(StaffError::Conflict("state_changed"));
+    }
     let mut actors = Vec::new();
     if enabled {
         validate_audience(work, universe_id, &players, reward).await?;
@@ -204,15 +295,20 @@ pub(super) async fn set_enabled(
         return Err(StaffError::Conflict("state_changed"));
     }
     Ok(Done::new(
-        json!({"id":id,"enabled":!enabled,"revision":revision}),
+        json!({"id":id,"enabled":!enabled,"revision":revision,"ruleOverrides":rules}),
         json!({"id":id,"universeId":universe_id,"enabled":enabled,"revision":revision+1,
             "title":row.get::<_,String>(3),"startsAt":row.get::<_,i64>(4),"endsAt":row.get::<_,i64>(5),
-            "rewardDm":reward,"playerIds":players}),
+            "rewardDm":reward,"playerIds":players,"ruleOverrides":rules}),
     ))
 }
 
 pub(super) async fn cancel(work: &Work<'_>, universe_id: i64, id: i32) -> Result<Done, StaffError> {
     authorize(work, universe_id).await?;
+    let rules:Value=work.transaction.query_opt(
+        "SELECT rule_overrides FROM timed_player_events WHERE universe_id=$1 AND id=$2 AND cancelled_at IS NULL AND ends_at>clock_timestamp()",
+        &[&universe_id,&id],
+    ).await?.ok_or(StaffError::Conflict("state_changed"))?.get(0);
+    check_rules(work, universe_id, &rules, None, false).await?;
     if work
         .transaction
         .execute(
@@ -226,8 +322,8 @@ pub(super) async fn cancel(work: &Work<'_>, universe_id: i64, id: i32) -> Result
         return Err(StaffError::Conflict("state_changed"));
     }
     Ok(Done::new(
-        json!({"id":id,"cancelled":false}),
-        json!({"id":id,"universeId":universe_id,"cancelled":true}),
+        json!({"id":id,"ruleOverrides":rules,"cancelled":false}),
+        json!({"id":id,"universeId":universe_id,"ruleOverrides":rules,"cancelled":true}),
     ))
 }
 
@@ -237,7 +333,7 @@ impl Database {
         let rows=client.query(
             "SELECT jsonb_build_object('id',id,'universeId',universe_id,'title',title,
                  'message',message,'startsAt',unix_seconds(starts_at),'endsAt',unix_seconds(ends_at),
-                 'rewardDm',reward_dm,'playerIds',player_ids,'enabled',enabled,'cancelled',cancelled_at IS NOT NULL,
+                 'rewardDm',reward_dm,'playerIds',player_ids,'ruleOverrides',rule_overrides,'enabled',enabled,'cancelled',cancelled_at IS NOT NULL,
                  'claims',(SELECT count(*) FROM dark_matter_ledger WHERE kind='player_event' AND reference=e.id::TEXT))
              FROM timed_player_events e WHERE universe_id=$1 ORDER BY starts_at DESC,id DESC",
             &[&universe_id]).await?;

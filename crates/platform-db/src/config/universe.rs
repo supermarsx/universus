@@ -66,11 +66,128 @@ fn keys() -> Vec<&'static str> {
         .collect()
 }
 
+/// Only balance rules read through the event-aware resolver can be scheduled.
+/// Geometry and the coupled diameter bounds stay permanent. One isolated
+/// event ending must never invalidate a second ongoing event.
+pub fn event_eligible(key: &str) -> bool {
+    (super::BALANCE_KEYS.contains(&key)
+        && !key.starts_with("universe.")
+        && !matches!(
+            key,
+            "fleet.expedition_outcomes"
+                | "moon.min_diameter"
+                | "moon.max_diameter"
+                | "moon.base_diameter"
+        ))
+        || matches!(
+            key,
+            "gameplay.achievement_points_multiplier"
+                | "alliance.creation_cost"
+                | "alliance.max_members"
+                | "alliance.treasury_daily_deposit"
+                | "alliance.treasury_daily_withdrawal"
+                | "marketplace.fee_percent"
+                | "marketplace.listing_duration_hours"
+                | "marketplace.max_ratio_factor"
+                | "marketplace.max_open_listings"
+                | "marketplace.listings_per_hour"
+        )
+}
+
+/// Serialize scheduling against global/scoped edits and season publication.
+/// Stopping an event still needs its category permissions, but remains possible
+/// even after a later change to a setting's bounds or eligibility.
+pub(crate) async fn validate_event_rules(
+    transaction: &Transaction<'_>,
+    id: i64,
+    rules: &Value,
+    validate_values: bool,
+) -> Result<(Value, Vec<String>), StaffError> {
+    let rules = rules.as_object().ok_or(StaffError::Invalid("input"))?;
+    if rules.is_empty() {
+        return Ok((json!({}), Vec::new()));
+    }
+    if rules.len() > 32 {
+        return Err(StaffError::Invalid("input"));
+    }
+    transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended('universus:settings', 0))",
+            &[],
+        )
+        .await?;
+    let world = transaction
+        .query_opt(
+            "SELECT season_id IS NOT NULL FROM universes WHERE id=$1 FOR UPDATE",
+            &[&id],
+        )
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    if validate_values && world.get::<_, bool>(0) {
+        return Err(StaffError::Conflict("season_rules_locked"));
+    }
+    let names: Vec<_> = rules.keys().collect();
+    let rows=transaction.query(
+        "SELECT parameter_key, category_name, data_type, min_value::text AS min_value, max_value::text AS max_value,
+                COALESCE((validation_rules->>'integer')::boolean,FALSE) AS is_integer,
+                COALESCE(is_editable,TRUE) AND NOT is_secret AND retired_at IS NULL AS editable
+         FROM config_parameters JOIN config_categories USING (category_id)
+         WHERE parameter_key = ANY($1)", &[&names]).await?;
+    if rows.len() != rules.len() {
+        return Err(StaffError::Invalid("setting_not_scoped"));
+    }
+    let mut normalized = json!({});
+    let mut categories = Vec::new();
+    for row in rows {
+        let key: &str = row.get("parameter_key");
+        categories.push(row.get("category_name"));
+        if !validate_values {
+            continue;
+        }
+        if !event_eligible(key)
+            || !row.get::<_, bool>("editable")
+            || !matches!(row.get::<_, &str>("data_type"), "boolean" | "number")
+        {
+            return Err(StaffError::Invalid("setting_not_scoped"));
+        }
+        let raw = rules[key]
+            .as_str()
+            .ok_or(StaffError::Invalid("value_not_accepted"))?;
+        let accepted = SettingRule::from_row(&row)
+            .and_then(|rule| rule.accept(raw))
+            .map_err(SettingChangeError::Invalid)?;
+        normalized[key] = Value::String(accepted);
+    }
+    if validate_values {
+        let rows = transaction
+            .query(
+                super::BALANCE_SETTINGS,
+                &[&super::BALANCE_KEYS, &Some(id), &None::<i32>],
+            )
+            .await?;
+        let mut values = std::collections::BTreeMap::new();
+        for row in rows {
+            let key: String = row.get("parameter_key");
+            let value = normalized[&key]
+                .as_str()
+                .unwrap_or_else(|| row.get::<_, &str>("base_value"));
+            let accepted = SettingRule::from_row(&row)
+                .and_then(|rule| rule.accept(value))
+                .map_err(SettingChangeError::Invalid)?;
+            values.insert(key, accepted);
+        }
+        super::BalanceValues(values)
+            .build(0)
+            .map_err(|_| StaffError::Invalid("value_not_accepted"))?;
+    }
+    Ok((normalized, categories))
+}
+
 impl Database {
     /// As in the platform editor, except the default is the live platform value.
     pub async fn universe_settings(&self, id: i64) -> Result<Vec<SettingRow>, SettingChangeError> {
         let client = self.pool.get().await.map_err(change_database_error)?;
-        let (_, mut rows) = read_effective_settings(&**client, None, None, Some(id)).await?;
+        let (_, mut rows) = read_effective_settings(&**client, None, None, Some(id), false).await?;
         let allowed = keys();
         rows.retain(|row| row.is_editable && !row.is_secret && allowed.contains(&row.key.as_str()));
         Ok(rows)
@@ -82,7 +199,8 @@ impl Database {
         id: i64,
     ) -> Result<(i64, Vec<SettingRow>), SettingChangeError> {
         let client = self.pool.get().await.map_err(change_database_error)?;
-        let (revision, mut rows) = read_effective_settings(&**client, None, None, Some(id)).await?;
+        let (revision, mut rows) =
+            read_effective_settings(&**client, None, None, Some(id), true).await?;
         rows.retain(|row| row.is_public && !row.is_secret);
         Ok((revision, rows))
     }

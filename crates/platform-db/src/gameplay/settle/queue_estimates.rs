@@ -66,7 +66,6 @@ impl Projection {
     }
 
     fn advance(&mut self, building: Building, level: i32, seconds: i64) -> DbResult<()> {
-        self.elapsed = self.elapsed.saturating_add(seconds);
         if let Some(mut snapshot) = self.planet {
             // Start the interval after the purchase. Preserve fractional units
             // and let the normal settlement split it at fuel and bonus expiry.
@@ -77,7 +76,18 @@ impl Projection {
             for bonus in &mut self.history.bonuses {
                 bonus.active = bonus.to_seconds > snapshot.elapsed_seconds;
             }
+            // Only apply expiries reached in this interval. Subsequent
+            // queue entries inherit the effective rate at its completion.
+            let reached = self
+                .history
+                .changes
+                .partition_point(|c| c.at_seconds <= snapshot.elapsed_seconds);
+            let mut pending = self.history.changes.split_off(reached);
             let result = accrue(snapshot, &self.history)?;
+            for change in &mut pending {
+                change.at_seconds -= snapshot.elapsed_seconds;
+            }
+            self.history.changes = pending;
             self.history.bonuses.retain(|bonus| bonus.active);
             for bonus in &mut self.history.bonuses {
                 bonus.to_seconds -= snapshot.elapsed_seconds;
@@ -100,6 +110,7 @@ impl Projection {
         cost: EstimatedStock,
         energy: i64,
         seconds: i64,
+        active_seconds: i64,
     ) -> DbResult<QueueResourceEstimate> {
         let building = Building::parse(&order.item_type).map_err(|e| e.to_string())?;
         let mut result = QueueResourceEstimate {
@@ -145,7 +156,12 @@ impl Projection {
             }
             result.after = Some(self.stock);
         }
-        self.advance(building, order.target_level.unwrap_or_default(), seconds)?;
+        self.elapsed = self.elapsed.saturating_add(seconds);
+        self.advance(
+            building,
+            order.target_level.unwrap_or_default(),
+            active_seconds,
+        )?;
         result.completion = Some(self.stock);
         result.finishes_in_seconds = Some(self.elapsed);
         Ok(result)
@@ -189,7 +205,12 @@ impl Database {
             .await
             .map_err(|e| e.to_string())?;
         let sql = match site {
-            Site::Planet(_) => "SELECT id FROM planets WHERE id = $1 AND user_id = $2",
+            Site::Planet(_) => "SELECT p.id, CASE WHEN u.play_hours->>'pauseGameplay'='true' THEN
+                (SELECT ceil(extract(epoch FROM play_elapsed(p.universe_id, now(), q.end_time)))::bigint
+                 FROM construction_queue q WHERE q.location_type='planet' AND q.planet_id=p.id
+                     AND q.status='queued' AND q.paused_at IS NULL LIMIT 1)
+                END AS active_seconds
+                FROM planets p JOIN universes u ON u.id=p.universe_id WHERE p.id=$1 AND p.user_id=$2",
             Site::Moon(_) => {
                 "SELECT metal, crystal, deuterium FROM moons
                               WHERE id = $1 AND user_id = $2 AND destroyed_at IS NULL"
@@ -215,16 +236,9 @@ impl Database {
         }
         let (stock, planet, history, paused) = match site {
             Site::Planet(id) => {
-                let (now, current, elapsed, mut history) =
-                    planet_accrual(&tx, owner, id, None, false)
-                        .await
-                        .map_err(read_materialization_error)?;
-                history.changes.clear();
-                history.bonuses.retain(|bonus| bonus.active);
-                for bonus in &mut history.bonuses {
-                    bonus.from_seconds = 0.0;
-                    bonus.to_seconds -= elapsed as f64;
-                }
+                let (now, current, _, history) = planet_accrual(&tx, owner, id, None, false)
+                    .await
+                    .map_err(read_materialization_error)?;
                 (
                     EstimatedStock {
                         metal: now.metal,
@@ -271,12 +285,24 @@ impl Database {
             let estimate = if paused {
                 None
             } else {
+                // A running order includes wall-clock closures. Waiting
+                // orders already store their original active duration.
+                let active_seconds = if matches!(site, Site::Planet(_)) && order.status == "queued"
+                {
+                    place
+                        .get::<_, Option<i64>>("active_seconds")
+                        .unwrap_or(seconds)
+                        .clamp(0, seconds)
+                } else {
+                    seconds
+                };
                 Some(projection.estimate(
                     &order,
                     row.get("paid"),
                     cost,
                     row.get("energy_required"),
                     seconds,
+                    active_seconds,
                 )?)
             };
             queue.push(EstimatedBuildingOrder { order, estimate });
@@ -335,6 +361,27 @@ mod tests {
         assert_eq!(plan.stock.metal - at_empty, 30);
         plan.advance(Building::CrystalMine, 2, 3600).unwrap();
         assert!(plan.stock.metal - at_empty > 60);
+    }
+
+    #[test]
+    fn the_event_production_rate_expires_halfway_through_the_second_order() {
+        use crate::gameplay::effects::{ProductionRate, RateChange};
+        let mut snapshot = accrual_snapshot();
+        snapshot.metal_mine = 0;
+        snapshot.settings.all = 3.0;
+        let mut plan = forecast(snapshot);
+        plan.history.changes.push(RateChange {
+            rate: ProductionRate::All,
+            at_seconds: 5400.0,
+            before: 3.0,
+            after: 1.0,
+        });
+        for (level, expected) in [(1, 90), (2, 60), (3, 30)] {
+            let at_start = plan.stock.metal;
+            plan.advance(Building::RoboticsFactory, level, 3600)
+                .unwrap();
+            assert_eq!(plan.stock.metal - at_start, expected);
+        }
     }
 
     #[test]

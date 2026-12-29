@@ -1244,11 +1244,14 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["category"]),
     table("score_checks", "The daily recount of points.").months(Category::System, "finished_at")
         .codes(&["players"]),
+    table("event_rule_periods", "Effective intervals for temporary gameplay settings.")
+        .codes(&["event_id", "rule_overrides"]),
     table("timed_player_events", "Scheduled announcements and rewards for a universe or selected players.")
         .people(&["player_ids"])
         .held("SELECT unnest(row_of.player_ids)")
         .staff(&["created_by", "approved_by", "cancelled_by", "activation_staff"])
         .personal(&["title", "message"])
+        .codes(&["rule_overrides"])
         .rows("timedEvents", "$1 = ANY(player_ids) OR $1 IN (created_by,approved_by,cancelled_by) OR $1 = ANY(activation_staff)",
             &["player_ids", "created_by", "approved_by", "cancelled_by", "activation_staff"])
         // Never empty a targeted list. An empty array would open the reward to everyone.

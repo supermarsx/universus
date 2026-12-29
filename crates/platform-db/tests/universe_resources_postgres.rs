@@ -188,6 +188,43 @@ async fn hour(office: &Yard) {
 }
 
 #[tokio::test]
+async fn event_rates_do_not_leak_across_time_or_universes() {
+    let (office, game) = setup().await;
+    let first = home(&game, "First", 1).await;
+    let sibling = home(&game, "Sibling", 2).await;
+    hour(&office).await;
+    local(&office, RATE, "2").await;
+    hour(&office).await;
+    office
+        .run(
+            r#"
+        INSERT INTO event_rule_periods (universe_id,event_id,rule_overrides,starts_at,ends_at)
+        VALUES (1,1,'{"resources.production_multiplier":"4"}',
+                   now()-interval '90 minutes',now()-interval '30 minutes'),
+               (1,1,'{"resources.production_multiplier":"4"}',
+                   now()-interval '15 minutes',now()+interval '1 hour');
+    "#,
+        )
+        .await;
+    // The local change happens during the first override, then applies
+    // during the gap. The second activation is still running.
+    for (planet, gain, rate) in [(first, 30 * 6, 120), (sibling, 60, 30)] {
+        let current = game
+            .gameplay_planet_for_user(&planet.user_id, &planet.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!((current.metal - planet.metal - gain).abs() <= 1);
+        let projection = game
+            .gameplay_resource_projection_for_user(&planet.user_id, &planet.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(projection.metal_per_hour, rate);
+    }
+}
+
+#[tokio::test]
 async fn offline_planets_earn_each_hour_at_the_rate_then_in_force() {
     let (office, game) = setup().await;
     let first = home(&game, "First", 1).await;

@@ -290,7 +290,7 @@ async fn setting_milli(
         .query_opt(
             "SELECT CASE WHEN current_value ~ '^[0-9]{1,12}([.][0-9]{1,3}0*)?$'
                          THEN (current_value::NUMERIC * 1000)::BIGINT END AS milli
-             FROM (SELECT COALESCE(u.game_settings ->> p.parameter_key,p.current_value) AS current_value
+             FROM (SELECT COALESCE(active_event_rules(u.id) ->> p.parameter_key,u.game_settings ->> p.parameter_key,p.current_value) AS current_value
                    FROM config_parameters p JOIN universes u ON u.id=$2
                    WHERE p.parameter_key=$1 AND p.retired_at IS NULL) effective",
             &[&key, &universe_id],
