@@ -7,7 +7,7 @@
 - A mail server that sends for you. Without one nobody can confirm an address or reset a password.
 - A second disk or another machine for the backups, and two safe places for the key that opens them.
 
-You build the images yourself; there are none to download. That takes many minutes the first time.
+The steps below build images from source. To skip the build, follow the [prebuilt Docker image guide](../ghcr.md).
 
 ## Two ways
 

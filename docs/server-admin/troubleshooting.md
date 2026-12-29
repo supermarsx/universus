@@ -83,4 +83,4 @@ It says why, and in the next line what to do. In scripts, [the exit code](comman
 
 ## Asking for help
 
-Open an issue on GitHub with the version (`git rev-parse HEAD`), what you did, and the lines of the log. Never post `.env`, the address of your admin site or data of players. Report a security problem as [security](../../readme.md) says, not in an issue.
+Open an issue on GitHub with the version (`git rev-parse HEAD`), what you did, and the lines of the log. Never post `.env`, the address of your admin site or data of players. Report vulnerabilities privately using the [security policy](../../security.md).

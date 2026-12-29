@@ -1,6 +1,6 @@
 # Guide for server admins
 
-For the person who runs Universus on a server for real players. To try the game on your own machine, the [readme](../../readme.md) is enough.
+For the person who runs Universus on a server for real players. To try the game on your own machine, start a [solo colony](../standalone.md) or [local multiplayer game](../local-multiplayer.md).
 
 Read the first five in this order. The others are for the day you need them.
 
