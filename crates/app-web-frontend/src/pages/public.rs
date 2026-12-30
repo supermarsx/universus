@@ -131,12 +131,6 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
         r#"type="email" name="email" required autocomplete="username" spellcheck="false""#,
         None,
     );
-    let password = field(
-        "password",
-        "public.field.password",
-        r#"type="password" name="password" required autocomplete="current-password""#,
-        None,
-    );
     let (authenticator, backup) = code_fields();
     let mail_code = field(
         "login-mail-code",
@@ -155,8 +149,12 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
 <form id="login-form" class="auth-form" data-auth-form="login" data-next="{next}" method="post" novalidate>
   <div data-step="password">
     {email}
-    {password}
-    <p class="form-aside"><a href="/forgot-password">{{{{public.login.forgot}}}}</a></p>
+    <div class="field">
+      <div class="login-password-label"><label for="password">{{{{public.field.password}}}}</label>
+        <a href="/forgot-password">{{{{public.login.forgot}}}}</a></div>
+      <input id="password" type="password" name="password" required autocomplete="current-password" aria-describedby="password-error">
+      <p class="field-error" id="password-error" hidden></p>
+    </div>
   </div>
   <div data-step="code" hidden>
     <h2 tabindex="-1">{{{{public.login.second_title}}}}</h2>
@@ -171,8 +169,8 @@ fn sign_in_body(next: Option<&str>, notice: Option<&str>) -> String {
     </div>
   </div>
   <p class="field-hint" id="login-terms">{{{{public.login.agreement}}}}
-    <a href="/terms" target="_blank" rel="noopener noreferrer">{{{{public.terms.read_terms}}}}</a> &middot;
-    <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">{{{{public.terms.read_privacy}}}}</a>
+    <span><a href="/terms" target="_blank" rel="noopener noreferrer">{{{{public.terms.read_terms}}}}</a> &middot;
+    <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">{{{{public.terms.read_privacy}}}}</a></span>
   </p>
   <button type="submit" class="wide" aria-describedby="login-terms" disabled data-held>{{{{public.login.submit}}}}</button>
   {FEEDBACK}

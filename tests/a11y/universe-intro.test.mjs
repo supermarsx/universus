@@ -126,6 +126,35 @@ test('public card keeps login usable and rules readable on narrow and wide scree
   }
 });
 
+test('login terms and controls align across locales without clipping the recovery link', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  const file = read('src/pages/public.rs');
+  const template = file.slice(file.indexOf('<form id="login-form"'),file.indexOf('{FEEDBACK}',file.indexOf('<form id="login-form"')))
+    .replace('{email}', '<div class="field"><label for="email">{{{{public.field.email}}}}</label><input id="email" type="email"></div>');
+  await page.js(`document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)}`);
+  for (const lang of ['en-US','de-DE','es-ES','fr-FR','it-IT','pt-PT']) {
+    const words = JSON.parse(read('locales/' + lang + '/public.json'));
+    const form = template.replace(/\{\{\{\{([^}]+)\}\}\}\}/g, (_, key) => words[key]);
+    const markup = `<div class="login-pair"><main class="public-page"><h1 class="auth-title">Log in</h1>${form}</form><a class="auth-switch create-link" href="/register">${words['public.login.register']}</a></main>
+      <section class="newest-universe">${intro(lang).universeSpotlight(world)}</section></div>`;
+    await page.js(`(document.body.className='auth-page',document.body.innerHTML=${JSON.stringify(markup)},true)`);
+    for (const width of [320, 900, 1440]) {
+      await page.size(width, 850);
+      assert.ok(await page.js(`(() => {
+        const rect = s => document.querySelector(s).getBoundingClientRect();
+        const field = rect('#email');
+        return ['#password','#login-terms','#login-form button[type=submit]'].every(s =>
+          Math.abs(rect(s).left - field.left)<1 && Math.abs(rect(s).width-field.width)<1) &&
+          Math.abs(rect('#login-terms a').left-field.left)<1 &&
+          rect('.login-password-label a').bottom <= rect('#password').top &&
+          document.documentElement.scrollWidth <= innerWidth;
+      })()`), lang + width);
+    }
+  }
+});
+
 test('signup rules follow the chosen world, scroll inside the dialog and leave the draft alone', async t => {
   const b = await browser();
   t.after(() => b.close());

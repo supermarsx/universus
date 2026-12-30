@@ -554,28 +554,33 @@ body { padding-block-end: var(--notice-room, 0px); }
   gap: 2rem; justify-content: space-between; align-items: center;
 }
 .login-pair .public-page {
-  width: 100%; margin: 0; border-radius: var(--radius); border-color: var(--line-strong);
-  box-shadow: 0 .5rem 1.5rem var(--login-shadow);
-  padding: clamp(1.05rem, 2.5vw, 1.75rem); background: var(--deck) var(--lit);
+  width: 100%; margin: 0;
 }
-.login-pair .public-page h1 { font-size: 2rem; letter-spacing: -.03em; margin-block-end: 1rem; }
+.login-pair :is(.public-page, .newest-universe) {
+  padding: clamp(1rem, 2.5vw, 1.75rem); background: var(--deck);
+  border: 1px solid var(--line); border-radius: var(--radius); box-shadow: none;
+}
+.login-pair .public-page h1 { font-size: 1.55rem; letter-spacing: -.02em; margin-block-end: 1.25rem; padding: 0; border: 0; }
+.login-pair .auth-title .icon { display: none; }
+.login-pair .auth-form, .login-pair [data-step], .login-pair .field { grid-template-columns: minmax(0, 1fr); }
 #login-form, #login-form [data-step] { gap: .75rem; }
 #login-form .wide { min-height: 3rem; }
 #login-form input { min-height: 2.85rem; }
-#login-form .form-aside { text-align: end; margin-block-start: -.5rem; }
-#login-terms { line-height: 1.6; margin: .15rem 0 0; text-align: center; text-wrap: balance; }
-#login-form .form-aside a { font-size: var(--text-s); text-decoration: none; }
-#login-form .form-aside a:hover { text-decoration: underline; }
+.login-password-label { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
+#login-terms { width: 100%; max-width: none; line-height: 1.5; margin: .15rem 0 0; text-align: start; text-wrap: wrap; }
+#login-terms span { display: block; margin-top: .15rem; }
+#login-terms a { display: inline-block; }
+.login-password-label a { font-size: .8125rem; text-decoration: none; }
+.login-password-label a:hover { text-decoration: underline; }
 .public-page .auth-title {
   display: flex; align-items: center; gap: .75rem; font-size: 1.6rem; letter-spacing: -.025em;
   border-bottom: 1px solid var(--edge); padding-bottom: 1.1rem; margin-bottom: 1.2rem;
 }
 .auth-title .icon { width: 1.3rem; height: 1.3rem; color: var(--sun); flex: none; }
 .login-pair .create-link {
-  display: flex; justify-content: center; align-items: center; gap: .5rem; border-top: 1px solid var(--edge);
-  padding-top: 1rem; color: var(--ice); font-weight: 580; text-decoration: none; font-size: var(--text-s);
+  display: block; text-align: center; margin-top: .65rem; padding-block: .4rem;
+  color: var(--ice); font-weight: 550; text-decoration: none; font-size: var(--text-s);
 }
-.login-pair .create-link::after { content: "→"; }
 .login-pair .create-link:hover { text-decoration: underline; }
 .auth-page .public-page:has(#register-form) {
   width: min(54rem, 100% - 2rem); margin: auto; border-color: var(--line-strong); border-top: 2px solid var(--sun);
@@ -601,7 +606,16 @@ body { padding-block-end: var(--notice-room, 0px); }
   min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--line-strong); border-radius: var(--radius);
   background: var(--surface) var(--lit);
 }
-.login-pair .newest-universe { margin-block-start: 0; }
+.login-pair .newest-universe { margin-block-start: 0; gap: 1rem; }
+.login-pair .intro-world::before { width: 3rem; outline: none; margin: 0; }
+.login-pair .intro-kicker { color: var(--muted); font-weight: 450; }
+.login-pair .intro-world h2 { font-size: 1.55rem; }
+.login-pair .intro-rates { gap: .85rem .75rem; }
+.login-pair .intro-rates div { padding: 0; justify-content: flex-end; }
+.login-pair .intro-rates dd { font-size: 1rem; font-variant-numeric: tabular-nums; }
+.login-pair .intro-entry a { padding: .25rem 0; border: 0; background: none; color: var(--ice); }
+.login-pair .intro-entry a:hover { text-decoration: underline; }
+.login-pair .signup-rules { margin: 0; }
 .intro-world { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .9rem; align-items: center; }
 .intro-world::before {
   content: ""; width: 3.75rem; aspect-ratio: 1; background: url(static:world-3.webp) center / cover;
