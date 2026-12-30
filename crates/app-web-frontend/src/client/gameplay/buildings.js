@@ -75,13 +75,14 @@
     if (status === 'skipped') return `<small class="queue-projection is-short">${icon('warning')}${escapeHtml(t('gameplay.queue.skipped'))}</small>`;
     const active = status === 'active';
     const short = status === 'short';
-    const stock = active ? completion : before;
+    const showAfter = !active && !short && after != null;
+    const stock = active ? completion : showAfter ? after : before;
     if (!stock) return '';
     const rows = [];
     const amounts = (values, names = STOCKS, format = formatNumber) =>
       names.map(name => `${RESOURCE_LABELS[name]()} ${format(values[name])}`).join(' · ');
     const when = (label, seconds) => seconds == null ? label : `${label} · ${shortMoment(serverNow() / 1000 + numeric(seconds))}`;
-    const label = active ? t('gameplay.queue.finish') : t('gameplay.queue.start');
+    const label = active ? t('gameplay.queue.finish') : showAfter ? t('gameplay.queue.after') : t('gameplay.queue.start');
     const missing = [...STOCKS, 'energy'].filter(name => shortfall?.[name] > 0);
     const shortage = short ? `${t('gameplay.queue.missing')} · ${amounts(shortfall, missing)}` : '';
     if (short) rows.push([t('gameplay.queue.missing'), amounts(shortfall, missing), 'queue-values danger']);

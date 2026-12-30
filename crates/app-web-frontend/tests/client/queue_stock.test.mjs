@@ -51,8 +51,9 @@ test('waiting stock has one visible line and a breakdown of the payment, net cha
     cost: { metal: 124985, crystal: 4, deuterium: 2 },
     completion: { metal: 25, crystal: 10, deuterium: 1 }, startsInSeconds: 12, finishesInSeconds: 19
   } });
-  assert.match(html, /metal\]125K/);
-  assert.doesNotMatch(html, /metal\]15|deuterium\]1/);
+  assert.match(html, /≈<span>gameplay.queue.after/);
+  assert.match(html, /metal\]15/);
+  assert.doesNotMatch(html, /metal\]125K|deuterium\]1/);
   const card = details(html);
   assert.deepEqual(card.rows.map(row => row[0]), ['gameplay.queue.start · @12', 'gameplay.levels.cost',
     'gameplay.queue.after', 'gameplay.queue.change', 'gameplay.queue.finish · @19']);
@@ -62,7 +63,7 @@ test('waiting stock has one visible line and a breakdown of the payment, net cha
 test('waiting moon keeps payment details accessible and short orders show only actual deficits', () => {
   const order = { status: 'waiting', orderId: 4, itemType: 'moon' };
   const ready = render({ ...order, resourceEstimate: { status: 'ready', before: stock, after: { ...stock, metal: 0 } } });
-  assert.match(ready, /metal\]125K/);
+  assert.match(ready, /metal\]0/);
   assert.equal(details(ready).rows[1][0], 'gameplay.queue.after');
   assert.match(details(ready).rows[1][1], /metal 0/);
   assert.match(ready, /cancel-4/);

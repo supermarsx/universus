@@ -1108,3 +1108,14 @@ test('shop code warnings use the active policy and show the lock expiry', () => 
   assert.match(codeWarning({ ...policy, lockedUntil: 1 }), /19/);
   assert.doesNotMatch(codeWarning(), /undefined/);
 });
+
+test('all twelve alliance presets have distinct metal emblems and uploaded logos take precedence', () => {
+  const { allianceLogo } = functions(['social/alliance.js'], ['allianceLogo'], {apiPrefix:'',escapeHtml:String});
+  const names = ['star','comet','planet','rings','shield','sword','crown','phoenix','wolf','anchor','compass','galaxy'];
+  const logos = names.map(logoPreset => allianceLogo({logoPreset}));
+  assert.equal(new Set(logos).size,12);
+  assert.ok(logos.every(markup => markup.includes('alliance-pin')));
+  assert.equal(allianceLogo({logoPreset:'unknown'}), logos[0]);
+  assert.match(allianceLogo({logoUrl:'/api/alliances/12/logo'}), /<img src="\/api\/alliances\/12\/logo/);
+  assert.equal(allianceLogo({logoUrl:'https://example.org/logo'}),logos[0]);
+});

@@ -6,9 +6,16 @@
   /** Rights the server knows but nothing uses yet: a switch for them would be a promise. */
   const IDLE_RIGHTS = ['manage_resources', 'manage_territory'];
 
+  // Positions in the four-column alliance crest sheet.
+  const alliancePins = ['star','comet','planet','rings','shield','sword','crown','phoenix','wolf','anchor','compass','galaxy'];
+  function alliancePin(name) {
+    const index = Math.max(0, alliancePins.indexOf(name));
+    return `<span aria-hidden="true" class="alliance-pin pin-x-${index % 4} pin-y-${Math.floor(index / 4)}"></span>`;
+  }
+
   function allianceLogo(alliance) {
     const own = /^\/api\/alliances\/\d+\/logo$/.test(alliance.logoUrl || '');
-    return `<span class="alliance-logo">${own ? `<img src="${escapeHtml(`${apiPrefix}${alliance.logoUrl}`)}?v=${Date.now()}" alt="" width="72" height="72">` : icon(`l-${alliance.logoPreset || 'star'}`)}</span>`;
+    return `<span class="alliance-logo">${own ? `<img src="${escapeHtml(`${apiPrefix}${alliance.logoUrl}`)}?v=${Date.now()}" alt="" width="72" height="72">` : alliancePin(alliance.logoPreset)}</span>`;
   }
 
   const allianceHead = (alliance, actions = '') => `<section class="panel alliance-head">${allianceLogo(alliance)}<div><h2><bdi>[${escapeHtml(alliance.tag)}] ${escapeHtml(alliance.name)}</bdi></h2><p>${escapeHtml(t('social.alliance.members', { count: numeric(alliance.memberCount) }))} · ${escapeHtml(t('social.alliance.score', { count: numeric(alliance.score) }))}${alliance.rank ? ` · ${escapeHtml(t('social.alliance.place', { rank: numeric(alliance.rank) }))}` : ''}</p><p class="field-hint">${escapeHtml(t('social.alliance.founded_by'))} ${playerLink(alliance.founderId, alliance.founderName)} · ${momentOf(alliance.createdAt)}</p></div><div class="button-row">${actions}</div></section>`;
@@ -34,7 +41,7 @@
     try {
       const alliance = await ownAlliance();
       if (alliance) await show(root, alliance, reload);
-      else root.innerHTML = `<section class="panel empty-page">${icon('alliance')}<h2>${escapeHtml(t('social.alliance.none'))}</h2><p>${escapeHtml(t('social.alliance.none_text'))}</p><a class="button" href="/alliance/find">${escapeHtml(t('social.alliance.find'))}</a></section>`;
+      else root.innerHTML = `<section class="panel empty-page">${allianceLogo({})}<h2>${escapeHtml(t('social.alliance.none'))}</h2><p>${escapeHtml(t('social.alliance.none_text'))}</p><a class="button" href="/alliance/find">${escapeHtml(t('social.alliance.find'))}</a></section>`;
       finish(root);
     } catch (error) { failure(root, error, reload); }
   }
@@ -144,7 +151,7 @@
       ['messages', t('social.alliance.invitations'), formatNumber(invitations.length)],
       ['alliance', t('social.alliance.my_applications'), formatNumber(applications.length)]
     ] });
-    root.innerHTML = `<section class="panel alliance-head"><span class="alliance-logo">${icon('alliance')}</span>
+    root.innerHTML = `<section class="panel alliance-head">${allianceLogo({})}
       <h2>${escapeHtml(t('social.alliance.none'))}</h2>
       <a class="button" href="/alliance/find">${escapeHtml(t('social.alliance.find'))}</a></section>
       ${invitations.length ? `<section class="panel">${panelHead(t('social.alliance.invitations'), invitations.length)}<ul class="plain-list">${invitations.map((item) => `<li><span>${allianceLink(item.allianceId, item.allianceTag, item.allianceName)}${item.message ? `<small dir="auto">${escapeHtml(item.message)}</small>` : ''}<small>${escapeHtml(t('social.alliance.until'))} ${momentOf(item.expiresAt)}</small></span><span class="button-row"><button type="button" class="compact-button" data-accept="${escapeHtml(item.id)}" data-name="${escapeHtml(item.allianceName)}">${escapeHtml(t('social.accept'))}</button><button type="button" class="secondary compact-button" data-decline="${escapeHtml(item.id)}">${escapeHtml(t('social.decline'))}</button></span></li>`).join('')}</ul></section>` : ''}
