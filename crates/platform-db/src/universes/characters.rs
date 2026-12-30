@@ -87,6 +87,9 @@ impl Database {
                     c.id IS NULL AS vacant,
                     c.id IS NOT NULL AND c.privacy_erased_at IS NULL AS joined,
                     c.id = $2 AS selected, c.username, c.registration_review,
+                    COALESCE((SELECT total_score FROM player_scores WHERE user_id=c.id),0)::bigint AS points,
+                    (SELECT COUNT(*) FROM planets WHERE user_id=c.id AND universe_id=u.id) AS planets,
+                    (SELECT COUNT(*) FROM moons WHERE user_id=c.id AND destroyed_at IS NULL) AS moons,
                     (c.id=$1 OR (eligible_season_character(c) AND NOT COALESCE(c.is_locked,false)
                          AND c.deleted_at IS NULL)) AS allowed
              FROM universes u LEFT JOIN users c ON c.universe_id=u.id AND
@@ -128,6 +131,11 @@ impl Database {
                 && m.get::<_, Option<bool>>("allowed") == Some(true);
             worlds.push(json!({
                 "universeId":u.id, "name":u.name, "description":u.description, "speed":u.speed,
+                "createdAt":u.created_at,
+                "progress":(joined && (can_enter || selected)).then(||json!({
+                    "points":m.get::<_,i64>("points"), "planets":m.get::<_,i64>("planets"),
+                    "moons":m.get::<_,i64>("moons")
+                })),
                 "season":u.season, "seasonId":season.unwrap_or(0), "state":u.state.as_str(),
                 "invitationOnly":u.invitation_only, "approvalRequired":u.approval_required,
                 "preregistration":u.launch_pending, "launchAt":u.launch_at, "launchPending":u.launch_pending,

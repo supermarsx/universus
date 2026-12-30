@@ -34,13 +34,16 @@ test('lobby handles ordinary and seasonal entry, account preferences, staff rest
     const feedback=(area,text)=>$('.form-feedback',area).textContent=text;
     const withButtonLock=(_,job)=>job(),withIdentity=(job,back)=>{window.proof=back;return job();};
     const confirmAction=async()=>window.consent,leaveSession=to=>window.out=to;
-    const base={speed:2,registrationOpen:true,playerCount:2,state:'online',season:null,seasonId:0,rules:{'fleet.speed_multiplier':6}};
+    const base={speed:2,registrationOpen:true,playerCount:2,state:'online',season:null,seasonId:0,createdAt:1700102400,paidBoosts:'none',rules:{'fleet.speed_multiplier':6,
+        'resources.production_multiplier':3,'buildings.time_multiplier':0.5,'research.time_multiplier':1.25,
+        'combat.debris_field_percentage':0.3,'fleet.acs_enabled':true,'combat.noob_protection_enabled':false}};
     window.info={eligible:true,terms:{version:'v3',minimumAge:17},preferredUniverseId:null,worlds:[
-      {...base,universeId:1,name:'Lyra',joined:true,home:true,current:true,username:'Elara'},
+      {...base,universeId:1,name:'Lyra',joined:true,home:true,current:true,username:'Elara',progress:{moons:2,planets:7,points:190508}},
       {...base,universeId:2,name:'Nova',description:'<img> '+ 'Z'.repeat(43),canJoin:true,invitationOnly:true,approvalRequired:true},
       {...base,universeId:3,name:'Helix',canJoin:true,preregistration:true,launchAt:1840300000,
         seasonId:7,season:{name:'Aurora',startsAtUnix:1840300000,endsAtUnix:1846300000,price:200}},
-      {...base,universeId:4,name:'Orion',joined:true,canEnter:true,username:'Vela'}
+      {...base,universeId:4,name:'Orion',joined:true,canEnter:true,username:'Vela',
+        playHours:{timeZone:'UTC',windows:[{days:[1,2],start:'12:00',end:'14:00'}]}}
     ]};
     window.calls=[];window.reads=0;
     const api=async path=>{if(path!=='/api/lobby') throw Error(path); reads++; return info;};
@@ -77,6 +80,11 @@ test('lobby handles ordinary and seasonal entry, account preferences, staff rest
     await tab.js('document.fonts.ready.then(()=>true)');
     assert.deepEqual(await tab.js('visible()'),['1','4','3','2']);
     assert.equal(await tab.js('document.images.length'),0);
+    assert.equal(await tab.js('document.querySelectorAll(".lobby-progress").length'),1);
+    assert.equal(await tab.js('document.querySelectorAll(".lobby-world:first-of-type .lobby-metrics dd").length'),12);
+    assert.ok(await tab.js('document.querySelector(".lobby-progress").textContent.includes("190508")'));
+    assert.ok(await tab.js('document.querySelectorAll(".lobby-highlights")[1].textContent.includes("12:00–14:00 UTC")'));
+    assert.equal(await tab.js('getComputedStyle(document.querySelector(".lobby-world")).borderInlineStartWidth'), '1px');
     await tab.js(`document.querySelectorAll('details').forEach(el=>el.open=true)`);
     assert.ok(await tab.until('!!document.querySelector("[data-rules] dl")'));
     assert.ok(await tab.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'),lang);

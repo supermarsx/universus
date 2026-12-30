@@ -332,6 +332,11 @@ async fn ordinary_lobby_characters_keep_their_owners_and_signup_gates() {
         .unwrap();
     let lobby = database.lobby_worlds(901, child).await.unwrap();
     assert_eq!(lobby["isSeasonPlayer"], true);
+    assert!(row_for(&before, world)["progress"].is_null());
+    assert!(row_for(&pending, world)["progress"].is_null());
+    assert_eq!(row_for(&lobby, world)["progress"]["planets"], 1);
+    assert_eq!(row_for(&lobby, world)["progress"]["moons"], 0);
+    assert!(row_for(&lobby, world)["progress"]["points"].is_number());
     assert_eq!(row_for(&lobby, world)["current"], true);
     assert_eq!(row_for(&lobby, 1)["canEnter"], true);
     assert_eq!(row_for(&lobby, 1)["home"], true);

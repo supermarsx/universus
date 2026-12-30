@@ -13,6 +13,32 @@
     return world.joined ? '' : statusChip(t('public.rules.open'), 'good');
   }
 
+  function lobbyHighlights(world) {
+    const rules = world.rules || {};
+    const escape = escapeHtml;
+    const values = [];
+    const add = (symbol, label, value) => values.push(`<span>${icon(symbol)}${escape(label)} <b>${escape(value)}</b></span>`);
+    const percent = new Intl.NumberFormat(language, { style:'percent', maximumFractionDigits:2 });
+    const debris = rules['combat.debris_field_percentage'];
+    if (Number.isFinite(debris)) add('debris', t('public.rules.debris'), percent.format(debris));
+    for (const [key, symbol, label] of [
+      ['fleet.acs_enabled','alliance',t('public.rules.joint')],
+      ['combat.noob_protection_enabled','defences',t('public.rules.protection')]
+    ]) {
+      if (typeof rules[key] === 'boolean') add(symbol, label, t(rules[key] ? 'public.rules.enabled' : 'public.rules.disabled'));
+    }
+    if (world.paidBoosts) values.push(`<span>${icon('shop')}${escape(t('shell.boosts_' + world.paidBoosts))}</span>`);
+    if (world.playHours?.windows?.length) {
+      const weekday = new Intl.DateTimeFormat(language, { weekday:'short', timeZone:'UTC' });
+      const windows = world.playHours.windows.map(slot => {
+        const days = slot.days.map(day => weekday.format(Date.UTC(2024, 0, day))).join(', ');
+        return `${days} ${slot.start}–${slot.end}`;
+      });
+      add('clock', t('public.rules.play_hours'), windows.join(' · ') + ' ' + world.playHours.timeZone);
+    }
+    return values.length ? `<div class="lobby-highlights">${values.join('')}</div>` : '';
+  }
+
   function lobbyCard(world, terms) {
     const e = escapeHtml, season = world.season;
     const when = season ? [season.startsAtUnix, season.endsAtUnix].map(n => formatDateTime(n * 1000)).join(' – ')
@@ -23,7 +49,12 @@
       !world.launchPending && world.access !== 'pending' && world.access !== 'ended' && !season?.ended;
     const pass = season?.price && (!world.joined || world.access === 'pass');
     const copy = [world.description, season?.description, world.signupAnnouncement].filter(Boolean);
-    const metric = (label, value) => `<div><dt>${e(label)}</dt><dd>${e(value)}</dd></div>`;
+    const metric = (symbol, label, value) => `<div><dt>${e(label)}</dt><dd>${icon(symbol)}${e(value)}</dd></div>`;
+    const number = new Intl.NumberFormat(language, { maximumFractionDigits: 6 });
+    const factor = (key, symbol, label) => Number.isFinite(world.rules?.[key])
+      ? metric(symbol, label, number.format(world.rules[key]) + '×') : '';
+    const created = !world.launchAt && world.createdAt && new Intl.DateTimeFormat(language, { dateStyle:'medium', timeZone:'UTC' }).format(world.createdAt * 1000);
+    const progress = world.progress;
     const fleet = world.fleetFactor ?? (world.fleetSpeedMultiplierMilli ?? 1000) / 1000;
     const scene = season ? 'season' : ['moon','orbit','fleet','station'][Number(world.universeId) % 4];
     return `<article class="panel lobby-world" data-world="${Number(world.universeId)}" tabindex="-1" aria-labelledby="world-name-${Number(world.universeId)}">
@@ -33,13 +64,17 @@
           <div class="lobby-kind">${e(t(season ? 'prizes.lobby_seasonal' : 'prizes.lobby_regular'))}
             ${world.home ? `<span>· ${e(t('prizes.lobby_home'))}</span>` : ''}</div>
           <h3 id="world-name-${Number(world.universeId)}" dir="auto">${e(world.name)}</h3>
-          ${world.username ? `<div class="lobby-alias">${icon('account')}<bdi>${e(world.username)}</bdi></div>` : ''}
+          ${created ? `<small>${e(t('public.intro.created'))} · ${e(created)}</small>` : ''}
+          ${world.username && !progress ? `<div class="lobby-alias">${icon('account')}<bdi>${e(world.username)}</bdi></div>` : ''}
           ${season ? `<strong dir="auto">${e(season.name)}</strong>` : ''}
         </div>
         <dl class="lobby-metrics">
-          ${metric(t('public.rules.players'), formatNumber(world.playerCount))}
-          ${metric(t('prizes.speed'), formatNumber(world.speed) + '×')}
-          ${metric(t('prizes.local_fleet'), new Intl.NumberFormat(language).format(fleet) + '×')}
+          ${metric('account', t('public.rules.players'), formatNumber(world.playerCount))}
+          ${metric('stat-speed', t('prizes.speed'), formatNumber(world.speed) + '×')}
+          ${metric('fleet', t('prizes.local_fleet'), number.format(fleet) + '×')}
+          ${factor('resources.production_multiplier', 'adjust-output', t('public.rules.production'))}
+          ${factor('buildings.time_multiplier', 'buildings', t('public.rules.build_time'))}
+          ${factor('research.time_multiplier', 'research', t('public.rules.research_time'))}
         </dl>
         <div class="lobby-entry">
           ${resume ? `<span class="lobby-playing">${e(t('prizes.lobby_current'))}</span><a class="button" href="/overview">${e(t('prizes.resume'))}</a>`
@@ -48,8 +83,16 @@
           <button class="secondary compact-button" type="button" data-rules-toggle aria-expanded="false" aria-controls="rules-${Number(world.universeId)}">${icon('info')}${e(t('public.rules.title'))}</button>
         </div>
       </div>
+      ${progress ? `<div class="lobby-progress">
+        <strong>${icon('account')}<bdi>${e(world.username)}</bdi></strong>
+        <dl>
+          ${metric('ranking', t('social.points'), formatNumber(progress.points))}
+          ${metric('planet', t('prizes.planets'), formatNumber(progress.planets))}
+          ${metric('moons', t('page.moons'), formatNumber(progress.moons))}
+        </dl>
+      </div>` : ''}
+      ${lobbyHighlights(world)}
       <div class="lobby-meta">
-
         ${lobbyStatus(world)}
         ${!world.joined && world.invitationOnly ? statusChip(t('public.rules.invitation')) : ''}
         ${!world.joined && world.approvalRequired ? statusChip(t('prizes.approval')) : ''}
