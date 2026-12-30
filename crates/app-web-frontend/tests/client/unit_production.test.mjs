@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../../src/client/gameplay/shipyard.js', import.meta.url), 'utf8');
 const render = new Function('icon','t','escapeHtml','formatNumber','tipText',
+  readFileSync(new URL('../../src/client/gameplay/buildings.js', import.meta.url), 'utf8').match(/function forecastBadge[^]*?\n  }/)[0] +
   source.slice(source.indexOf('function unitProduction'), source.indexOf('async function loadUnits')) + '\nreturn unitProduction;'
 )(String,String,String,String,() => '');
 
@@ -18,11 +19,11 @@ test('planet-specific output is shown only for the corresponding unit', () => {
     metal:active === 5 ? 982 : 1000, crystal:500, deuterium:200
   }));
   const working = render('excavator', planet, 4);
-  assert.match(working, /4 \/ 5/);
+  assert.match(working, /4 → 5 \/ 5/);
   assert.match(working, /5 \/ 5/);
   assert.match(working, /37.5/);
-  assert.match(working, /crawler-loss">982/);
-  assert.match(working, /crawler-loss">-8/);
+  assert.match(working, /is-deficit[^<]*<span[^>]*>gameplay.levels.metalPerHour<\/span><span>1000 → 982/);
+  assert.match(working, /0 → -8/);
   const full = render('excavator', planet, 100);
   assert.match(full, /5 \/ 5/);
   assert.match(full, /crawler_idle/);

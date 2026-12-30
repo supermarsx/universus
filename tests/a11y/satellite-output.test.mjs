@@ -39,13 +39,16 @@ test('Crawler progression keeps current and planned counts distinct at narrow wi
   await page.size(320, 740, true);
   await page.js(`(() => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    const icon = () => '', formatNumber = String, escapeHtml = String;
+    const icon = () => '', formatNumber = String, escapeHtml = String, tipText = () => '';
+    ${read('src/client/gameplay/buildings.js').match(/function forecastBadge[^]*?\n  }/)[0]}
     const words = ${read('locales/en-US/gameplay.json')};
     const t = key => words[key];
     ${source.slice(source.indexOf('function unitProduction'), source.indexOf('async function loadUnits'))}
     const steps = Array.from({length:26}, (_,active) => ({active, bonus:active, power:active * 10, netEnergy:50 - active * 10, metal:3000, crystal:1000, deuterium:500}));
     document.body.innerHTML = unitProduction('excavator', {crawlerProgression:steps}, 4, 3) + crawlerTable(steps,4,3);
   })()`);
+  assert.equal(await page.js('document.querySelectorAll(".crawler-preview .forecast-badge").length'),7);
+  assert.match(await page.js('document.querySelector(".crawler-preview .is-deficit").textContent'),/Net energy10 → -20/);
   assert.equal(await page.js('document.querySelectorAll(".crawler-steps tbody tr").length'),26);
   assert.match(await page.js('document.querySelector("tr.current").textContent'),/4 Current/);
   assert.match(await page.js('document.querySelector("tr.target").textContent'),/7 \+3/);

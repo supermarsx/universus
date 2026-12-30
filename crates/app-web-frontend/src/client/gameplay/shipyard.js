@@ -58,13 +58,17 @@
     const current = steps[Math.min(count, limit)];
     const next = steps[Math.min(count + quantity, limit)];
     const idle = Math.max(0, count + quantity - limit);
-    const word = name => escapeHtml(t('gameplay.' + name));
-    const format = (k, row) => crawlerValue(k, row) + (k === 'active' ? ' / ' + formatNumber(limit) : '');
     const lines = crawlerColumns().map(([k, title, symbol]) => {
+      const label = t('gameplay.' + title);
+      const before = crawlerValue(k,current);
+      const after = crawlerValue(k,next) + (k === 'active' ? ' / ' + formatNumber(limit) : '');
       const bad = k === 'netEnergy' ? next[k] < 0 : next[k] < current[k];
-      return `<tr><th scope="row">${symbol ? icon(symbol) : ''}${word(title)}</th><td>${format(k,current)}</td><td class="${bad ? 'crawler-loss' : next[k] > current[k] && k !== 'power' ? 'crawler-gain' : ''}">${format(k,next)}</td></tr>`;
+      const hint = tipText(label + ' · ' + t('gameplay.levels.current') + ' ' + before +
+        ' → ' + after + ' (+' + formatNumber(quantity) + ' ' + t('gameplay.unit.excavator') + ')');
+      return forecastBadge(symbol, label, before, after, bad, hint, true);
     }).join('');
-    return `<div class="crawler-preview"><table><thead><tr><th scope="col">${word('unit.excavator')}</th><th scope="col">${word('levels.current')}</th><th scope="col">+${formatNumber(quantity)}</th></tr></thead><tbody>${lines}</tbody></table>
+    return `<div class="order-line with-forecasts crawler-preview"><div class="order-effects">
+      <span class="order-caption">${escapeHtml(t('gameplay.effects'))}</span><div class="effect-values">${lines}</div></div>
       ${idle ? `<small>${escapeHtml(t('gameplay.crawler_idle', {count: formatNumber(idle)}))}</small>` : ''}</div>`;
   }
 
@@ -166,8 +170,11 @@
         const data = { option, options, held: view.held, output };
         unitDetails.set(card, data);
         $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
-          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${option.crawlerProgression ? '' : output}</dl>${option.crawlerProgression ? output : ''}`);
+          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${option.crawlerProgression ? '' : output}</dl>`);
         if (option.crawlerProgression?.length && output) {
+          const payment = $('.order-pay', card);
+          if (payment) payment.insertAdjacentHTML('beforeend', output);
+          else $('.unit-summary', card).insertAdjacentHTML('afterend', output);
           const input = $('.unit-form input', card);
           data.crawlerCount = count;
           data.quantity = 1;

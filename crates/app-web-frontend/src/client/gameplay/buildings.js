@@ -245,9 +245,9 @@
     return { outlook: plan.queued ? queued ?? energy : current, figures: selected.figures, hint, time };
   }
 
-  function forecastBadge(resource, label, before, after, deficit = false, hint = '') {
+  function forecastBadge(resource, label, before, after, deficit = false, hint = '', showLabel = false) {
     const values = `${before} → ${after}`;
-    return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${hint || tipText(`${label} · ${values}`)}>${icon(resource)}<span class="sr-only">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
+    return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${hint || tipText(`${label} · ${values}`)}>${resource ? icon(resource) : ''}<span class="${showLabel ? 'forecast-label' : 'sr-only'}">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
   }
 
   // Use the effective grid balance, including production sliders and fuel,
