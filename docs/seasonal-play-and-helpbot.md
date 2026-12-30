@@ -6,7 +6,7 @@ Open **Lobby** in the game navigation or the top bar. On smaller screens the sho
 
 On a single-shard installation, eligible verified accounts can **Join universe** or **Pre-register**. Choose a player name, enter an invitation if needed and confirm the current terms and age requirement. Registration limits and approval still apply. Pre-registration reserves a place until launch. **Achievements → Seasons** also lists seasonal universes.
 
-Each universe has its own home planet, starting resources and progress. Your account can have one linked player per universe, all using the same login. Choose **Play as** to switch this browser, then **Return home** on the home account card to switch back. **Open on login** saves a preferred universe. Choose **Show lobby on login** to select one each time. If your preferred universe is unavailable the lobby stays open.
+Each universe has its own home planet, starting resources and progress. Your account can have one linked player per universe, all using the same login. Choose **Play as** to switch this browser, then **Return home** on the home account card to switch back. When you have more than one character, use **Open on login** to choose a universe or select **Lobby** to decide each time. If your preferred universe is unavailable the lobby stays open.
 
 A paid season pass uses the seasonal balance only. A server policy that requires a separately enrolled purchase factor can prevent a linked player from buying a pass. Use free admission when this policy is active.
 

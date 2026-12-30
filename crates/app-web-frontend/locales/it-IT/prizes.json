@@ -1,4 +1,8 @@
 {
+  "prizes.speed": "Velocità",
+  "prizes.local_fleet": "Vel. flotta",
+  "prizes.resume": "Continua a giocare",
+  "prizes.discover": "Esplora universi",
   "page.lobby": "Lobby",
   "prizes.lobby_search": "Cerca un universo o un giocatore",
   "prizes.lobby_filter": "Mostra",
@@ -14,7 +18,6 @@
   "prizes.lobby_unavailable": "Non disponibile",
   "prizes.lobby_ineligible": "Questo account non può unirsi ad altri universi.",
   "prizes.lobby_prefer": "Apri all’accesso",
-  "prizes.lobby_default": "Mostra la lobby all’accesso",
   "prizes.lobby_destination": "All’accesso · {name}",
   "prizes.lobby_fallback": "Il tuo universo preferito non è disponibile. Scegline un altro o riprova più tardi.",
   "prizes.lobby_empty": "Nessun universo corrispondente.",

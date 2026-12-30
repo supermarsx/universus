@@ -82,6 +82,11 @@ test('lobby handles ordinary and seasonal entry, account preferences, staff rest
     assert.ok(await tab.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'),lang);
     assert.ok(await tab.js('document.querySelector("[data-rules]").textContent.includes("6×")'));
   }
+  await tab.js('draw()');
+  await tab.js(`act('[data-world="1"] [data-rules-toggle]')`);
+  assert.ok(await tab.until('!!document.querySelector("[data-rules] dl")'));
+  await tab.js(`act('[data-world="2"] [data-signup]')`);
+  assert.ok(await tab.js('document.activeElement.name === "username" && document.activeElement.offsetWidth > 0'));
   await tab.js('find("vela","joined")');
   assert.deepEqual(await tab.js('visible()'),['4']);
   await tab.js('find("","season")');
@@ -98,7 +103,12 @@ test('lobby handles ordinary and seasonal entry, account preferences, staff rest
   const click=selector=>tab.js('act('+JSON.stringify(selector)+')');
   await click('[data-world="4"] [data-play]');
   assert.equal(await tab.js('calls.length'),2);
-  await click('[data-world="4"] [data-prefer]');
+  const prefer = id => tab.js(`(() => {
+    const menu=document.querySelector('[data-prefer]');
+    menu.value=${JSON.stringify(id)};
+    menu.dispatchEvent(new Event('change'));
+  })()`);
+  await prefer('4');
   assert.deepEqual(await tab.js('calls.at(-1)'),['/api/lobby/preference',{universeId:4}]);
   await tab.js('window.fail=true, history.replaceState(null,"","/lobby?auto=1"),draw()');
   assert.equal(await tab.js('location.search'),'');
@@ -110,12 +120,18 @@ test('lobby handles ordinary and seasonal entry, account preferences, staff rest
   assert.deepEqual(await tab.js('calls.at(-1)'),['/api/lobby/enter',{universeId:4}]);
   assert.equal(await tab.js('window.out'),'/overview');
   await tab.js('window.out="",info.eligible=false,info.isSeasonPlayer=true,info.worlds[0].current=false,info.worlds[0].canEnter=true,info.worlds[3].current=true,draw()');
-  await click('.lobby-tools [data-prefer]');
+  await prefer('');
   assert.deepEqual(await tab.js('calls.at(-1)'),['/api/lobby/preference',{universeId:null}]);
   await tab.js('window.consent=true');
   await click('[data-world="1"] [data-play]');
   assert.deepEqual(await tab.js('calls.at(-1)'),['/api/lobby/enter',{universeId:1}]);
   assert.equal(await tab.js('window.out'),'/overview');
+  await tab.js('window.fail=true');
+  await prefer('4');
+  assert.ok(await tab.js('document.querySelector("[data-prefer]").value === "" && document.body.innerText.includes("Rejected")'));
+  await tab.js('info.worlds=[info.worlds[3]],window.fail=false,draw()');
+  assert.ok(await tab.js('["[data-find]","[data-filter]","[data-prefer]"].every(k => !document.querySelector(k).offsetWidth)'));
+  assert.ok(await tab.js('document.querySelector(".lobby-entry a").offsetWidth > 0'));
   const before=await tab.js('reads');
   await tab.js('window.staff=true, draw()');
   assert.equal(await tab.js('reads'),before);

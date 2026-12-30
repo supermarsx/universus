@@ -1,4 +1,8 @@
 {
+  "prizes.speed": "Tempo",
+  "prizes.local_fleet": "Flugtempo",
+  "prizes.resume": "Weiterspielen",
+  "prizes.discover": "Universen entdecken",
   "page.lobby": "Lobby",
   "prizes.lobby_search": "Universum oder Spieler suchen",
   "prizes.lobby_filter": "Anzeigen",
@@ -14,7 +18,6 @@
   "prizes.lobby_unavailable": "Nicht verfügbar",
   "prizes.lobby_ineligible": "Mit diesem Konto kannst du keinen weiteren Universen beitreten.",
   "prizes.lobby_prefer": "Bei Anmeldung öffnen",
-  "prizes.lobby_default": "Bei Anmeldung Lobby anzeigen",
   "prizes.lobby_destination": "Bei Anmeldung · {name}",
   "prizes.lobby_fallback": "Dein bevorzugtes Universum ist nicht verfügbar. Wähle ein anderes oder versuche es später erneut.",
   "prizes.lobby_empty": "Keine passenden Universen.",
