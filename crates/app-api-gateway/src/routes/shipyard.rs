@@ -30,6 +30,8 @@ struct BuildQueueItem {
     delivered: i64,
     /// For a waiting order this includes the orders before it.
     completes_in_seconds: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_unit_in_seconds: Option<i64>,
     /// `queued` for the order under construction, `waiting` for the others.
     status: String,
 }
@@ -258,6 +260,7 @@ async fn queue_handler(
                     count: item.quantity.unwrap_or_default(),
                     delivered: item.delivered.unwrap_or_default(),
                     completes_in_seconds: item.finishes_in_seconds,
+                    next_unit_in_seconds: item.next_unit_in_seconds,
                     status: item.status,
                 })
                 .collect::<Vec<_>>(),

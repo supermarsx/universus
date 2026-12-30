@@ -352,6 +352,7 @@ pub(crate) struct ResourceAccrualSnapshot {
     deuterium_tank: i32,
     pub(super) solar_satellites: i64,
     excavators: i64,
+    pub(super) min_temperature: i32,
     pub(super) max_temperature: i32,
     pub(super) energy_technology: i32,
     universe_speed: i32,
@@ -612,8 +613,9 @@ pub(super) fn calculate_resource_materialization(
     let solar_energy = finite_nonnegative(
         "solar energy",
         (game_economy::solar_plant_energy(snapshot.solar_plant) * solar
-            + game_economy::solar_satellite_energy_for_count(
+            + game_economy::solar_satellite_energy_in_range(
                 snapshot.solar_satellites,
+                snapshot.min_temperature,
                 snapshot.max_temperature,
             ) * satellites)
             .max(0.0)
@@ -1031,7 +1033,7 @@ async fn planet_accrual(
                         COALESCE(p.deuterium_tank, 0) AS deuterium_tank,
                         COALESCE(p.solar_satellite, 0)::BIGINT AS solar_satellites,
                         COALESCE(p.excavator, 0)::BIGINT AS excavators,
-                        p.temperature AS max_temperature,
+                        p.temperature_min,p.temperature AS max_temperature,
                         GREATEST(0, FLOOR(EXTRACT(EPOCH FROM play_elapsed(
                             p.universe_id, p.last_resource_update, statement_timestamp()
                         ))))::BIGINT AS active_seconds,
@@ -1079,7 +1081,7 @@ async fn planet_accrual(
     let loot_fraction = Some(balance.combat.loot_fraction);
     let economy = balance.economy;
     let mut history = production_history_of(&changes, &bonuses)?;
-    let expiries = history.apply_events(&event_rates, &settings)?;
+    let expiries = history.apply_rate_periods(&event_rates, &settings)?;
     let mut materialized = accrue(
         ResourceAccrualSnapshot {
             percentages: Percentages::read(row)?,
@@ -1105,6 +1107,7 @@ async fn planet_accrual(
             deuterium_tank: row.get("deuterium_tank"),
             solar_satellites: row.get("solar_satellites"),
             excavators: row.get("excavators"),
+            min_temperature: row.get("temperature_min"),
             max_temperature: row.get("max_temperature"),
             energy_technology: owner.get("energy_technology"),
             universe_speed: owner.get("universe_speed"),
@@ -1155,10 +1158,14 @@ pub(crate) async fn hourly_income(
         return Ok(income);
     }
     let bonuses = active_production_bonuses(transaction, user_ids).await?;
-    let mut by_universe = BTreeMap::new();
+    let mut by_scope = BTreeMap::new();
     let rows = transaction
         .query(
             "SELECT planet.id, planet.user_id, planet.universe_id, owner.vacation_mode,
+                    COALESCE(universe.game_settings->>'gameplay.multiplier_schedule',
+                       (SELECT current_value FROM config_parameters
+                        WHERE parameter_key='gameplay.multiplier_schedule' AND retired_at IS NULL),
+                       '[]') <> '[]' AS scheduled,
                     planet.production_percentages,
                     COALESCE(planet.deuterium, 0)::BIGINT AS deuterium,
                     COALESCE(planet.metal_mine, 0) AS metal_mine,
@@ -1168,7 +1175,7 @@ pub(crate) async fn hourly_income(
                     COALESCE(planet.fusion_reactor, 0) AS fusion_reactor,
                     COALESCE(planet.solar_satellite, 0)::BIGINT AS solar_satellites,
                     COALESCE(planet.excavator, 0)::BIGINT AS excavators,
-                    planet.temperature AS max_temperature,
+                    planet.temperature_min,planet.temperature AS max_temperature,
                     COALESCE(research.energy_technology, 0) AS energy_technology,
                     universe.speed AS universe_speed
              FROM planets AS planet
@@ -1186,11 +1193,16 @@ pub(crate) async fn hourly_income(
             income.insert(user_id, None);
             continue;
         }
-        let universe_id = row.get("universe_id");
-        let settings = match by_universe.entry(universe_id) {
+        // Keep one lookup per universe in the common unscheduled case.
+        let universe_id: i64 = row.get("universe_id");
+        let scope = (
+            universe_id,
+            row.get::<_, bool>("scheduled").then_some(user_id),
+        );
+        let settings = match by_scope.entry(scope) {
             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(
-                ProductionSettings::from(&load_economy_settings(transaction, universe_id).await?),
+                ProductionSettings::from(&load_economy_settings(transaction, user_id).await?),
             ),
         };
         let rates = calculate_resource_materialization(ResourceAccrualSnapshot {
@@ -1212,6 +1224,7 @@ pub(crate) async fn hourly_income(
             deuterium_tank: 0,
             solar_satellites: row.get("solar_satellites"),
             excavators: row.get("excavators"),
+            min_temperature: row.get("temperature_min"),
             max_temperature: row.get("max_temperature"),
             energy_technology: row.get("energy_technology"),
             universe_speed: row.get("universe_speed"),
@@ -1251,9 +1264,9 @@ pub(crate) async fn lock_planet(
 /// is not the fault of the order at hand, so that must not count as a failed try.
 pub(crate) async fn load_economy_settings(
     transaction: &Transaction<'_>,
-    universe_id: i64,
+    user_id: i32,
 ) -> Result<EconomySettings, GameplayWriteError> {
-    crate::config::load_balance_for(&**transaction, Some(universe_id))
+    crate::config::load_balance_for_user(&**transaction, user_id)
         .await
         .map(|settings| settings.economy)
         .map_err(|error: SettingsError| GameplayWriteError::Retryable(error.to_string()))
@@ -1404,6 +1417,7 @@ pub(super) mod tests {
             deuterium_tank: 5,
             solar_satellites: 0,
             excavators: 0,
+            min_temperature: -20,
             max_temperature: 20,
             energy_technology: 0,
             universe_speed: 1,
@@ -1514,6 +1528,37 @@ pub(super) mod tests {
             1_000.0 + 30.0 + 33.0 + 33.0 * 0.5 * 0.5,
         );
         approx(output.metal_per_hour, 63.0);
+    }
+
+    #[test]
+    fn schedule_steps_inside_temporary_events_resume_at_the_latest_threshold() {
+        use super::super::effects::RatePeriod;
+        let mut history = ProductionHistory::default();
+        let span = |begins, ends, value| RatePeriod {
+            begins,
+            ends,
+            value,
+            remaining: None,
+        };
+        history.overlay_rate(
+            ProductionRate::All,
+            1.0,
+            [span(600.0, 1800.0, 2.0), span(1800.0, 3000.0, 3.0)].into_iter(),
+        );
+        history.overlay_rate(
+            ProductionRate::All,
+            1.0,
+            std::iter::once(span(1200.0, 2400.0, 5.0)),
+        );
+        let mut snapshot = accrual_snapshot();
+        snapshot.metal_mine = 0;
+        let output = accrue(snapshot, &history).unwrap();
+        // Six ten-minute slices. At 30/hour an unmodified slice earns five.
+        approx(
+            exact(output.metal),
+            1000.0 + 5.0 * (1.0 + 2.0 + 5.0 + 5.0 + 3.0 + 1.0),
+        );
+        approx(output.metal_per_hour, 30.0);
     }
 
     #[test]

@@ -49,6 +49,7 @@
   "refusals.link_incomplete": "Esta ligação está incompleta. Abre-a de novo a partir da mensagem que te enviámos.",
   "refusals.passwords_required": "Introduz a tua palavra-passe atual e uma nova.",
   "refusals.password_too_long": "Esta palavra-passe é demasiado longa.",
+  "refusals.vacation_disabled": "Neste universo não podes iniciar nem agendar novas férias.",
   "refusals.vacation_running": "Já estás de férias.",
   "refusals.vacation_not_running": "Não estás de férias.",
   "refusals.vacation_needs_fleets_home": "Todas as tuas frotas têm de estar em casa antes de as férias começarem.",

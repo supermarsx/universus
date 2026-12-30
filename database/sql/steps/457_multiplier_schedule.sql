@@ -1,0 +1,185 @@
+INSERT INTO config_parameters(category_id, parameter_key, parameter_name, description,
+                              data_type, current_value, default_value, is_public, is_editable)
+SELECT category_id, 'gameplay.multiplier_schedule', 'Multiplier schedule',
+       'Set absolute rates at universe age or player score thresholds. Temporary events take precedence.',
+       'json', '[]', '[]', TRUE, TRUE
+FROM config_categories WHERE category_name='gameplay'
+ON CONFLICT(parameter_key) DO NOTHING;
+
+-- A published season keeps the rules it advertised before schedules existed.
+UPDATE universes SET game_settings=game_settings || jsonb_build_object('gameplay.multiplier_schedule','[]'),
+    game_settings_revision=game_settings_revision+1
+WHERE season_id IS NOT NULL AND NOT game_settings ? 'gameplay.multiplier_schedule';
+
+-- A single axis for each key makes the winner independent of array order.
+CREATE FUNCTION valid_multiplier_schedule(spec jsonb) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE step jsonb; k text; axis text; threshold numeric; multiplier numeric;
+BEGIN
+    IF jsonb_typeof(spec) <> 'array' OR jsonb_array_length(spec)>64 THEN RETURN false; END IF;
+    FOR step IN SELECT * FROM jsonb_array_elements(spec) LOOP
+        IF jsonb_typeof(step)<>'object' OR NOT (step ?& ARRAY['key','by','at','value'])
+           OR step - ARRAY['key','by','at','value'] <> '{}'
+           OR jsonb_typeof(step->'value') <> 'number' OR jsonb_typeof(step->'at') <> 'number'
+           OR jsonb_typeof(step->'key') <> 'string' OR jsonb_typeof(step->'by') <> 'string'
+        THEN RETURN false; END IF;
+        k:=step->>'key'; axis:=step->>'by'; threshold:=(step->>'at')::numeric;
+        multiplier:=(step->>'value')::numeric;
+        IF k NOT IN ('resources.production_multiplier','resources.metal_multiplier',
+                     'resources.crystal_multiplier','resources.deuterium_multiplier',
+                     'buildings.cost_multiplier','buildings.time_multiplier',
+                     'research.cost_multiplier','research.time_multiplier')
+           OR axis NOT IN ('days','total','military','economy','research')
+           OR threshold<>trunc(threshold) OR threshold<0
+           OR threshold>(CASE WHEN axis='days' THEN 365000 ELSE 9007199254740991 END)
+           OR multiplier<>trunc(multiplier,3) OR multiplier<0.1
+           OR multiplier>(CASE WHEN k LIKE 'resources.%' THEN 100 ELSE 10 END)
+        THEN RETURN false; END IF;
+    END LOOP;
+    RETURN NOT EXISTS (SELECT FROM jsonb_array_elements(spec) s GROUP BY s->>'key'
+       HAVING count(DISTINCT s->>'by')>1 OR count(DISTINCT (s->>'at')::numeric)<>count(*));
+END $$;
+ALTER TABLE config_parameters ADD CONSTRAINT valid_global_schedule CHECK
+    (parameter_key <> 'gameplay.multiplier_schedule' OR valid_multiplier_schedule(current_value::jsonb));
+ALTER TABLE universes ADD CONSTRAINT valid_local_schedule CHECK
+    (NOT (game_settings ? 'gameplay.multiplier_schedule') OR
+     COALESCE(valid_multiplier_schedule((game_settings->>'gameplay.multiplier_schedule')::jsonb),false));
+
+CREATE FUNCTION world_multiplier_schedule(settings jsonb) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+    SELECT COALESCE(settings->>'gameplay.multiplier_schedule',
+       (SELECT current_value FROM config_parameters WHERE parameter_key='gameplay.multiplier_schedule'
+        AND retired_at IS NULL),'[]')::jsonb
+$$;
+
+CREATE FUNCTION score_multiplier_rules(spec jsonb, scores player_scores) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT COALESCE(jsonb_object_agg(step->>'key',step->'value' ORDER BY (step->>'at')::numeric),'{}')
+    FROM jsonb_array_elements(spec) step
+    WHERE step->>'by'<>'days' AND (step->>'at')::numeric <= COALESCE(CASE step->>'by'
+        WHEN 'economy' THEN (scores).economy_score WHEN 'military' THEN (scores).military_score
+        WHEN 'research' THEN (scores).research_score WHEN 'total' THEN (scores).total_score END,0)
+$$;
+
+CREATE FUNCTION scheduled_multiplier_rules(world bigint, person integer) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+    SELECT COALESCE((SELECT jsonb_object_agg(step->>'key',step->'value' ORDER BY (step->>'at')::numeric)
+        FROM jsonb_array_elements(spec) step
+        WHERE step->>'by'='days' AND (step->>'at')::numeric * 86400 <=
+          EXTRACT(epoch FROM statement_timestamp()-COALESCE(u.launch_at,u.created_at))), '{}')
+        || CASE WHEN person IS NOT NULL AND spec<>'[]' THEN score_multiplier_rules(spec,
+           (SELECT score FROM player_scores score JOIN users p ON p.id=score.user_id
+            WHERE score.user_id=person AND p.universe_id=world)) ELSE '{}'::jsonb END
+    FROM universes u CROSS JOIN LATERAL world_multiplier_schedule(u.game_settings) spec
+    WHERE u.id=world
+$$;
+
+-- One shared interval per age step. Player rows store only effective changes
+-- to score-based production, never scores or a snapshot of every planet.
+CREATE TABLE scheduled_rate_periods (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    universe_id bigint NOT NULL REFERENCES universes(id),
+    user_id integer REFERENCES users(id) ON DELETE CASCADE,
+    rule_overrides jsonb NOT NULL,
+    starts_at timestamptz NOT NULL,
+    ends_at timestamptz NOT NULL DEFAULT 'infinity' CHECK (ends_at>starts_at)
+);
+CREATE INDEX scheduled_rate_lookup ON scheduled_rate_periods(universe_id,user_id,ends_at);
+CREATE UNIQUE INDEX scheduled_score_active ON scheduled_rate_periods(user_id)
+    WHERE user_id IS NOT NULL AND ends_at='infinity';
+
+CREATE FUNCTION score_production_spec(spec jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+   SELECT COALESCE(jsonb_agg(step),'[]') FROM jsonb_array_elements(spec) step
+   WHERE step->>'by'<>'days' AND step->>'key' LIKE 'resources.%'
+$$;
+
+CREATE FUNCTION reschedule_production(world bigint, spec jsonb, launch timestamptz, boundary timestamptz)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE scored jsonb := score_production_spec(spec);
+BEGIN
+    DELETE FROM scheduled_rate_periods WHERE universe_id=world AND starts_at>=boundary;
+    UPDATE scheduled_rate_periods SET ends_at=boundary WHERE universe_id=world AND ends_at>boundary;
+    INSERT INTO scheduled_rate_periods(universe_id,rule_overrides,starts_at,ends_at)
+    SELECT world,jsonb_build_object(k,v),greatest(begins,boundary),ends FROM (
+        SELECT k,v,begins,lead(begins,1,'infinity') OVER (PARTITION BY k ORDER BY begins) AS ends
+        FROM (SELECT step->>'key' AS k,step->'value' AS v,
+                 launch + (step->>'at')::double precision * interval '24 hours' AS begins
+              FROM jsonb_array_elements(spec) step
+              WHERE step->>'by'='days' AND step->>'key' LIKE 'resources.%') steps
+    ) spans WHERE ends>boundary;
+    IF scored<>'[]' THEN
+        INSERT INTO scheduled_rate_periods(universe_id,user_id,rule_overrides,starts_at)
+        SELECT world,p.id,rules,boundary FROM users p
+        LEFT JOIN player_scores s ON s.user_id=p.id
+        CROSS JOIN LATERAL score_multiplier_rules(scored,s) rules
+        WHERE p.universe_id=world AND rules<>'{}' AND p.privacy_erased_at IS NULL;
+    END IF;
+END $$;
+
+CREATE FUNCTION track_multiplier_schedule() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE u record; boundary timestamptz := statement_timestamp();
+BEGIN
+    IF TG_TABLE_NAME='config_parameters' THEN
+        FOR u IN SELECT id,COALESCE(launch_at,created_at) AS launch FROM universes
+             WHERE NOT (game_settings ? 'gameplay.multiplier_schedule') LOOP
+            PERFORM reschedule_production(u.id,NEW.current_value::jsonb,u.launch,boundary);
+        END LOOP;
+    ELSE
+        PERFORM reschedule_production(NEW.id,world_multiplier_schedule(NEW.game_settings),
+                                      COALESCE(NEW.launch_at,NEW.created_at),boundary);
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER global_schedule_update AFTER UPDATE OF current_value ON config_parameters
+FOR EACH ROW WHEN (NEW.parameter_key='gameplay.multiplier_schedule' AND NEW.current_value<>OLD.current_value)
+EXECUTE FUNCTION track_multiplier_schedule();
+CREATE TRIGGER world_schedule_create AFTER INSERT ON universes
+FOR EACH ROW EXECUTE FUNCTION track_multiplier_schedule();
+CREATE TRIGGER world_schedule_update AFTER UPDATE OF game_settings,launch_at,created_at ON universes
+FOR EACH ROW WHEN (NEW.game_settings->>'gameplay.multiplier_schedule' IS DISTINCT FROM
+                   OLD.game_settings->>'gameplay.multiplier_schedule' OR
+                   COALESCE(NEW.launch_at,NEW.created_at)<>COALESCE(OLD.launch_at,OLD.created_at))
+EXECUTE FUNCTION track_multiplier_schedule();
+
+CREATE FUNCTION track_player_multiplier() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE person integer; world bigint; spec jsonb; rules jsonb; current_row scheduled_rate_periods;
+        boundary timestamptz:=statement_timestamp();
+BEGIN
+    IF TG_TABLE_NAME='users' THEN person:=NEW.id;
+    ELSIF TG_OP='DELETE' THEN person:=OLD.user_id;
+    ELSE person:=NEW.user_id; END IF;
+    SELECT u.id,world_multiplier_schedule(u.game_settings) INTO world,spec
+      FROM users p JOIN universes u ON u.id=p.universe_id
+      WHERE p.id=person AND p.privacy_erased_at IS NULL;
+    IF world IS NULL THEN RETURN NULL; END IF;
+    IF TG_TABLE_NAME='users' AND TG_OP='UPDATE' THEN
+        UPDATE scheduled_rate_periods SET ends_at=boundary
+          WHERE user_id=person AND ends_at='infinity' AND starts_at<boundary;
+        DELETE FROM scheduled_rate_periods WHERE user_id=person AND starts_at>=boundary;
+    END IF;
+    IF spec='[]' THEN RETURN NULL; END IF;
+    spec:=score_production_spec(spec);
+    IF spec='[]' THEN RETURN NULL; END IF;
+    rules:=score_multiplier_rules(spec,(SELECT s FROM player_scores s WHERE s.user_id=person));
+    SELECT * INTO current_row FROM scheduled_rate_periods
+      WHERE user_id=person AND ends_at='infinity' FOR UPDATE;
+    IF COALESCE(current_row.rule_overrides,'{}')=rules THEN RETURN NULL; END IF;
+    IF current_row.starts_at>=boundary THEN
+        DELETE FROM scheduled_rate_periods WHERE id=current_row.id;
+    ELSE
+        UPDATE scheduled_rate_periods SET ends_at=boundary WHERE id=current_row.id;
+    END IF;
+    IF rules<>'{}' THEN
+        INSERT INTO scheduled_rate_periods(universe_id,user_id,rule_overrides,starts_at)
+            VALUES(world,person,rules,boundary);
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER score_multiplier_update AFTER INSERT OR DELETE OR UPDATE OF
+    total_score,economy_score,military_score,research_score ON player_scores
+FOR EACH ROW EXECUTE FUNCTION track_player_multiplier();
+CREATE TRIGGER player_multiplier_create AFTER INSERT ON users
+FOR EACH ROW EXECUTE FUNCTION track_player_multiplier();
+CREATE TRIGGER player_multiplier_move AFTER UPDATE OF universe_id ON users
+FOR EACH ROW WHEN (NEW.universe_id IS DISTINCT FROM OLD.universe_id)
+EXECUTE FUNCTION track_player_multiplier();

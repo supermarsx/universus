@@ -41,6 +41,8 @@
       return t(setting.key === 'planets.relocation_hours' ? 'configuration.unlimited' : 'configuration.relocation.no_wait');
     }
     if (setting?.key === 'planets.relocation_limit' && Number(value) === 0) return t('configuration.unlimited');
+    if (setting?.key === 'fleet.expedition_outcomes') return outcomeSummary(value);
+    if (setting?.key === 'gameplay.multiplier_schedule') return multiplierSummary(value);
     if (setting?.key === 'navigation.keyboard_keys') return keyboardSummary(value);
     if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
@@ -99,6 +101,8 @@
         return parts.length <= 8 && parts.every(part => /^\d+$/.test(part) && Number(part) >= 100 && Number(part) <= 100000)
           && new Set(parts.map(Number)).size === parts.length ? '' : setting.description;
       } };
+    if (setting.key === 'fleet.expedition_outcomes') return { ...base, type: 'expeditionChances', original: setting.value, hint };
+    if (setting.key === 'gameplay.multiplier_schedule') return multiplierField(base, setting, hint);
     if (setting.key === 'navigation.keyboard_keys') return { ...base, type: 'keyboard', hint, original: setting.value };
     if (setting.key === 'gameplay.paid_boosts') return { ...base, type: 'choice', hint,
       options: boostPolicies.map(value => [value, boostPolicyLabel(value)]) };
@@ -136,18 +140,18 @@
       throw new Error(t('configuration.settings.unavailable'));
     }
     for (const group of answer.categories || []) {
-      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding', 'branding', 'content', 'ai', 'notifications', 'planets'].includes(group.category)) continue;
+      if (!['acs', 'account_age', 'inactivity', 'navigation', 'funding', 'branding', 'content', 'ai', 'notifications', 'planets', 'vacation'].includes(group.category)) continue;
       group.displayName = t(`configuration.settings.${group.category}`);
       group.description = t(`configuration.settings.${group.category}_hint`);
     }
     for (const setting of answer.settings) {
       if (setting.category === 'branding') setting.jsAllowed = answer.brandingJsAllowed === true;
-      if (['funding','branding','content'].includes(setting.category) || setting.key.startsWith('ai.')) {
+      if (['funding','branding','content','vacation'].includes(setting.category) || setting.key.startsWith('ai.')) {
         const label = 'configuration.' + setting.key;
         setting.name = t(label);
         setting.description = t(label + '_hint');
       }
-      if (setting.key === 'gameplay.galaxy_shape' || browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
+      if (setting.key === 'fleet.expedition_outcomes' || setting.key === 'gameplay.multiplier_schedule' || setting.key === 'gameplay.galaxy_shape' || browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);
@@ -211,7 +215,7 @@
   }
   const readSetting = async (key, category, scope = {}) => (await readSettings(scope, category)).settings.find((setting) => setting.key === key);
 
-  function showSettings(target, category, universe, scope) {
+  function showSettings(target, category, universe, scope, catalog) {
     const shard = universeOf(scope);
     const reset = t(universe ? 'configuration.settings.use_global' : 'configuration.settings.use_default');
     const resetAll = t(universe ? 'configuration.settings.clear_category' : 'configuration.settings.reset_all');
@@ -283,9 +287,12 @@
             catch (error) { notify({ tone: 'danger', text: error.message }); return; }
             if (!target.isConnected) return;
           }
+          const field = settingField(key === 'gameplay.multiplier_schedule' ? { ...setting, catalog } : setting);
           return changeSomething({
             ...options, title: named(setting.name), text: setting.description,
-            fields: [settingField(setting)],
+            fields: [field],
+            ...(key === 'fleet.expedition_outcomes' ? { wire: dialog => wireExpeditionChances(dialog, field) } : {}),
+            ...(key === 'gameplay.multiplier_schedule' ? { wire: dialog => wireMultiplierSchedule(dialog, field) } : {}),
             ...(key === 'content.blocks' ? { wire: dialog => wireContent(dialog,setting.value,worlds) } : {}),
             ...(setting.category === 'branding' ? { wire: dialog => wireBrand(dialog, setting, settings) } : {}),
             ...(key === 'branding.js' ? { danger: true, preview: ({value}) => brandReview(value) } : {}),
@@ -429,7 +436,7 @@
         name: area.category,
         title: area.displayName,
         load: async panel => {
-          await showSettings(panel, area, universe, scope);
+          await showSettings(panel, area, universe, scope, settings);
           if (!key || selected !== area.category || !panel.isConnected || panel.hidden || areas.hidden) return;
           const row = $$('code', panel).find(code => code.textContent === key)?.closest('tr');
           if (row) {
@@ -473,7 +480,9 @@
       filter();
       openGroup(group, group.areas[0].category);
     });
-    openGroup(current);
+    const focus = staffAddress().searchParams.get('setting');
+    if (requested === 'gameplay' && focus === 'gameplay.multiplier_schedule') openGroup(current, requested, focus);
+    else openGroup(current);
     finish(target);
   }
 
@@ -1072,6 +1081,10 @@
     };
   }
 
+  function multiplierLink(id) {
+    return can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}&amp;tab=gameplay&amp;setting=gameplay.multiplier_schedule">${escapeHtml(t('configuration.settings.multiplier_schedule'))}</a>` : '';
+  }
+
   function universeDetails(row) {
     const back = `<div class="toolbar"><a data-universe-list href="${escapeHtml(apiPrefix)}/universes?tab=list">← ${escapeHtml(t('configuration.universes.title'))}</a></div>`;
     if (!row) return back + `<p class="callout" role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`;
@@ -1109,6 +1122,7 @@
       [t('configuration.boosts.name'), escapeHtml(boostPolicyLabel(row.paidBoosts))]
     ]) + tools(
       ...(row.season ? [] : [button('speed', 'configuration.universes.change_speed'), button('seed', 'configuration.universes.change_seed')]),
+      multiplierLink(id),
       !row.season && can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}&amp;tab=gameplay">${escapeHtml(t('configuration.boosts.name'))}</a>` : '',
       can('game:config') ? `<a class="button secondary compact-button" href="${escapeHtml(apiPrefix)}/settings?universe=${Number(id)}">${escapeHtml(t('configuration.settings.title'))}</a>` : ''
     ));
@@ -1233,6 +1247,7 @@
             <h2>${escapeHtml(created.name)} · #${Number(id)}</h2>
             <p>${escapeHtml(t('configuration.universes.create_text'))}</p>
             <div class="button-row"><a class="button" href="${universeAddress(id)}">${escapeHtml(t('configuration.universes.access'))}</a>
+            ${multiplierLink(id)}
             <a class="button secondary" href="${escapeHtml(apiPrefix)}/registrations?universe=${Number(id)}">${escapeHtml(t('configuration.access.registrations'))}</a></div>
           </section>`);
           $('[data-created]', target).focus();

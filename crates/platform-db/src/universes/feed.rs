@@ -52,10 +52,13 @@ impl Database {
                     unix_seconds(w.landing_until) AS deadline,
                     unix_seconds(w.maintenance_started_at) AS maintenance_start,
                     (SELECT jsonb_agg(visible ORDER BY visible.starts DESC,visible.id DESC) FROM (
-                        SELECT e.id, e.title, e.message, unix_seconds(e.starts_at) AS starts,
+                        SELECT e.id, e.title, e.message, e.starts_at>statement_timestamp() AS upcoming,
+                               unix_seconds(e.starts_at) AS starts,
                                unix_seconds(e.ends_at) AS ends, event_rule_details(e.universe_id,e.rule_overrides) AS rules
-                        {ELIGIBLE} AND e.universe_id=$2 AND e.starts_at<=statement_timestamp()
-                        ORDER BY e.starts_at DESC,e.id DESC LIMIT 100
+                        {ELIGIBLE} AND e.universe_id=$2
+                          AND COALESCE(e.announce_at,e.starts_at)<=statement_timestamp()
+                        ORDER BY CASE WHEN e.starts_at>statement_timestamp() THEN e.announce_at
+                                      ELSE e.starts_at END DESC,e.id DESC LIMIT 100
                     ) visible) AS events
              FROM users account JOIN universes w ON w.id=account.universe_id
              WHERE account.id=$1 AND w.id=$2 AND account.privacy_erased_at IS NULL
@@ -138,8 +141,13 @@ impl Database {
             .into_iter()
             .flatten()
         {
+            // Acknowledging a preview must not mark the live event as read.
             add(
-                "event",
+                if event["upcoming"] == true {
+                    "upcoming"
+                } else {
+                    "event"
+                },
                 &event["title"],
                 &event["message"],
                 &event["starts"],

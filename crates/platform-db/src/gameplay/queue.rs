@@ -1741,6 +1741,7 @@ pub(crate) fn map_queue_row(row: &tokio_postgres::Row) -> GameplayQueueRow {
         is_demolition: row.get("is_demolition"),
         quantity: row.get("quantity"),
         delivered: row.get("delivered"),
+        next_unit_in_seconds: row.try_get("next_unit_in_seconds").unwrap_or(None),
         finishes_in_seconds: row.get("finishes_in_seconds"),
         status: row.get("status"),
     }

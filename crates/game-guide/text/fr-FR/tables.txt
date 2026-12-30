@@ -118,6 +118,10 @@ column.station_loss = Risque pour chaque station de combat en cas d’échec
 
 outcome.nothing = Rien
 outcome.metal = Du métal
+outcome.crystal = Cristal
+outcome.deuterium = Deutérium
+outcome.pirates = Pirates
+outcome.aliens = Extraterrestres
 outcome.darkMatter = Matière noire
 outcome.shipLoss = Perte de quelques vaisseaux
 

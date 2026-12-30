@@ -260,6 +260,17 @@ const SPECIAL: &[(&str, &str, &str)] = &[
         r#"'{"resources.production_multiplier":"2"}'"#,
     ),
     ("event_rule_periods", "ends_at", "now() + interval '1 day'"),
+    (
+        "scheduled_rate_periods",
+        "rule_overrides",
+        r#"'{"resources.production_multiplier":2}'"#,
+    ),
+    ("scheduled_rate_periods", "starts_at", "now()"),
+    (
+        "scheduled_rate_periods",
+        "ends_at",
+        "now() + interval '1 day'",
+    ),
     ("timed_player_events", "starts_at", "now()"),
     ("timed_player_events", "ends_at", "now() + interval '1 day'"),
     ("timed_player_events", "reward_dm", "5"),

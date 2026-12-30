@@ -219,17 +219,23 @@ pub fn active_excavators(
 
 /// Solar satellite energy output.
 ///
-/// Formula: `floor((max_temp + 160) / 6) * count`
+/// Standard 40 °C range. Custom planets use both endpoints below.
 pub fn solar_satellite_energy(count: i32, max_temp: i32) -> f64 {
     solar_satellite_energy_for_count(i64::from(count), max_temp)
 }
 
 /// Solar satellite energy output for the durable BIGINT inventory type.
 pub fn solar_satellite_energy_for_count(count: i64, max_temp: i32) -> f64 {
+    solar_satellite_energy_in_range(count, max_temp.saturating_sub(40), max_temp)
+}
+
+/// Round once per satellite. A very cold orbit cannot consume power.
+pub fn solar_satellite_energy_in_range(count: i64, min_temp: i32, max_temp: i32) -> f64 {
     if count <= 0 {
         return 0.0;
     }
-    let per_sat = ((max_temp as f64 + 160.0) / 6.0).floor();
+    let average = (f64::from(min_temp) + f64::from(max_temp)) / 2.0;
+    let per_sat = ((average + 160.0) / 6.0).floor().max(0.0);
     per_sat * count as f64
 }
 
@@ -597,9 +603,12 @@ mod tests {
 
     #[test]
     fn test_solar_satellite_energy_temp50() {
-        // floor((50+160)/6) = floor(35.0) = 35  -> 35 * 10 = 350
+        assert_eq!(solar_satellite_energy_in_range(1, 44, 84), 37.0);
+        assert_eq!(solar_satellite_energy_in_range(2, 30, 84), 72.0);
+        assert_eq!(solar_satellite_energy_in_range(3, -273, -170), 0.0);
+        assert_eq!(solar_satellite_energy_in_range(2, -1, 0), 52.0);
         let e = solar_satellite_energy(10, 50);
-        assert!(approx(e, 350.0, 0.01), "got {e}");
+        assert!(approx(e, 310.0, 0.01), "got {e}");
     }
 
     #[test]
@@ -607,7 +616,7 @@ mod tests {
         let count = i64::from(i32::MAX) + 1;
         assert_eq!(
             solar_satellite_energy_for_count(count, 20),
-            30.0 * count as f64
+            26.0 * count as f64
         );
     }
 

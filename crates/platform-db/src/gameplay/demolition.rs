@@ -212,6 +212,7 @@ impl Database {
                     target_level: Some(level),
                     quantity: None,
                     delivered: None,
+                    next_unit_in_seconds: None,
                     finishes_in_seconds: 0,
                     status: "completed".into(),
                 });
@@ -282,6 +283,7 @@ impl Database {
             is_demolition: true,
             quantity: None,
             delivered: None,
+            next_unit_in_seconds: None,
             finishes_in_seconds: seconds,
             status: "queued".into(),
         };

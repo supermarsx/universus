@@ -25,7 +25,7 @@ use crate::{Database, DbResult, GameplayWriteError};
 
 const WRITE_ATTEMPTS: usize = 3;
 
-// Only these numeric and boolean gameplay parameters may be published before
+// Only these reviewed gameplay parameters may be published before
 // sign-up. A new parameter must be reviewed before it joins the public list.
 const REGISTRATION_RULES: &[&str] = &[
     "resources.production_multiplier",
@@ -53,7 +53,13 @@ const REGISTRATION_RULES: &[&str] = &[
     "fleet.max_active_per_planet",
     "fleet.espionage_launches_per_minute",
     "fleet.espionage_launches_per_target",
+    "fleet.expedition_alien_percent",
+    "fleet.expedition_max_crystal",
+    "fleet.expedition_max_deuterium",
+    "fleet.expedition_pirate_percent",
     "fleet.expedition_max_metal",
+    "fleet.expedition_outcomes",
+    "gameplay.multiplier_schedule",
     "combat.noob_protection_enabled",
     "combat.noob_protection_points",
     "combat.noob_protection_multiplier",
@@ -100,6 +106,7 @@ const REGISTRATION_RULES: &[&str] = &[
     "access.chat_min_age_hours",
     "access.trade_min_age_hours",
     "access.attack_min_age_hours",
+    "vacation.enabled",
     "vacation.attack_window_minutes",
     "vacation.max_pending_minutes",
 ];
@@ -796,6 +803,7 @@ pub(crate) async fn apply_universe_change(
                 .iter()
                 .copied()
                 .filter(|k| !k.starts_with("universe."))
+                .chain(["gameplay.multiplier_schedule"])
                 .collect::<Vec<_>>();
             let start = transaction
                 .query_opt(
@@ -993,6 +1001,7 @@ async fn universe_rows<C: GenericClient + Sync>(
                        WHERE p.parameter_key = ANY($2) AND p.is_public AND NOT p.is_secret
                          AND p.retired_at IS NULL
                          AND ((p.data_type = 'boolean' AND effective IN ('true', 'false'))
+                           OR (p.data_type='json' AND p.parameter_key IN ('gameplay.multiplier_schedule','fleet.expedition_outcomes'))
                            OR (p.data_type = 'number' AND effective ~ '^-?(0|[1-9][0-9]{0,17})([.][0-9]{1,9})?$'))
                     ), '{}'::jsonb) AS public_rules,
                     EXTRACT(EPOCH FROM created_at)::BIGINT AS created_at,

@@ -17,6 +17,7 @@ fn keys() -> Vec<&'static str> {
         .filter(|key| !key.starts_with("universe."))
         .chain(super::RELOCATION_KEYS)
         .chain([
+            "vacation.enabled",
             "gameplay.galaxy_shape",
             "flex_shop.officers",
             "flex_shop.boosters",
@@ -102,10 +103,12 @@ fn keys() -> Vec<&'static str> {
             "navigation.quick_start_enabled",
             "navigation.quick_start_automatic",
             "navigation.keyboard_enabled",
+            "navigation.sidebar_enabled",
             "navigation.keyboard_keys",
             "navigation.notification_popup_enabled",
             "navigation.notification_popup_default",
             "gameplay.paid_boosts",
+            "gameplay.multiplier_schedule",
             "gameplay.achievement_points_multiplier",
             "gameplay.season_prize_transfers_enabled",
             "gameplay.helpbot_enabled",
@@ -303,7 +306,10 @@ pub(crate) async fn apply_universe_setting(
     for row in &rows {
         let name: &str = row.get("parameter_key");
         if world.get::<_, bool>(1)
-            && (name == "gameplay.paid_boosts" || super::BALANCE_KEYS.contains(&name))
+            && (matches!(
+                name,
+                "gameplay.paid_boosts" | "gameplay.multiplier_schedule"
+            ) || super::BALANCE_KEYS.contains(&name))
         {
             return Err(StaffError::Conflict("season_rules_locked"));
         }

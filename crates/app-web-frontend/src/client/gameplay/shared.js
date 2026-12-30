@@ -138,7 +138,7 @@
   const cancelButton = (order, name, demolition = false) => `<button type="button" class="secondary compact-button" data-cancel="${escapeHtml(order)}"${demolition ? ' data-cancel-demolition' : ''} aria-label="${escapeHtml(t('gameplay.cancel_named', { name }))}">${escapeHtml(t('gameplay.cancel'))}</button>`;
 
   /** A panel with the running and waiting orders. */
-  function queuePanel({ title, items, empty, limit = 0, bonus = 0 }) {
+  function queuePanel({ title, items, empty, limit = 0, bonus = 0, unitOrders = null }) {
     const used = items.length;
     let badge = used ? `<span class="count-badge">${formatNumber(used)}</span>` : '';
     if (Number.isInteger(limit) && limit > 0) {
@@ -149,7 +149,8 @@
         ${full ? icon('warning') : ''}${formatNumber(used)} / ${formatNumber(limit)}
         <progress aria-hidden="true" max="${limit}" value="${Math.min(used, limit)}"></progress></button>`;
     }
-    return `<section class="panel queue-panel"><div class="panel-heading"><h2>${escapeHtml(title)}</h2>${badge}</div>${items.length ? queueList(items) : emptyState(empty)}</section>`;
+    const timing = unitOrders ? shipyardTiming(unitOrders) : '';
+    return `<section class="panel queue-panel"><div class="panel-heading"><h2>${escapeHtml(title)}</h2>${badge}</div>${timing}${items.length ? queueList(items) : emptyState(empty)}</section>`;
   }
 
   /** What came back from a cancelled order, as text. */
@@ -552,6 +553,29 @@
   }
 
   /** The queue of units of a planet or moon. */
+  function shipyardTiming(orders) {
+    const active = orders.find(isRunning);
+    if (!active) return '';
+    const seconds = row => row.completesInSeconds ?? row.finishesInSeconds;
+    const finish = seconds(active);
+    const next = active.nextUnitInSeconds;
+    const left = numeric(active.count ?? active.quantity) - numeric(active.delivered);
+    const now = serverNow();
+    const timer = (key, duration, extra = '') => `<span>${escapeHtml(t(key))} <time class="queue-time" data-ends="${now + duration * 1000}"${extra}>${escapeHtml(formatDuration(duration))}</time></span>`;
+    const times = [];
+    if (left > 1 && Number.isFinite(next) && next <= finish) {
+      // Continue ticking through a large batch without fetching the page per unit.
+      const period = Math.max(1, (finish - next) * 1000 / (left - 1));
+      times.push(timer('gameplay.next_unit', next, ` data-unit-period="${period}" data-batch-end="${now + finish * 1000}"`));
+    }
+    if (orders.length > 1) {
+      let end = finish;
+      for (const order of orders) end = Math.max(end, seconds(order));
+      if (Number.isFinite(end)) times.push(timer('gameplay.all_orders', end));
+    }
+    return times.length ? `<div class="yard-timing">${times.join('')}</div>` : '';
+  }
+
   const unitQueueItem = (order) => {
     const seconds = order.completesInSeconds ?? order.finishesInSeconds;
     const name = unitName(order.shipType ?? order.itemType);

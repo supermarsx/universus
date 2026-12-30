@@ -13,11 +13,13 @@ The more <astrophysics>, the more expeditions can be under way at once. The [tab
 ## #find What can happen
 @expeditions
 
-- **Metal** is limited by the free space in your hold, and never more than {expedition_find}. Take cargo ships and leave them empty.
+- Free cargo space limits the find to one resource. The most you can bring back is {expedition_find} metal, {expedition_crystal} crystal or {expedition_deuterium} deuterium.
 - **Dark Matter** is found in small amounts, at most {expedition_dark_matter} at a time.
 - **A loss** takes a quarter of one kind of your ships, at least one.
 
-Nobody attacks you out there, and the fleet comes back by itself. The result is in the details of the flight on the page [<page.fleet>](/fleet).
+A battle can cost the entire fleet. Pirates copy {expedition_pirates} of each ship type and aliens copy {expedition_aliens}. Both bring an extra light fighter. Strong and elite enemies bring larger fleets.
+
+Survivors return automatically. See the flight details on [<page.fleet>](/fleet).
 
 ## #tips Good to know
 - The ships turn back as soon as they have looked around. If they should be away for longer, choose a lower speed. It does not change the chances.

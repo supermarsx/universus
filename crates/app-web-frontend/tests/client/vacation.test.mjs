@@ -41,6 +41,23 @@ async function open(state = {}, fleets = [], language = 'en-US') {
   return { root, elements, calls, submit, choose, start, edit, local: vacationLocal, parse: vacationTime };
 }
 
+test('disabled vacation blocks new starts and preserves cancellation and return', async () => {
+  const off = await open({ enabled: false });
+  assert.match(off.root.innerHTML, /refusals.vacation_disabled/);
+  assert.doesNotMatch(off.root.innerHTML, /vacation-switch|data-vacation-start|value="save"/);
+  const planned = await open({ enabled: false, scheduledStartAt: now + 3600 });
+  assert.match(planned.root.innerHTML, /value="clear"/);
+  assert.doesNotMatch(planned.root.innerHTML, /vacation-switch|data-vacation-start|value="save"/);
+  await planned.submit('manual');
+  await planned.submit('save');
+  await planned.submit('clear');
+  assert.deepEqual(planned.calls, [['/api/account/vacation/schedule', 'PUT', { startAt: null, endAt: null }]]);
+  const active = await open({ enabled: false, active: true, startedAt: now - minimum, earliestEndAt: now });
+  assert.match(active.root.innerHTML, /gameplay.vacation.end_time/);
+  await active.submit('manual');
+  assert.deepEqual(active.calls, [['/api/account/vacation/end', 'POST', {}]]);
+});
+
 test('duration buttons fill only the local return field and wait for an explicit save', async () => {
   const { root, elements, calls, choose, submit, parse } = await open();
   for (const label of ['3 days', '1 week', '4 weeks', '2 months']) assert.ok(root.innerHTML.includes('>' + label + '</button>'));

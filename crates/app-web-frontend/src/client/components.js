@@ -98,7 +98,14 @@
       const nodes = $$('[data-ends]', root);
       if (!root.isConnected || !nodes.length || signedOut) return window.clearInterval(root._countdown);
       nodes.forEach((node) => {
-        const remaining = Math.max(0, Math.ceil((numeric(node.dataset.ends) - serverNow()) / 1000));
+        const now = serverNow();
+        const period = numeric(node.dataset.unitPeriod);
+        if (period > 0 && numeric(node.dataset.ends) <= now) {
+          const end = numeric(node.dataset.batchEnd);
+          const intervals = Math.max(0, Math.ceil((end - now) / period) - 1);
+          node.dataset.ends = String(end - intervals * period);
+        }
+        const remaining = Math.max(0, Math.ceil((numeric(node.dataset.ends) - now) / 1000));
         const total = Math.max(numeric(node.dataset.total), remaining, 1);
         node.textContent = remaining ? formatDuration(remaining) : t('shell.queue.finishing');
         $('.orbit .done', node.closest('.queue-item') || node)?.setAttribute('stroke-dasharray', `${(1 - remaining / total) * 100} 100`);

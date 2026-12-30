@@ -27,17 +27,23 @@
   function expeditionResult(trip,request) {
     const text = key => escapeHtml(t(key));
     const fact = (symbol, key, value) => `<div>${icon(symbol)}<dt>${text(key)}</dt><dd>${escapeHtml(value)}</dd></div>`;
+    const goods = ['metal', 'crystal', 'deuterium', 'darkMatter'].filter(key => trip.weights[key] != null);
+    const labelOf = key => key === 'darkMatter' ? t('shell.resource.dark_matter') : RESOURCE_LABELS[key]();
     const odds = [
-      ['metal',RESOURCE_LABELS.metal()], ['darkMatter',t('shell.resource.dark_matter')],
-      ['nothing',t('gameplay.simulator.exp_empty')], ['shipLoss',t('gameplay.simulator.exp_loss')]
-    ];
-    const finds = (title,metal,dm) => `<div><dt>${text(title)}</dt><dd>${icon('metal')}<span>${escapeHtml(RESOURCE_LABELS.metal())}</span><strong>${formatNumber(metal)}</strong></dd>
-      <dd>${icon('darkMatter')}<span>${text('shell.resource.dark_matter')}</span><strong>${formatNumber(dm)}</strong></dd></div>`;
+      ...goods.map(key => [key, labelOf(key)]),
+      ['nothing',t('gameplay.simulator.exp_empty')], ['shipLoss',t('gameplay.simulator.exp_loss')],
+      ['pirates',t('gameplay.simulator.exp_pirates')], ['aliens',t('gameplay.simulator.exp_aliens')]
+    ].filter(([key]) => trip.weights[key] != null);
+    const finds = (title, prefix) => `<div><dt>${text(title)}</dt>${goods.map(key => {
+      const field = prefix + key[0].toUpperCase() + key.slice(1);
+      return `<dd>${icon(key)}<span>${escapeHtml(labelOf(key))}</span><strong>${formatNumber(trip.weights[key] ? trip[field] : 0)}</strong></dd>`;
+    }).join('')}</div>`;
+    const enemies = [['pirates',trip.piratePercent],['aliens',trip.alienPercent]].filter(([key]) => trip.weights[key] > 0);
     return `<section class="panel">
       <h2 tabindex="-1">${text('gameplay.simulator.exp_odds')}</h2>
       <ul class="exp-odds">${odds.map(([key,label])=>`<li><span>${escapeHtml(label)}</span><strong>${escapeHtml(t('gameplay.percent',{percent:numeric(trip.weights[key])}))}</strong>
         <meter aria-hidden="true" min="0" max="100" value="${numeric(trip.weights[key])}"></meter></li>`).join('')}</ul>
-      <dl class="exp-finds">${finds('gameplay.simulator.exp_max',trip.weights.metal ? trip.maxMetal : 0,trip.weights.darkMatter ? trip.maxDarkMatter : 0)}${finds('gameplay.simulator.exp_average',trip.expectedMetal,trip.expectedDarkMatter)}</dl>
+      <dl class="exp-finds">${finds('gameplay.simulator.exp_max','max')}${finds('gameplay.simulator.exp_average','expected')}</dl>
       <p class="field-hint">${trip.surveyorBonus ? statusChip(t('gameplay.simulator.exp_bonus'),'good') : ''} ${text('gameplay.unit_about.surveyor')}</p>
       <h3>${text('gameplay.fleet.summary')}</h3>
       <dl class="plan-facts">
@@ -49,7 +55,12 @@
         ${fact('deuterium','gameplay.fleet.fuel',formatNumber(trip.fuelRequired))}
         ${fact('m-transport','gameplay.spec.cargo',formatNumber(trip.cargoCapacity))}
         ${fact('metal','gameplay.simulator.exp_limit',formatNumber(trip.metalLimit))}
+        ${trip.crystalLimit != null ? fact('crystal','gameplay.simulator.exp_crystal_cap',formatNumber(trip.crystalLimit)) : ''}
+        ${trip.deuteriumLimit != null ? fact('deuterium','gameplay.simulator.exp_deuterium_cap',formatNumber(trip.deuteriumLimit)) : ''}
       </dl>
+      ${enemies.length ? `<h3>${text('gameplay.simulator.exp_combat')}</h3>
+        ${enemies.map(([key, strength]) => `<p>${escapeHtml(t('gameplay.simulator.exp_' + key + '_fleet',{strength}))}</p>`).join('')}
+        <p class="field-hint">${text('gameplay.simulator.exp_difficulty')}</p>` : ''}
       ${trip.weights.shipLoss > 0 ? `<h3>${text('gameplay.simulator.exp_loss')}</h3><p class="field-hint">${text('gameplay.simulator.exp_loss_help')}</p>
       <ul class="exp-loss">${trip.losses.map(row=>`<li>${simulatorImage(row.shipType)}<span>${escapeHtml(unitName(row.shipType))}</span><strong>−${formatNumber(row.lost)}</strong></li>`).join('')}</ul>` : ''}
     </section>`;

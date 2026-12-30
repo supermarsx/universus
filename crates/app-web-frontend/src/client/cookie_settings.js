@@ -49,6 +49,7 @@
       ['sessionStorage:universus.language-change', ['preference', 'shell.cookie.resume']],
       ['sessionStorage:universus.quick-start', ['preference', 'shell.tour.title']],
       ['sessionStorage:universus.homeworld', ['preference', 'shell.cookie.map']],
+      ['sessionStorage:universus.sidebar', ['preference', 'shell.nav.main']],
       ['sessionStorage:universus.colony', ['preference', 'shell.cookie.colony']]
     ]);
     const options = choices => Object.entries(choices).map(([value, key]) => `<option value="${value}">${label(key)}</option>`).join('');

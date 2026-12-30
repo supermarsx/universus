@@ -164,6 +164,10 @@ pub struct FleetSettings {
     /// What one level of an alliance depot hands out in an hour (ACS-011).
     pub depot_deuterium_per_hour: i64,
     pub expedition_weights: ExpeditionWeights,
+    pub expedition_alien_percent: i64,
+    pub expedition_max_crystal: i64,
+    pub expedition_max_deuterium: i64,
+    pub expedition_pirate_percent: i64,
     pub expedition_max_metal: i64,
 }
 
@@ -278,6 +282,10 @@ pub(crate) const BALANCE_KEYS: &[&str] = &[
     "fleet.depot_deuterium_per_hour",
     "fleet.espionage_launches_per_minute",
     "fleet.espionage_launches_per_target",
+    "fleet.expedition_alien_percent",
+    "fleet.expedition_max_crystal",
+    "fleet.expedition_max_deuterium",
+    "fleet.expedition_pirate_percent",
     "fleet.expedition_max_metal",
     "fleet.expedition_outcomes",
     "fleet.fuel_consumption_multiplier",
@@ -349,7 +357,7 @@ pub(crate) async fn load_balance_for<C: GenericClient + Sync>(
 }
 
 /// Resolve the universe in the same statement as the rules.
-pub(crate) async fn load_balance_for_user<C: GenericClient + Sync>(
+pub async fn load_balance_for_user<C: GenericClient + Sync>(
     client: &C,
     user_id: i32,
 ) -> Result<BalanceSettings, SettingsError> {
@@ -378,7 +386,7 @@ pub(crate) async fn kept_balance_settings(
 /// The question of [`load_balance_settings`], for [`BALANCE_KEYS`]. Whoever asks it
 /// together with others gives the rows to [`balance_settings_of`].
 pub(crate) const BALANCE_SETTINGS: &str = "WITH scope AS MATERIALIZED (
-        SELECT game_settings, active_event_rules(id) AS overrides,
+        SELECT game_settings, scheduled_multiplier_rules(id,$3) || active_event_rules(id) AS overrides,
                game_settings_revision + event_rule_revision(id) AS game_settings_revision
         FROM universes WHERE id = COALESCE($2::BIGINT, (SELECT universe_id FROM users WHERE id=$3))
      )
@@ -475,6 +483,10 @@ impl BalanceValues {
                 .map_err(|message| {
                     SettingsError::Invalid(format!("fleet.expedition_outcomes: {message}"))
                 })?,
+                expedition_alien_percent: self.get("fleet.expedition_alien_percent")?,
+                expedition_max_crystal: self.get("fleet.expedition_max_crystal")?,
+                expedition_max_deuterium: self.get("fleet.expedition_max_deuterium")?,
+                expedition_pirate_percent: self.get("fleet.expedition_pirate_percent")?,
                 expedition_max_metal: self.get("fleet.expedition_max_metal")?,
             },
             economy: EconomySettings {
@@ -538,6 +550,7 @@ struct SettingRule {
     chat_filter: bool,
     notification_preset: bool,
     keyboard_keys: bool,
+    multiplier_schedule: bool,
     paid_boosts: bool,
     bonus_dates: bool,
     legal_document: bool,
@@ -572,6 +585,55 @@ fn valid_bonus_day(date: &str) -> bool {
     year > 0 && (1..=days).contains(&day)
 }
 
+fn multiplier_schedule(raw: &str) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Step {
+        key: String,
+        by: String,
+        at: u64,
+        value: serde_json::Number,
+    }
+    let steps: Vec<Step> = serde_json::from_str(raw)
+        .map_err(|_| "use an array of key, by, at and value entries".to_string())?;
+    if steps.len() > 64 {
+        return Err("at most 64 multiplier steps".into());
+    }
+    let mut axes = BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for step in &steps {
+        let maximum = match step.key.as_str() {
+            "resources.production_multiplier"
+            | "resources.metal_multiplier"
+            | "resources.crystal_multiplier"
+            | "resources.deuterium_multiplier" => 100_000,
+            "buildings.time_multiplier"
+            | "buildings.cost_multiplier"
+            | "research.time_multiplier"
+            | "research.cost_multiplier" => 10_000,
+            _ => return Err("unsupported multiplier".into()),
+        };
+        let limit = match step.by.as_str() {
+            "days" => 365_000,
+            "total" | "economy" | "research" | "military" => 9_007_199_254_740_991,
+            _ => return Err("unsupported threshold type".into()),
+        };
+        if step.at > limit
+            || !parse_milli(&step.value.to_string()).is_some_and(|n| (100..=maximum).contains(&n))
+        {
+            return Err("threshold or multiplier outside the accepted range".into());
+        }
+        if axes
+            .insert(&step.key, &step.by)
+            .is_some_and(|axis| axis != &step.by)
+            || !seen.insert((&step.key, step.at))
+        {
+            return Err("use one threshold type and distinct thresholds per multiplier".into());
+        }
+    }
+    Ok(raw.to_owned())
+}
+
 impl SettingRule {
     fn from_row(row: &Row) -> Result<Self, String> {
         let bound = |column: &str| {
@@ -591,6 +653,8 @@ impl SettingRule {
             paid_boosts: row.get::<_, &str>("parameter_key") == "gameplay.paid_boosts",
             bonus_dates: row.get::<_, &str>("parameter_key") == "gameplay.daily_bonus_dates",
             keyboard_keys: row.get::<_, &str>("parameter_key") == "navigation.keyboard_keys",
+            multiplier_schedule: row.get::<_, &str>("parameter_key")
+                == "gameplay.multiplier_schedule",
             notification_preset: row.get::<_, &str>("parameter_key")
                 == "notifications.default_preset",
             legal_document: matches!(
@@ -703,6 +767,8 @@ impl SettingRule {
             "json" => {
                 if value.len() > MAX_JSON_LENGTH {
                     Err(format!("must have at most {MAX_JSON_LENGTH} bytes"))
+                } else if self.multiplier_schedule {
+                    multiplier_schedule(value)
                 } else if self.chat_filter {
                     // Universe overrides don't pass through the global SQL constraint.
                     serde_json::from_str::<BTreeMap<String, Vec<String>>>(value)
@@ -1374,6 +1440,7 @@ mod tests {
             bonus_dates: false,
             notification_preset: false,
             keyboard_keys: false,
+            multiplier_schedule: false,
             legal_document: false,
             is_integer,
             min_milli: min,

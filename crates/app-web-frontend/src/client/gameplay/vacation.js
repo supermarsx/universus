@@ -65,6 +65,17 @@
   function vacationSchedule(state, over) {
     const text = (key, values) => escapeHtml(t(key, values));
     const { active, scheduledStartAt: start, scheduledEndAt: end, scheduleBlocked } = state;
+    if (!active && state.enabled === false) {
+      if (!start && !end && !scheduleBlocked) return '';
+      return `<section class="panel vacation-schedule">
+        <h2>${text('gameplay.vacation.schedule')}</h2>
+        ${start ? `<p>${text('gameplay.vacation.planned_start')} ${moment(start)}</p>` : ''}
+        ${end ? `<p>${text('gameplay.vacation.planned_end')} ${moment(end)}</p>` : ''}
+        <form method="post">
+          <button type="submit" class="secondary" value="clear">${text('gameplay.vacation.clear')}</button>
+          <p class="form-feedback" role="status"></p>
+        </form></section>`;
+    }
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const pending = vacationDelay(state);
     const rule = vacationAttackRule(state);
@@ -111,12 +122,13 @@
       </form></section>`;
   }
 
-  async function showSitting(root, secret = '') {
+  async function showSitting(root, vacationEnabled, secret = '') {
     if (meta('staff-view')) return;
     const endpoint = '/api/account/sitting';
     const result = await captureApi(endpoint, { fresh: true });
     if (!result.ok || !root.isConnected) return;
     const state = result.value;
+    const canStart = vacationEnabled && state.vacation;
     const panel = $('[data-sitting]', root);
     if (!panel || (!state.enabled && !state.grants.length)) return;
     const text = (key, values) => escapeHtml(t('gameplay.sit.' + key, values));
@@ -126,11 +138,11 @@
     panel.hidden = false;
     panel.innerHTML = `<h2>${text('title')}</h2>
       <p>${text('about', { hours: state.hours, days: state.cooldown })}</p>
-      <p class="field-hint">${[state.vacation && text('vacation'),state.deploy && text('deploy')].filter(Boolean).join(' · ')}</p>
+      <p class="field-hint">${[canStart && text('vacation'),state.deploy && text('deploy')].filter(Boolean).join(' · ')}</p>
       ${secret ? `<label class="field">${text('share')}<input readonly value="${escapeHtml(secret)}" autocomplete="off"></label>` : ''}
       ${state.grants.map(g => `<section class="panel"><h3>${escapeHtml(g.peer)} · ${text(g.active ? 'active' : 'pending')}</h3>
         <p>${moment(g.until)} · ${text('actions',{count:g.deployments + g.vacations})}</p>
-        ${!g.owner && g.active && state.vacation ? form('vacation', text('vacation'), '', g.id) : ''}
+        ${!g.owner && g.active && canStart ? form('vacation', text('vacation'), '', g.id) : ''}
         ${!g.owner && g.active && state.deploy && g.sites.length > 1 ? form('deploy', text('deploy'),
           `<label>${text('from')}<select name="origin">${sites(g)}</select></label>
            <label>${text('to')}<select name="destination">${sites(g)}</select></label>
@@ -158,7 +170,7 @@
         if (['deploy','vacation','end'].includes(action) && !await confirmAction({title:text('title'),text:text(action),confirm:text(action)})) return;
         try {
           const answer = await send(endpoint, { task, password: fields.password?.value });
-          if (panel.isConnected) await showSitting(root, answer.code || '');
+          if (panel.isConnected) await showSitting(root, vacationEnabled, answer.code || '');
         } catch (error) {
           const key = 'gameplay.sit.' + error.code;
           feedback(panel, texts[key] || error.message, true);
@@ -174,17 +186,20 @@
       const [state, fleets] = await Promise.all([api('/api/account/vacation'), api('/api/fleet')]);
       const flying = fleets.filter(isFlying).length;
       const over = state.active && numeric(state.earliestEndAt) * 1000 <= serverNow();
+      const disabled = state.enabled === false;
       const effects = [
         ['check', t('gameplay.vacation.effect_attack')], ['clock', t('gameplay.vacation.effect_production')],
         ['fleet', t('gameplay.vacation.effect_fleets')], ['lock', t('gameplay.vacation.effect_length')]
       ];
       root.innerHTML = `<section class="panel vacation-panel"><span class="order-icon">${icon('vacation')}</span><div><h2>${escapeHtml(state.active ? t('gameplay.vacation.on') : t('gameplay.vacation.off'))}</h2>
-        ${state.active ? `<p>${escapeHtml(t('gameplay.vacation.since'))} ${moment(state.startedAt)}</p><p>${over ? escapeHtml(t('gameplay.vacation.can_end')) : `${escapeHtml(t('gameplay.vacation.earliest'))} ${moment(state.earliestEndAt)}`}</p>` : `<p>${escapeHtml(t('gameplay.vacation.text'))}</p>`}
-        <ul class="fact-list">${effects.map(([symbol, text]) => `<li>${icon(symbol)}<span>${escapeHtml(text)}</span></li>`).join('')}</ul>
-        ${!state.active && flying ? `<p class="plan-hint is-error">${icon('warning')}<span>${escapeHtml(t('gameplay.vacation.fleets', { count: flying }))} <a href="/fleet">${escapeHtml(t('page.fleet'))}</a></span></p>` : ''}
+        ${state.active ? `<p>${escapeHtml(t('gameplay.vacation.since'))} ${moment(state.startedAt)}</p><p>${over ? escapeHtml(t('gameplay.vacation.can_end')) : `${escapeHtml(t('gameplay.vacation.earliest'))} ${moment(state.earliestEndAt)}`}</p>` : disabled ? '' : `<p>${escapeHtml(t('gameplay.vacation.text'))}</p>`}
+        ${disabled ? `<p role="status">${escapeHtml(t('refusals.vacation_disabled'))}</p>` : ''}
+        ${disabled && !state.active ? '' : `<ul class="fact-list">${effects.map(([symbol, text]) => `<li>${icon(symbol)}<span>${escapeHtml(text)}</span></li>`).join('')}</ul>`}
+        ${!disabled && !state.active && flying ? `<p class="plan-hint is-error">${icon('warning')}<span>${escapeHtml(t('gameplay.vacation.fleets', { count: flying }))} <a href="/fleet">${escapeHtml(t('page.fleet'))}</a></span></p>` : ''}
         </div></section>${vacationSchedule(state, over)}<section class="panel" data-sitting hidden></section>`;
-      showSitting(root);
+      showSitting(root, !disabled);
       const form = $('.vacation-schedule form', root);
+      if (!form) { finish(root); return; }
       let immediate = false;
       let duration = null;
       let presetReturn = '';
@@ -236,6 +251,7 @@
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         const action = event.submitter?.value || 'save';
+        if (disabled && !state.active && action !== 'clear') return;
         const manual = action === 'manual' || (action === 'save' && immediate);
         if (manual && ((state.active && !over) || vacationDelay(state))) return;
         const plan = action === 'clear' || (manual && state.active)

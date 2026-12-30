@@ -11,6 +11,8 @@ pub struct TimedPlayerEvent {
     pub universe_id: i64,
     pub title: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announce_at: Option<i64>,
     pub starts_at: i64,
     pub ends_at: i64,
     pub reward_dm: i32,
@@ -127,6 +129,9 @@ impl TimedPlayerEvent {
             .get(0);
         if self.starts_at < now - 300
             || self.starts_at > now + 365 * 86400
+            || self
+                .announce_at
+                .is_some_and(|at| at < now - 300 || at >= self.starts_at)
             || self.ends_at <= now
             || self.ends_at <= self.starts_at
             || self.ends_at > self.starts_at + 30 * 86400
@@ -172,15 +177,15 @@ impl TimedPlayerEvent {
         validate_audience(work, self.universe_id, &self.player_ids, self.reward_dm).await?;
         // A grant can wait for approval beyond its start, but never past its end.
         let id:i32=work.transaction.query_opt(
-            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by,enabled,rule_overrides)
-             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9,$10,$11
+            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by,enabled,rule_overrides,announce_at)
+             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9,$10,$11,to_timestamp($12::BIGINT)
              FROM universes WHERE id=$1 AND unix_seconds(now()) < $5::BIGINT RETURNING id",
-            &[&self.universe_id,&title,&message,&self.starts_at,&self.ends_at,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by,&self.enabled,&rules])
+            &[&self.universe_id,&title,&message,&self.starts_at,&self.ends_at,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by,&self.enabled,&rules,&self.announce_at])
             .await?.ok_or(StaffError::Conflict("state_changed"))?.get(0);
         Ok(Done::new(
             Value::Null,
             json!({"id":id,"universeId":self.universe_id,
-            "title":title,"message":message,"startsAt":self.starts_at,"endsAt":self.ends_at,
+            "title":title,"message":message,"announceAt":self.announce_at,"startsAt":self.starts_at,"endsAt":self.ends_at,
             "rewardDm":self.reward_dm,"playerIds":self.player_ids,"ruleOverrides":rules,"enabled":self.enabled,"cancelled":false,"claims":0}),
         ))
     }
@@ -332,7 +337,7 @@ impl Database {
         let client = self.pool.get().await?;
         let rows=client.query(
             "SELECT jsonb_build_object('id',id,'universeId',universe_id,'title',title,
-                 'message',message,'startsAt',unix_seconds(starts_at),'endsAt',unix_seconds(ends_at),
+                 'message',message,'announceAt',unix_seconds(announce_at),'startsAt',unix_seconds(starts_at),'endsAt',unix_seconds(ends_at),
                  'rewardDm',reward_dm,'playerIds',player_ids,'ruleOverrides',rule_overrides,'enabled',enabled,'cancelled',cancelled_at IS NOT NULL,
                  'claims',(SELECT count(*) FROM dark_matter_ledger WHERE kind='player_event' AND reference=e.id::TEXT))
              FROM timed_player_events e WHERE universe_id=$1 ORDER BY starts_at DESC,id DESC",

@@ -91,6 +91,8 @@ pub struct PlayerLook {
     pub theme: String,
     pub keyboard_navigation: bool,
     pub keyboard_navigation_allowed: bool,
+    pub sidebar_allowed: bool,
+    pub sidebar_mode: String,
     pub notification_popup: bool,
     pub notification_popup_allowed: bool,
     pub notification_popup_inherited: bool,
@@ -151,6 +153,7 @@ pub struct LookChange {
     pub chat_dock: Option<[i16; 2]>,
     pub theme: Option<String>,
     pub keyboard_navigation: Option<bool>,
+    pub sidebar_mode: Option<String>,
     /// Omitted keeps the current choice. An explicit null restores inheritance.
     pub notification_popup: Option<Option<bool>>,
     pub keyboard_keys: Option<Value>,
@@ -185,6 +188,8 @@ fn read(row: Option<Row>) -> PlayerLook {
         return PlayerLook {
             keyboard_navigation: false,
             keyboard_navigation_allowed: false,
+            sidebar_allowed: false,
+            sidebar_mode: "fixed".into(),
             notification_popup: true,
             notification_popup_allowed: false,
             notification_popup_inherited: true,
@@ -258,8 +263,15 @@ fn read(row: Option<Row>) -> PlayerLook {
         .get::<_, Option<Value>>("keyboard_keys")
         .filter(valid_keyboard_keys);
     let popup = row.get::<_, Option<bool>>("notification_popup");
+    let sidebar_allowed = row.get("sidebar_allowed");
     PlayerLook {
         theme,
+        sidebar_allowed,
+        sidebar_mode: if sidebar_allowed {
+            row.get("sidebar_mode")
+        } else {
+            "fixed".into()
+        },
         keyboard_navigation: row.get("keyboard_navigation"),
         keyboard_navigation_allowed: row.get("keyboard_navigation_allowed"),
         notification_popup: popup.unwrap_or_else(|| row.get("notification_popup_default")),
@@ -371,6 +383,8 @@ impl Database {
                         COALESCE(look.page_header, 'large') AS page_header,
                         COALESCE(look.backdrop, 'auto') AS backdrop,
                         COALESCE(look.keyboard_navigation, FALSE) AS keyboard_navigation,
+                        desktop_sidebar_allowed(scope.game_settings) AS sidebar_allowed,
+                        COALESCE(look.sidebar_mode, 'fixed') AS sidebar_mode,
                         look.notification_popup,
                         COALESCE(scope.game_settings ->> 'navigation.notification_popup_enabled',
                             (SELECT current_value FROM config_parameters WHERE parameter_key = 'navigation.notification_popup_enabled' AND retired_at IS NULL),
@@ -479,6 +493,7 @@ impl Database {
         }
         for (chosen, known) in [
             (&change.theme_mode, THEME_MODES.as_slice()),
+            (&change.sidebar_mode, ["fixed", "manual", "auto"].as_slice()),
             (&change.page_header, PAGE_HEADERS.as_slice()),
             (&change.motion, MOTIONS.as_slice()),
             (&change.backdrop, BACKDROPS.as_slice()),
@@ -498,6 +513,19 @@ impl Database {
         let mut client = self.cosmetic_client().await?;
         let transaction = client.transaction().await?;
         lock_player(&transaction, user_id).await?;
+        if matches!(change.sidebar_mode.as_deref(), Some("manual" | "auto"))
+            && !transaction
+                .query_one(
+                    "SELECT desktop_sidebar_allowed(scope.game_settings)
+                     FROM users JOIN universes scope ON users.universe_id=scope.id
+                     WHERE users.id=$1",
+                    &[&user_id],
+                )
+                .await?
+                .get::<_, bool>(0)
+        {
+            return Err(PremiumShopError::Invalid("look"));
+        }
         if let Some(places) = &change.staff_badge_places {
             if places.len() > 7
                 || places.iter().enumerate().any(|(i, place)| {
@@ -588,7 +616,7 @@ impl Database {
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
                      queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
-                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup)
+                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup, sidebar_mode)
                  VALUES ($1, COALESCE($2::TEXT, (SELECT NULLIF(current_value, '') FROM config_parameters
                          WHERE parameter_key = 'branding.theme' AND retired_at IS NULL), 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
@@ -603,8 +631,10 @@ impl Database {
                          COALESCE($23::BOOLEAN, FALSE), COALESCE($24::JSONB, '{}'::JSONB),
                          COALESCE($25::SMALLINT, 0), COALESCE($26::SMALLINT, 0),
                          COALESCE($27::TEXT[], ARRAY['global','trade','help','alliance']),
-                         COALESCE($28::TEXT, 'role'), COALESCE($29::TEXT, 'normal'), $30::BOOLEAN)
+                         COALESCE($28::TEXT, 'role'), COALESCE($29::TEXT, 'normal'), $30::BOOLEAN,
+                         COALESCE($32::TEXT, 'fixed'))
                  ON CONFLICT (user_id) DO UPDATE SET
+                    sidebar_mode = COALESCE($32, theme_preferences.sidebar_mode),
                     notification_popup = CASE WHEN $31::BOOLEAN THEN EXCLUDED.notification_popup
                                               ELSE theme_preferences.notification_popup END,
                     chat_dock_width = COALESCE($25, theme_preferences.chat_dock_width),
@@ -669,6 +699,7 @@ impl Database {
                     &change.review_mode,
                     &change.notification_popup.flatten(),
                     &change.notification_popup.is_some(),
+                    &change.sidebar_mode,
                 ],
             )
             .await?;

@@ -57,6 +57,10 @@ struct PlanetPayload {
     fields_max: i32,
     temperature_min: i32,
     temperature_max: i32,
+    satellite_output: i64,
+    crawler_capacity: i64,
+    crawler_energy: i64,
+    crawler_bonus: i64,
     /// In kilometres.
     diameter: i32,
     /// What stands on the planet, without its moon. For the owner only: others
@@ -1005,6 +1009,31 @@ fn planet_payload(
         fields_max,
         temperature_min: planet.temperature_min,
         temperature_max: planet.temperature,
+        satellite_output: game_economy::solar_satellite_energy_in_range(
+            1,
+            planet.temperature_min,
+            planet.temperature,
+        ) as i64,
+        crawler_capacity: game_economy::active_excavators(
+            i64::MAX,
+            planet
+                .buildings
+                .get("metal_mine")
+                .copied()
+                .unwrap_or_default(),
+            planet
+                .buildings
+                .get("crystal_mine")
+                .copied()
+                .unwrap_or_default(),
+            planet
+                .buildings
+                .get("deuterium_synthesizer")
+                .copied()
+                .unwrap_or_default(),
+        ),
+        crawler_energy: game_economy::EXCAVATOR_ENERGY,
+        crawler_bonus: game_economy::EXCAVATOR_BONUS_PERCENT,
         diameter: planet.diameter,
         buildings: planet
             .buildings

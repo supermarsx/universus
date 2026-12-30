@@ -17,6 +17,7 @@ pub const MIN_VACATION_SECONDS: i64 = 48 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GameplayVacationRow {
+    pub enabled: bool,
     pub active: bool,
     /// Unix time.
     pub started_at: Option<i64>,
@@ -48,6 +49,7 @@ pub struct GameplayBlockingFleet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameplayVacationError {
     NotFound,
+    Disabled,
     AlreadyActive,
     NotActive,
     InvalidSchedule,
@@ -158,6 +160,7 @@ impl Database {
             .await
             .map_err(|error| GameplayVacationError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        lock_policy(&transaction, user_id).await?;
         let state = read_state(&transaction, user_id, true).await?;
         if let Some((grant, actor)) = sitter {
             if !crate::sitting::authorize(&transaction, grant, actor, user_id, false)
@@ -169,6 +172,9 @@ impl Database {
         }
         if state.row.active {
             return Err(GameplayVacationError::AlreadyActive);
+        }
+        if !state.row.enabled {
+            return Err(GameplayVacationError::Disabled);
         }
         state.check_schedule(None, end_at, true)?;
         let fleets = fleets_in_flight(&transaction, user_id).await?;
@@ -218,7 +224,13 @@ impl Database {
             .await
             .map_err(|error| GameplayVacationError::Database(error.to_string()))?;
         let transaction = client.transaction().await.map_err(map_write_db_error)?;
+        if start_at.is_some() {
+            lock_policy(&transaction, user_id).await?;
+        }
         let state = read_state(&transaction, user_id, true).await?;
+        if !state.row.enabled && start_at.is_some() {
+            return Err(GameplayVacationError::Disabled);
+        }
         state.check_schedule(start_at, end_at, false)?;
         set_schedule(&transaction, user_id, start_at, end_at, false, None).await?;
         let state = read_state(&transaction, user_id, false).await?;
@@ -469,6 +481,10 @@ async fn apply_due(
     let Some(start) = plan.scheduled_start_at else {
         return Ok(false);
     };
+    if !plan.enabled {
+        set_schedule(transaction, user_id, None, None, false, None).await?;
+        return Ok(true);
+    }
     let fleets = fleets_in_flight(transaction, user_id).await?;
     // Allow normal scheduler jitter for a first, unobstructed start. A fleet
     // delay or an outage must never commit a player to a later return.
@@ -531,6 +547,25 @@ async fn apply_due(
     Ok(true)
 }
 
+// Policy updates cancel queued starts, so take the policy locks before the
+// player lock. A concurrent disable either sees this new plan or prevents it.
+async fn lock_policy(
+    transaction: &Transaction<'_>,
+    user_id: i32,
+) -> Result<(), GameplayWriteError> {
+    transaction
+        .query_opt(
+            "SELECT u.id FROM universes u CROSS JOIN config_parameters c
+         WHERE u.id=(SELECT universe_id FROM users WHERE id=$1)
+           AND c.parameter_key='vacation.enabled' FOR SHARE OF c,u",
+            &[&user_id],
+        )
+        .await
+        .map_err(map_write_db_error)?
+        .ok_or(GameplayWriteError::NotFound)?;
+    Ok(())
+}
+
 /// `lock` keeps the state until the transaction ends. The weaker lock lets
 /// others insert rows that refer to the player, as orders and notices do;
 /// waiting for them while they wait for a planet would be a deadlock.
@@ -556,6 +591,9 @@ async fn read_state(
     let row = transaction
         .query_opt(
             "SELECT vacation_mode,
+                    (SELECT COALESCE(u.game_settings->>c.parameter_key,c.current_value)='true'
+                     FROM universes u CROSS JOIN config_parameters c
+                     WHERE u.id=users.universe_id AND c.parameter_key='vacation.enabled') IS TRUE AS enabled,
                     EXTRACT(EPOCH FROM vacation_pending_until)::BIGINT AS deadline,
                     $3::INTEGER > 0 AND (EXISTS (
                         SELECT 1 FROM fleets f JOIN planets p ON p.id = f.target_planet_id
@@ -597,6 +635,7 @@ async fn read_state(
     Ok(VacationState {
         deadline,
         row: GameplayVacationRow {
+            enabled: row.get("enabled"),
             active: row.get("vacation_mode"),
             started_at: row.get("started_at"),
             earliest_end_at: row.get("earliest_end_at"),

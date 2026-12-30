@@ -30,6 +30,7 @@ impl Database {
                 SELECT 1 FROM dark_matter_ledger WHERE user_id=p.id
                   AND kind='player_event' AND reference=e.id::text))
               {ELIGIBLE}
+              AND (e.announce_at IS NULL OR e.announce_at<=statement_timestamp())
               ORDER BY (e.starts_at<=statement_timestamp()) DESC,
                 CASE WHEN e.starts_at<=statement_timestamp() THEN e.ends_at ELSE e.starts_at END,e.id
               LIMIT 100"), &[&user]).await.map_err(text)?;

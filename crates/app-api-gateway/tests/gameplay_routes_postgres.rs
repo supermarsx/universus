@@ -609,6 +609,11 @@ async fn signed_routes_use_authoritative_persisted_gameplay_state() {
     let queue = json_body(queue).await;
     assert_eq!(queue["data"][0]["shipType"], "smallCargo");
     assert_eq!(queue["data"][0]["count"], 2);
+    let first = &queue["data"][0];
+    assert!(
+        first["nextUnitInSeconds"].as_i64().unwrap()
+            < first["completesInSeconds"].as_i64().unwrap()
+    );
 }
 
 /// Defences, waiting orders and cancellation as a player sees them.
@@ -762,6 +767,11 @@ async fn defences_are_ordered_and_cancelled_through_the_routes() {
     let (_, body) = call("GET", queue.clone(), player_token.clone(), None).await;
     assert_eq!(body["data"][0]["status"], "queued");
     assert_eq!(body["data"][1]["shipType"], "rocketLauncher");
+    assert!(body["data"][1].get("nextUnitInSeconds").is_none());
+    assert!(
+        body["data"][1]["completesInSeconds"].as_i64().unwrap()
+            > body["data"][0]["completesInSeconds"].as_i64().unwrap()
+    );
     assert_eq!(body["data"][1]["status"], "waiting");
 
     let cancel = format!("{queue}/{dome}/cancel");
@@ -1061,6 +1071,7 @@ async fn vacation_schedule_can_be_replaced_and_cleared_without_changing_protecti
     let start = now + 3600;
     let end = start + 172_800;
     let empty = api.data("GET", read, None).await;
+    assert_eq!(empty["enabled"], true);
     assert_eq!(empty.get("scheduledStartAt"), Some(&Value::Null));
     assert_eq!(empty.get("scheduledEndAt"), Some(&Value::Null));
     assert_eq!(empty["scheduleBlocked"], false);
@@ -1133,6 +1144,25 @@ async fn vacation_schedule_can_be_replaced_and_cleared_without_changing_protecti
     assert_eq!(indefinite["active"], true);
     assert_eq!(indefinite["scheduledEndAt"], Value::Null);
     assert_eq!(api.data("GET", read, None).await, indefinite);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vacation_disabled_blocks_both_start_paths_and_keeps_cancellation() {
+    let api = Api::create().await;
+    api.client.batch_execute("UPDATE config_parameters SET current_value='false' WHERE parameter_key='vacation.enabled'").await.unwrap();
+    let state = api.data("GET", "/api/account/vacation", None).await;
+    assert_eq!(state["enabled"], false);
+    let schedule = "/api/account/vacation/schedule";
+    for (method, path, input) in [
+        ("POST", "/api/account/vacation/start", None),
+        ("PUT", schedule, Some(json!({"startAt":2_000_000_000}))),
+    ] {
+        let (status, error) = api.send(method, path, input).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error["code"], "vacation_disabled");
+    }
+    let clear = json!({"startAt":null,"endAt":null});
+    assert_eq!(api.data("PUT", schedule, Some(clear)).await, state);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

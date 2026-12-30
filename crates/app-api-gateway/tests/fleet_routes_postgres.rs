@@ -360,9 +360,11 @@ async fn expedition_calculator_uses_real_flight_rules_without_changing_the_plane
     );
     assert_eq!(
         outcome["weights"],
-        json!({"nothing":45,"metal":30,"darkMatter":15,"shipLoss":10})
+        json!({"nothing":25,"metal":30,"crystal":15,"deuterium":10,"darkMatter":5,"shipLoss":5,"pirates":6,"aliens":4})
     );
-    assert_eq!(outcome["expectedDarkMatter"], 19.2);
+    assert_eq!(outcome["expectedDarkMatter"], 6.4);
+    assert_eq!(outcome["maxCrystal"], 66500);
+    assert_eq!(outcome["maxDeuterium"], 66500);
     assert_eq!(scene.planet(scene.sender_planet).await, (100000, 5));
     let dispatched: i64 = scene
         .client

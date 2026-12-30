@@ -28,6 +28,10 @@ const OPEN_ORDERS: &str = "
     SELECT q.id::TEXT AS id, q.planet_id::TEXT AS planet_id,
            q.unit_type AS item_type, NULL::INTEGER AS target_level, FALSE AS is_demolition,
            q.quantity::BIGINT AS quantity, q.delivered_quantity AS delivered,
+           CASE WHEN q.status <> 'waiting' AND q.next_unit_at IS NOT NULL THEN
+             CEIL(GREATEST(0,EXTRACT(EPOCH FROM LEAST(q.next_unit_at,q.end_time)
+                         - COALESCE(q.paused_at, now()::TIMESTAMP))))::BIGINT
+           END AS next_unit_in_seconds,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
                          ELSE GREATEST(0, EXTRACT(EPOCH FROM
@@ -45,6 +49,10 @@ const OPEN_MOON_ORDERS: &str = "
     SELECT q.id::TEXT AS id, m.planet_id::TEXT AS planet_id,
            q.unit_type AS item_type, NULL::INTEGER AS target_level, FALSE AS is_demolition,
            q.quantity::BIGINT AS quantity, q.delivered_quantity AS delivered,
+           CASE WHEN q.status <> 'waiting' AND q.next_unit_at IS NOT NULL THEN
+             CEIL(GREATEST(0,EXTRACT(EPOCH FROM LEAST(q.next_unit_at,q.end_time)
+                         - COALESCE(q.paused_at, now()::TIMESTAMP))))::BIGINT
+           END AS next_unit_in_seconds,
            CEIL(SUM(CASE WHEN q.status = 'waiting'
                          THEN EXTRACT(EPOCH FROM q.end_time - q.start_time)
                          ELSE GREATEST(0, EXTRACT(EPOCH FROM

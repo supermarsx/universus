@@ -464,6 +464,7 @@ async fn a_theme_is_free_or_owned() {
                "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatDockWidth":0,"chatDockHeight":0,"chatUnread":true,
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,"showShopNotice":true,
                "keyboardNavigation":false,"keyboardNavigationAllowed":true,"keyboardInherited":true,
+               "sidebarAllowed":true,"sidebarMode":"fixed","themeInherited":false,
                "notificationPopup":true,"notificationPopupAllowed":true,"notificationPopupInherited":true,
                "keyboardDefaults":shortcuts,"keyboardKeys":shortcuts,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true})
@@ -932,6 +933,75 @@ async fn notification_popup_follows_live_policy_until_overridden_or_reset() {
     db.client().await.execute("UPDATE universes SET game_settings=game_settings ||
         jsonb_build_object('navigation.notification_popup_enabled','true','navigation.notification_popup_default','true') WHERE id=1",&[]).await.unwrap();
     check(&get(&app, &player, CURRENT).await, true, true, true);
+}
+
+#[tokio::test]
+async fn desktop_sidebar_respects_universe_policy_and_preserves_personal_choices() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Pilot", "player").await;
+    let other = sign_in(&db, "Observer", "player").await;
+    let database = db.database();
+    let key = "navigation.sidebar_enabled";
+    assert!(database
+        .universe_settings(1)
+        .await
+        .unwrap()
+        .iter()
+        .any(|entry| entry.key == key));
+    for path in [CURRENT, CHOICE] {
+        let defaults = get(&app, &player, path).await;
+        assert_eq!(defaults["sidebarAllowed"], true);
+        assert_eq!(defaults["sidebarMode"], "fixed");
+    }
+    for mode in ["manual", "auto"] {
+        let (status, saved) = put(&app, &player, CHOICE, json!({"sidebarMode":mode})).await;
+        assert_eq!(status, 200);
+        assert_eq!(saved["sidebarMode"], mode);
+        assert_eq!(get(&app, &player, CURRENT).await["sidebarMode"], mode);
+    }
+    assert_eq!(get(&app, &other, CURRENT).await["sidebarMode"], "fixed");
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"sidebarMode":"unknown"})).await,
+        (400, json!("unknown_choice"))
+    );
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"sidebarAllowed":true}))
+            .await
+            .0,
+        400
+    );
+    database
+        .set_setting(key, "false", player.id, None)
+        .await
+        .unwrap();
+    let (_, hidden) = put(&app, &player, CHOICE, json!({"highContrast":true})).await;
+    assert_eq!(hidden["sidebarAllowed"], false);
+    assert_eq!(hidden["sidebarMode"], "fixed");
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"sidebarMode":"manual"})).await,
+        (400, json!("unknown_choice"))
+    );
+    let sql = db.client().await;
+    sql.execute("UPDATE universes SET game_settings=game_settings || jsonb_build_object($1::text,'true') WHERE id=1",&[&key]).await.unwrap();
+    let restored = get(&app, &player, CURRENT).await;
+    assert_eq!(restored["sidebarMode"], "auto");
+    assert_eq!(restored["sidebarAllowed"], true);
+    assert_eq!(restored["highContrast"], true);
+    sql.execute(
+        "UPDATE universes SET game_settings=game_settings - $1::text WHERE id=1",
+        &[&key],
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &player, CURRENT).await["sidebarMode"], "fixed");
+    database
+        .set_setting(key, "true", player.id, None)
+        .await
+        .unwrap();
+    assert_eq!(get(&app, &player, CHOICE).await["sidebarMode"], "auto");
+    let (_, saved) = put(&app, &player, CHOICE, json!({"sidebarMode":"fixed"})).await;
+    assert_eq!(saved["sidebarMode"], "fixed");
 }
 
 #[tokio::test]

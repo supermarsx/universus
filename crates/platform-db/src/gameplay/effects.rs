@@ -307,20 +307,28 @@ pub(crate) const TIMED_BONUSES: &str = "SELECT modifier.effect, modifier.bonus_p
                 AND period.ends_at > period.starts_at))
      ORDER BY period.ends_at DESC NULLS FIRST, modifier.id DESC LIMIT $2";
 
-/// Production overrides are replacements, not percentage bonuses. Clip a
-/// migrated planet to the periods in each of its two universes. Ignore
-/// unrelated settings before walking the play calendar.
+/// Clip scheduled rates and temporary events to the planet's actual stays.
+/// Keep future day boundaries for near-term queue estimates. Never ask the
+/// play calendar to walk an open-ended or centuries-long interval.
 pub(crate) const EVENT_RATES: &str = "
-    SELECT rule.key, rule.value::double precision AS value,
+    SELECT e.temporary, rule.key, rule.value::double precision AS value,
         EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,span.begins))::double precision AS begins,
-        EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,span.ends))::double precision AS ends,
-        CASE WHEN span.ends > statement_timestamp() THEN
-            EXTRACT(epoch FROM play_elapsed(p.universe_id,statement_timestamp(),span.ends))::double precision
-        END AS remaining
+        CASE WHEN NOT e.temporary AND span.ends > statement_timestamp()+interval '90 days' THEN 'Infinity'::double precision
+             ELSE EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,span.ends))::double precision
+        END AS ends,
+        EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,statement_timestamp()))::double precision AS elapsed
     FROM planets p
     LEFT JOIN universe_merges m ON m.id=p.merge_id AND m.switched_at > p.last_resource_update
-    JOIN event_rule_periods e ON e.universe_id IN (p.universe_id,m.source_id)
-        AND e.ends_at > p.last_resource_update AND e.starts_at <= statement_timestamp()
+    CROSS JOIN LATERAL (
+        SELECT true AS temporary,id,universe_id,rule_overrides,starts_at,ends_at
+        FROM event_rule_periods WHERE universe_id IN (p.universe_id,m.source_id)
+          AND ends_at > p.last_resource_update AND starts_at <= statement_timestamp()
+        UNION ALL
+        SELECT false,id,universe_id,rule_overrides,starts_at,ends_at
+        FROM scheduled_rate_periods WHERE universe_id IN (p.universe_id,m.source_id)
+          AND (user_id IS NULL OR user_id=p.user_id)
+          AND ends_at > p.last_resource_update AND starts_at <= statement_timestamp()+interval '90 days'
+    ) e
     CROSS JOIN LATERAL (
         SELECT CASE WHEN e.universe_id=p.universe_id THEN greatest(e.starts_at,m.switched_at)
                     ELSE e.starts_at END AS begins,
@@ -395,22 +403,31 @@ impl ProductionHistory {
         expiry
     }
 
-    pub(super) fn apply_events(
+    pub(super) fn apply_rate_periods(
         &mut self,
         events: &[Row],
         settings: &[Row],
     ) -> Result<Vec<RateChange>, GameplayWriteError> {
-        let mut by_key = BTreeMap::<String, Vec<RatePeriod>>::new();
+        let Some(first) = events.first() else {
+            return Ok(Vec::new());
+        };
+        let elapsed: f64 = first.get("elapsed");
+        // The schedule replaces ordinary settings first. A temporary event
+        // then masks both, including steps crossed while it was active.
+        let mut by_key = BTreeMap::<(bool, String), Vec<RatePeriod>>::new();
         for row in events.iter().rev() {
-            by_key.entry(row.get("key")).or_default().push(RatePeriod {
-                begins: row.get("begins"),
-                ends: row.get("ends"),
-                value: row.get("value"),
-                remaining: row.get("remaining"),
-            });
+            by_key
+                .entry((row.get("temporary"), row.get("key")))
+                .or_default()
+                .push(RatePeriod {
+                    begins: row.get("begins"),
+                    ends: row.get("ends"),
+                    value: row.get("value"),
+                    remaining: None,
+                });
         }
         let mut expiries = Vec::new();
-        for (key, periods) in by_key {
+        for ((_, key), periods) in by_key {
             let rate = ProductionRate::parse(&key).ok_or_else(|| {
                 GameplayWriteError::Database(format!("unknown event rate: {key}"))
             })?;
@@ -420,10 +437,20 @@ impl ProductionHistory {
                 .and_then(|row| row.get::<_, &str>("base_value").trim().parse::<f64>().ok())
                 .filter(|value| value.is_finite())
                 .ok_or_else(|| GameplayWriteError::Database(format!("invalid base rate: {key}")))?;
-            if let Some(expiry) = self.overlay_rate(rate, base, periods.into_iter()) {
-                expiries.push(expiry);
-            }
+            self.overlay_rate(rate, base, periods.into_iter());
         }
+        self.changes.retain(|change| {
+            if change.at_seconds <= elapsed {
+                return true;
+            }
+            if change.at_seconds.is_finite() {
+                expiries.push(RateChange {
+                    at_seconds: change.at_seconds - elapsed,
+                    ..*change
+                });
+            }
+            false
+        });
         expiries.sort_by(|a, b| a.at_seconds.total_cmp(&b.at_seconds));
         Ok(expiries)
     }

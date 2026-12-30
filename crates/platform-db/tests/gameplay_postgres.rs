@@ -1603,6 +1603,12 @@ async fn shipyard_limit_large_orders_quote_debit_and_deliver_without_truncation(
     assert_eq!(input.metal_cost, 200_000_000_000);
     assert_eq!(input.duration_seconds, amount);
     database.gameplay_enqueue_ships(&input).await.unwrap();
+    let queue = database
+        .gameplay_shipyard_queue_for_user(&player.user)
+        .await
+        .unwrap();
+    assert!(matches!(queue[0].next_unit_in_seconds, Some(0 | 1)));
+    assert!(queue[0].finishes_in_seconds > amount - 60);
     assert_eq!(player.planet(&database).await.metal, 5000);
     pass_time(&client, "shipyard_queue", amount as f64 + 1.0).await;
     database.process_due_gameplay_queues(10).await.unwrap();

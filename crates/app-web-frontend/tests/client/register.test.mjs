@@ -127,11 +127,22 @@ test('signup explains only published settings in all languages and never embeds 
       {}, key => { assert.ok(texts[key], language + key); return texts[key]; }, language, s => String(s).replaceAll('<', '&lt;'));
     const rules = Object.fromEntries(keys.map(key => [key, 1]));
     rules['combat.rapid_fire_enabled'] = false;
+    rules['vacation.enabled'] = false;
     rules['combat.loot_percentage'] = 0.35;
     rules['admin.private'] = 'never disclose this';
+    rules['fleet.expedition_outcomes'] = {aliens:4, pirates:6, metal:90};
+    rules['gameplay.multiplier_schedule'] = [
+      {key:'research.time_multiplier', by:'military', at:5, value:2},
+      {key:'research.time_multiplier', by:'military', at:3, value:4},
+      {key:'admin.private', by:'days', at:2, value:9}
+    ];
     const html = render({ ...universe(1), name:'<img>', fleetFactor:1.75, invitationOnly:true, rules });
-    assert.equal(html.match(/<dt>/g).length, keys.length + 4);
-    assert.ok(html.includes(texts['public.rules.disabled']));
+    assert.equal(html.match(/<dt>/g).length, keys.length + 7);
+    assert.ok(html.includes(texts['public.rules.odds_aliens']));
+    assert.ok(html.includes(texts['public.rules.axis_military']));
+    assert.ok(html.indexOf('≥ 3 → 4×') < html.indexOf('≥ 5 → 2×'));
+    assert.doesNotMatch(html, /9×/);
+    assert.ok(html.includes(`<dt>${texts['public.rules.vacation']}</dt><dd>${texts['public.rules.disabled']}</dd>`));
     assert.match(html, /35%/);
     assert.doesNotMatch(html, /never disclose|<img>/);
   }

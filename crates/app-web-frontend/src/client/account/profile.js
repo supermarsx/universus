@@ -121,6 +121,7 @@
         <span class="sr-only" id="language-hint">${text('account.language.text')}</span></form></section>
       <section class="panel tour-settings" data-tour-settings hidden><h2>${text('shell.tour.title')}</h2><button type="button" class="secondary compact-button" data-tour-replay>${text('shell.tour.replay')}</button></section>
     </div>
+      <section class="panel" id="sidebar-settings" hidden></section>
       <section class="panel" id="keyboard-navigation" hidden></section>
       <section class="panel" id="handover-reviews" hidden></section>
       <section class="panel account-household"><h2>${text('account.household.title')}</h2><p>${text('account.household.text')}</p>

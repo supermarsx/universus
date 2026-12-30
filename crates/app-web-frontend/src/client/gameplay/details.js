@@ -263,6 +263,7 @@
     dialog.insertAdjacentHTML('beforeend', `<div class="unit-data">
       <section><h3>${label('specs')}${stats.speed ? '' : ' · ' + label('stationary')}</h3>
       <table><thead><tr><th></th><th>${label('base')}</th><th>${label('current')}</th></tr></thead><tbody>${rows}</tbody></table>
+      ${data.output ? `<dl class="unit-summary">${data.output}</dl>` : ''}
       ${rapidMatchups(option, data.options)}</section>
       <section><h3>${label('locations')}</h3><div data-inventory role="status">${escapeHtml(t('gameplay.loading'))}</div></section></div>`);
     const target = $('[data-inventory]', dialog);

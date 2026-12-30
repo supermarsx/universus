@@ -151,12 +151,11 @@
     if (result.espionageReportId) return link(`/reports?spy=${id(result.espionageReportId)}`, t('gameplay.fleet.open_spy'));
     const text = {
       probes_lost: () => t('gameplay.result.probes_lost'), returned_unresolved: () => t('gameplay.result.returned_unresolved'),
-      turned_back: () => t('gameplay.result.turned_back'), moon_already_gone: () => t('gameplay.result.moon_already_gone'),
-      empty: () => t('gameplay.result.empty'), resources: () => t('gameplay.result.resources', { amount: numeric(result.metal) }),
-      dark_matter: () => t('gameplay.result.dark_matter', { amount: numeric(result.amount) }),
-      damage: () => t('gameplay.result.damage', { amount: numeric(result.lost), name: unitName(result.shipType) })
+      turned_back: () => t('gameplay.result.turned_back'), moon_already_gone: () => t('gameplay.result.moon_already_gone')
     }[result.outcome];
     if (text) return escapeHtml(text());
+    const expedition = expeditionSummary(result);
+    if (expedition) return escapeHtml(expedition);
     if (result.mission === 'colonize') return escapeHtml(result.colonized ? t('gameplay.result.colonized') : t('gameplay.result.not_colonized'));
     return '';
   }

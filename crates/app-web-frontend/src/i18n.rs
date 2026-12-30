@@ -390,7 +390,7 @@ mod tests {
                 let word = part.split(|c| !is_word(c)).next().unwrap();
                 if areas.iter().any(|area| word.starts_with(area.as_str()))
                     // This universe parameter shares the gameplay translation prefix.
-                    && word != "gameplay.achievement_points_multiplier"
+                    && !matches!(word,"gameplay.achievement_points_multiplier" | "gameplay.multiplier_schedule")
                     && !word.ends_with(['.', '_'])
                     && ![".js", ".rs", ".json", ".css"]
                         .iter()

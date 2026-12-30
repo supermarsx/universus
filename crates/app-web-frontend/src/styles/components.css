@@ -297,6 +297,9 @@ legend { padding: 0 0 var(--space-2); font-weight: 550; font-size: var(--text-s)
 }
 .cost li:is([data-tip], :has(button)):is(:hover, :focus-within, [aria-describedby]) { border-color: currentColor; }
 .queue-time { --badge-tone: var(--good); }
+.yard-timing { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin-block: .45rem; color: var(--muted); font-size: .8125rem; }
+.yard-timing > span { display: inline-flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
+.yard-timing time { font-variant-numeric: tabular-nums; }
 time.queue-time[data-ends]::before {
   content: ""; flex: none; width: 1em; height: 1em; border: .12em solid; border-radius: 50%;
   background: linear-gradient(currentColor 0 0) 50% 27% / .1em 35%,

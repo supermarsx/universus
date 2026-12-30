@@ -49,6 +49,7 @@
   "refusals.link_incomplete": "This link is not complete. Open it again from the message we sent you.",
   "refusals.passwords_required": "Enter your current password and a new one.",
   "refusals.password_too_long": "This password is too long.",
+  "refusals.vacation_disabled": "You cannot start or schedule a new vacation in this universe.",
   "refusals.vacation_running": "You are already on vacation.",
   "refusals.vacation_not_running": "You are not on vacation.",
   "refusals.vacation_needs_fleets_home": "All your fleets must be home before your vacation can begin.",

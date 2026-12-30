@@ -161,6 +161,7 @@ pub struct GameplayQueueRow {
     pub quantity: Option<i64>,
     /// Units already on the planet; `None` for buildings and research.
     pub delivered: Option<i64>,
+    pub next_unit_in_seconds: Option<i64>,
     /// For a waiting unit order this includes the orders before it.
     pub finishes_in_seconds: i64,
     pub status: String,

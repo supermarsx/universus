@@ -16,16 +16,22 @@ The more Astrophysics, the more expeditions can be under way at once. The [table
 
 | What happens | Chance |
 | --- | ---: |
-| Nothing | 45% |
+| Nothing | 25% |
 | A find of metal | 30% |
-| Dark Matter | 15% |
-| Loss of some ships | 10% |
+| Crystal | 15% |
+| Deuterium | 10% |
+| Dark Matter | 5% |
+| Loss of some ships | 5% |
+| Pirates | 6% |
+| Aliens | 4% |
 
-- **Metal** is limited by the free space in your hold, and never more than 655,350\*. Take cargo ships and leave them empty.
+- Free cargo space limits the find to one resource. The most you can bring back is 655,350\* metal, 327,675\* crystal or 218,450\* deuterium.
 - **Dark Matter** is found in small amounts, at most 255 at a time.
 - **A loss** takes a quarter of one kind of your ships, at least one.
 
-Nobody attacks you out there, and the fleet comes back by itself. The result is in the details of the flight on the page Fleet.
+A battle can cost the entire fleet. Pirates copy 30%\* of each ship type and aliens copy 50%\*. Both bring an extra light fighter. Strong and elite enemies bring larger fleets.
+
+Survivors return automatically. See the flight details on Fleet.
 
 ## Good to know
 

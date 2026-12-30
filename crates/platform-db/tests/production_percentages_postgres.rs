@@ -155,7 +155,11 @@ async fn settle_then_adjust_mines_power_and_fuel_together() {
     assert_eq!(mine("deuterium_synthesizer").energy, deuterium as i64);
     assert_eq!(partial.energy_demand, (crystal + deuterium) as i64);
     let supply = game_economy::solar_plant_energy(20) * 0.6
-        + game_economy::solar_satellite_energy_for_count(5, context.planet.temperature) * 0.1
+        + game_economy::solar_satellite_energy_in_range(
+            5,
+            context.planet.temperature_min,
+            context.planet.temperature,
+        ) * 0.1
         + game_economy::fusion_reactor_energy(4, 0) * 0.8;
     assert_eq!(partial.energy_supply, supply as i64);
     let fuel = game_economy::fusion_reactor_deuterium_consumption(4);

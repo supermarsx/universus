@@ -57,7 +57,7 @@ Part of the [specification](spec.md). Tags are explained in [section 2 there](sp
 
 - **ECO-001** [OLD] Resources are metal, crystal and deuterium. Energy is a balance, not a stock. Dark Matter is the premium currency.
 - **ECO-002** [CODE] Hourly output at level L and universe speed s: metal mine `30 * L * 1.1^L * s`; crystal mine `20 * L * 1.1^L * s`; deuterium synthesizer `10 * L * 1.1^L * (1.28 - 0.002 * maximum temperature) * s`. The settings for production and the modifiers of ECO-009 multiply it.
-- **ECO-003** [CODE] Energy supply: solar plant `20 * L * 1.1^L`; fusion reactor `30 * L * (1.05 + 0.01 * energy technology)^L`, burning `10 * L * 1.1^L` deuterium an hour; solar satellite `floor((maximum temperature + 160) / 6)` each. A reactor stops at the moment its fuel is used up; with an empty tank it runs for the share of time that the synthesizer feeds it. (The last sentence is `NEW`.)
+- **ECO-003** [CODE] Energy supply: solar plant `20 * L * 1.1^L`; fusion reactor `30 * L * (1.05 + 0.01 * energy technology)^L`, burning `10 * L * 1.1^L` deuterium an hour; solar satellite `max(0, floor(((minimum temperature + maximum temperature) / 2 + 160) / 6))` each. A reactor stops at the moment its fuel is used up; with an empty tank it runs for the share of time that the synthesizer feeds it. (The last sentence is `NEW`.)
 - **ECO-004** [CODE] Energy demand: metal and crystal mine `10 * L * 1.1^L` each; synthesizer `20 * L * 1.1^L`.
 - **ECO-005** [OLD, NEW] If demand exceeds supply, mine output falls in proportion to supply divided by demand. Base income is not reduced.
 - **ECO-006** [CODE] Storage capacity at level L is `5000 * floor(2.5 * e^(20 L / 33))` per resource.
@@ -244,7 +244,7 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 
 - **FLT-001** [OLD] Missions: attack, joint attack, joint defence, transport, deploy, espionage, colonise, harvest, expedition, destroy moon. Trade deliveries are created by the marketplace only.
 - **FLT-002** [CODE] Allowed targets: attack, espionage, joint missions and transport need a planet or moon; deploy needs the player's own planet or moon; colonise an empty position; harvest a debris field; expedition position 16; destroy moon a moon.
-- **FLT-003** [CODE] Espionage requires a probe, colonisation a colony ship, harvesting a recycler or salvager, and moon destruction a deathstar. A surveyor increases expedition metal finds by 25% once per expedition, within available cargo and the configured maximum.
+- **FLT-003** [CODE] Espionage requires a probe, colonisation a colony ship, harvesting a recycler or salvager, and moon destruction a deathstar. One Pathfinder (surveyor) increases expedition metal, crystal or deuterium finds by 25% once per expedition, within available cargo and the configured maximum.
 - **FLT-004** [CODE] Hostile missions against oneself or an ally are refused. So are those refused by protection (PLN-010), vacation (VAC-004) and blocks set by an admin.
 - **FLT-005** [CODE] Distance: other galaxy `20000 * difference`; other system `2700 + 95 * difference`; other position `1000 + 5 * difference`; same position 5.
 - **FLT-006** [CODE] A ship uses the fastest engine its owner's research allows. The fleet moves at the speed of its slowest ship. Research levels are read at launch.
@@ -274,8 +274,8 @@ After hitting a listed target the unit fires again with probability `(n - 1) / n
 
 - **EXP-001** [D9, NEW] An expedition needs astrophysics level 1. At most `floor(sqrt(astrophysics level))` run at once.
 - **EXP-002** [CODE] The fleet flies to position 16, stays for the hold time and returns.
-- **EXP-003** [D9, CODE] Outcomes and their weights are an admin-editable table whose weights must add up to 100%. Default: 45% nothing, 30% metal, 15% Dark Matter (1 to 255), 10% loss of a quarter of one ship type, at least one ship.
-- **EXP-004** [NEW] Resources found are limited by free cargo space. The largest find is a setting, 655,350 by default (`fleet.expedition_max_metal`).
+- **EXP-003** [D9, CODE] Outcomes and their weights are an admin-editable table whose weights must add up to 100%. Defaults are 25% empty, 30% metal, 15% crystal, 10% deuterium, 5% Dark Matter (1 to 255), 5% accidental loss of a quarter of one type (minimum one), 6% pirates and 4% aliens. Hostile fleets copy a configurable share of each ship type, rounded up, plus one light fighter. Pirates start at 30% and three fewer combat levels (minimum zero), aliens at 50% and three more. Difficulty scales the percentage by 1, 1.5 or 2 with respective chances of 89%, 10% and 1%, rounding down to a whole percent. Combat uses normal battle rules. Only surviving ships and cargo that still fits return.
+- **EXP-004** [NEW] Resources found are limited by free cargo space. Independent caps default to 655,350 metal, 327,675 crystal and 218,450 deuterium. Each find rolls uniformly from one to its cap before the Pathfinder bonus and cargo limits.
 - **EXP-005** [PLAN] The result is rolled on the server, stored once, reported in the inbox, and unchanged by a retry.
 - **EXP-006** [NEW] Dark Matter found is written to the ledger as earned, not bought (PAY-007).
 

@@ -9,7 +9,7 @@ pub(crate) const PAGES: &[AdminPage] = &[
         path: "/support",
         title: "configuration.support.title",
         group: Group::Business,
-        icon: "reports",
+        icon: "admin-support",
         needs: &[Permission::PrivacyManage],
         in_tab_bar: false,
         body: r#"<div data-view="support" aria-busy="true"></div>"#,

@@ -23,7 +23,8 @@
     if (Number.isFinite(debris)) add('debris', t('public.rules.debris'), percent.format(debris));
     for (const [key, symbol, label] of [
       ['fleet.acs_enabled','alliance',t('public.rules.joint')],
-      ['combat.noob_protection_enabled','defences',t('public.rules.protection')]
+      ['combat.noob_protection_enabled','defences',t('public.rules.protection')],
+      ['vacation.enabled','nav-vacation',t('public.rules.vacation')]
     ]) {
       if (typeof rules[key] === 'boolean') add(symbol, label, t(rules[key] ? 'public.rules.enabled' : 'public.rules.disabled'));
     }

@@ -10,6 +10,7 @@ pub(super) const VIEWS: &str = concat!(
     include_str!("sign_in.js"),
     include_str!("two_step.js"),
     include_str!("contact.js"),
+    include_str!("sidebar.js"),
     include_str!("keyboard.js"),
     include_str!("profile.js"),
     include_str!("look.js"),

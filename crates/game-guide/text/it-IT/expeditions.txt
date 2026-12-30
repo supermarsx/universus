@@ -13,11 +13,13 @@ Più alto è il livello di <astrophysics>, più spedizioni possono essere in via
 ## #find Che cosa può succedere
 @expeditions
 
-- **Metallo**: ne trovi quanto ne entra nello spazio di carico libero, e mai più di {expedition_find}. Porta navi cargo e lasciale vuote.
+- Puoi trovare una sola risorsa fino a riempire la stiva libera. I massimi sono {expedition_find} di metallo, {expedition_crystal} di cristallo o {expedition_deuterium} di deuterio.
 - **Materia Oscura**: se ne trova poca, al massimo {expedition_dark_matter} alla volta.
 - **Una perdita**: ti costa un quarto delle navi di un solo tipo, almeno una.
 
-Là fuori nessuno ti attacca, e la flotta torna da sola. Il risultato è nei dettagli del volo, nella pagina [<page.fleet>](/fleet).
+In battaglia puoi perdere l’intera flotta. I pirati copiano il {expedition_pirates} di ogni tipo di nave, gli alieni il {expedition_aliens}. Entrambi aggiungono un caccia leggero. Le flotte potenziate e d’élite hanno più navi.
+
+I superstiti tornano automaticamente. Consulta i dettagli del volo su [<page.fleet>](/fleet).
 
 ## #tips Buono a sapersi
 - Le navi tornano indietro appena hanno finito di esplorare. Se devono restare fuori più a lungo, scegli una velocità più bassa. Le probabilità non cambiano.

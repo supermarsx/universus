@@ -10,7 +10,7 @@ const defaultValue = JSON.stringify(defaults);
 const key = 'navigation.keyboard_keys';
 const setting = { category: 'navigation', key, name: 'Keys', dataType: 'string', editable: true, minValue: null, maxValue: null, value: defaultValue, defaultValue };
 const popupKeys = ['notification_popup_enabled', 'notification_popup_default'];
-const switches = ['keyboard_enabled', 'quick_start_enabled', 'quick_start_automatic', ...popupKeys].map(id => ({
+const switches = ['keyboard_enabled', 'sidebar_enabled', 'quick_start_enabled', 'quick_start_automatic', ...popupKeys].map(id => ({
   ...setting, key: 'navigation.' + id, name: '', dataType: 'boolean', value: 'true', defaultValue: 'true'
 }));
 const category = { category: 'navigation', settings: switches.length + 1 };
@@ -49,7 +49,7 @@ test('global and scoped keyboard policy follows normal settings permissions and 
   }
 });
 
-test('quick start and notification bell controls are translated, editable with permission and inherit per universe', async () => {
+test('sidebar, quick start and notification bell controls are translated, editable with permission and inherit per universe', async () => {
   for (const language of ['en-US', 'de-DE', 'es-ES', 'fr-FR', 'it-IT', 'pt-PT']) {
     const texts = JSON.parse(read('locales/' + language + '/configuration.json'));
     const app = load(language);
@@ -58,7 +58,7 @@ test('quick start and notification bell controls are translated, editable with p
       const { categories, settings } = await app.readSettings(scope, 'navigation');
       assert.equal(categories[0].displayName, texts['configuration.settings.navigation']);
       assert.equal(categories[0].description, texts['configuration.settings.navigation_hint']);
-      for (const key of ['quick_start_enabled', 'quick_start_automatic', ...popupKeys]) {
+      for (const key of ['sidebar_enabled', 'quick_start_enabled', 'quick_start_automatic', ...popupKeys]) {
         const row = settings.find(item => item.key === 'navigation.' + key);
         assert.equal(row.universeId, scope.universeId);
         assert.equal(row.inherited, Boolean(scope.universeId));

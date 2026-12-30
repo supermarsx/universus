@@ -385,6 +385,11 @@ legend h2 { color: var(--text); }
 @media (forced-colors: active) { .palette-modes input:checked + span { outline: 3px double Highlight; } }
 #language, #notice-preset { max-width: 32rem; }
 
+#sidebar-settings { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1rem; }
+#sidebar-settings label { font-weight:600; }
+#sidebar-settings select { flex:1 1 13rem; min-width:0; max-width:22rem; }
+#sidebar-settings p { flex-basis:100%; margin:0; }
+#sidebar-settings .form-feedback:empty { display:none; }
 #keyboard-navigation .stacked-form { margin-top: 1rem; }
 #keyboard-navigation:has([data-keyboard]:not(:checked)) .stacked-form > :is(.field-hint, .keyboard-grid, .button-row) { display: none; }
 .keyboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .55rem 1rem; }

@@ -23,7 +23,7 @@ Ships are built on the page Shipyard. You order a number, pay for all of them at
 | Colony ship | Send it to an empty position within your Astrophysics colony limit. A successful landing consumes one colony ship and leaves the fleet’s cargo as starting supplies. |
 | Solar satellite | Converts sunlight into energy from a fixed orbit. Hotter planets yield more power per satellite, but the fragile arrays cannot retreat when an attack approaches. |
 | Reaper | A heavy warship that can also harvest debris fields. After combat, surviving attacking Reapers share up to 10% of the new debris, limited by free cargo space after looting. |
-| Pathfinder | A fast expedition scout that increases metal finds by 25%, within cargo and reward limits. One Pathfinder grants the full bonus for the fleet. Extra ships add cargo space. |
+| Pathfinder | One Pathfinder increases metal, crystal or deuterium finds by 25%, limited by free cargo space and the universe cap. Extra Pathfinders add cargo space without stacking the bonus. They do not change the odds of finding resources or meeting pirates or aliens. |
 | Crawler | A ground-based mining rig that raises mine output by 1% per active Crawler and draws up to 10 energy each. Combined mine levels determine how many can work, up to 25 per planet. |
 
 ## What they cost

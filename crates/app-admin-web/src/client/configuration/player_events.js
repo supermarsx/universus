@@ -5,8 +5,8 @@
   // This editor uses UTC even if the administrator changes time zones.
   FIELD_TYPES.eventUtc = {
     input: (field, value, attributes) => `<input ${attributes} type="datetime-local">`,
-    read: (field, input) => Date.parse(input.value + 'Z') / 1000,
-    show: (field, value) => eventUtc(value)
+    read: (field, input) => field.optional && !input.value ? null : Date.parse(input.value + 'Z') / 1000,
+    show: (field, value) => value == null ? t('configuration.none') : eventUtc(value)
   };
 
   function playerEventIds(text) {
@@ -128,6 +128,8 @@
     refresh();
   }
 
+  const validAnnouncement = (at, start) => Number.isInteger(at) && at >= playerEventNow() && at < start;
+
   function playerEventEditor(universe, rules = [], events = []) {
     const universeId = Number(universe.id);
     // A retry after a network error must keep the original start and command.
@@ -143,6 +145,9 @@
         { name: 'when', label: t('configuration.starts'), type: 'choice', options: [['now', t('configuration.conflict.now')], ['later', t('configuration.timed.later')]] },
         { name: 'startsAt', label: t('configuration.starts') + ' (UTC)', type: 'eventUtc', onlyIf: ['when', 'later'],
           check: value => Number.isInteger(value) && value > playerEventNow() && value <= playerEventNow() + 365 * 86400 ? '' : t('configuration.timed.date') },
+        { name: 'announceAt', label: t('configuration.timed.announce') + ' (UTC)', type: 'eventUtc', optional: true, onlyIf: ['when', 'later'],
+          hint: t('configuration.timed.announce_hint'),
+          check: value => value == null || validAnnouncement(value, FIELD_TYPES.eventUtc.read({}, $('#edit-startsAt'))) ? '' : t('configuration.timed.announce_invalid') },
         { name: 'duration', label: t('configuration.timed.duration'), type: 'choice',
           options: [...[15, 60, 360, 1440, 4320, 10080, 43200].map(minutes => [minutes, formatDuration(minutes * 60)]), ['custom', t('configuration.timed.custom')]] },
         { name: 'minutes', label: t('configuration.timed.minutes'), type: 'whole', min: 1, max: 43200, onlyIf: ['duration', 'custom'] },
@@ -163,6 +168,8 @@
       request: values => {
         const { title, message, rewardDm, duration, minutes, audience, playerIds } = values;
         const startsAt = values.when === 'later' ? values.startsAt : playerEventNow();
+        const announceAt = values.when === 'later' ? values.announceAt : null;
+        if (!submitted && announceAt != null && !validAnnouncement(announceAt, startsAt)) throw new Error(t('configuration.timed.announce_invalid'));
         const endsAt = startsAt + (duration === 'custom' ? minutes : duration) * 60;
         const ids = audience === 'ids' ? playerEventIds(playerIds) : audience === 'all' ? [] : null;
         if (!ids) throw new Error(t('configuration.timed.id_hint'));
@@ -173,7 +180,7 @@
         if (problem) throw new Error(problem);
         if (hasRules && !submitted && values.enabled !== false && eventRuleConflict(events, overrides, startsAt, endsAt)) throw new Error(t('shell.error.event_rule_overlap'));
         submitted ||= { universeId, title, message, startsAt, endsAt, rewardDm, playerIds: ids, enabled: values.enabled !== false,
-          ...(hasRules ? { ruleOverrides: overrides } : {}) };
+          ...(announceAt != null ? { announceAt } : {}), ...(hasRules ? { ruleOverrides: overrides } : {}) };
         return { path: '/api/admin/events', body: submitted };
       }
     };
@@ -200,7 +207,7 @@
         caption: heading, rows: events, empty: t('configuration.timed.empty'), columns: [
           { label: t('configuration.name'), html: event => `<details class="long-text"><summary><bdi>${escapeHtml(event.title)}</bdi></summary><p dir="auto">${escapeHtml(event.message)}</p></details>` },
           { label: t('configuration.payments.state'), html: event => statusChip(state(event), SEASON_TONES[playerEventState(event)]) },
-          { label: t('configuration.shop.period') + ' (UTC)', html: event => `${eventUtc(event.startsAt)}<span class="row-note">${eventUtc(event.endsAt)}</span>` },
+          { label: t('configuration.shop.period') + ' (UTC)', html: event => `${eventUtc(event.startsAt)}<span class="row-note">${eventUtc(event.endsAt)}</span>${event.announceAt != null ? `<span class="row-note">${escapeHtml(t('configuration.timed.announce'))} · ${eventUtc(event.announceAt)}</span>` : ''}` },
           { label: t('configuration.timed.audience'), html: event => event.playerIds.length ? `<details><summary>${escapeHtml(t('configuration.timed.ids'))} (${event.playerIds.length})</summary><span class="long-text">${escapeHtml(audience(event))}</span></details>` : escapeHtml(audience(event)) },
           { label: t('configuration.timed.rules'), html: event => {
             const summary = eventRuleSummary(event.ruleOverrides);

@@ -467,6 +467,7 @@ mod tests {
         }
         // There a satellite gives nothing.
         let mut cold = now.settled;
+        cold.min_temperature = -200;
         cold.max_temperature = -160;
         assert_eq!(covering_satellites(&at(cold).unwrap()).unwrap(), None);
     }

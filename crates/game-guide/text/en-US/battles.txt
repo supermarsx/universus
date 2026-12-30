@@ -46,6 +46,13 @@ A very large debris field can become a [moon](moons).
 If both sides still have units after the last round, or if both lose everything at the same time, it is a draw. Nobody takes loot, the debris stays, and the attacker flies home with what is left.
 
 ## #simulator Try it first
+Use **Simulator** to compare plans before committing ships or changing production. Switching tabs keeps the fleets you entered.
+
+- **Combat** can import a spy report or combine your fleets. Open **Compare strategies** below the form to compare your attack with a smaller fleet, a fleet without cargo ships and an extra weapons level. Each plan gets one random battle. Rerun close calls before deciding.
+- **Expedition planner** accepts hypothetical ship counts. It estimates the flight, expected rewards and losses using the selected colony and its research. Averages describe many trips. A single expedition may return empty.
+- **Flight plan** checks a fleet you have stationed against a destination at 50%, 80% and 100% speed. Compare travel time, fuel and available cargo space. This never launches the fleet.
+- **Production** compares current and proposed output over a chosen period. Its totals assume constant hourly production and ignore storage limits. Save actual changes from Buildings.
+
 The [<page.simulator>](/simulator) fights a battle without risk, with the real rules of your universe. Fill in your ships and what your [probes](espionage) have seen, and press <gameplay.simulator.fight>. Do it several times: if you win only sometimes, you do not have enough. A side can have up to {simulator_fleets} fleets and {simulator_units} units.
 
 ## #report The report

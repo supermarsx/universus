@@ -625,7 +625,12 @@
       ['fleet.max_active_per_planet', 'active'],
       ['fleet.espionage_launches_per_minute', 'spies'],
       ['fleet.espionage_launches_per_target', 'targets'],
+      ['expeditions'],
       ['fleet.expedition_max_metal', 'find'],
+      ['fleet.expedition_max_crystal', 'find_crystal'],
+      ['fleet.expedition_max_deuterium', 'find_deuterium'],
+      ['fleet.expedition_pirate_percent', 'pirate_size', 'percent'],
+      ['fleet.expedition_alien_percent', 'alien_size', 'percent'],
       ['combat'],
       ['combat.noob_protection_enabled', 'protection'],
       ['combat.noob_protection_points', 'threshold'],
@@ -676,6 +681,7 @@
       ['access.chat_min_age_hours', 'chat', 'h'],
       ['access.trade_min_age_hours', 'trade', 'h'],
       ['access.attack_min_age_hours', 'attacks', 'h'],
+      ['vacation.enabled', 'vacation'],
       ['vacation.attack_window_minutes', 'window', 'min'],
       ['vacation.max_pending_minutes', 'pending', 'min'],
     ];
@@ -733,6 +739,24 @@
       const value = rules[parameter];
       if (typeof value !== 'boolean' && !Number.isFinite(value)) continue;
       group.rows.push(row(key, amount(key, value, unit)));
+    }
+    const weights = rules['fleet.expedition_outcomes'];
+    if (weights) {
+      const chances = ['metal','crystal','deuterium','darkMatter','nothing','shipLoss','pirates','aliens'];
+      const rows = chances.filter(key => Number.isFinite(weights[key])).map(key => row('odds_' + key, number.format(weights[key]) + '%'));
+      if (rows.length) groups.push({ title: label('odds'), rows });
+    }
+    const schedule = rules['gameplay.multiplier_schedule'];
+    if (Array.isArray(schedule)) {
+      const axes = ['days','economy','military','research','total'];
+      const rows = [];
+      for (const [parameter, key, unit] of fields) {
+        if (unit !== 'x') continue;
+        for (const step of schedule.filter(s => s?.key === parameter && axes.includes(s.by) && Number.isFinite(s.at) && Number.isFinite(s.value)).sort((a,b) => a.at - b.at)) {
+          rows.push(row(key, label('axis_' + step.by) + ' ≥ ' + number.format(step.at) + ' → ' + number.format(step.value) + '×'));
+        }
+      }
+      if (rows.length) groups.push({title: label('tiers'), rows});
     }
     const heading = embedded ? '' : `<summary>${escapeHtml(label('title'))} · <bdi>${escapeHtml(item.name)}</bdi></summary>`;
     return `${heading}

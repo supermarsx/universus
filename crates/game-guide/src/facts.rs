@@ -369,6 +369,30 @@ pub const FACTS: &[Fact] = &[
         655_350.0,
         "fleet.expedition_max_metal",
     ),
+    setting(
+        "expedition_crystal",
+        Number,
+        327_675.0,
+        "fleet.expedition_max_crystal",
+    ),
+    setting(
+        "expedition_deuterium",
+        Number,
+        218_450.0,
+        "fleet.expedition_max_deuterium",
+    ),
+    setting(
+        "expedition_pirates",
+        Percent,
+        30.0,
+        "fleet.expedition_pirate_percent",
+    ),
+    setting(
+        "expedition_aliens",
+        Percent,
+        50.0,
+        "fleet.expedition_alien_percent",
+    ),
     constant(
         "expedition_dark_matter",
         255.0,
@@ -626,11 +650,15 @@ fn level_of(unit: Unit, wanted: Building) -> f64 {
 }
 
 /// Chances in percent, as `fleet.expedition_outcomes` stores them.
-pub const EXPEDITIONS: [(&str, i32); 4] = [
-    ("nothing", 45),
+pub const EXPEDITIONS: [(&str, i32); 8] = [
+    ("nothing", 25),
     ("metal", 30),
-    ("darkMatter", 15),
-    ("shipLoss", 10),
+    ("crystal", 15),
+    ("deuterium", 10),
+    ("darkMatter", 5),
+    ("shipLoss", 5),
+    ("pirates", 6),
+    ("aliens", 4),
 ];
 
 /// Of each position: highest temperature of the coolest planet, the fewest and

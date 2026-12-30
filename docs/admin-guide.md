@@ -169,6 +169,7 @@ Badge and avatar permissions start enabled. Existing explicit opt-outs are prese
 - **Enable the quick start guide** (`navigation.quick_start_enabled`) lets players start or replay the tour from Settings. Turning it off also disables automatic offers.
 - **Offer the guide on first login** (`navigation.quick_start_automatic`) lets new players take or skip the tour. Both switches default to on. Existing players can replay the guide without receiving an automatic prompt. To offer the tour only on demand, leave the guide enabled and turn off this second switch.
 - **Allow keyboard navigation** lets players opt in to shortcuts in Settings. Shortcuts start off for each player. Edit **Default shortcut keys** to choose the bindings for players who follow the defaults. Leave a key unassigned to remove a shortcut.
+- **Allow collapsible desktop sidebar** (`navigation.sidebar_enabled`) defaults to on. Players start with a fixed sidebar and can choose manual or automatic collapse in Settings. Turning the option off hides the controls and fixes the sidebar in place. Turning it back on restores each player's choice. Each universe inherits the global policy until you override it.
 
 **Configure alliance combat.** In Game settings, choose Global defaults or a universe and open Alliance Combat System (ACS). Staff need the combat settings permission. Turning off ACS blocks new groups, invitations, joins, defensive missions and depot extensions. Fleets already launched continue and can be recalled. Separate switches control joint attacks, allied defense and participation by pact partners.
 
@@ -182,6 +183,8 @@ Badge and avatar permissions start enabled. Existing explicit opt-outs are prese
 | Deuterium supplied per depot level per hour | 10,000 | 0–1,000,000,000 |
 
 Set depot supply to zero to disable extensions. Use **Use global value** to remove a universe override.
+
+**Vacation availability.** Vacation mode starts enabled. Turn it off globally or override it in a universe. The published rules show the effective choice. Disabling it cancels pending starts, including those waiting for attacks. Players already away retain protection and can return under the usual rules.
 
 **Delay vacation during attacks.** In Game settings, open Vacation mode globally or for a universe. The incoming attack window defaults to 60 minutes. Set it to zero to disable the delay. The maximum wait defaults to 360 minutes. Both immediate and scheduled starts wait until there are no imminent attacks or the original deadline arrives. Further attacks cannot extend the deadline. The player's own fleets and the minimum vacation length still apply.
 
@@ -238,3 +241,15 @@ Only the buyer can generate a replacement code for a fully paid, unclaimed pack.
 **Change a price in real money.** Only finance and superadmin can. Whoever set a price cannot buy for it, and neither can their household.
 
 **Try a cheating rule.** Put it on trial, wait some days, and read what it would have done. Rules about gifts, trades and arranged battles can never ban by themselves.
+
+## Scheduled rules and expeditions
+
+In Game settings, choose Gameplay and open **Multiplier schedule**. You can set a server default or edit a universe separately. A local empty schedule disables the global steps. Reset the override to inherit them again. Published seasons retain the schedule they started with.
+
+Each multiplier follows one measure. Choose whole days since launch or an individual player’s economy, military, research or total points. The highest threshold reached sets the absolute multiplier. Below the first threshold the normal rule applies. A player who loses points can move back to an earlier tier. A temporary event takes priority for the keys it changes. Already paid orders keep their quotes.
+
+For example, set production to 3× on day zero, 2× on day seven and 1× on day fourteen. For faster research early on, set research time to 0.5× at zero research points and 1× at 5,000. The editor supports up to 64 steps across production, individual resources, construction time and cost, and research time and cost.
+
+When scheduling a player event, set its announcement time before the start to publish an advance notice. The event opens for claims and rule changes at its start. Leave the announcement time empty to keep the existing overview preview and publish the feed item only at launch.
+
+In Ships, edit **Expedition Outcomes**. Whole percentages must total 100. Set a chance to zero to disable it. Resource limits apply after the Pathfinder bonus and free cargo space can reduce the haul further. Pirate and alien strength settings control fleet size separately from encounter odds. The planner and public rules show the effective universe settings.

@@ -269,6 +269,8 @@ struct MoonOrderPayload {
     delivered: Option<i64>,
     /// For a waiting order this includes the orders before it.
     finishes_in_seconds: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_unit_in_seconds: Option<i64>,
     status: String,
 }
 
@@ -1052,6 +1054,7 @@ fn order_payload(moon_id: i32, order: platform_db::GameplayQueueRow) -> MoonOrde
         quantity: order.quantity,
         delivered: order.delivered,
         finishes_in_seconds: order.finishes_in_seconds,
+        next_unit_in_seconds: order.next_unit_in_seconds,
         status: order.status,
     }
 }

@@ -260,6 +260,7 @@
     const end = effects(target);
     if (target <= current || !start || !end) return '';
     const symbols = {
+      energySupply: key === 'solar_plant' ? 'energy' : null,
       storage: { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' }[key],
       speedMultiplier: { robotics_factory: 'buildings', nanite_factory: 'clock', research_lab: 'research', shipyard: 'shipyard' }[key],
       fields: 'fields', slots: 'missiles', depotPerHour: 'deuterium', recoveryPercent: 'shipyard',

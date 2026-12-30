@@ -517,7 +517,7 @@ fn combat_rules(settings: &CombatSettings) -> Result<CombatRules, CombatError> {
 }
 
 /// A fleet as it arrived, or as it holds.
-async fn fleet_in_battle(
+pub(super) async fn fleet_in_battle(
     transaction: &Transaction<'_>,
     mission: &ClaimedMission,
 ) -> DbResult<Combatant> {

@@ -17,7 +17,7 @@ use platform_auth::Claims;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{page_key, Language, Locale};
-use crate::layout::{back_button, brand, escape, footer, icon, install_button, Document};
+use crate::layout::{back_button, brand, escape, icon, install_button, player_footer, Document};
 use crate::look;
 use crate::pages::{self, page_body_for, AccessLevel, RouteEntry};
 use crate::session::client_address;
@@ -91,45 +91,49 @@ pub(crate) fn current_link(path: &str) -> &'static str {
 
 fn nav_icon(path: &str) -> &'static str {
     match path {
-        "/overview" => "overview",
-        "/buildings" => "buildings",
-        "/research" => "research",
-        "/shipyard" => "shipyard",
-        "/defences" => "defences",
-        "/fleet" => "fleet",
-        "/galaxy" => "galaxy",
-        "/moons" => "moons",
-        "/missiles" => "missiles",
-        "/reports" => "reports",
-        "/vacation" => "vacation",
-        "/simulator" => "m-attack",
-        "/leaderboard" => "ranking",
-        "/lobby" => "galaxy",
-        "/messages" => "messages",
-        "/notifications" => "alerts",
-        "/announcements" | "/support" => "info",
-        "/chat" => "chat",
-        "/marketplace" => "market",
-        "/achievements" => "trophy",
-        "/players" => "account",
-        "/alliance/treasury" => "treasury",
-        "/alliance/depot" => "b-alliance_depot",
-        "/alliance/find" => "search",
-        "/shop" | "/funding" => "shop",
-        "/matrix-shop" => "matrix",
-        "/account/security" | "/account/2fa" | "/account/password" => "lock",
-        "/account/email" => "messages",
-        "/account/settings" => "manage",
-        "/account/privacy" => "privacy",
-        "/account/notifications" => "alerts",
-        "/account/phone" => "chat",
-        "/account/assistants" => "manage",
-        "/account/appearance" => "star",
-        "/alliance/wars" => "war",
-        "/alliance/diplomacy" => "diplomacy",
-        "/alliance/manage" => "manage",
-        path if path.starts_with("/alliance") => "alliance",
-        path if path.starts_with("/account") => "account",
+        "/overview" => "nav-overview",
+        "/buildings" => "nav-buildings",
+        "/research" => "nav-research",
+        "/shipyard" => "nav-shipyard",
+        "/fleet" => "nav-fleet",
+        "/galaxy" => "nav-galaxy",
+        "/defences" => "nav-defences",
+        "/moons" => "nav-moons",
+        "/missiles" => "nav-missiles",
+        "/reports" => "nav-reports",
+        "/simulator" => "nav-simulator",
+        "/vacation" => "nav-vacation",
+        "/lobby" => "nav-lobby",
+        "/leaderboard" => "nav-leaderboard",
+        "/messages" => "nav-messages",
+        "/notifications" => "nav-notifications",
+        "/support" => "nav-support",
+        "/announcements" => "nav-announcements",
+        "/chat" => "nav-chat",
+        "/marketplace" => "nav-marketplace",
+        "/achievements" => "nav-achievements",
+        "/players" => "nav-players",
+        "/alliance" => "nav-alliance",
+        "/alliance/dashboard" => "nav-alliance-dashboard",
+        "/alliance/treasury" => "nav-alliance-treasury",
+        "/alliance/depot" => "nav-alliance-depot",
+        "/alliance/wars" => "nav-alliance-wars",
+        "/alliance/diplomacy" => "nav-alliance-diplomacy",
+        "/alliance/manage" => "nav-alliance-manage",
+        "/alliance/find" => "nav-alliance-find",
+        "/funding" => "nav-funding",
+        "/shop" => "nav-shop",
+        "/matrix-shop" => "nav-matrix-shop",
+        "/account/settings" => "nav-account-settings",
+        "/account/notifications" => "nav-account-notifications",
+        "/account/appearance" => "nav-account-appearance",
+        "/account/security" => "nav-account-security",
+        "/account/2fa" => "nav-account-2fa",
+        "/account/password" => "nav-account-password",
+        "/account/email" => "nav-account-email",
+        "/account/phone" => "nav-account-phone",
+        "/account/assistants" => "nav-account-assistants",
+        "/account/privacy" => "nav-account-privacy",
         _ => "dot",
     }
 }
@@ -321,9 +325,9 @@ impl Shell<'_> {
             .replace("@nav", &rail)
             .replace("@icon-planet", &icon("overview"))
             .replace("@icon-switch", &icon("chevron"))
-            .replace("@icon-alerts", &icon("alerts"))
-            .replace("@icon-lobby", &icon("galaxy"))
-            .replace("@icon-user", &icon("account"))
+            .replace("@icon-alerts", &icon("nav-notifications"))
+            .replace("@icon-lobby", &icon("nav-lobby"))
+            .replace("@icon-user", &icon("nav-players"))
             .replace("@route", &escape(self.path))
             .replace("@head", head_of(self.path))
             .replace("@title", &escape(self.title))
@@ -339,7 +343,7 @@ impl Shell<'_> {
             .replace("@sidebar", self.sidebar)
             .replace(
                 "@footer",
-                &footer(
+                &player_footer(
                     locale,
                     self.path,
                     self.developer,
@@ -563,10 +567,6 @@ const TEMPLATE: &str = r##"<a class="skip-link" href="#content">{{shell.skip}}</
   @resources
   <div class="deck-tools">
     <a class="tool lobby-shortcut" href="/lobby" title="{{page.lobby}}" aria-label="{{page.lobby}}">@icon-lobby</a>
-    <button type="button" class="link-state" id="link-state" data-state="connecting"><span class="link-lamp" aria-hidden="true"><svg class="link-hourglass" viewBox="0 0 20 24" fill="none" focusable="false">
-      <path d="M3 2h14M3 22h14M4.5 2v3c0 3.8 4 5 4 7s-4 3.2-4 7v3M15.5 2v3c0 3.8-4 5-4 7s4 3.2 4 7v3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
-      <g fill="currentColor"><path class="sand-top" d="M6.5 5h7C13 7 11 8 10 10 9 8 7 7 6.5 5Z"/><path class="sand-base" d="M6.2 20Q7 17.8 10 16q3 1.8 3.8 4Z"/><circle class="sand-grain" cx="10" cy="13" r=".85"/></g>
-    </svg></span><span data-label>{{shell.link.connecting}}</span></button>
     <a class="tool" href="/notifications" id="alerts-link" aria-label="{{shell.alerts}}">@icon-alerts<span class="badge" data-count hidden></span></a>
     <div class="menu">
       <button type="button" class="tool" aria-expanded="false" aria-controls="account-menu" data-popover aria-label="{{shell.nav.account}}">@icon-user</button>
@@ -674,6 +674,9 @@ mod tests {
     async fn authenticated_page_has_shell_and_contents() {
         let (status, html) = get("/messages", Some(&user_token())).await;
         assert_eq!(status, StatusCode::OK);
+        let (_, bottom) = html.split_once(r#"<div class="player-bottom">"#).unwrap();
+        assert_eq!(html.matches(r#"id="link-state""#).count(), 1);
+        assert!(bottom.contains(r#"id="link-state""#));
         for part in [
             r#"<header class="deck">"#,
             r#"<nav class="rail""#,

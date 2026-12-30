@@ -15,6 +15,7 @@
     add('settings', 'profile', 'account.profile.title', 'h2', 'public.field.username');
     add('settings', 'language', 'account.language.title', '#language', 'account.language.label');
     if (typeof quickStart !== 'undefined' && quickStart.available()) add('settings', 'tour', 'shell.tour.title', '[data-tour-replay]', 'shell.tour.replay');
+    add('settings', 'sidebar', 'account.sidebar.title', '#sidebar-settings', 'account.sidebar.auto', 'account.sidebar.manual');
     add('settings', 'keyboard', 'account.keyboard.title', '#keyboard-navigation', 'account.keyboard.enable');
     add('settings', 'avatar', 'shell.avatar.title', '[data-account-avatars]');
     add('settings', 'household', 'account.household.title', '#household-name', 'account.household.name');
@@ -115,8 +116,8 @@
         count.textContent = t('account.search.unavailable');
         target = $('h2', view) || view;
       }
-      if (target.matches('#keyboard-navigation, [data-account-avatars]')) {
-        target = $('[data-keyboard]', target) || $('h2', target) || target;
+      if (target.matches('#keyboard-navigation, #sidebar-settings, [data-account-avatars]')) {
+        target = $('[data-keyboard], [data-sidebar-mode]', target) || $('h2', target) || target;
       }
       if (target.tabIndex < 0) target.tabIndex = -1;
       target.focus({ preventScroll: true });
@@ -125,7 +126,7 @@
     const go = key => {
       const item = index.find(row => row.path === location.pathname && row.key === key);
       if (!item) return;
-      if (item.key === 'keyboard' || item.key === 'avatar') {
+      if (item.key === 'keyboard' || item.key === 'sidebar' || item.key === 'avatar') {
         const panel = $(item.selector, root);
         if (panel && (panel.hidden || !panel.children.length) && !meta('staff-view')) {
           const wait = new MutationObserver(() => {

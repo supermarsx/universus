@@ -140,3 +140,78 @@ async fn event_overrides_reach_rules_feed_and_restore_latest_defaults() {
         1.25
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn event_previews_wait_for_publication_and_never_award_early() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let sql = db.client().await;
+    let id: i32 = sql.query_one(
+        "INSERT INTO timed_player_events (universe_id,title,message,announce_at,starts_at,ends_at,reward_dm,player_ids)
+         VALUES (1,'Preview','A message',now()+interval '5 minutes',now()+interval '1 hour',now()+interval '2 hours',50,ARRAY[$1::integer]) RETURNING id",
+        &[&ada.id]).await.unwrap().get(0);
+    let feed = "/api/universe-feed";
+    let events = "/api/achievements/events";
+    let find = |view: serde_json::Value, key: &str| {
+        view["data"][key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["title"] == "Preview")
+            .cloned()
+    };
+    for (url, key) in [(feed, "announcements"), (events, "events")] {
+        assert!(find(call(&app, "GET", url, &ada, None).await.1, key).is_none());
+    }
+    sql.execute(
+        "UPDATE timed_player_events SET announce_at=now()-interval '5 minutes' WHERE id=$1",
+        &[&id],
+    )
+    .await
+    .unwrap();
+    for (url, key) in [(feed, "announcements"), (events, "events")] {
+        assert!(find(call(&app, "GET", url, &ben, None).await.1, key).is_none());
+        let shown = find(call(&app, "GET", url, &ada, None).await.1, key).unwrap();
+        assert!(shown.get("playerIds").is_none());
+    }
+    let notice = find(call(&app, "GET", feed, &ada, None).await.1, "announcements").unwrap();
+    assert_eq!(notice["kind"], "upcoming");
+    let claim = format!("{events}/{id}/claim");
+    assert_eq!(
+        call(&app, "POST", &claim, &ada, Some(json!({}))).await.0,
+        409
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/universe-feed/read",
+            &ada,
+            Some(json!({"ids":[notice["id"]]}))
+        )
+        .await
+        .0,
+        200
+    );
+    sql.execute(
+        "UPDATE timed_player_events SET enabled=false WHERE id=$1",
+        &[&id],
+    )
+    .await
+    .unwrap();
+    assert!(find(call(&app, "GET", feed, &ada, None).await.1, "announcements").is_none());
+    sql.execute("UPDATE timed_player_events SET enabled=true,starts_at=now()-interval '1 minute' WHERE id=$1",&[&id]).await.unwrap();
+    let live = find(call(&app, "GET", feed, &ada, None).await.1, "announcements").unwrap();
+    assert_eq!(live["kind"], "event");
+    assert_ne!(notice["id"], live["id"]);
+    assert_eq!(live["unread"], true);
+    sql.execute(
+        "UPDATE timed_player_events SET cancelled_at=now() WHERE id=$1",
+        &[&id],
+    )
+    .await
+    .unwrap();
+    assert!(find(call(&app, "GET", feed, &ada, None).await.1, "announcements").is_none());
+}

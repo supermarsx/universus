@@ -263,11 +263,18 @@ mod tests {
     fn every_page_is_complete_and_has_a_path_of_its_own() {
         let mut paths = std::collections::HashSet::new();
         let icons = include_str!("../../../app-web-frontend/static/icons.svg");
+        let mut assigned = std::collections::HashMap::new();
         for page in all() {
             assert!(paths.insert(page.path), "{} twice", page.path);
             assert!(page.path.starts_with('/'));
             for taken in ["/api", "/assets", "/alive"] {
                 assert!(!page.path.starts_with(taken), "{}", page.path);
+            }
+            if let Some(other) = assigned.insert(page.icon, page.path) {
+                panic!(
+                    "{} and {other} share the sidebar icon {}",
+                    page.path, page.icon
+                );
             }
             assert!(icons.contains(&format!(r#"id="{}""#, page.icon)));
             for locale in crate::locale::all() {

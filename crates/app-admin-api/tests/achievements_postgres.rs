@@ -280,6 +280,8 @@ async fn timed_player_events_require_authority_valid_targets_and_grant_approval(
     assert_eq!(call(&app, create, &gm, input.clone()).await.0, 403);
     assert_eq!(call(&app, list, &gm, Value::Null).await.0, 403);
     for (field, value) in [
+        ("announceAt", input["startsAt"].clone()),
+        ("announceAt", json!(now() + 60)),
         ("rewardDm", json!(1001)),
         ("playerIds", json!([pilot, pilot])),
         ("playerIds", json!([9999999])),
@@ -317,11 +319,16 @@ async fn timed_player_events_require_authority_valid_targets_and_grant_approval(
     assert_eq!(data["data"]["events"][0]["claims"], 1);
     assert_eq!(data["data"]["events"][0]["cancelled"], true);
     all["commandId"] = json!("announcement-1");
+    all["announceAt"] = json!(now() + 60);
+    all["startsAt"] = json!(now() + 600);
+    let publication = all["announceAt"].clone();
     all["rewardDm"] = json!(0);
     assert_eq!(
         call(&app, create, &boss, all).await.1["data"]["rewardDm"],
         0
     );
+    let listed = call(&app, list, &boss, Value::Null).await.1;
+    assert_eq!(listed["data"]["events"][0]["announceAt"], publication);
     assert_eq!(sql.query_one("SELECT COUNT(*) FROM staff_audit_log WHERE action='player_event.cancel' AND reason='End event'", &[]).await.unwrap().get::<_,i64>(0),1);
     let (reviewer_id, reviewer) = sign_in(&db, "Reviewer", Some("superadmin")).await;
     let decision = format!(

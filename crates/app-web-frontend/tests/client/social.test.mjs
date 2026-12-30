@@ -155,6 +155,12 @@ test('a notice says what happened in the language of the player', () => {
   assert.equal(told({ event: 'report_decided', facts: { actionTaken: false } }), 'Thank you. We found no breach of the rules.');
   assert.equal(told({ event: 'order_changed', status: 'refunded' }), texts['commerce.order_about.refunded']);
   assert.equal(told({ event: 'expedition_result', outcome: 'resources', metal: 7, target: { galaxy: 1, system: 2, position: 16 } }), 'The expedition found 7 metal.');
+  assert.equal(told({ event: 'expedition_result', facts: { outcome: 'resources', crystal: 12 } }), 'The expedition found 12 crystal.');
+  assert.equal(told({ event: 'expedition_result', facts: { outcome: 'resources', deuterium: 8 } }), 'The expedition found 8 deuterium.');
+  for (const outcome of ['pirates', 'aliens']) {
+    const report = told({ event: 'expedition_result', facts: { outcome, lost: 1, enemyLost: 6, rounds: 3, strengthPercent: 75 } });
+    assert.equal(report, texts['gameplay.simulator.exp_' + outcome] + ' (75%) · Rounds 3 · Ships lost 1 · Enemy ships lost 6');
+  }
   assert.equal(told({ fromUserId: 3 }, 'private_message'), 'A player wrote to you.');
   assert.match(told({ darkMatter: 500, amount: '2.99', currency: 'USD', item: 'x' }, 'purchase_receipt'), /500.* for \$2\.99/);
   assert.equal(noticeTitle({ type: 'private_message', title: 'Title', metadata: {} }), 'New message');

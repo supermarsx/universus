@@ -374,3 +374,77 @@ async fn distant_raids_and_friendly_deliveries_do_not_hold_up_protection() {
         .unwrap();
     assert!(status.active && !status.incoming_attack && status.pending_until.is_none());
 }
+
+#[tokio::test]
+async fn vacation_policy_cancels_starts_but_preserves_active_returns() {
+    let world = World::create().await;
+    let db = &world.database;
+    let id = &world.attacker.id;
+    let other = &world.defender.id;
+    let future = now(&world).await + 600;
+    let end = future + MINIMUM;
+    assert!(db.gameplay_vacation(id).await.unwrap().enabled);
+    db.gameplay_schedule_vacation(id, Some(future), Some(end))
+        .await
+        .unwrap();
+    db.gameplay_start_vacation_until(other, Some(end))
+        .await
+        .unwrap();
+    world.setting("vacation.enabled", "false").await;
+    let off = db.gameplay_vacation(id).await.unwrap();
+    assert!(!off.enabled && off.scheduled_start_at.is_none() && off.scheduled_end_at.is_none());
+    let active = db.gameplay_vacation(other).await.unwrap();
+    assert!(!active.enabled && active.active && active.scheduled_end_at == Some(end));
+    db.gameplay_schedule_vacation(other, None, Some(end + 100))
+        .await
+        .unwrap();
+    assert_eq!(
+        db.gameplay_start_vacation(id).await,
+        Err(platform_db::GameplayVacationError::Disabled)
+    );
+    assert_eq!(
+        db.gameplay_schedule_vacation(id, Some(future), None).await,
+        Err(platform_db::GameplayVacationError::Disabled)
+    );
+    assert_eq!(
+        db.gameplay_schedule_vacation(id, None, None).await.unwrap(),
+        off
+    );
+    // Catch stale work from before the disable even if restored by an old worker.
+    set_due(&world, world.attacker.user_id, now(&world).await - 1, None).await;
+    assert_eq!(db.process_due_vacations(1).await.unwrap(), 1);
+    assert_eq!(db.gameplay_vacation(id).await.unwrap(), off);
+    world
+        .client
+        .execute(
+            "UPDATE users SET vacation_started_at=now()-INTERVAL '3 days' WHERE id=$1",
+            &[&world.defender.user_id],
+        )
+        .await
+        .unwrap();
+    assert!(!db.gameplay_end_vacation(other).await.unwrap().active);
+    world.client.execute("UPDATE universes SET game_settings=jsonb_set(game_settings,'{vacation.enabled}','true') WHERE id=$1",&[&world.universe_id]).await.unwrap();
+    assert_eq!(
+        db.get_universe(world.universe_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .public_rules["vacation.enabled"],
+        true
+    );
+    db.gameplay_schedule_vacation(id, Some(future), None)
+        .await
+        .unwrap();
+    world
+        .client
+        .execute(
+            "UPDATE universes SET game_settings=game_settings-'vacation.enabled' WHERE id=$1",
+            &[&world.universe_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(db.gameplay_vacation(id).await.unwrap(), off);
+    world.setting("vacation.enabled", "true").await;
+    let restored = db.gameplay_vacation(id).await.unwrap();
+    assert!(restored.enabled && restored.scheduled_start_at.is_none());
+}

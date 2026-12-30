@@ -88,10 +88,29 @@
     missiles_lost: ({ outcome }) => outcome
   };
   /** What happened, in the language of the player, or null if the notice says too little for it. */
+  function expeditionSummary(facts) {
+    switch (facts.outcome) {
+      case 'resources':
+        if (facts.crystal != null) return t('gameplay.result.crystal', { amount: numeric(facts.crystal) });
+        if (facts.deuterium != null) return t('gameplay.result.deuterium', { amount: numeric(facts.deuterium) });
+        return t('gameplay.result.resources', { amount: numeric(facts.metal) });
+      case 'empty': return t('gameplay.result.empty');
+      case 'dark_matter': return t('gameplay.result.dark_matter', { amount: numeric(facts.amount) });
+      case 'damage': return t('gameplay.result.damage', { amount: numeric(facts.lost), name: unitName(facts.shipType) });
+      case 'pirates':
+      case 'aliens':
+        return t('gameplay.result.encounter', {
+          enemy: t('gameplay.simulator.exp_' + facts.outcome), strength: numeric(facts.strengthPercent),
+          rounds: numeric(facts.rounds), lost: formatNumber(facts.lost), enemyLost: formatNumber(facts.enemyLost)
+        });
+      default: return null;
+    }
+  }
+
   function noticeAbout(event, metadata) {
     const facts = { ...metadata, ...metadata.facts };
     if (event === 'order_changed' && facts.status !== 'paid') return texts[`commerce.order_about.${facts.status}`] ? t(`commerce.order_about.${facts.status}`) : null;
-    if (event === 'expedition_result') return { empty: () => t('gameplay.result.empty'), resources: () => t('gameplay.result.resources', { amount: numeric(facts.metal) }), dark_matter: () => t('gameplay.result.dark_matter', { amount: numeric(facts.amount) }), damage: () => t('gameplay.result.damage', { amount: numeric(facts.lost), name: unitName(facts.shipType) }) }[facts.outcome]?.() ?? null;
+    if (event === 'expedition_result') return expeditionSummary(facts);
     if (event === 'season_reward' && facts.cosmetic) {
       const item = cosmeticName({ code: facts.cosmetic });
       const prize = [facts.darkMatter && darkMatterText(facts.darkMatter), facts.cosmeticGranted ? item : item + ' (' + t('commerce.owned') + ')'].filter(Boolean).join(' + ');

@@ -155,6 +155,8 @@ async fn current_theme_handler(
         "themeMode": look.theme_mode,
         "keyboardNavigation": look.keyboard_navigation,
         "keyboardNavigationAllowed": look.keyboard_navigation_allowed,
+        "sidebarAllowed": look.sidebar_allowed,
+        "sidebarMode": look.sidebar_mode,
         "keyboardKeys": look.keyboard_keys,
         "keyboardDefaults": look.keyboard_defaults,
         "keyboardInherited": look.keyboard_inherited,
@@ -211,6 +213,8 @@ async fn preferences(
         "themeMode": look.theme_mode,
         "keyboardNavigation": look.keyboard_navigation,
         "keyboardNavigationAllowed": look.keyboard_navigation_allowed,
+        "sidebarAllowed": look.sidebar_allowed,
+        "sidebarMode": look.sidebar_mode,
         "keyboardKeys": look.keyboard_keys,
         "keyboardDefaults": look.keyboard_defaults,
         "keyboardInherited": look.keyboard_inherited,
@@ -270,6 +274,7 @@ fn popup_choice<'de, D: serde::Deserializer<'de>>(
 struct UpdateThemePreferencesRequest {
     theme_key: Option<String>,
     keyboard_navigation: Option<bool>,
+    sidebar_mode: Option<String>,
     #[serde(default, deserialize_with = "popup_choice")]
     notification_popup: Option<Option<bool>>,
     keyboard_keys: Option<Value>,
@@ -318,6 +323,7 @@ async fn update_preferences_handler(
             &LookChange {
                 theme: input.theme_key,
                 keyboard_navigation: input.keyboard_navigation,
+                sidebar_mode: input.sidebar_mode,
                 notification_popup: input.notification_popup,
                 keyboard_keys: input.keyboard_keys,
                 theme_mode: input.theme_mode,

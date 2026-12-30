@@ -18,7 +18,7 @@ pub(crate) const PAGES: &[AdminPage] = &[
         path: "/retention",
         title: "configuration.retention.title",
         group: Group::System,
-        icon: "clock",
+        icon: "admin-retention",
         needs: &[Permission::PrivacyRead, Permission::PaymentsRead],
         in_tab_bar: false,
         body: r#"<div data-view="retention" aria-busy="true"></div>"#,

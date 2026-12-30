@@ -16,6 +16,10 @@ const LARGEST_DARK_MATTER_FIND: u64 = 255;
 pub struct ExpeditionWeights {
     nothing: u8,
     metal: u8,
+    crystal: u8,
+    deuterium: u8,
+    pirates: u8,
+    aliens: u8,
     dark_matter: u8,
     ship_loss: u8,
 }
@@ -24,6 +28,10 @@ pub struct ExpeditionWeights {
 enum Outcome {
     Nothing,
     Metal,
+    Crystal,
+    Deuterium,
+    Pirates,
+    Aliens,
     DarkMatter,
     ShipLoss,
 }
@@ -41,15 +49,28 @@ impl ExpeditionWeights {
                 .filter(|weight| *weight <= 100)
                 .ok_or_else(|| format!("{name} must be a whole percentage from 0 to 100"))
         };
+        // Preserve the deterministic roll intervals of legacy four-outcome universes.
+        let extra = |name| {
+            if table.len() == 4 {
+                Ok(0)
+            } else {
+                weight(name)
+            }
+        };
         let weights = Self {
+            crystal: extra("crystal")?,
+            deuterium: extra("deuterium")?,
+            pirates: extra("pirates")?,
+            aliens: extra("aliens")?,
             nothing: weight("nothing")?,
             metal: weight("metal")?,
             dark_matter: weight("darkMatter")?,
             ship_loss: weight("shipLoss")?,
         };
-        if table.len() != 4 {
+        if !matches!(table.len(), 4 | 8) {
             return Err(
-                "only nothing, metal, darkMatter and shipLoss are possible outcomes".to_string(),
+                "use nothing, metal, darkMatter, shipLoss, crystal, deuterium, pirates and aliens"
+                    .to_string(),
             );
         }
         let total = weights
@@ -63,12 +84,16 @@ impl ExpeditionWeights {
         Ok(weights)
     }
 
-    const fn table(self) -> [(Outcome, u8); 4] {
+    const fn table(self) -> [(Outcome, u8); 8] {
         [
             (Outcome::Nothing, self.nothing),
             (Outcome::Metal, self.metal),
             (Outcome::DarkMatter, self.dark_matter),
             (Outcome::ShipLoss, self.ship_loss),
+            (Outcome::Crystal, self.crystal),
+            (Outcome::Deuterium, self.deuterium),
+            (Outcome::Pirates, self.pirates),
+            (Outcome::Aliens, self.aliens),
         ]
     }
 
@@ -121,6 +146,8 @@ pub(super) fn estimates(
 ) -> serde_json::Value {
     let weights = rules.expedition_weights;
     let limit = rules.expedition_max_metal.max(0) as u64;
+    let crystal = rules.expedition_max_crystal.max(0) as u64;
+    let deuterium = rules.expedition_max_deuterium.max(0) as u64;
     let capacity = capacity.max(0) as u64;
     let bonus = ships.get("surveyor").copied().unwrap_or(0) > 0;
     let losses = ships
@@ -128,7 +155,13 @@ pub(super) fn estimates(
         .map(|(kind, count)| serde_json::json!({"shipType":kind,"lost":lost_ships(*count)}))
         .collect::<Vec<_>>();
     serde_json::json!({
-        "weights":{"nothing":weights.nothing,"metal":weights.metal,"darkMatter":weights.dark_matter,"shipLoss":weights.ship_loss},
+        "weights":{"nothing":weights.nothing,"metal":weights.metal,"darkMatter":weights.dark_matter,"shipLoss":weights.ship_loss,
+        "crystal":weights.crystal,"deuterium":weights.deuterium,"pirates":weights.pirates,"aliens":weights.aliens},
+        "piratePercent":rules.expedition_pirate_percent,"alienPercent":rules.expedition_alien_percent,
+        "crystalLimit":crystal,"deuteriumLimit":deuterium,
+        "maxCrystal":crystal.min(capacity),"maxDeuterium":deuterium.min(capacity),
+        "expectedCrystal":mean_metal(crystal,capacity,bonus)*f64::from(weights.crystal)/100.0,
+        "expectedDeuterium":mean_metal(deuterium,capacity,bonus)*f64::from(weights.deuterium)/100.0,
         "metalLimit":limit,
         "maxMetal":limit.min(capacity),
         "maxDarkMatter":LARGEST_DARK_MATTER_FIND,
@@ -144,10 +177,10 @@ pub(crate) async fn resolve_expedition(
     mission: &ClaimedMission,
 ) -> DbResult<ArrivalDisposition> {
     // Whatever keeps new fleets from leaving, this one has left.
-    let rules = kept_balance_settings(transaction, mission.universe_id)
+    let settings = kept_balance_settings(transaction, mission.universe_id)
         .await
-        .map_err(|error| error.to_string())?
-        .fleet;
+        .map_err(|error| error.to_string())?;
+    let rules = &settings.fleet;
     let outcome = rules
         .expedition_weights
         .outcome(roll(mission, b"expedition", 100));
@@ -158,8 +191,35 @@ pub(crate) async fn resolve_expedition(
     ];
     let (facts, fleet_lost) = match outcome {
         Outcome::Nothing => (serde_json::json!({"outcome": "empty"}), false),
-        Outcome::Metal => {
-            let largest = u64::try_from(rules.expedition_max_metal).unwrap_or(0);
+        Outcome::Pirates | Outcome::Aliens => {
+            let (name, percent, delta) = if outcome == Outcome::Pirates {
+                ("pirates", rules.expedition_pirate_percent, -3)
+            } else {
+                ("aliens", rules.expedition_alien_percent, 3)
+            };
+            let strength = match roll(mission, b"expedition-difficulty", 100) {
+                99 => percent * 2,
+                89..=98 => percent * 3 / 2,
+                _ => percent,
+            };
+            encounter(
+                transaction,
+                mission,
+                &settings.combat,
+                cargo,
+                name,
+                strength,
+                delta,
+            )
+            .await?
+        }
+        Outcome::Metal | Outcome::Crystal | Outcome::Deuterium => {
+            let (slot, resource, limit) = match outcome {
+                Outcome::Crystal => (1, "crystal", rules.expedition_max_crystal),
+                Outcome::Deuterium => (2, "deuterium", rules.expedition_max_deuterium),
+                _ => (0, "metal", rules.expedition_max_metal),
+            };
+            let largest = u64::try_from(limit).unwrap_or(0);
             let base = roll(mission, b"expedition-size", largest) + 1;
             // One or more Surveyors improve the find once, within the universe limit.
             let size = metal_find(
@@ -171,9 +231,11 @@ pub(crate) async fn resolve_expedition(
                 .saturating_sub(cargo.iter().sum())
                 .max(0);
             let found = i64::try_from(size).unwrap_or(i64::MAX).min(free);
-            mission.leaves_with([cargo[0] + found, cargo[1], cargo[2]])?;
+            let mut loaded = cargo;
+            loaded[slot] += found;
+            mission.leaves_with(loaded)?;
             (
-                serde_json::json!({"outcome": "resources", "metal": found}),
+                serde_json::json!({"outcome": "resources", (resource): found}),
                 false,
             )
         }
@@ -229,6 +291,70 @@ pub(crate) async fn resolve_expedition(
     })
 }
 
+async fn encounter(
+    transaction: &Transaction<'_>,
+    mission: &ClaimedMission,
+    settings: &crate::CombatSettings,
+    cargo: [i64; 3],
+    name: &str,
+    strength: i64,
+    delta: i32,
+) -> DbResult<(serde_json::Value, bool)> {
+    use game_combat::{resolve_battle, Battle, CombatTechnology, Combatant};
+    use game_economy::Unit;
+    let player = super::combat::fleet_in_battle(transaction, mission).await?;
+    let level = |n: i32| n.saturating_add(delta).max(0);
+    let mut enemy = Combatant {
+        technology: CombatTechnology {
+            weapons: level(player.technology.weapons),
+            armour: level(player.technology.armour),
+            shielding: level(player.technology.shielding),
+        },
+        ..Default::default()
+    };
+    for (&unit, &count) in &player.units {
+        let n = i64::try_from((i128::from(count) * i128::from(strength) + 99) / 100)
+            .map_err(|e| e.to_string())?;
+        enemy.units.insert(unit, n);
+    }
+    *enemy.units.entry(Unit::LightFighter).or_default() += 1;
+    let battle = Battle {
+        attackers: vec![player],
+        defenders: vec![enemy],
+        stock: Default::default(),
+    };
+    let rules = super::combat::battle_rules(settings, 0.0).map_err(|e| e.to_string())?;
+    let report = resolve_battle(
+        &battle,
+        &rules,
+        &super::types::derive_phase_seed(mission, b"expedition-battle"),
+    )
+    .map_err(|e| e.to_string())?;
+    let mut left = mission.ships.clone();
+    let mut losses = std::collections::BTreeMap::new();
+    for (unit, result) in &report.attackers[0].units {
+        if result.lost > 0 {
+            destroy_fleet_ships(transaction, mission, unit.key(), result.lost).await?;
+            left.insert(unit.key().to_string(), result.survived);
+            losses.insert(unit.key(), result.lost);
+        }
+    }
+    let destroyed = left.values().all(|count| *count == 0);
+    if !destroyed {
+        mission.leaves_with(cargo_that_fits(cargo, hold_of(mission, &left)?))?;
+    }
+    let enemy_lost = report.defenders[0]
+        .units
+        .values()
+        .map(|u| u.lost)
+        .sum::<i64>();
+    Ok((
+        serde_json::json!({"outcome":name,"strengthPercent":strength,"rounds":report.rounds.len(),
+        "lost":losses.values().sum::<i64>(),"losses":losses,"enemyLost":enemy_lost,"battle":report.outcome}),
+        destroyed,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{metal_find, ExpeditionWeights, Outcome};
@@ -264,6 +390,17 @@ mod tests {
 
     #[test]
     fn the_shipped_table_gives_the_documented_shares() {
+        let weights = ExpeditionWeights::parse(r#"{"nothing":25,"metal":30,"crystal":15,"deuterium":10,"darkMatter":5,"shipLoss":5,"pirates":6,"aliens":4}"#).unwrap();
+        for (outcome, expected) in weights.table() {
+            assert_eq!(
+                (0..100).filter(|n| weights.outcome(*n) == outcome).count(),
+                usize::from(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_tables_keep_the_same_roll_intervals() {
         let weights = ExpeditionWeights::parse(
             r#"{"nothing": 45, "metal": 30, "darkMatter": 15, "shipLoss": 10}"#,
         )

@@ -15,6 +15,7 @@
     let bindings = new Map(), revision = 0, popup = false;
     function apply(look) {
       revision++;
+      if (typeof desktopSidebar !== 'undefined') desktopSidebar.apply(look);
       const showPopup = !signedOut && !meta('staff-view') && look?.notificationPopupAllowed === true && look.notificationPopup === true;
       if (popup !== showPopup) {
         popup = showPopup;

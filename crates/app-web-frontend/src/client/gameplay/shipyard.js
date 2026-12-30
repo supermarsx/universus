@@ -44,6 +44,22 @@
     </section>`;
   }
 
+  function unitProduction(key, planet, count) {
+    const row = (symbol, label, value) => `<div><dt>${icon(symbol)}${escapeHtml(t('gameplay.' + label))}</dt><dd>${escapeHtml(value)}</dd></div>`;
+    if (key === 'solar_satellite' && Number.isFinite(planet.satelliteOutput)) {
+      const average = (planet.temperatureMin + planet.temperatureMax) / 2;
+      return row('energy', 'satellite_output', formatNumber(planet.satelliteOutput) + ' · ' + average.toLocaleString(language) + ' °C');
+    }
+    if (key !== 'excavator' || !Number.isFinite(planet.crawlerCapacity)) return '';
+    const active = Math.min(count, planet.crawlerCapacity);
+    const next = Math.min(count + 1, planet.crawlerCapacity);
+    const change = (factor, unit) => formatNumber(active * factor) + unit +
+      (next > active ? ' → ' + formatNumber(next * factor) + unit : '');
+    return row('u-excavator', 'crawler_sites', formatNumber(active) + ' / ' + formatNumber(planet.crawlerCapacity)) +
+      row('metal', 'crawler_yield', change(planet.crawlerBonus, '%')) +
+      row('energy', 'crawler_power', change(planet.crawlerEnergy, ''));
+  }
+
   async function loadUnits(root, view) {
     const reload = () => loadUnits(root, view);
     const current = beginOrders(root);
@@ -71,7 +87,7 @@
       const locked = view.show.filter((key) => byKey.get(key)?.available === false && nodes.has(key));
       const tabs = [['units', view.title()], ['bulk', t('social.bulk.title')]];
       const chosen = wantedTab(root, tabs);
-      const orders = queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), items: queue.map(unitQueueItem) });
+      const orders = queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), unitOrders: queue, items: queue.map(unitQueueItem) });
       orderBoard(root, planet.id, `
         ${view.inventory ? `<div class="play-top defence-board">${view.inventory(held, byKey)}${orders}</div>` : orders}
         ${preferences && preferences.value?.showSiloNotice !== false ? view.note() : ''}
@@ -92,9 +108,10 @@
       for (const card of $$('[data-card]', root)) {
         const option = byKey.get(card.dataset.card);
         if (!option?.stats) continue;
-        unitDetails.set(card, { option, options, held: view.held });
+        const output = unitProduction(card.dataset.card, planet, held.get(card.dataset.card) || 0);
+        unitDetails.set(card, { option, options, held: view.held, output });
         $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
-          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}</dl>`);
+          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${output}</dl>`);
       }
       wireUnitForms(root, options, (shipType, quantity) => sendOnce('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);

@@ -1266,6 +1266,12 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .codes(&["players"]),
     table("event_rule_periods", "Effective intervals for temporary gameplay settings.")
         .codes(&["event_id", "rule_overrides"]),
+    table("scheduled_rate_periods", "Production multipliers in force at each player score threshold.")
+        .people(&["user_id"])
+        .codes(&["rule_overrides"])
+        .rows("productionSchedule", MINE, &[])
+        .erase(&[Erase::Delete(MINE)])
+        .account(),
     table("timed_player_events", "Scheduled announcements and rewards for a universe or selected players.")
         .people(&["player_ids"])
         .held("SELECT unnest(row_of.player_ids)")
@@ -2271,7 +2277,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()
-        .codes(&["theme_key", "theme_mode", "page_header", "motion", "backdrop", "chat_position", "dm_privacy", "staff_badge_places", "staff_badge_style", "review_mode"]),
+        .codes(&["theme_key", "theme_mode", "page_header", "motion", "backdrop", "chat_position", "dm_privacy", "staff_badge_places", "staff_badge_style", "review_mode", "sidebar_mode"]),
     table("live_events","What open pages are told at once.")
         .people(&["user_id"])
         .personal(&["payload"])

@@ -1875,3 +1875,59 @@ async fn bash_window_counts_launch_times_and_does_not_exempt_bots_by_default() {
     world.setting("fair_play.bash_exempt_bots", "true").await;
     world.database.preview_fleet(input).await.unwrap();
 }
+
+#[tokio::test]
+async fn expedition_resource_caps_and_hostile_fleets() {
+    let world = World::create().await;
+    world
+        .stock(world.attacker.planet_id, "small_cargo = 100")
+        .await;
+    let (galaxy, system, _) = world.attacker.coordinates;
+    let order = |command: &str, ships: i64| {
+        let mut input = towards(
+            world.mission(
+                command,
+                "expedition",
+                "expedition_slot",
+                &[("small_cargo", ships)],
+            ),
+            (galaxy, system, 16),
+        );
+        input.hold_seconds = 0;
+        input
+    };
+
+    world.research(&world.attacker, "astrophysics = 4").await;
+    for key in ["crystal", "deuterium", "pirates", "aliens"] {
+        let mut table = serde_json::json!({"nothing":0,"metal":0,"darkMatter":0,"shipLoss":0,"crystal":0,"deuterium":0,"pirates":0,"aliens":0});
+        table[key] = serde_json::json!(100);
+        world
+            .setting("fleet.expedition_outcomes", &table.to_string())
+            .await;
+        if matches!(key, "crystal" | "deuterium") {
+            world
+                .setting(&format!("fleet.expedition_max_{key}"), "1")
+                .await;
+        }
+        let fleet = world.launch(order(key, 8)).await.unwrap();
+        world.make_due().await;
+        assert_eq!(world.tick().await.failed, 0);
+        let done = world.fleet(&fleet.id).await;
+        if matches!(key, "crystal" | "deuterium") {
+            assert_eq!(done.result[key], 1);
+            assert_eq!(done.cargo_metal, 0);
+            assert_eq!(done.cargo_crystal, i64::from(key == "crystal"));
+            assert_eq!(done.cargo_deuterium, i64::from(key == "deuterium"));
+        } else {
+            assert_eq!(done.result["outcome"], key);
+            assert!(done.result["rounds"].as_u64().unwrap() > 0);
+            assert_eq!(
+                done.ships.get("small_cargo").copied().unwrap_or(0)
+                    + done.result["lost"].as_i64().unwrap(),
+                8
+            );
+        }
+        world.make_due().await;
+        assert_eq!(world.tick().await.failed, 0);
+    }
+}

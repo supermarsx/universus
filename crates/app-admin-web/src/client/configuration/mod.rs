@@ -9,6 +9,8 @@ pub(super) const SCRIPT: &str = concat!(
     include_str!("../../../../platform-db/src/admin/bot_handles.json"),
     ";\n",
     include_str!("keyboard.js"),
+    include_str!("multipliers.js"),
+    include_str!("expedition_chances.js"),
     include_str!("branding.js"),
     include_str!("content.js"),
     include_str!("game.js"),

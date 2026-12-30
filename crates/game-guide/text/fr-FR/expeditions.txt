@@ -13,11 +13,13 @@ Plus votre niveau d’<astrophysics> est élevé, plus vous pouvez avoir d’exp
 ## #find Ce qui peut arriver
 @expeditions
 
-- **Le métal** trouvé est limité par l’espace de fret libre, et ne dépasse jamais {expedition_find} unités. Emmenez des cargos et laissez-les vides.
+- La capacité libre limite la quantité d’une seule ressource. Le maximum est de {expedition_find} de métal, {expedition_crystal} de cristal ou {expedition_deuterium} de deutérium.
 - **La Matière noire** se trouve en petites quantités, {expedition_dark_matter} unités au maximum à la fois.
 - **Une perte** touche un quart de vos vaisseaux d’un seul type, et au moins un vaisseau.
 
-Personne ne vous attaque là-bas, et la flotte revient toute seule. Le résultat figure dans les détails du vol, sur la page [<page.fleet>](/fleet).
+Un combat peut détruire toute la flotte. Les pirates reprennent {expedition_pirates} de chaque type de vaisseau, les extraterrestres {expedition_aliens}. Chaque adversaire ajoute un chasseur léger. Les flottes renforcées et d’élite comptent plus de vaisseaux.
+
+Les survivants rentrent automatiquement. Consultez les détails du vol dans [<page.fleet>](/fleet).
 
 ## #tips Bon à savoir
 - Les vaisseaux font demi-tour dès qu’ils ont fini d’explorer. S’ils doivent rester absents plus longtemps, choisissez une vitesse plus basse. Cela ne change pas les chances.

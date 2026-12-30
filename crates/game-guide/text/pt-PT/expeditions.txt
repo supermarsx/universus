@@ -13,11 +13,13 @@ Quanto mais <astrophysics>, mais expedições podes ter em curso ao mesmo tempo.
 ## #find O que pode acontecer
 @expeditions
 
-- O **metal** é limitado pelo espaço de carga livre das tuas naves, e nunca é mais do que {expedition_find}. Leva cargueiros e deixa-os vazios.
+- Podes encontrar um único recurso até esgotar o espaço livre. Os máximos são {expedition_find} de metal, {expedition_crystal} de cristal ou {expedition_deuterium} de deutério.
 - A **Matéria Negra** aparece em pequenas quantidades, no máximo {expedition_dark_matter} de cada vez.
 - Uma **perda** leva um quarto de um dos teus tipos de nave, pelo menos uma.
 
-Lá fora ninguém te ataca, e a frota regressa sozinha. O resultado está nos pormenores do voo, na página [<page.fleet>](/fleet).
+Podes perder toda a frota em combate. Os piratas copiam {expedition_pirates} de cada tipo de nave e os extraterrestres {expedition_aliens}. Ambos trazem um caça ligeiro adicional. As frotas reforçadas e de elite têm mais naves.
+
+Os sobreviventes regressam automaticamente. Consulta os pormenores do voo em [<page.fleet>](/fleet).
 
 ## #tips Bom saber
 - As naves regressam assim que acabam de explorar. Se devem ficar fora mais tempo, escolhe uma velocidade mais baixa. Isso não muda as probabilidades.

@@ -109,3 +109,20 @@ test('disabled events keep their audience and schedule and can be activated unti
   assert.equal(playerEventState(event), 'closed');
   assert.equal(target.actions['toggle-event']('88'), undefined);
 });
+
+test('advance feed announcements use UTC, are optional, and must precede the start', () => {
+  const { playerEventEditor, utc } = setup();
+  const values = { title: 'Preview', message: 'Hello', when: 'later', startsAt: now + 3600, duration: 60, audience: 'all', rewardDm: 0 };
+  const editor = playerEventEditor(universe);
+  const field = editor.fields.find(f => f.name === 'announceAt');
+  assert.equal(field.optional, true);
+  assert.equal(utc.read(field, { value: '' }), null);
+  const announceAt = utc.read(field, { value: '2029-01-01T00:30' });
+  assert.equal(announceAt, now + 1800);
+  for (const bad of [now - 1, now + 3600, now + 3601, NaN]) {
+    assert.throws(() => editor.request({ ...values, announceAt: bad }));
+  }
+  assert.equal(editor.request({ ...values, announceAt }).body.announceAt, announceAt);
+  const immediate = playerEventEditor(universe).request({ ...values, when: 'now', announceAt });
+  assert.equal(immediate.body.announceAt, undefined);
+});

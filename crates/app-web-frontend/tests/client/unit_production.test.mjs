@@ -1,0 +1,34 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const source = readFileSync(new URL('../../src/client/gameplay/shipyard.js', import.meta.url), 'utf8');
+const render = new Function('icon','t','escapeHtml','formatNumber','language',
+  source.slice(source.indexOf('function unitProduction'), source.indexOf('async function loadUnits')) + '\nreturn unitProduction;'
+)(String,String,String,String,'en-US');
+
+test('planet-specific output is shown only for the corresponding unit', () => {
+  const planet = {temperatureMin:44, temperatureMax:84, satelliteOutput:37, crawlerCapacity:5, crawlerBonus:1, crawlerEnergy:10};
+  assert.match(render('solar_satellite', planet, 1), /37 · 64 °C/);
+  const working = render('excavator', planet, 4);
+  assert.match(working, /4 \/ 5/);
+  assert.match(working, /4% → 5%/);
+  assert.match(working, /40 → 50/);
+  const full = render('excavator', planet, 100);
+  assert.match(full, /5 \/ 5/);
+  assert.doesNotMatch(full, /→|100%/);
+  assert.equal(render('light_fighter', planet, 1), '');
+});
+
+test('the next unit and cumulative end of the yard are separate countdowns', () => {
+  const shared = readFileSync(new URL('../../src/client/gameplay/shared.js', import.meta.url), 'utf8');
+  const timing = new Function('isRunning','numeric','t','escapeHtml','serverNow','formatDuration',
+    shared.slice(shared.indexOf('function shipyardTiming'), shared.indexOf('const unitQueueItem')) + 'return shipyardTiming;'
+  )(o => o.status === 'queued', Number, String, String, () => 1000, String);
+  const batch = {status:'queued', count:110, delivered:10, nextUnitInSeconds:3, completesInSeconds:498};
+  const html = timing([batch, {status:'waiting', completesInSeconds:600}]);
+  assert.match(html, /data-ends="4000" data-unit-period="5000" data-batch-end="499000"/);
+  assert.match(html, /data-ends="601000"/);
+  assert.equal(timing([{...batch, status:'paused'}]), '');
+  assert.equal(timing([{...batch, delivered:109}]), '');
+});

@@ -110,6 +110,7 @@ struct AccountResources {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct VacationPayload {
+    enabled: bool,
     active: bool,
     started_at: Option<i64>,
     earliest_end_at: Option<i64>,
@@ -753,6 +754,7 @@ async fn end_vacation_handler(
 fn vacation_response(result: Result<GameplayVacationRow, GameplayVacationError>) -> Response {
     match result {
         Ok(vacation) => success(VacationPayload {
+            enabled: vacation.enabled,
             active: vacation.active,
             started_at: vacation.started_at,
             earliest_end_at: vacation.earliest_end_at,
@@ -768,6 +770,7 @@ fn vacation_response(result: Result<GameplayVacationRow, GameplayVacationError>)
         Err(GameplayVacationError::NotFound) => {
             unauthorized("Authenticated account is unavailable")
         }
+        Err(GameplayVacationError::Disabled) => conflict("Vacation mode is disabled"),
         Err(GameplayVacationError::InvalidSchedule) => invalid_schedule(),
         Err(GameplayVacationError::AlreadyActive) => conflict("Vacation mode is already on"),
         Err(GameplayVacationError::NotActive) => conflict("Vacation mode is not on"),

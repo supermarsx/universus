@@ -252,6 +252,29 @@ pub(crate) fn language_menu(locale: &'static Locale, path: &str, developer: bool
 
 /// The footer line of the game, which has the choice of language in it.
 pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more: &str) -> String {
+    render_footer(locale, path, developer, more, "")
+}
+
+pub(crate) fn player_footer(
+    locale: &'static Locale,
+    path: &str,
+    developer: bool,
+    more: &str,
+) -> String {
+    let indicator=locale.render(r#"<button type="button" class="link-state" id="link-state" data-state="connecting"><span class="link-lamp" aria-hidden="true"><svg class="link-hourglass" viewBox="0 0 20 24" fill="none" focusable="false">
+      <path d="M3 2h14M3 22h14M4.5 2v3c0 3.8 4 5 4 7s-4 3.2-4 7v3M15.5 2v3c0 3.8-4 5-4 7s4 3.2 4 7v3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+      <g fill="currentColor"><path class="sand-top" d="M6.5 5h7C13 7 11 8 10 10 9 8 7 7 6.5 5Z"/><path class="sand-base" d="M6.2 20Q7 17.8 10 16q3 1.8 3.8 4Z"/><circle class="sand-grain" cx="10" cy="13" r=".85"/></g>
+    </svg></span><span data-label>{{shell.link.connecting}}</span></button>"#);
+    render_footer(locale, path, developer, more, &indicator)
+}
+
+fn render_footer(
+    locale: &'static Locale,
+    path: &str,
+    developer: bool,
+    more: &str,
+    indicator: &str,
+) -> String {
     let template = r#"<footer class="site-footer">
   <nav class="footer-links" aria-label="{{shell.legal}}">
     <a href="/help">@help-icon<span>{{page.help}}</span></a><a href="/status">@status-icon<span>{{public.status.link}}</span></a>
@@ -269,7 +292,7 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
     </details>
   </nav>
   <p class="copyright footer-copy">Universus &copy; 2026</p>
-  <div class="footer-tools"><p class="server-time"><span>{{shell.server_time}}</span> <time data-server-clock>@clock UTC</time></p></div>
+  <div class="footer-tools">@connection<p class="server-time"><span>{{shell.server_time}}</span> <time data-server-clock>@clock UTC</time></p></div>
 </footer>"#;
     let minutes = now().as_secs() / 60;
     locale
@@ -283,6 +306,7 @@ pub(crate) fn footer(locale: &'static Locale, path: &str, developer: bool, more:
         .replace("@info", &icon("info"))
         .replace("@help-icon", &icon("help"))
         .replace("@status-icon", &icon("status"))
+        .replace("@connection", indicator)
         .replace("@more", more)
         .replace("@languages", &language_menu(locale, path, developer))
 }
