@@ -40,6 +40,12 @@
 .shop-legends.shop-y2 { --shop-y: 66.50165%; }
 .shop-legends.shop-y3 { --shop-y: 99.50495%; }
 .shop-legends.shop-x0.shop-y3 { background: var(--deck) url(static:matrix-sentinel.webp) center / cover no-repeat; }
+.shop-legends.shop-x0.shop-y0 { background: var(--deck) url(static:event-horizon.webp) center / cover no-repeat; }
+.shop-avatars.shop-x2.shop-y2 { background: var(--deck) url(static:void-whale.webp) center / cover no-repeat; }
+.shop-avatars.shop-x0.shop-y3 { background: var(--deck) url(static:archivist.webp) center / cover no-repeat; }
+.shop-avatars.shop-x1.shop-y3 { background: var(--deck) url(static:spore.webp) center / cover no-repeat; }
+.shop-avatars.shop-x3.shop-y2 { background: var(--deck) url(static:solaris.webp) center / cover no-repeat; }
+.shop-avatars.shop-x2.shop-y3 { background: var(--deck) url(static:eclipse.webp) center / cover no-repeat; }
 .shop-legends.shop-x2.shop-y1 { background: var(--deck) url(static:office-outlaw.webp) center / cover no-repeat; }
 .shop-legends.shop-x1.shop-y3 { background: var(--deck) url(static:space-mate.webp) center / cover no-repeat; }
 .shop-legends.shop-x2.shop-y3 { background: var(--deck) url(static:programmer-socks.webp) center / cover no-repeat; }
