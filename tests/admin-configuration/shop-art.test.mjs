@@ -15,7 +15,7 @@ test('staff shop rows share player product photographs and never interpret produ
     return 'url(data:image/webp;base64,' + raw.toString('base64') + ')';
   });
   const portraits = {
-    boss:'office-outlaw', 'space-mate':'space-mate', blackhole:'event-horizon',
+    uwu:'uwu', boss:'office-outlaw', 'space-mate':'space-mate', blackhole:'event-horizon',
     'programmer-socks':'programmer-socks', voidwhale:'void-whale', archivist:'archivist',
     spore:'spore', solaris:'solaris', eclipse:'eclipse'
   };

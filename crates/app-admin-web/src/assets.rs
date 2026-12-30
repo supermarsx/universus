@@ -59,6 +59,8 @@ static FILES: LazyLock<Vec<(Cow<'static, str>, PackedFile)>> = LazyLock::new(|| 
         ("spore.webp", shared!("art/spore.webp")),
         ("solaris.webp", shared!("art/solaris.webp")),
         ("eclipse.webp", shared!("art/eclipse.webp")),
+        ("solar-foundry.webp", shared!("art/solar-foundry.webp")),
+        ("uwu.webp", shared!("art/uwu.webp")),
         ("office-outlaw.webp", shared!("art/office-outlaw.webp")),
         ("space-mate.webp", shared!("art/space-mate.webp")),
         (

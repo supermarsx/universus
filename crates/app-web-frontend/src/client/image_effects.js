@@ -101,6 +101,13 @@
       layer.dataset.livery = look;
       if (key) layer.dataset.portrait = key;
       layer.setAttribute('aria-hidden', 'true');
+      if (look === 'solar-foundry') {
+        frame.append(layer);
+        background(layer)?.then(() => {
+          if (layer.isConnected) layer.dataset.lit = '';
+        }, () => layer.remove());
+        return;
+      }
       if (look.startsWith('matrix-')) {
         // A looped strip of binary markings behind the illuminated inlay.
         const rain = document.createElement('span');

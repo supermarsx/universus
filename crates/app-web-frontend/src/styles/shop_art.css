@@ -46,6 +46,8 @@
 .shop-avatars.shop-x1.shop-y3 { background: var(--deck) url(static:spore.webp) center / cover no-repeat; }
 .shop-avatars.shop-x3.shop-y2 { background: var(--deck) url(static:solaris.webp) center / cover no-repeat; }
 .shop-avatars.shop-x2.shop-y3 { background: var(--deck) url(static:eclipse.webp) center / cover no-repeat; }
+.shop-matrix.shop-x1.shop-y1 { background: var(--deck) url(static:solar-foundry.webp) center / cover no-repeat; }
+.shop-legends.shop-x0.shop-y1 { background: var(--deck) url(static:uwu.webp) center / cover no-repeat; }
 .shop-legends.shop-x2.shop-y1 { background: var(--deck) url(static:office-outlaw.webp) center / cover no-repeat; }
 .shop-legends.shop-x1.shop-y3 { background: var(--deck) url(static:space-mate.webp) center / cover no-repeat; }
 .shop-legends.shop-x2.shop-y3 { background: var(--deck) url(static:programmer-socks.webp) center / cover no-repeat; }

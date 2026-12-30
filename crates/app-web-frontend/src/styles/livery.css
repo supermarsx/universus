@@ -19,15 +19,23 @@
 [data-livery^="signal-"] { background: radial-gradient(ellipse 42% 34% at var(--light-at, center), color-mix(in srgb, var(--inlay) 19%, transparent), transparent); }
 [data-livery="signal-facade"] { --inlay: var(--fx-arc-4); }
 [data-livery="solar-foundry"] {
-  --inlay: var(--fx-core-5);
-  background: radial-gradient(ellipse 3.5% 2.5% at var(--light-at), var(--inlay), transparent),
-    radial-gradient(ellipse 24% 18% at var(--light-at), var(--fx-fire-10), transparent 82%),
-    radial-gradient(ellipse 54% 37% at var(--forge), color-mix(in srgb, var(--fx-fire-6) 58%, transparent), transparent);
+  mix-blend-mode: normal; background: center / cover no-repeat; z-index: 1;
 }
-[data-art="metal_mine"] { --forge: 27% 44%; }
-[data-art="crystal_mine"] { --forge: 57% 47%; }
-[data-art="deuterium_synthesizer"] { --forge: 45% 60%; }
-.art[data-effects-ready]:has(> [data-livery="solar-foundry"]) > img { filter: sepia(.49) saturate(1.48) contrast(1.09); }
+[data-livery="solar-foundry"][data-portrait="metal_mine"] {
+  background-image: url(static:solar-foundry.webp); --forge: 50% 70%;
+}
+[data-livery="solar-foundry"][data-portrait="crystal_mine"] {
+  background-image: url(static:solar-crystal.webp); --forge: 50% 80%;
+}
+[data-livery="solar-foundry"][data-portrait="deuterium_synthesizer"] {
+  background-image: url(static:solar-deuterium.webp); --forge: 17% 69%;
+}
+[data-portrait-light="night"] > [data-livery="solar-foundry"] { filter: brightness(.76) contrast(1.12); }
+[data-livery="solar-foundry"][data-lit]::after {
+  content: ""; position: absolute; inset: 0; background: inherit; mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse 32% 30% at var(--forge), black, transparent);
+  opacity: .14;
+}
 .art[data-effects-ready]:has(> [data-livery^="matrix-"]:not(.livery-monument)) > img { filter: saturate(.5) brightness(.93) contrast(1.13); }
 [data-livery="matrix-cruiser"] {
   clip-path: polygon(2% 63%, 6% 57%, 55% 37%, 68% 34%, 71% 21%, 79% 19%, 82% 29%, 93% 32%, 96% 38%, 78% 50%, 32% 61%, 16% 64%, 7% 65%);
@@ -84,7 +92,8 @@
     linear-gradient(90deg, var(--pirate-ground), var(--inlay) 49%, var(--pirate-ground) 50%, var(--inlay) 75%);
 }
 :root[data-motion="full"] [data-livery] path + path { animation: livery-current 6s linear infinite; }
-:root[data-motion="full"] [data-livery="solar-foundry"],
+:root[data-motion="full"] [data-livery="solar-foundry"][data-lit]::after { animation: livery-heat 2.8s ease-in-out infinite alternate; }
+@keyframes livery-heat { from { opacity: .05; } to { opacity: .26; } }
 :root[data-motion="full"] [data-livery="neon-fleet-trail"],
 :root[data-motion="full"] :is(.skin-preview, .homeworld.is-moving) .livery-monument::after { animation: livery-ember 4.7s ease-in-out infinite alternate; }
 :root[data-motion="full"] :is(.art, .homeworld.is-moving) .livery-rain span { animation: livery-code var(--rain-time, 9.1s) linear infinite; }
