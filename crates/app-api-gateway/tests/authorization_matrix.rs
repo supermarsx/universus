@@ -32,8 +32,9 @@ impl TestActor {
             Self::Anonymous => None,
             Self::Player | Self::Moderator => Some("101"),
             Self::OtherPlayer => Some("202"),
-            Self::Admin => Some("admin-1"),
-            Self::SuperAdmin => Some("superadmin-1"),
+            // Staff playing in a universe also have numeric player IDs.
+            Self::Admin => Some("103"),
+            Self::SuperAdmin => Some("104"),
             Self::Service => Some("service-1"),
         }
     }

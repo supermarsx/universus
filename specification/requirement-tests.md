@@ -621,7 +621,7 @@ Tests of the page scripts are in `crates/app-web-frontend/tests/client`; `pages/
 
 | Requirement | Test |
 | --- | --- |
-| ADM-001 | `staff/admin-security/address::admin_is_an_unknown_page_for_every_method`, `pages/pages::the_old_admin_addresses_are_unknown_pages_for_everybody` |
+| ADM-001 | `staff/admin-security/address::admin_is_an_unknown_page_for_every_method`, `pages/pages::admin_probes_are_throttled_and_other_old_addresses_are_unknown` |
 | ADM-002 | `staff/admin-pages/pages::each_default_role_sees_its_pages_and_the_api_refuses_the_rest` |
 | ADM-003 | `staff/admin-security/address::nothing_but_the_host_command_shows_the_address` |
 | ADM-004 | `staff/admin-security/address::a_wrong_address_is_any_unknown_page`, `staff/admin-security/address::the_time_of_an_answer_tells_nothing` |
