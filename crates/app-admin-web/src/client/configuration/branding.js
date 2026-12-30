@@ -50,7 +50,7 @@
     const card = root.firstElementChild;
     card.style.backgroundColor = background;
     card.style.color = ink;
-    card.style.borderInlineStartColor = brandHex.test(value('accent')) ? value('accent') : accent;
+    card.style.borderColor = brandHex.test(value('accent')) ? value('accent') : accent;
     $('strong', card).textContent = value('name') || 'Universus';
     $('small', card).textContent = brandLabel(theme) + (logo && !data && logo.startsWith('/') ? ' · ' + logo : '');
     if (!data) return;

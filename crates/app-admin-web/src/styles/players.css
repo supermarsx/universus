@@ -11,12 +11,13 @@
 .player-page [role="status"] { color: var(--muted); font-variant-numeric: tabular-nums; }
 .player-results .pick { flex: 0 0 auto; margin: 0; cursor: pointer; width: 1.5rem; height: 1.5rem; }
 .player-results table caption { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
-.player-results tr:has(.pick:checked) { background: var(--tint); box-shadow: inset 3px 0 var(--ice); }
 .player-results tr:focus-within { background: var(--hover); }
+.player-results tbody tr:has(.pick:checked) { background: var(--tint); }
+.player-results tr:has(.pick:checked) .player-identity a { font-weight: 650; }
 .player-identity div { min-width: 0; overflow-wrap: anywhere; }
 .player-identity a { display: inline-block; padding-block: .2rem; }
 .player-identity .row-note { font-weight: normal; font-variant-numeric: tabular-nums; }
-.player-results .several { z-index: 3; inset-block-end: calc(var(--admin-bottom, 3rem) + var(--notice-room, 0px) + .5rem); box-shadow: 0 .4rem 1rem var(--shade); }
+.player-results .several { z-index: 3; inset-block-end: calc(var(--admin-bottom, 3rem) + var(--notice-room, 0px) + .5rem); }
 .player-results .several strong { margin-inline-end: auto; }
 .player-results .several .row-actions { margin-inline-start: auto; }
 .player-results:has(.several:not([hidden])) :is(input, a, button) { scroll-margin-block-end: 9rem; }
@@ -53,13 +54,12 @@
 
 .player-actions, .player-checks {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: .6rem; margin: 0;
+  gap: 1.1rem 1.5rem; margin: 0;
 }
 .player-actions > div, .player-checks > div {
-  padding: .7rem; border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--deck); min-width: 0; overflow-wrap: anywhere;
+  min-width: 0; overflow-wrap: anywhere;
 }
-.player-actions h3, .player-checks dt { font-size: .85rem; font-weight: 600; margin: 0 0 .45rem; }
+.player-actions h3, .player-checks dt { font-size: var(--text-s); font-weight: 600; margin: 0 0 .45rem; }
 .player-actions .button-row { display: flex; flex-wrap: wrap; gap: .4rem; }
 .player-actions button { min-width: 0; max-width: 100%; white-space: normal; }
 .player-checks dd { margin: 0; }
@@ -67,7 +67,7 @@
 
 .player-window {
   max-height: clamp(18rem, 61dvh, 60rem); overflow: auto; overflow-anchor: none;
-  border: 1px solid var(--line); border-radius: var(--radius); scroll-padding-block-start: 3rem;
+  border-block: 1px solid var(--line); scroll-padding-block-start: 3rem;
 }
 .player-window table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .player-window :is(th,td) { padding: .6rem .7rem; white-space: nowrap; text-align: start; }

@@ -40,7 +40,7 @@
     border: 1px solid var(--line-strong);
     border-radius: calc(var(--radius) + var(--space-1));
     background: var(--surface) var(--lit);
-    box-shadow: 0 .6rem 1.6rem var(--shade);
+    box-shadow: var(--menu-shadow);
     color: var(--text);
     font: inherit;
   }
@@ -55,7 +55,7 @@
     overflow-wrap: anywhere;
     cursor: pointer;
   }
-  select:where(:not([multiple], [size]:not([size="1"]))) option:checked { color: var(--sun-bright); background-color: var(--raised); font-weight: 620; box-shadow: inset .18rem 0 var(--sun); }
+  select:where(:not([multiple], [size]:not([size="1"]))) option:checked { color: var(--sun-bright); background-color: var(--raised); font-weight: 650; }
   select:where(:not([multiple], [size]:not([size="1"]))) option::checkmark { color: var(--sun); }
   select:where(:not([multiple], [size]:not([size="1"]))) option:enabled:hover { background-color: var(--hover); }
   select:where(:not([multiple], [size]:not([size="1"]))) option:focus-visible { background-color: var(--hover); outline: 2px solid var(--ice); outline-offset: -2px; }

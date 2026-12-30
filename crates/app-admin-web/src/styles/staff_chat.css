@@ -12,12 +12,12 @@
   height: clamp(13rem, 45dvh, 37rem); overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--line); background: var(--void); padding: .8rem; border-radius: var(--radius);
 }
-.staff-log article { width: fit-content; max-width: 88%; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .65rem .85rem; }
+.staff-log article { width: fit-content; max-width: 88%; background: var(--surface); border-radius: var(--radius); padding: .65rem .85rem; }
 .staff-log article + article { margin-top: .6rem; }
-.staff-log .mine { margin-inline-start: auto; border-color: var(--line-strong); background: color-mix(in srgb, var(--ice) 9%, var(--surface)); }
+.staff-log .mine { margin-inline-start: auto; background: color-mix(in srgb, var(--ice) 9%, var(--surface)); }
 .staff-log article > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .8rem; margin-bottom: .2rem; }
 .staff-log bdi { color: var(--ice); font-weight: 600; overflow-wrap: anywhere; }
-.staff-log time { color: var(--muted); font-size: .75rem; }
+.staff-log time { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .staff-log p { white-space: pre-wrap; line-height: 1.45; }
 @media (max-width: 32rem) {
   .staff-chat-bar button, .staff-compose button { width: 100%; }

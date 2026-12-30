@@ -30,13 +30,13 @@ body {
 
 h1, h2, h3 {
   font-family: var(--font-display);
-  font-stretch: var(--wide);
-  font-weight: 650;
+  font-stretch: normal;
+  font-weight: 630;
   letter-spacing: -.012em;
   line-height: 1.22;
   text-wrap: balance;
 }
-h1 { font-size: var(--text-xl); font-weight: 660; letter-spacing: -.024em; }
+h1 { font-size: var(--text-xl); font-weight: 650; letter-spacing: -.018em; }
 h2 { font-size: var(--text-l); }
 h3 { font-size: var(--text-m); font-stretch: normal; letter-spacing: -.005em; }
 strong { font-weight: 640; }
@@ -100,21 +100,18 @@ a:hover { color: var(--sun-bright); }
 :root[data-crossfade]::view-transition-old(root),
 :root[data-crossfade]::view-transition-new(root) { mix-blend-mode: normal; }
 :root[data-crossfade]::view-transition-new(root) {
-  animation: blend-page 200ms ease-in-out both;
+  animation: blend-page 150ms ease-out both;
 }
 @keyframes blend-page { from { opacity: 0; } to { opacity: 1; } }
 @supports not (view-transition-name: play-area) {
-:root[data-motion="full"] :is(#content > [data-view], [role="tabpanel"]:not([hidden]), [data-category]:not([hidden]), .shop-card:not([hidden]), dialog[open]) {
-  animation: reveal-content 180ms ease-out;
+:root[data-motion="full"] :is(#content > [data-view], [role="tabpanel"]:not([hidden]), [data-category]:not([hidden])) {
+  animation: reveal-content 130ms ease-out;
 }
-}
-:root[data-motion="full"] dialog[open] {
-  animation: reveal-content 160ms ease-out;
 }
 :root[data-motion="full"] :is(button, .button, .tabs a, .rail a, input, select, textarea) {
-  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
+  transition: background-color .12s, border-color .12s, color .12s;
 }
-@keyframes reveal-content { from { opacity: .48; } to { opacity: 1; } }
+@keyframes reveal-content { from { opacity: .72; } to { opacity: 1; } }
 
 :is(.languages *, .locale-flag)[lang="en-US"] { --locale-mark: var(--flag-us); }
 :is(.languages *, .locale-flag)[lang="pt-PT"] { --locale-mark: var(--flag-pt); }

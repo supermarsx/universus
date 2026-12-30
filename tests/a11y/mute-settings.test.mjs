@@ -72,6 +72,7 @@ test('sent mail can be corrected or retracted only within the original time wind
     const captureApi = async () => ({ ok:false }), confirmAction = async () => window.confirmed;
     const realtime = { on(cb) { window.live = (eventType) => cb({data:{eventType,payload:{messageId:17}}}); } };
     window.calls = [];
+    const tipText = text => ' data-tip="' + escapeHtml(text) + '"';
     window.age = 0;
     const sentAt = '2026-01-01T10:00:00Z', serverNow = () => Date.parse(sentAt) + age;
     const item = {id:17,subject:'First',body:'Original',kind:'player',sentAt,toUserId:2,to:'Ada'};
@@ -114,6 +115,7 @@ test('sent mail can be corrected or retracted only within the original time wind
   assert.deepEqual(await page.js("rights({kind:'system'})"), {});
   assert.deepEqual(await page.js("rights({fromUserId:2})"), {});
   await page.js("Object.assign(item, {toUserId:null,to:null,fromUserId:2,from:'Ada',subject:'Re: Test'}), live('message.edited')");
+  assert.ok(await page.js('document.querySelector("[data-report]").dataset.tip'));
   await page.click('[data-answer]');
   assert.deepEqual(await page.js(fields), ['Ada', 'Re: Test', '']);
   assert.equal(await page.js('document.activeElement.id'), 'compose-body');

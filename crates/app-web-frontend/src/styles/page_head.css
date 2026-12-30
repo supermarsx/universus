@@ -126,17 +126,15 @@
 /* In the small header the figures stand beside the title. */
 .page-facts {
   grid-area: var(--head-facts, auto); align-self: end; display: flex; flex-wrap: wrap;
-  align-items: start; gap: .55rem 1rem; font-variant-numeric: tabular-nums;
+  align-items: start; gap: .55rem 1.5rem; font-variant-numeric: tabular-nums;
 }
 .page-facts:not(:empty) { margin-block-start: .35rem; }
 .page-facts > div {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; min-width: 0;
-  border-inline-start: 2px solid var(--edge); padding-inline-start: .6rem;
 }
 .page-facts .icon { display: none; }
 .page-facts dt { font-size: var(--text-xs); color: var(--muted); line-height: 1.25; overflow-wrap: anywhere; }
 .page-facts dd { font-weight: 600; font-size: .94rem; line-height: 1.25; overflow-wrap: anywhere; }
-.page-facts .is-running { border-color: var(--good); }
 .page-facts .queue-time {
   background: none; border: 0; min-height: 0; padding: 0; font: inherit; color: var(--good);
 }
@@ -164,7 +162,6 @@
   .page-place { font-size: var(--text-s); }
   /* A long label takes two lines; the figures stay on one. */
   .page-facts { grid-area: auto; flex-wrap: nowrap; align-items: end; gap: var(--space-4); }
-  .page-facts > div { padding-inline-start: .4rem; }
   .page-facts dd { font-size: .85rem; }
   .page-facts dt { line-height: 1.2; }
   /* Two figures fit; the page below has all of them. */

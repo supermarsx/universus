@@ -15,7 +15,7 @@ dialog.quick-start:has(.tour-focus[hidden]) { background: var(--shade); }
   max-height: calc(100dvh - 20px); width: min(25rem, 100% - 20px);
   overflow: auto; overscroll-behavior: contain; padding: clamp(.85rem, 3vw, 1.25rem);
   border: 1px solid var(--line-strong); border-radius: var(--radius);
-  background: var(--lit), var(--surface); box-shadow: 0 1rem 2rem var(--shade);
+  background: var(--lit), var(--surface); box-shadow: var(--menu-shadow);
   overflow-wrap: anywhere;
 }
 .tour-focus:not([hidden]) + .tour-body { margin: 0; inset: auto; }
@@ -28,7 +28,7 @@ dialog.quick-start:has(.tour-focus[hidden]) { background: var(--shade); }
 .tour-body h2 { font-size: 1.3rem; margin-block-end: .5rem; }
 .tour-body p { line-height: 1.55; }
 #tour-example {
-  margin: .75rem 0 0; padding: .6rem .8rem; border-inline-start: .2rem solid var(--ice);
+  margin: .75rem 0 0; padding: .6rem .8rem;
   background: var(--deck); font-size: .9rem; border-radius: .25rem;
 }
 #tour-example b { color: var(--ice); margin-inline-end: .3rem; }

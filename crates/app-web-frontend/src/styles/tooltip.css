@@ -1,5 +1,4 @@
-/* The bubble of `client/tooltip.js`: a small instrument panel, lit from its
-   upper edge like every surface of the game. */
+/* Tooltips stay anchored to the control they explain. */
 .tip {
   position: fixed;
   inset: auto;
@@ -10,11 +9,10 @@
   padding: 0;
   overflow: visible;
   border: 1px solid var(--line-strong);
-  border-block-start-color: var(--sun);
   border-radius: var(--radius);
   background: var(--raised) var(--lit);
   color: var(--text);
-  box-shadow: 0 0 2.5rem -.75rem var(--glow), 0 .75rem 2rem var(--shade);
+  box-shadow: var(--menu-shadow);
   font-size: var(--text-s);
   font-weight: 420;
   line-height: 1.45;
@@ -34,7 +32,7 @@
   translate: -50% 0;
   rotate: 45deg;
   background: var(--raised);
-  border: 1px solid var(--sun);
+  border: 1px solid var(--line-strong);
   border-block-end-color: transparent;
   border-inline-end-color: transparent;
 }

@@ -6,13 +6,11 @@
   overflow-wrap: anywhere;
 }
 .funding-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
-.funding-options .panel { margin: 0; border-top: 2px solid var(--sun); }
-.funding-options .panel + .panel { border-color: var(--ice); }
+.funding-options .panel { margin: 0; }
 .funding-banner, .funding-intro, .funding-gate {
   border-radius: var(--radius);
-  background: linear-gradient(110deg, var(--raised), var(--deck));
+  background: var(--raised) var(--lit);
   padding: var(--space-4);
-  border-inline-start: .2rem solid var(--sun);
   overflow-wrap: anywhere;
 }
 .funding-banner, .funding-shortcut {

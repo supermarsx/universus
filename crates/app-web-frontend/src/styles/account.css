@@ -21,7 +21,7 @@
 #browser-notifications .form-feedback:empty, .channel-columns .form-feedback:empty { display: none; }
 #browser-notifications .form-feedback, .channel-columns .form-feedback {
   padding: .5rem .75rem; background: var(--deck); margin: .5rem 0 0;
-  border-inline-start: .2rem solid currentColor; border-radius: .2rem; font-size: .9rem;
+  border-radius: .2rem; font-size: .9rem;
 }
 .browser-details { margin-top: .65rem; border-block: 1px solid var(--line); padding-block: .2rem; }
 .browser-details summary {
@@ -54,7 +54,7 @@
   .browser-options { grid-template-columns: minmax(0,1fr); }
   .browser-actions { width: 100%; }
 }
-.channel-columns { display:grid; gap:.5rem; margin-block: .8rem; min-width:0; padding: .8rem; border: 1px solid var(--line); border-radius:var(--radius); }
+.channel-columns { display:grid; gap:.5rem; margin-block: .8rem; min-width:0; padding-block: .8rem; border-block-start: 1px solid var(--line); }
 .channel-columns.is-section { margin-block:.45rem; padding:.35rem 0; border:0; }
 .channel-columns.is-section label { padding:.28rem .4rem; font-size:.84rem; }
 .channel-columns legend { padding-inline:.25rem; font-size: .95rem; font-weight:600; }
@@ -104,7 +104,7 @@
 #message-settings select { width:100%; }
 #message-settings .communication-options section {
   display:flex; flex-direction:column; padding:.85rem 1rem; gap:.3rem;
-  background:var(--deck); border-radius:var(--radius); border:1px solid var(--line);
+  background:var(--deck); border-radius:var(--radius);
 }
 #message-settings h3 { margin:0 0 .45rem; font-size:1rem; }
 #message-settings .account-links { margin-block-start:auto; padding-block-start:.75rem; }
@@ -122,7 +122,7 @@
 #message-settings [data-staff-badge] legend { font-weight:600; padding-inline-end:.65rem; }
 #message-settings [data-staff-badge] fieldset { margin:.75rem 0 .5rem; padding:0; }
 #message-settings .badge-switches { display:grid; gap:.45rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); }
-#message-settings .badge-switches label { padding:.5rem .65rem; border-radius:.4rem; border:1px solid var(--line); background:var(--deck); }
+#message-settings .badge-switches label { padding:.5rem .65rem; border-radius:var(--radius); border:1px solid transparent; background:var(--deck); }
 #message-settings .badge-switches label:has(:checked) { border-color:var(--ice); }
 [id="badge-preview"] { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
 @container communication (max-width: 22rem) {
@@ -187,9 +187,8 @@
 .settings-tabs a:is(:hover, :focus-visible) { color: var(--text); background: var(--raised); }
 .settings-tabs a[aria-current] {
   color: var(--text);
-  background: color-mix(in srgb, var(--sun) 11%, var(--deck));
-  box-shadow: inset 0 -3px var(--sun);
-  font-weight: 700;
+  background: var(--selection);
+  font-weight: 650;
 }
 .settings-tabs.alliance-tabs { display: flex; flex-wrap: wrap; }
 .alliance-tabs a { flex: 1 1 7rem; }
@@ -210,7 +209,7 @@ form.panel > *:not(button), .panel > form:not(.stacked-form) > :is(.field, .fiel
 .panel > p + :is(p, .button-row, form, .callout, .switch-row) { margin-block-start: var(--space-3); }
 .panel h3 { margin-block-start: var(--space-4); }
 .address { overflow-wrap: anywhere; }
-.css-guide { margin-block-start: var(--space-3); padding: 0 var(--space-3); background: var(--tint); border: 1px solid var(--line); border-radius: var(--radius); }
+.css-guide { margin-block-start: var(--space-3); padding: 0 var(--space-3); background: var(--tint); border-radius: var(--radius); }
 .css-guide summary { cursor: pointer; color: var(--ice); font-weight: 600; padding-block: .75rem; }
 .css-guide ol { padding-inline-start: 1.4rem; }
 .css-guide li, .css-guide .field-hint, .guide-actions { margin-block: .7rem; }
@@ -246,7 +245,7 @@ fieldset .field-check + .field-check { margin-block-start: var(--space-2); }
 
 /* Codes and secrets, which people copy by hand. */
 .secret { display: inline-block; padding: var(--space-2) var(--space-3); font-size: 1rem; overflow-wrap: anywhere; user-select: all; }
-.secret-box { border-inline-start: 3px solid var(--warn); }
+.secret-box { background-color: var(--warn-tint); }
 .code-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: var(--space-2); margin-block: var(--space-4); }
 .code-list code { display: block; padding: var(--space-2); font-size: 1rem; text-align: center; user-select: all; }
 .qr-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); margin-block: var(--space-4); }
@@ -312,7 +311,7 @@ legend h2 { color: var(--text); }
 }
 .theme-card:hover { background: var(--hover); }
 .theme-card input { margin: 0; padding: 0; cursor: pointer; }
-.theme-card:has(:checked) { border-color: var(--sun); box-shadow: inset 0 0 0 1px var(--sun); }
+.theme-card:has(:checked) { border-color: var(--ice); background-color: var(--selection); }
 .theme-card:has(:focus-visible) { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
 .theme-picture {
   grid-area: 1 / 1 / 2 / -1;
@@ -340,7 +339,7 @@ legend h2 { color: var(--text); }
   .privacy-actions > [data-kind="correction"] { grid-area: 1 / 2 / span 2; }
   .privacy-actions > [data-kind="erasure"] { grid-column: 1 / -1; }
 }
-.is-restricted { border-inline-start: 3px solid var(--warn); }
+.is-restricted { background-color: var(--warn-tint); }
 .requests { display: grid; }
 .request { display: grid; gap: var(--space-2); padding-block: var(--space-4); }
 .request + .request { border-block-start: 1px solid var(--line); }

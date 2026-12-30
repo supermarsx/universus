@@ -62,7 +62,7 @@ test('Chrome previews uploaded pixels and escaped identity without executing bra
       .map(([k,value])=>({key:'branding.'+k,value}));
     await brandSample(document.body,settings);
     return [logo.length<=65536, document.querySelector('canvas').hidden, document.querySelector('strong').textContent,
-      document.querySelector('.brand-sample').style.borderInlineStartColor, !!document.querySelector('img,style,script'), !!window.executed];
+      document.querySelector('.brand-sample').style.borderColor, !!document.querySelector('img,style,script'), !!window.executed];
   })()`);
   assert.deepEqual(result,[true,false,'<img onerror=alert()>','rgb(219, 36, 89)',false,false]);
 });

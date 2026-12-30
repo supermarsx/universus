@@ -40,6 +40,7 @@ test('universe narrows search, counts and subsequent pages, preserving staff tar
       });
       return {players,total:q.count ? 52 : undefined, unavailableShards: window.partial ? ['east'] : []};
     };
+    ${read('src/client/routes.js')}
     ${common.slice(common.indexOf('  const DAY'))}
     ${read('src/client/people/players.js')}
     window.draw = () => views.players($('main'));

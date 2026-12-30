@@ -17,7 +17,7 @@
 .daily-steps ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: .25rem 0 0; padding: 0; list-style: none; }
 .daily-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .4rem; align-items: center; font-size: var(--text-s); }
 .daily-steps li:only-child { grid-column: 1 / -1; }
-.daily-steps li + li { border-inline-start: 1px solid var(--line); padding-inline-start: .65rem; margin-inline-start: .65rem; }
+.daily-steps li + li { margin-inline-start: 1.25rem; }
 .daily-steps .compact-button { min-height: 2rem; padding: .2rem .45rem; font-size: var(--text-s); }
 .daily-count, .daily-index { font-variant-numeric: tabular-nums; color: var(--ice); }
 .daily-index { display: grid; place-items: center; width: 1.15rem; }
@@ -26,7 +26,7 @@
 .daily-reward .icon, .daily-reward img { width: 1rem; height: 1rem; }
 @container (max-width: 39rem) {
   .daily-steps ol { grid-template-columns: 1fr; }
-  .daily-steps li + li { border: 0; border-top: 1px solid var(--line); padding: .3rem 0 0; margin: .3rem 0 0; }
+  .daily-steps li + li { margin: .5rem 0 0; }
   .daily-steps .field-hint { display: none; }
   .daily-steps li > :last-child { max-width: 9rem; white-space: normal; }
 }
@@ -144,9 +144,9 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 .order-section { margin-block-start: var(--space-5); }
 .order-section > h2 { margin-block-end: var(--space-3); }
 .order-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: var(--space-3); }
-.order-card { display: grid; grid-template-columns: 3rem minmax(0, 1fr); grid-auto-rows: max-content; gap: .3rem var(--space-3); padding: var(--space-4); background: var(--surface) var(--lit); border: 1px solid var(--line); border-block-start-color: var(--edge); border-radius: var(--radius); }
+.order-card { display: grid; grid-template-columns: 3rem minmax(0, 1fr); grid-auto-rows: max-content; gap: .3rem var(--space-3); padding: var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .order-card > :not(.order-icon, .art) { grid-column: 2; }
-.order-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: color-mix(in srgb, var(--deck) 70%, var(--hover)) var(--lit); box-shadow: inset 0 1px 0 var(--tone, var(--limb)); color: var(--tone, var(--sun)); }
+.order-icon { display: grid; place-items: center; width: 3rem; height: 3rem; color: var(--tone, var(--sun)); }
 .order-icon .icon { width: 1.75rem; height: 1.75rem; }
 .order-card > .order-icon { grid-row: 1 / 3; }
 /* Card portraits and layered scenes share the same reserved image area. */
@@ -182,19 +182,19 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
 .thing-window > .art { width: min(20rem, 100%); margin-inline: auto; }
 .thing-window > .art img { width: 100%; height: auto; }
 /* The small design is drawn at 128 pixels: that is how far it can grow. */
-.thing-design { display: grid; place-items: center; padding: var(--space-4); border-radius: var(--radius); background: color-mix(in srgb, var(--deck) 70%, var(--hover)) var(--lit); color: var(--sun); }
+.thing-design { display: grid; place-items: center; padding: var(--space-4); color: var(--sun); }
 .thing-design > .icon { width: 8rem; height: 8rem; }
 @media (min-resolution: 1.01dppx) { .thing-design > .icon { width: 4rem; height: 4rem; } }
 @media not (forced-colors: active) { .thing-design > .icon.icon { background-image: var(--large); } }
 .thing-facts { display: grid; justify-items: start; gap: var(--space-2); }
 .order-head { display: flex; align-items: start; justify-content: space-between; gap: var(--space-2); }
-.order-head h3 { margin: 0; }
+.order-head h3 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 650; }
 .order-head > span { flex: none; }
-.order-about { color: var(--muted); font-size: var(--text-s); }
+.order-about { color: var(--muted); font-size: var(--text-s); line-height: 1.5; }
 .order-pay {
   display: grid; gap: var(--badge-gap); min-width: 0;
   align-self: stretch; margin-block-start: var(--space-1);
-  border-block-start: 1px solid var(--line); padding-block-start: .55rem;
+  padding-block-start: .5rem;
 }
 .order-prices, .order-line, .order-effects {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--badge-gap); min-width: 0;
@@ -210,7 +210,7 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
 }
 .order-pay :is(.order-time, .forecast-badge, .wait-mark), .unit-totals .order-time,
 .requirements .need-count, .order-prices .cost > li:not(.is-short) {
-  border-color: transparent; background: var(--deck); padding-inline: .3rem;
+  border-color: transparent; background: none; padding-inline: .2rem;
 }
 .order-pay .order-wait .wait-mark { text-decoration: none; }
 .order-wait.is-stuck .wait-caption, .order-wait:has(.wait-mark[hidden]) .wait-caption { display: none; }
@@ -273,7 +273,7 @@ td .storage-line { min-width: 6.5rem; }
 .order-reason .icon { width: 1rem; height: 1rem; margin-block-start: .15rem; }
 
 /* Too little energy: what it costs, and the ways out. */
-.energy-strip { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); border-inline-start-color: var(--danger); }
+.energy-strip { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
 .energy-strip h2 { font-size: var(--text-m); }
 .energy-strip h3 { margin-block: var(--space-3) var(--space-1); font-size: var(--text-s); }
 .energy-strip p + p { margin-block-start: var(--space-2); }
@@ -283,8 +283,8 @@ td .storage-line { min-width: 6.5rem; }
 .energy-ways a { display: inline-flex; align-items: center; gap: .4rem; min-height: 1.75rem; }
 .energy-ways a .icon { width: 1.25rem; height: 1.25rem; }
 .order-pay .cost .energy-mark.is-falling { font-weight: 700; }
-.order-card.is-locked { background: var(--deck); border-style: dashed; }
-.order-card.is-locked .order-icon { color: var(--muted); box-shadow: none; }
+.order-card.is-locked { background: var(--deck); }
+.order-card.is-locked .order-icon { color: var(--muted); }
 .requirements { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; font-size: var(--text-s); }
 .requirements .need-badge {
   display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem;
@@ -340,7 +340,7 @@ td .storage-line { min-width: 6.5rem; }
 .tree-list section:first-child h3 { margin-block-start: 0; }
 .tree-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; justify-items: start; gap: var(--space-2); width: 100%; min-height: 2rem; padding: .25rem .5rem; background: none; border: 0; color: var(--text); font-weight: 450; font-size: .875rem; text-align: start; }
 .tree-choice:hover { background: var(--raised); }
-.tree-choice[aria-current="true"] { background: var(--tint); box-shadow: inset 2px 0 var(--sun); font-weight: 600; }
+.tree-choice[aria-current="true"] { background: var(--selection); color: var(--text); font-weight: 650; }
 .tree-choice .icon { color: var(--muted); }
 .tree-choice .icon:last-of-type:not(:first-child) { width: .9rem; height: .9rem; }
 .tree-panel { position: sticky; inset-block-start: calc(var(--deck-height) + 1rem); }
@@ -433,7 +433,7 @@ td .storage-line { min-width: 6.5rem; }
 .mission-choice .icon { width: 1.6rem; height: 1.6rem; color: var(--tone, var(--sun)); }
 .mission-choice:hover { background: var(--raised); }
 .mission-choice input, .segmented input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
-.mission-choice:has(:checked) { border-color: var(--sun); background: var(--raised); box-shadow: inset 0 -2px var(--sun); }
+.mission-choice:has(:checked) { border-color: var(--sun); color: var(--sun-bright); background: var(--tint); font-weight: 700; }
 .mission-choice:has(:focus-visible), .segmented label:has(:focus-visible) { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
 .mission-about { min-height: 1.5rem; margin-block: var(--space-2) var(--space-3); color: var(--muted); font-size: var(--text-s); }
 .target-row { display: grid; grid-template-columns: repeat(3, minmax(4.5rem, 7rem)) minmax(0, 1fr); gap: var(--space-3); align-items: end; margin-block-end: var(--space-3); }
@@ -442,7 +442,7 @@ td .storage-line { min-width: 6.5rem; }
 .segmented label { position: relative; }
 .segmented label > span { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 2.25rem; padding: .3rem .9rem; border: 1px solid var(--line-strong); font-size: var(--text-s); font-weight: 550; }
 .segmented label + label > span { border-inline-start: 0; }
-.segmented :checked + span { background: var(--raised); box-shadow: inset 0 -2px var(--sun); }
+.segmented :checked + span { background: var(--selection); color: var(--text); font-weight: 650; }
 .segmented .icon { width: 1.1rem; height: 1.1rem; }
 .cargo-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
 .cargo-row label { display: flex; align-items: center; gap: .35rem; }
@@ -739,7 +739,7 @@ td .storage-line { min-width: 6.5rem; }
 .facility-level .building-tree:is(:hover, :focus-visible) {
   color: var(--sun); background: var(--hover); border-color: var(--sun);
 }
-.facility-level .level-chip { min-height: 1.5rem; }
+.facility-level .level-chip { min-height: 1.5rem; padding-inline: .15rem; border: 0; color: var(--ice); font-variant-numeric: tabular-nums; }
 .building-tools :is([data-build], [data-research], .building-actions > :first-child) {
   min-width: 0; white-space: normal; overflow-wrap: anywhere;
   padding: .375rem .5rem; font-size: .875rem; line-height: 1.2;
@@ -838,7 +838,7 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .research-benefits .benefit-row { display: flex; flex-wrap: wrap; gap: .375rem; align-items: center; min-width: 0; }
 .research-benefits .order-caption { min-inline-size: 4.1em; }
 .research-benefits .research-benefit {
-  --badge-tone: var(--good); text-align: start; text-decoration: none; background: var(--deck);
+  --badge-tone: var(--good); text-align: start; text-decoration: none; background: none;
   border-color: transparent; padding-inline: .3rem; overflow-wrap: anywhere;
 }
 .research-benefits .research-benefit.is-unlock { --badge-tone: var(--ice); }
@@ -853,14 +853,13 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
   display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
   background: var(--deck); color: var(--text); border: 1px solid var(--edge);
   border-radius: .55rem; font-size: 1.3rem; line-height: 1; text-decoration: none;
-  box-shadow: 0 2px 6px color-mix(in srgb, var(--void) 35%, transparent);
 }
 .art :is(.facility-link, .wait-way):is(:hover, :focus-visible) { color: var(--sun); border-color: currentColor; }
 .art [data-storage-way] .wait-way { color: var(--warn); }
 @media (pointer: coarse) { .art [data-storage-way] .wait-way, .art .facility-link { width: 2.75rem; height: 2.75rem; } }
 .order-summary { display: grid; gap: .45rem; padding: .8rem; border-radius: var(--radius); background: var(--deck); }
 .order-summary h3 { margin: 0; font-size: .95rem; }
-.order-summary h3:not(:first-child) { border-block-start: 1px solid var(--line); padding-block-start: .65rem; }
+.order-summary h3:not(:first-child) { padding-block-start: .65rem; }
 .order-summary p { margin: 0; font-size: var(--text-s); }
 .order-summary .summary-wait { color: var(--warn); }
 .order-summary .forecast-badge { justify-self: start; flex-wrap: wrap; }
@@ -896,10 +895,10 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .level-scroll table { width: 100%; font-size: var(--text-s); font-variant-numeric: tabular-nums; }
 .level-scroll :is(td,th) { padding: .25rem .55rem; height: 2.45rem; text-align: end; }
 .level-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--raised); }
-.level-scroll tbody th { text-align: start; white-space: nowrap; border-inline-start: 2px solid transparent; }
-.level-scroll tbody small { margin-inline-start: .4rem; font-weight: 400; color: var(--step); }
+.level-scroll tbody th { text-align: start; white-space: nowrap; }
+.level-scroll tbody small { margin-inline-start: .4rem; font-weight: 550; color: var(--step); }
 .level-scroll [data-step] { background: color-mix(in srgb, var(--step) 6%, var(--surface)); }
-.level-scroll [data-step] th { border-color: var(--step); }
+.level-scroll [data-step="current"] th { font-weight: 700; }
 .level-scroll [data-step="current"] { --step: var(--sun); }
 .level-scroll [data-step="next"] { --step: var(--ice); }
 .level-scroll [data-step="previous"] { --step: var(--muted); }

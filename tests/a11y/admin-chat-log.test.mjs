@@ -44,6 +44,7 @@ test('staff search, context and confirmed moderation stay on the selected shard'
       return {lines:[line,{...line,id:19,authorId:1,deleted:true}]};
     };
     ${session.slice(session.indexOf('  function shardPages('),session.indexOf('  async function serverNames'))}
+    ${read('src/client/routes.js')}
     ${common.slice(common.indexOf('  const DAY'))}
     const BAN_CHOICES = [DAY], MUTE_CHOICES = [3600];
     ${player.slice(player.indexOf('  const caseField'),player.indexOf('  const recallFleet'))}

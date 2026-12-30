@@ -35,6 +35,8 @@ test('language row, six flags, Save and queue tabs fit at phone and desktop size
       const loading = () => {}, finish = loading, loadAccountAvatars = loading, keyboardNavigation = { settings: loading };
       const api = async (path, request) => request ? window.saved = [path,request.method,request.body.language] : {household:[],id:1};
       const escapeHtml = String, jsonBody = v => v, emptyState = () => '', accountField = emptyState;
+      const loadHandovers = loading, meta = () => '/icons.svg';
+      ${read('client/components.js').match(/const icon = [\s\S]*?\n  };/)[0]}
       const FORM_FEEDBACK = '<p class="form-feedback" role="status"></p>';
       const onSubmit = (form, _, cb) => form.onsubmit = e => { e.preventDefault(); cb(form); };
       ${profile.slice(profile.indexOf('async function loadAccount(root)'),profile.indexOf('// --- How the player'))}

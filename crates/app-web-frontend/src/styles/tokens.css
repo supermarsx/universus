@@ -80,6 +80,8 @@
   --limb: #f3a25766;
   --glow: #f3a2571f;
   --tint: #9dcfe714;
+  --selection: color-mix(in srgb, var(--ice) 14%, var(--deck));
+  --menu-shadow: 0 .4rem 1.1rem var(--shade);
   /* Fine horizontal machining marks. The surface colour comes from the theme. */
   --lit: url(static:brushed-metal.webp);
   --edge: #9dcfe72e;
