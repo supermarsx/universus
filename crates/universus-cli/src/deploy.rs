@@ -137,12 +137,12 @@ fi
 words() {
     lang=${1%%[-;]*}
     case "$lang" in
-        en) title='Game update in progress' text='The game will open automatically in this tab as soon as the update is complete.' next='Next check in' checking='Checking availability…' retry='Check now' ;;
-        de) title='Spiel wird aktualisiert' text='Das Spiel öffnet sich automatisch in diesem Tab, sobald das Update abgeschlossen ist.' next='Nächste Prüfung in' checking='Verfügbarkeit wird geprüft…' retry='Jetzt prüfen' ;;
-        es) title='Actualización en curso' text='El juego se abrirá automáticamente en esta pestaña cuando termine la actualización.' next='Próxima comprobación en' checking='Comprobando disponibilidad…' retry='Comprobar ahora' ;;
-        fr) title='Mise à jour en cours' text='Le jeu s’ouvrira automatiquement dans cet onglet dès que la mise à jour sera terminée.' next='Prochaine vérification dans' checking='Vérification en cours…' retry='Vérifier maintenant' ;;
-        it) title='Aggiornamento in corso' text='Il gioco si aprirà automaticamente in questa scheda al termine dell’aggiornamento.' next='Prossimo controllo tra' checking='Verifica della disponibilità…' retry='Verifica ora' ;;
-        pt) title='Atualização em curso' text='O jogo abrirá automaticamente neste separador assim que a atualização terminar.' next='Nova verificação em' checking='A verificar a disponibilidade…' retry='Verificar agora' ;;
+        en) title='Under maintenance' text='We’re updating Universus. The game will open automatically in this tab when it’s ready.' next='Next check in' checking='Checking availability…' retry='Check now' ;;
+        de) title='Wartungsarbeiten' text='Das Spiel öffnet sich automatisch in diesem Tab, sobald das Update abgeschlossen ist.' next='Nächste Prüfung in' checking='Verfügbarkeit wird geprüft…' retry='Jetzt prüfen' ;;
+        es) title='En mantenimiento' text='El juego se abrirá automáticamente en esta pestaña cuando termine la actualización.' next='Próxima comprobación en' checking='Comprobando disponibilidad…' retry='Comprobar ahora' ;;
+        fr) title='Maintenance en cours' text='Le jeu s’ouvrira automatiquement dans cet onglet dès que la mise à jour sera terminée.' next='Prochaine vérification dans' checking='Vérification en cours…' retry='Vérifier maintenant' ;;
+        it) title='Manutenzione in corso' text='Il gioco si aprirà automaticamente in questa scheda al termine dell’aggiornamento.' next='Prossimo controllo tra' checking='Verifica della disponibilità…' retry='Verifica ora' ;;
+        pt) title='Em manutenção' text='O jogo abrirá automaticamente neste separador assim que a atualização terminar.' next='Nova verificação em' checking='A verificar a disponibilidade…' retry='Verificar agora' ;;
         *) return 1 ;;
     esac
 }
@@ -161,52 +161,45 @@ page=$(cat <<HTML
 $art
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-:root{color-scheme:dark;background:#0b0e1c;color:#f7f1e7;font:1rem/1.55 Inter,system-ui,sans-serif}
-body{margin:0;min-height:100vh;min-height:100svh;display:grid;align-items:center;
-padding:clamp(1rem,6vh,5rem) clamp(1rem,7vw,10rem);position:relative;isolation:isolate}
-body:before{content:"";position:fixed;inset:0;z-index:-1;
-background:linear-gradient(90deg,#020611ad,transparent 58%),linear-gradient(transparent 62%,#02061182),
-var(--ship,none) 26% center/cover no-repeat,radial-gradient(ellipse at 87% 68%,#29426a,#0b0e1c 70%)}
-main{width:min(100%,27rem);min-width:0;overflow-wrap:anywhere;padding:clamp(1.1rem,3vw,2rem);
-border:1px solid #7888af91;border-top:2px solid #f3a257;border-radius:1.1rem;
-box-shadow:0 1.5rem 5rem #0008,inset 0 1px #fff1;
-background:linear-gradient(135deg,#2835555e,transparent 58%),var(--grain,none),#101529f5}
-.brand{font:650 1.04rem/1.2 Archivo,system-ui,sans-serif;font-stretch:125%;letter-spacing:.025em;
-display:flex;align-items:center;gap:.85rem}
-.station{width:3.75rem;aspect-ratio:1;border-radius:50%;position:relative;flex:none;
-background:var(--station,none) 96% 8%/156% auto no-repeat,radial-gradient(circle at 75% 25%,#bac4de,#465776 36%,#050914 74%);
-box-shadow:0 0 1.5rem #78b5ff40,inset 0 0 0 1px #d2e4ff54}
-.station:before{content:"";position:absolute;inset:-.24rem;border:1px solid #7888af7a;border-radius:50%;
-border-top-color:#ffc793;border-right-color:#f3a257;animation:orbit 12s linear infinite}
-.station:after{content:"";position:absolute;inset:56% auto auto 23%;width:14%;aspect-ratio:1;border-radius:50%;
-background:radial-gradient(white,#78dfff 15%,#1687ff55 47%,transparent);box-shadow:0 0 .45rem #148aff88;animation:lamp 3.5s ease-in-out infinite alternate}
-@keyframes orbit{to{transform:rotate(360deg)}}
-@keyframes lamp{from{opacity:.42}to{opacity:.94}}
-h1{font-size:clamp(1.72rem,3vw,2.24rem);font-weight:650;letter-spacing:-.043em;line-height:1.12;margin:1.8rem 0 .85rem;text-wrap:balance}
-p{margin:0;color:#c5cfe3;text-wrap:pretty}
-#status{display:flex;align-items:center;gap:.75rem;margin:1.65rem 0 .85rem;
-min-height:3.45rem;padding:.65rem .82rem;border-radius:.68rem;border:1px solid #364363;
-background:#0b0e1cba;color:#dbe9fa;font-size:.92rem;font-weight:500;line-height:1.35}
-#status svg{flex:none;width:1.4rem;height:1.4rem;transform:rotate(-90deg);color:#ffc793}
-.arc{stroke-dasharray:100;stroke-linecap:round;animation:count 10s linear forwards}
-#label{flex:1}
-#seconds{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700;color:#fff}
+:root{color-scheme:dark;background:#06090e;color:#eef3f8;font:1rem/1.55 Inter,system-ui,sans-serif}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;align-items:center;isolation:isolate;
+padding:clamp(1.25rem,7vw,10rem)}
+body:before{content:"";position:fixed;inset:0 0 0 43%;z-index:-1;
+background:#06090e var(--ship,none) center/cover no-repeat;background-blend-mode:screen;pointer-events:none;
+mask-image:linear-gradient(to right,transparent,#000 17%)}
+main{width:min(29rem,35vw);min-width:0;overflow-wrap:anywhere}
+.brand{font:650 1.08rem/1 Archivo,system-ui,sans-serif;font-stretch:125%;letter-spacing:.045em;
+display:flex;align-items:center;gap:.7rem}
+.station{width:2.6rem;aspect-ratio:1;border-radius:50%;flex:none;
+background:#172434 var(--station,none) 96% 8%/156% auto no-repeat}
+h1{font:600 clamp(2.1rem,4vw,4.2rem)/1.04 Archivo,system-ui,sans-serif;letter-spacing:-.035em;margin:2.4rem 0 1.1rem;text-wrap:balance}
+p{margin:0;color:#bdc9d6;line-height:1.6;max-width:39ch}
+.controls{margin-top:1.8rem;border-top:1px solid #35404b;padding-top:1.05rem;display:flex;flex-wrap:wrap;gap:.8rem 1rem;align-items:center;justify-content:space-between}
+#status{display:flex;align-items:center;gap:.5rem;color:#c3ceda;font-size:.88rem}
+#status svg{flex:none;width:1.15rem;height:1.15rem;transform:rotate(-90deg);color:#ffc081}
+.arc{stroke-dasharray:100;stroke-linecap:round}
+#seconds{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600;color:#fff}
 #seconds:empty{display:none}
-.checking .arc{animation:none;stroke-dasharray:28 72}
+.checking .arc{stroke-dasharray:28 72;stroke-dashoffset:0!important}
 .checking svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(270deg)}}
-@keyframes count{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
-button{display:flex;align-items:center;justify-content:center;gap:.55rem;width:100%;min-height:2.9rem;
-border:1px solid #ffc793;border-radius:.62rem;background:var(--grain,none),linear-gradient(#ffbd7d,#f3a257);color:#231309;
-cursor:pointer;font:650 .96rem/1.3 Inter,system-ui,sans-serif;box-shadow:inset 0 1px #fff4,0 .4rem 1.1rem #02061140}
-button span{font-size:1.35rem}
-button:hover{background-color:#ffc793;filter:brightness(1.08)}
-button:focus-visible{outline:2px solid #ffda99;outline-offset:3px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;min-height:2.7rem;padding:.5rem .85rem;
+border:1px solid #4a5967;border-radius:.32rem;background:#17212b var(--grain,none);color:#f2f6fa;
+cursor:pointer;font:550 .88rem/1.3 Inter,system-ui,sans-serif}
+button svg{width:1rem;height:1rem}
+button:hover{background-color:#243547}
+button:focus-visible{outline:2px solid #ffc081;outline-offset:3px}
 button[aria-disabled=true]{cursor:wait;opacity:.72}
-@media(max-width:48rem){body{justify-items:center;align-items:end;padding-block-start:min(20svh,12rem)}
-body:before{background-position:center,center,53% center,center}}
-@media(max-height:36rem){body{padding-block:1rem}main{padding:1rem}.station{width:2.75rem}h1{margin-top:1rem}#status{margin-top:1rem}}
-@media(prefers-reduced-motion:reduce){.station:before,.station:after,.arc,.checking svg{animation:none}}
+@media(max-width:52rem){
+body{padding:0 1.5rem 1.5rem;align-content:start;gap:1.1rem;justify-items:center}
+body:before{position:static;width:calc(100% + 3rem);height:clamp(7rem,32svh,22rem);
+mask-image:linear-gradient(to top,transparent,#000 24%)}
+main{width:min(100%,30rem)}
+h1{margin:.95rem 0 .7rem;font-size:clamp(1.85rem,7vw,3rem)}
+.controls{margin-top:1.2rem;padding-top:.85rem}}
+@media(max-width:25rem){button{width:100%}}
+@media(max-height:34rem){body{padding-block:1rem;align-content:center}body:before{display:none}main{width:min(100%,31rem)}h1{font-size:1.85rem;margin:.75rem 0}.controls{margin-top:.75rem}}
+@media(prefers-reduced-motion:reduce){.checking svg{animation:none}}
 </style>
 </head>
 <body>
@@ -214,12 +207,14 @@ body:before{background-position:center,center,53% center,center}}
 <div class="brand"><span class="station" aria-hidden="true"></span>Universus</div>
 <h1>$title</h1>
 <p>$text</p>
+<div class="controls">
 <div id="status" hidden data-checking="$checking">
 <svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" aria-hidden="true">
 <circle cx="12" cy="12" r="9" stroke="rgb(57,78,103)"/><circle class="arc" cx="12" cy="12" r="9" pathLength="100" stroke="currentColor"/>
 </svg>
 <span id="label" role="status">$next</span><span id="seconds" role="timer">10 s</span></div>
-<button id="retry" hidden><span aria-hidden="true">&#8635;</span>$retry</button>
+<button id="retry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v6h-6M20 11a8 8 0 1 0-2 7"/></svg>$retry</button>
+</div>
 </main>
 <script>
 const byId=id=>document.getElementById(id);
@@ -227,7 +222,9 @@ const line=byId('status'),seconds=byId('seconds'),label=byId('label'),retry=byId
 let deadline=Date.now()+10000, timer, pending=false;
 line.hidden=retry.hidden=false;
 function tick(){
-  const left=Math.ceil((deadline-Date.now())/1000);
+  const wait=Math.max(0,deadline-Date.now());
+  const left=Math.ceil(wait/1000);
+  line.querySelector('.arc').style.strokeDashoffset=String(100-wait/100);
   if(left>0){seconds.textContent=left+' s';timer=setTimeout(tick,250)}
   else check();
 }
