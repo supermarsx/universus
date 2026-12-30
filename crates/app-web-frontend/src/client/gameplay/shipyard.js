@@ -44,22 +44,57 @@
     </section>`;
   }
 
-  function unitProduction(key, planet, count) {
-    const row = (symbol, label, value) => `<div><dt>${icon(symbol)}${escapeHtml(t('gameplay.' + label))}</dt><dd>${escapeHtml(value)}</dd></div>`;
+  function unitProduction(key, planet, count, quantity = 1) {
     if (key === 'solar_satellite' && Number.isFinite(planet.satelliteOutput)) {
       const each = formatNumber(planet.satelliteOutput);
       return `<div class="satellite-yield" tabindex="0"${tipText(t('gameplay.satellite_output') + ' · ' + each)}>
         <dt>${icon('energy')}${escapeHtml(t('gameplay.expected_energy'))}</dt>
         <dd><small data-yield-factors hidden></small><strong data-yield-total>+${each}</strong></dd></div>`;
     }
-    if (key !== 'excavator' || !Number.isFinite(planet.crawlerCapacity)) return '';
-    const active = Math.min(count, planet.crawlerCapacity);
-    const next = Math.min(count + 1, planet.crawlerCapacity);
-    const change = (factor, unit) => formatNumber(active * factor) + unit +
-      (next > active ? ' → ' + formatNumber(next * factor) + unit : '');
-    return row('u-excavator', 'crawler_sites', formatNumber(active) + ' / ' + formatNumber(planet.crawlerCapacity)) +
-      row('metal', 'crawler_yield', change(planet.crawlerBonus, '%')) +
-      row('energy', 'crawler_power', change(planet.crawlerEnergy, ''));
+    if (key !== 'excavator') return '';
+    const steps = planet.crawlerProgression;
+    if (!steps?.length) return '';
+    const limit = steps.length - 1;
+    const current = steps[Math.min(count, limit)];
+    const next = steps[Math.min(count + quantity, limit)];
+    const idle = Math.max(0, count + quantity - limit);
+    const word = name => escapeHtml(t('gameplay.' + name));
+    const format = (k, row) => crawlerValue(k, row) + (k === 'active' ? ' / ' + formatNumber(limit) : '');
+    const lines = crawlerColumns().map(([k, title, symbol]) => {
+      const bad = k === 'netEnergy' ? next[k] < 0 : next[k] < current[k];
+      return `<tr><th scope="row">${symbol ? icon(symbol) : ''}${word(title)}</th><td>${format(k,current)}</td><td class="${bad ? 'crawler-loss' : next[k] > current[k] && k !== 'power' ? 'crawler-gain' : ''}">${format(k,next)}</td></tr>`;
+    }).join('');
+    return `<div class="crawler-preview"><table><thead><tr><th scope="col">${word('unit.excavator')}</th><th scope="col">${word('levels.current')}</th><th scope="col">+${formatNumber(quantity)}</th></tr></thead><tbody>${lines}</tbody></table>
+      ${idle ? `<small>${escapeHtml(t('gameplay.crawler_idle', {count: formatNumber(idle)}))}</small>` : ''}</div>`;
+  }
+
+  function crawlerColumns() {
+    return [['active','crawler_sites'], ['bonus','crawler_yield'], ['power','crawler_power','energy'],
+      ['netEnergy','crawler_net','energy'], ['metal','levels.metalPerHour','metal'],
+      ['crystal','levels.crystalPerHour','crystal'], ['deuterium','levels.deuteriumPerHour','deuterium']];
+  }
+
+  function crawlerValue(key, row) {
+    if (key === 'power') return formatNumber(Math.round(row.power * 10) / 10);
+    if (key === 'bonus') return '+' + formatNumber(row.bonus) + '%';
+    return formatNumber(row[key]);
+  }
+
+  function crawlerTable(steps, count, quantity) {
+    const current = Math.min(count, steps.length - 1);
+    const target = Math.min(count + quantity, steps.length - 1);
+    const columns = crawlerColumns();
+    const word = key => escapeHtml(t('gameplay.' + key));
+    const headings = columns.map(([,label]) => `<th scope="col">${word(label)}</th>`).join('');
+    const rows = steps.map(row => {
+      const state = row.active === current ? 'current' : row.active === target ? 'target' : '';
+      const tag = state === 'current' ? word('levels.current') : state === 'target' ? '+' + formatNumber(quantity) : '';
+      const cells = columns.slice(1).map(([k]) => `<td class="${k === 'netEnergy' && row[k] < 0 ? 'crawler-loss' : ''}">${crawlerValue(k,row)}</td>`).join('');
+      return `<tr class="${state}"><th scope="row">${formatNumber(row.active)} <small>${tag}</small></th>${cells}</tr>`;
+    }).join('');
+    return `<section class="crawler-steps"><h3>${word('crawler_title')}</h3>
+      <p class="field-hint">${word('crawler_help')}</p>
+      <div role="region" aria-label="${word('crawler_title')}" tabindex="0"><table><thead><tr>${headings}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
   }
 
   function wireSatelliteYield(card, each) {
@@ -126,10 +161,25 @@
       for (const card of $$('[data-card]', root)) {
         const option = byKey.get(card.dataset.card);
         if (!option?.stats) continue;
-        const output = unitProduction(card.dataset.card, planet, held.get(card.dataset.card) || 0);
-        unitDetails.set(card, { option, options, held: view.held, output });
+        const count = held.get(card.dataset.card) || 0;
+        const output = unitProduction(card.dataset.card, option.crawlerProgression ? option : planet, count);
+        const data = { option, options, held: view.held, output };
+        unitDetails.set(card, data);
         $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
-          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${output}</dl>`);
+          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${option.crawlerProgression ? '' : output}</dl>${option.crawlerProgression ? output : ''}`);
+        if (option.crawlerProgression?.length && output) {
+          const input = $('.unit-form input', card);
+          data.crawlerCount = count;
+          data.quantity = 1;
+          const refresh = () => {
+            const n = Number(input.value);
+            data.quantity = Number.isSafeInteger(n) && n > 0 && n <= Number(input.max) ? n : 1;
+            data.output = unitProduction('excavator', option, count, data.quantity);
+            $('.crawler-preview', card).outerHTML = data.output;
+          };
+          input?.addEventListener('input', refresh);
+          if (input?.value) refresh();
+        }
       }
       const satellite = $('[data-card="solar_satellite"]', root);
       if (satellite) wireSatelliteYield(satellite, planet.satelliteOutput);

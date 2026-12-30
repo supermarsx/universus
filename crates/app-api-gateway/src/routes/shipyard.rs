@@ -87,6 +87,8 @@ struct BuildOption {
     available: bool,
     stats: UnitStats,
     base_stats: UnitStats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    crawler_progression: Option<Vec<platform_db::CrawlerStep>>,
 }
 
 impl BuildOption {
@@ -98,6 +100,7 @@ impl BuildOption {
     ) -> Result<Self, String> {
         let spec = unit.spec();
         Ok(Self {
+            crawler_progression: None,
             stats: UnitStats::new(unit, modifiers)?,
             limits: super::gameplay::UnitLimits::new(context, build_time_seconds),
             base_stats: UnitStats::new(unit, &UnitModifiers::base())?,
@@ -281,21 +284,26 @@ async fn build_options_handler(
     let Some(database) = database else {
         return repository_unavailable();
     };
-    let context = match load_state(&database, &user.user_id, &planet_id).await {
-        Ok(state) => state,
-        Err(response) => return response,
+    let site = match database
+        .gameplay_building_context(&user.user_id, &planet_id)
+        .await
+    {
+        Ok(Some(site)) => site,
+        Ok(None) => return not_found("Planet not found"),
+        Err(_) => return repository_unavailable(),
     };
-    let open = match unit_options(&context) {
+    let context = &site.orders;
+    let open = match unit_options(context) {
         Ok(options) => options,
         Err(error) => return catalog_error(error),
     };
-    let Ok(modifiers) = database.shipyard_modifiers(&context).await else {
+    let Ok(modifiers) = database.shipyard_modifiers(context).await else {
         return repository_unavailable();
     };
     let locked = Unit::ALL
         .iter()
         .filter(|unit| query.locked && open.iter().all(|option| option.unit != **unit))
-        .map(|unit| BuildOption::new(*unit, None, &modifiers, &context));
+        .map(|unit| BuildOption::new(*unit, None, &modifiers, context));
     match open
         .iter()
         .map(|option| {
@@ -303,13 +311,24 @@ async fn build_options_handler(
                 option.unit,
                 Some(option.build_time_seconds),
                 &modifiers,
-                &context,
+                context,
             )
         })
         .chain(locked)
         .collect::<Result<Vec<_>, _>>()
     {
-        Ok(options) => success(options),
+        Ok(mut options) => {
+            if let Some(crawler) = options
+                .iter_mut()
+                .find(|o| o.ship_type == camel_case(Unit::Excavator.key()))
+            {
+                let Ok(steps) = site.crawler_progression() else {
+                    return repository_unavailable();
+                };
+                crawler.crawler_progression = Some(steps);
+            }
+            success(options)
+        }
         Err(_) => repository_unavailable(),
     }
 }

@@ -948,6 +948,24 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .satellite-yield .icon { width: 1rem; height: 1rem; color: var(--energy); }
 .satellite-yield small { color: var(--muted); }
 .satellite-yield strong { color: var(--good); font-weight: 600; }
+.crawler-preview, .crawler-steps { font-size: var(--text-s); font-variant-numeric: tabular-nums; min-width: 0; }
+.crawler-preview { overflow-x: auto; margin-block-end: .6rem; }
+.crawler-preview table, .crawler-steps table { width: 100%; border-collapse: collapse; }
+.crawler-preview :is(th,td), .crawler-steps :is(th,td) { text-align: end; padding: .3rem .4rem; white-space: nowrap; }
+.crawler-preview th:first-child, .crawler-steps th:first-child { text-align: start; }
+.crawler-preview th:first-child { white-space: normal; overflow-wrap: anywhere; }
+.crawler-preview tbody th { color: var(--muted); font-weight: 400; }
+.crawler-preview .icon { width: .9rem; height: .9rem; vertical-align: middle; margin-inline-end: .3rem; }
+.crawler-preview small { display: block; margin-block-start: .4rem; color: var(--warn); }
+.crawler-steps { margin-block-start: 1.25rem; }
+.crawler-steps > div { max-height: 23rem; overflow: auto; }
+.crawler-steps thead th { position: sticky; inset-block-start: 0; background: var(--deck); }
+.crawler-steps tbody th { font-weight: 500; }
+.crawler-steps .current { background: var(--glow); font-weight: 600; }
+.crawler-steps .target { background: color-mix(in srgb, var(--good) 10%, transparent); }
+.crawler-steps small { margin-inline-start: .3rem; }
+.crawler-preview .crawler-gain { color: var(--good); }
+.crawler-preview .crawler-loss, .crawler-steps .crawler-loss { color: var(--warn); }
 .unit-summary .unit-stat { gap: .3rem; }
 .unit-summary .unit-stat > .icon { width: .9rem; height: .9rem; }
 .rapid-table summary .icon { margin-inline-end: .45rem; vertical-align: -.2em; }

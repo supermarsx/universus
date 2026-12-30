@@ -26,7 +26,24 @@ pub struct BuildingLevel {
     pub effects: BTreeMap<&'static str, f64>,
 }
 
+/// One planet at a fixed production mix, varying only the working Crawlers.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrawlerStep {
+    pub active: i64,
+    pub bonus: i64,
+    pub power: f64,
+    pub net_energy: i64,
+    pub metal: i64,
+    pub crystal: i64,
+    pub deuterium: i64,
+}
+
 impl PlanetBuildingContext {
+    pub fn crawler_progression(&self) -> Result<Vec<CrawlerStep>, String> {
+        self.snapshot.crawler_steps()
+    }
+
     pub fn levels(&self, building: Building) -> Vec<BuildingLevel> {
         levels(&self.orders, building, Some(self), None)
     }

@@ -397,6 +397,30 @@ pub(crate) struct ResourceMaterialization {
 }
 
 impl ResourceAccrualSnapshot {
+    pub(super) fn crawler_steps(mut self) -> Result<Vec<super::CrawlerStep>, String> {
+        // A preview never advances the production clock or changes inventory.
+        self.elapsed_seconds = 0.0;
+        self.excavators = i64::MAX;
+        let capacity = self.active_excavators();
+        self.excavators = 0;
+        let baseline = self.mine_demand().iter().sum::<f64>();
+        (0..=capacity)
+            .map(|active| {
+                self.excavators = active;
+                let output = calculate_resource_materialization(self)?;
+                Ok(super::CrawlerStep {
+                    active,
+                    bonus: active * game_economy::EXCAVATOR_BONUS_PERCENT,
+                    power: (self.mine_demand().iter().sum::<f64>() - baseline).max(0.0),
+                    net_energy: finite_floor_to_i64(output.energy_supply - output.energy_demand)?,
+                    metal: finite_floor_to_i64(output.metal_per_hour)?,
+                    crystal: finite_floor_to_i64(output.crystal_per_hour)?,
+                    deuterium: finite_floor_to_i64(output.deuterium_per_hour)?,
+                })
+            })
+            .collect()
+    }
+
     fn active_excavators(self) -> i64 {
         game_economy::active_excavators(
             self.excavators,
@@ -1442,6 +1466,21 @@ pub(super) mod tests {
         snapshot.excavators = i64::MAX;
         let supported = calculate_resource_materialization(snapshot).unwrap();
         approx(supported.energy_demand, plain.energy_demand + 30.0);
+        let steps = snapshot.crawler_steps().unwrap();
+        assert_eq!(steps.len(), 4);
+        for (i, step) in steps.iter().enumerate() {
+            snapshot.excavators = i as i64;
+            let actual = calculate_resource_materialization(snapshot).unwrap();
+            approx(step.power, i as f64 * 10.0);
+            assert_eq!(step.bonus, i as i64);
+            assert_eq!(step.metal, actual.metal_per_hour.floor() as i64);
+            assert_eq!(step.crystal, actual.crystal_per_hour.floor() as i64);
+            assert_eq!(step.deuterium, actual.deuterium_per_hour.floor() as i64);
+            assert_eq!(
+                step.net_energy,
+                (actual.energy_supply - actual.energy_demand).floor() as i64
+            );
+        }
         approx(
             supported.full_per_hour.metal,
             plain.full_per_hour.metal * 1.03,

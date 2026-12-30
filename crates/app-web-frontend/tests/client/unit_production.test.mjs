@@ -13,13 +13,20 @@ test('planet-specific output is shown only for the corresponding unit', () => {
   assert.match(output, /gameplay.expected_energy/);
   assert.match(output, /data-yield-total>\+37</);
   assert.doesNotMatch(output, /°C/);
+  planet.crawlerProgression = Array.from({length:6}, (_,active) => ({
+    active, bonus:active, power:active * 7.5, netEnergy:30 - Math.ceil(active * 7.5),
+    metal:active === 5 ? 982 : 1000, crystal:500, deuterium:200
+  }));
   const working = render('excavator', planet, 4);
   assert.match(working, /4 \/ 5/);
-  assert.match(working, /4% → 5%/);
-  assert.match(working, /40 → 50/);
+  assert.match(working, /5 \/ 5/);
+  assert.match(working, /37.5/);
+  assert.match(working, /crawler-loss">982/);
+  assert.match(working, /crawler-loss">-8/);
   const full = render('excavator', planet, 100);
   assert.match(full, /5 \/ 5/);
-  assert.doesNotMatch(full, /→|100%/);
+  assert.match(full, /crawler_idle/);
+  assert.doesNotMatch(full, /100%/);
   assert.equal(render('light_fighter', planet, 1), '');
 });
 

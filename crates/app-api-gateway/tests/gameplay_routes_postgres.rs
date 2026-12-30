@@ -692,6 +692,14 @@ async fn defences_are_ordered_and_cancelled_through_the_routes() {
     let (_, body) = call("GET", every, player_token.clone(), None).await;
     let every = body["data"].as_array().unwrap();
     assert_eq!(every.len(), game_economy::Unit::ALL.len());
+    let plans: Vec<_> = every
+        .iter()
+        .filter(|o| o.get("crawlerProgression").is_some())
+        .collect();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0]["shipType"], "excavator");
+    assert_eq!(plans[0]["crawlerProgression"][0]["active"], 0);
+    assert_eq!(plans[0]["crawlerProgression"][0]["power"], 0.0);
     assert_eq!(every[..open], options[..]);
     for option in every {
         let unit = game_economy::Unit::parse(option["shipType"].as_str().unwrap()).unwrap();

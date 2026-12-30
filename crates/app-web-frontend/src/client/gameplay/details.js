@@ -263,9 +263,12 @@
     dialog.insertAdjacentHTML('beforeend', `<div class="unit-data">
       <section><h3>${label('specs')}${stats.speed ? '' : ' · ' + label('stationary')}</h3>
       <table><thead><tr><th></th><th>${label('base')}</th><th>${label('current')}</th></tr></thead><tbody>${rows}</tbody></table>
-      ${data.output ? `<dl class="unit-summary">${data.output}</dl>` : ''}
+      ${data.output && !option.crawlerProgression ? `<dl class="unit-summary">${data.output}</dl>` : ''}
       ${rapidMatchups(option, data.options)}</section>
       <section><h3>${label('locations')}</h3><div data-inventory role="status">${escapeHtml(t('gameplay.loading'))}</div></section></div>`);
+    if (option.crawlerProgression?.length && data.crawlerCount != null) {
+      dialog.insertAdjacentHTML('beforeend', crawlerTable(option.crawlerProgression, data.crawlerCount, data.quantity));
+    }
     const target = $('[data-inventory]', dialog);
     Promise.all([api('/api/planets'), api('/api/moons'), stats.speed ? api('/api/fleet') : []]).then(([planets, moons, fleets]) => {
       if (!dialog.isConnected) return;
