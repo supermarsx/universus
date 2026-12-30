@@ -2273,7 +2273,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
         .account(),
     table("theme_preferences", "Appearance, notification bell, browser notifications, chat, message privacy and staff badge preferences.")
         .people(&["user_id"])
-        .personal(&["custom_css", "keyboard_keys", "browser_notifications"])
+        .personal(&["custom_css", "keyboard_keys", "browser_notifications", "sidebar_items"])
         .rows("themePreferences", MINE, &[])
         .erase(&[Erase::Delete(MINE)])
         .account()

@@ -465,6 +465,7 @@ async fn a_theme_is_free_or_owned() {
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,"showShopNotice":true,
                "keyboardNavigation":false,"keyboardNavigationAllowed":true,"keyboardInherited":true,
                "sidebarAllowed":true,"sidebarMode":"fixed","themeInherited":false,
+               "sidebarItems":{"hidden":[],"order":[]},
                "notificationPopup":true,"notificationPopupAllowed":true,"notificationPopupInherited":true,
                "keyboardDefaults":shortcuts,"keyboardKeys":shortcuts,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true})
@@ -953,14 +954,69 @@ async fn desktop_sidebar_respects_universe_policy_and_preserves_personal_choices
         let defaults = get(&app, &player, path).await;
         assert_eq!(defaults["sidebarAllowed"], true);
         assert_eq!(defaults["sidebarMode"], "fixed");
+        assert_eq!(defaults["sidebarItems"], json!({"hidden":[],"order":[]}));
     }
+    let items = json!({"hidden":["/reports"],"order":["/fleet","/reports","/account/settings","/account/appearance"]});
+    let (status, saved) = put(&app, &player, CHOICE, json!({"sidebarItems":items})).await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["sidebarItems"], items);
     for mode in ["manual", "auto"] {
         let (status, saved) = put(&app, &player, CHOICE, json!({"sidebarMode":mode})).await;
         assert_eq!(status, 200);
         assert_eq!(saved["sidebarMode"], mode);
+        assert_eq!(saved["sidebarItems"], items);
         assert_eq!(get(&app, &player, CURRENT).await["sidebarMode"], mode);
     }
     assert_eq!(get(&app, &other, CURRENT).await["sidebarMode"], "fixed");
+    assert_eq!(
+        get(&app, &other, CURRENT).await["sidebarItems"],
+        json!({"hidden":[],"order":[]})
+    );
+    let too_many = (0..101).map(|id| format!("/item-{id}")).collect::<Vec<_>>();
+    for rejected in [
+        json!(null),
+        json!({}),
+        json!({"hidden":[]}),
+        json!({"hidden":[],"order":[],"extra":true}),
+        json!({"hidden":[],"order":too_many}),
+        json!({"hidden":too_many,"order":[]}),
+        json!({"hidden":["/account/settings"],"order":[]}),
+        json!({"hidden":["/account/appearance"],"order":[]}),
+        json!({"hidden":["/chat","/chat"],"order":[]}),
+        json!({"hidden":[],"order":["/chat","/chat"]}),
+        json!({"hidden":[null],"order":[]}),
+        json!({"hidden":false,"order":[]}),
+    ] {
+        assert_eq!(
+            put(&app, &player, CHOICE, json!({"sidebarItems":rejected})).await,
+            (400, json!("unknown_choice")),
+            "{rejected}"
+        );
+    }
+    for path in [
+        "https://example.test",
+        "//outside",
+        "/../x",
+        "/a//b",
+        "/a%2fb",
+        "/a?x",
+        "/a#x",
+        "chat",
+        "/a\\b",
+    ] {
+        assert_eq!(
+            put(
+                &app,
+                &player,
+                CHOICE,
+                json!({"sidebarItems":{"order":[path],"hidden":[]}})
+            )
+            .await
+            .0,
+            400,
+            "{path}"
+        );
+    }
     assert_eq!(
         put(&app, &player, CHOICE, json!({"sidebarMode":"unknown"})).await,
         (400, json!("unknown_choice"))
@@ -978,6 +1034,18 @@ async fn desktop_sidebar_respects_universe_policy_and_preserves_personal_choices
     let (_, hidden) = put(&app, &player, CHOICE, json!({"highContrast":true})).await;
     assert_eq!(hidden["sidebarAllowed"], false);
     assert_eq!(hidden["sidebarMode"], "fixed");
+    assert_eq!(hidden["sidebarItems"], json!({"hidden":[],"order":[]}));
+    assert_eq!(
+        put(
+            &app,
+            &player,
+            CHOICE,
+            json!({"sidebarItems":{"hidden":["/shop"],"order":[]}})
+        )
+        .await
+        .0,
+        400
+    );
     assert_eq!(
         put(&app, &player, CHOICE, json!({"sidebarMode":"manual"})).await,
         (400, json!("unknown_choice"))
@@ -986,6 +1054,7 @@ async fn desktop_sidebar_respects_universe_policy_and_preserves_personal_choices
     sql.execute("UPDATE universes SET game_settings=game_settings || jsonb_build_object($1::text,'true') WHERE id=1",&[&key]).await.unwrap();
     let restored = get(&app, &player, CURRENT).await;
     assert_eq!(restored["sidebarMode"], "auto");
+    assert_eq!(restored["sidebarItems"], items);
     assert_eq!(restored["sidebarAllowed"], true);
     assert_eq!(restored["highContrast"], true);
     sql.execute(
@@ -1002,6 +1071,14 @@ async fn desktop_sidebar_respects_universe_policy_and_preserves_personal_choices
     assert_eq!(get(&app, &player, CHOICE).await["sidebarMode"], "auto");
     let (_, saved) = put(&app, &player, CHOICE, json!({"sidebarMode":"fixed"})).await;
     assert_eq!(saved["sidebarMode"], "fixed");
+    let empty = json!({"hidden":[],"order":[]});
+    assert_eq!(
+        put(&app, &player, CHOICE, json!({"sidebarItems":empty}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(get(&app, &player, CURRENT).await["sidebarItems"], empty);
 }
 
 #[tokio::test]

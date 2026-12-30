@@ -337,6 +337,8 @@
     };
     const lessTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
     root.innerHTML = `<form method="post" class="panel" data-look novalidate>${modePicker(look)}<fieldset><legend><h2>${text('account.look.themes')}</h2></legend>${themePicker(look)}</fieldset><p class="field-hint">${text('account.look.more')} <a href="/matrix-shop?kind=theme">${text('page.matrix-shop')}</a></p></form>
+      <section class="panel stacked-form" id="sidebar-settings" hidden></section>
+      <section class="panel" id="sidebar-items" hidden></section>
       <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}</section>
       <section class="panel stacked-form"><h2>${text('account.look.pictures')}</h2>${Object.keys(LOOK_CHOICES).map(choice).join('')}</section>
       <section id="building-forecasts" class="panel stacked-form"><h2>${text('account.look.building_forecasts')}</h2>
@@ -366,6 +368,7 @@
       target.innerHTML = removed.length ? `<h3>${text('account.look.removed', { count: removed.length })}</h3><p>${text(applied ? 'account.look.removed_text' : 'account.look.removed_all')}</p><ul class="plain-list">${removed.map((item) => `<li><span><small>${text('account.look.line', { line: item.line })}</small> <code>${escapeHtml(item.what)}</code></span><span>${text(`account.look.reason.${item.reason}`)}</span></li>`).join('')}</ul>` : customCss.trim() && !applied ? `<p>${text('account.look.removed_all')}</p>` : '';
     }
     showRemoved(own);
+    if (typeof desktopSidebar !== 'undefined') desktopSidebar.apply(look);
     floatingChat.apply(look);
     finish(root);
 

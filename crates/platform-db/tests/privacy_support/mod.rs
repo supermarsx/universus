@@ -152,6 +152,11 @@ const SPECIAL: &[(&str, &str, &str)] = &[
     ("auth_sessions", "expires_at", "now() + INTERVAL '1 hour'"),
     ("auth_sessions", "season_owner_epoch", "0"),
     ("auth_sessions", "staff_site", "false"),
+    (
+        "theme_preferences",
+        "sidebar_items",
+        r#"'{"hidden":["/reports"],"order":["/fleet"]}'"#,
+    ),
     ("auth_oauth_flows", "issuer", "'https://issuer.example'"),
     ("user_sessions", "latitude", "12"),
     ("user_sessions", "longitude", "12"),

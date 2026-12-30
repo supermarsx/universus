@@ -920,3 +920,17 @@ dialog.cookie-settings { width: min(45rem, 100% - 1rem); max-height: calc(100dvh
   inset-block-start: var(--pinned-top, var(--deck-height));
   max-height: calc(100dvh - var(--pinned-top, var(--deck-height)) - var(--player-bottom, 3rem));
 }
+
+/* Keep the original links mounted for live counts and conditional menu entries. */
+:is(.rail-links, #menu-dialog) :is([data-sidebar-hidden],
+  .nav-fold:not(:has(.nav-group > li:not([hidden],[data-sidebar-hidden]))),
+  p.nav-heading:not(:has(+ .nav-group > li:not([hidden],[data-sidebar-hidden]))),
+  .nav-group:not(:has(li:not([hidden],[data-sidebar-hidden])))) { display: none !important; }
+#sidebar-items fieldset { margin: .75rem 0; padding: 0; border: 0; min-width: 0; }
+#sidebar-items details { border-block-start: 1px solid var(--line); }
+#sidebar-items summary { padding-block: .7rem; font-weight: 600; cursor: pointer; }
+#sidebar-items small { float: inline-end; color: var(--muted); font-variant-numeric: tabular-nums; }
+#sidebar-items [data-item] { display: flex; align-items: center; gap: .25rem; padding-block: .1rem; }
+#sidebar-items [data-item]:hover { background: var(--raised); }
+#sidebar-items label { flex: 1; display: flex; align-items: center; gap: .65rem; margin: 0; overflow-wrap: anywhere; min-height: 2.25rem; }
+#sidebar-items [data-up] .icon { rotate: 180deg; }

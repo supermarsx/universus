@@ -32,6 +32,7 @@
       add('notifications', 'notice-' + type, label, '[data-type="' + type + '"]');
     }
     const look = (key, selector, ...aliases) => add('appearance', key, 'account.look.' + key, selector, ...aliases);
+    add('appearance', 'sidebar_items', 'account.sidebar.items', '#sidebar-items', 'account.sidebar.items_hint');
     add('appearance', 'mode', 'shell.mode.title', '[name="paletteMode"]:checked', 'shell.mode.dark', 'shell.mode.light', 'shell.mode.auto');
     look('themes', '[name="theme"]:checked');
     look('contrast', '[data-flag="highContrast"]');

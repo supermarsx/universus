@@ -157,6 +157,7 @@ async fn current_theme_handler(
         "keyboardNavigationAllowed": look.keyboard_navigation_allowed,
         "sidebarAllowed": look.sidebar_allowed,
         "sidebarMode": look.sidebar_mode,
+        "sidebarItems": look.sidebar_items,
         "keyboardKeys": look.keyboard_keys,
         "keyboardDefaults": look.keyboard_defaults,
         "keyboardInherited": look.keyboard_inherited,
@@ -215,6 +216,7 @@ async fn preferences(
         "keyboardNavigationAllowed": look.keyboard_navigation_allowed,
         "sidebarAllowed": look.sidebar_allowed,
         "sidebarMode": look.sidebar_mode,
+        "sidebarItems": look.sidebar_items,
         "keyboardKeys": look.keyboard_keys,
         "keyboardDefaults": look.keyboard_defaults,
         "keyboardInherited": look.keyboard_inherited,
@@ -269,12 +271,19 @@ fn popup_choice<'de, D: serde::Deserializer<'de>>(
     Option::<bool>::deserialize(input).map(Some)
 }
 
+// An explicit null is not a reset. Only an omitted field preserves the value.
+fn sidebar_items<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(input).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateThemePreferencesRequest {
     theme_key: Option<String>,
     keyboard_navigation: Option<bool>,
     sidebar_mode: Option<String>,
+    #[serde(default, deserialize_with = "sidebar_items")]
+    sidebar_items: Option<Value>,
     #[serde(default, deserialize_with = "popup_choice")]
     notification_popup: Option<Option<bool>>,
     keyboard_keys: Option<Value>,
@@ -324,6 +333,7 @@ async fn update_preferences_handler(
                 theme: input.theme_key,
                 keyboard_navigation: input.keyboard_navigation,
                 sidebar_mode: input.sidebar_mode,
+                sidebar_items: input.sidebar_items,
                 notification_popup: input.notification_popup,
                 keyboard_keys: input.keyboard_keys,
                 theme_mode: input.theme_mode,

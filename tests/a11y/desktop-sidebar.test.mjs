@@ -97,6 +97,34 @@ test('desktop sidebar follows mode and policy, keeps keyboard access and rolls b
   await js('mode("fixed")');
   assert.equal(await js(fixed), true);
   assert.deepEqual(await js('saves'), ['manual','auto','auto','fixed'].map(sidebarMode => ({sidebarMode})));
+  await js(`(() => {
+    const links = '<p class="nav-heading">Game</p><ul class="nav-group">'+
+      ['fleet','research','account/settings'].map(path => '<li><a class="nav-link" href="/'+path+'"><span>'+path+'</span></a></li>').join('')+'</ul>';
+    q('.rail-links').innerHTML = links;
+    document.body.insertAdjacentHTML('beforeend','<dialog id="menu-dialog">'+links+'</dialog>');
+    q('main').insertAdjacentHTML('afterbegin','<section id="sidebar-items"></section>');
+    resync();
+  })()`);
+  await tab.until('!!q("[data-save-items]")');
+  assert.equal(await js('q("[data-item]:last-child input").disabled'),true);
+  await tab.click('[data-item]:first-of-type input');
+  await tab.click('[data-item]:first-of-type [data-down]');
+  await js('window.refuse = true');
+  await tab.click('[data-save-items]');
+  assert.equal(await js('q("#sidebar-items .form-feedback").textContent'), 'Could not save');
+  assert.equal(await js('q("[data-sidebar-hidden]")'),null);
+  await js('window.refuse = false');
+  await tab.click('[data-save-items]');
+  assert.deepEqual(await js('current.sidebarItems'),{hidden:['/fleet'],order:['/research','/fleet','/account/settings']});
+  assert.equal(await js('document.querySelectorAll("li[data-sidebar-hidden]").length'),2);
+  assert.equal(await js('q("#menu-dialog a").getAttribute("href")'),'/research');
+  assert.equal(await js('q(".rail-links [data-sidebar-hidden]").offsetWidth'),0);
+  await js('(current.sidebarAllowed = false, resync())');
+  assert.equal(await js('q("#sidebar-items").hidden && !q("[data-sidebar-hidden]")'),true);
+  await js('(current.sidebarAllowed = true, resync())');
+  await tab.click('[data-reset-items]');
+  assert.equal(await js('q(".rail a").getAttribute("href")'),'/fleet');
+  assert.equal(await js('q("[data-sidebar-hidden]")'),null);
   await js('stopSidebar()');
   assert.deepEqual(tab.errors, []);
 });
