@@ -148,3 +148,27 @@ test('a fleet that joins arrives with the group, any other one flight after it l
   assert.deepEqual(flightTimes(joins, 1050), { arrival: 5000, back: 5300 });
   assert.deepEqual(flightTimes(joins, 4750), { arrival: 5050, back: 5350 });
 });
+
+test('the alliance depot links to its building and follows the planet light even before construction', async () => {
+  const noop = () => {};
+  const deps = {
+    document: {querySelectorAll: () => []}, numeric: Number, escapeHtml: String, t: key => texts[key],
+    loading: noop, chosenPlanet: async () => ({planet:{id:1,name:'Terra'}}), id: String,
+    jointRules: async () => ({acsDefendEnabled:true,depotDeuteriumPerHour:10}),
+    orderKeys: () => ({}), api: async () => ({level:0,fleets:[]}), levelChip: noop, place: noop,
+    $$: () => [], startCountdowns: noop, soon: noop, reloadView: noop, finish: noop,
+    failure: (_,error) => { throw error; }
+  };
+  const make = new Function(...Object.keys(deps),
+    read('src/client/gameplay/art.js').replace('@objects@','00c0ffee|alliance_depot:n alliance_depot_night:p') +
+    read('src/client/social/depot.js') + '\nreturn {art,loadDepot};');
+  const {art,loadDepot} = make(...Object.values(deps));
+  for (const night of [0,1]) {
+    art.illuminate({part:night ? 'night' : 'day',night});
+    const root = {};
+    await loadDepot(root);
+    assert.match(root.innerHTML, /href="\/buildings\?for=alliance_depot"/);
+    assert.equal(root.innerHTML.match(/<img /g)?.length,1);
+    assert.ok(root.innerHTML.includes('object-alliance_depot' + (night ? '_night' : '') + '-'));
+  }
+});
