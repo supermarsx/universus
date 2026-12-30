@@ -250,6 +250,19 @@
     return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${hint || tipText(`${label} · ${values}`)}>${icon(resource)}<span class="sr-only">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
   }
 
+  // Use the effective grid balance, including production sliders and fuel,
+  // rather than the isolated full-capacity figures from the levels table.
+  function powerUpgrade(key, outlook, hint) {
+    const next = outlook?.nextLevels?.find(row => row.building === key);
+    if (!next || !Number.isFinite(outlook.net) || !Number.isFinite(next.net)) return '';
+    const delta = next.net - outlook.net;
+    const gain = t('gameplay.power_change', {amount:signed(delta)});
+    const balance = next.net < 0 ? t('gameplay.power_short', {amount:formatNumber(-next.net)})
+      : next.net > 0 ? t('gameplay.power_spare', {amount:formatNumber(next.net)}) : t('gameplay.power_even');
+    const tip = hint || tipText(t('gameplay.crawler_net') + ' · ' + signed(outlook.net) + ' → ' + signed(next.net));
+    return `<button type="button" class="forecast-badge power-upgrade${next.net < 0 ? ' is-deficit' : ''}"${tip}>${icon('energy')}<strong>${escapeHtml(gain)}</strong><span>${escapeHtml(balance)}</span></button>`;
+  }
+
   // Match the time forecast's level. Queued upgrades start at the level
   // immediately preceding the quoted target, not at today's smaller store.
   function improvementBadge(item, key, plan) {
@@ -261,7 +274,6 @@
     const end = effects(target);
     if (target <= current || !start || !end) return '';
     const symbols = {
-      energySupply: key === 'solar_plant' ? 'energy' : null,
       storage: { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' }[key],
       speedMultiplier: { robotics_factory: 'buildings', nanite_factory: 'clock', research_lab: 'research', shipyard: 'shipyard' }[key],
       fields: 'fields', slots: 'missiles', depotPerHour: 'deuterium', recoveryPercent: 'shipyard',
@@ -315,11 +327,13 @@
     }
     const comparison = plan && !demolishing ? buildingEstimates(item, key, energy, plan) : null;
     const figures = comparison?.figures ?? buildingFigures(key, energy);
-    const stats = figures.map(([resource, label, before, after, deficit]) =>
-      forecastBadge(resource, label, before, after, deficit, comparison?.hint));
+    const power = key === 'solar_plant' || key === 'fusion_reactor';
+    const stats = power ? powerUpgrade(key, comparison?.outlook ?? energy, comparison?.hint)
+      : figures.map(([resource, label, before, after, deficit]) =>
+        forecastBadge(resource, label, before, after, deficit, comparison?.hint)).join('');
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, tree, action, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats.join('') + improvementBadge(item, key, comparison ? plan : null), body: levels
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, tree, action, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats + improvementBadge(item, key, comparison ? plan : null), body: levels
     });
   }
 

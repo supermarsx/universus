@@ -33,7 +33,7 @@ function harness(preferences = {}, bindings = {}) {
     shortMoment: epoch => '@' + epoch, amountsText: value => String(value.metal),
     escapeHtml: String, icon: String, tipText: () => '', meta: () => false, ...bindings
   };
-  const methods = new Function(...Object.keys(given), source + '\nreturn { buildingPlan, buildingEstimates, forecastMode, wireForecastNotice };')(...Object.values(given));
+  const methods = new Function(...Object.keys(given), source + '\nreturn { buildingPlan, buildingEstimates, forecastMode, wireForecastNotice, powerUpgrade };')(...Object.values(given));
   return { ...methods, tips, advance: () => { now += 9000; } };
 }
 
@@ -162,4 +162,16 @@ test('planetary defense totals only use completed units and current combat stats
   assert.doesNotMatch(html, /ion_cannon|cruiser/);
   assert.deepEqual([...html.matchAll(/<dd>(\d+)<\/dd>/g)].map(m => Number(m[1])), [2440, 500, 76000, 7600]);
   assert.match(render(new Map(), rows), /no_defences/);
+});
+
+test('power upgrades show usable gain and the balance after the selected queue', async () => {
+  const { buildingPlan, buildingEstimates, powerUpgrade } = harness({}, {signed: n => (n >= 0 ? '+' : '') + n});
+  const solar = net => ({building:'solar_plant',net,gain:null});
+  const grid = {net:-4, mines:[], afterQueue:{net:-51,mines:[],nextLevels:[solar(-9)],withoutQueue:[solar(38)]}};
+  const plan = await buildingPlan(queue);
+  const preview = queued => powerUpgrade('solar_plant', buildingEstimates(item, 'solar_plant', grid, {...plan,queued}).outlook);
+  assert.match(preview(true), /is-deficit.*\+42 energy.*9 short/);
+  assert.match(preview(false), /\+42 energy.*38 spare/);
+  assert.match(powerUpgrade('fusion_reactor', {net:-10,nextLevels:[{building:'fusion_reactor',net:0}]}), /\+10 energy.*Demand met exactly/);
+  assert.match(powerUpgrade('solar_plant', {net:-5,nextLevels:[solar(-5)]}), /\+0 energy.*5 short/);
 });
