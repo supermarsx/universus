@@ -47,8 +47,10 @@
   function unitProduction(key, planet, count) {
     const row = (symbol, label, value) => `<div><dt>${icon(symbol)}${escapeHtml(t('gameplay.' + label))}</dt><dd>${escapeHtml(value)}</dd></div>`;
     if (key === 'solar_satellite' && Number.isFinite(planet.satelliteOutput)) {
-      const average = (planet.temperatureMin + planet.temperatureMax) / 2;
-      return row('energy', 'satellite_output', formatNumber(planet.satelliteOutput) + ' · ' + average.toLocaleString(language) + ' °C');
+      const each = formatNumber(planet.satelliteOutput);
+      return `<div class="satellite-yield" tabindex="0"${tipText(t('gameplay.satellite_output') + ' · ' + each)}>
+        <dt>${icon('energy')}${escapeHtml(t('gameplay.expected_energy'))}</dt>
+        <dd><small data-yield-factors hidden></small><strong data-yield-total>+${each}</strong></dd></div>`;
     }
     if (key !== 'excavator' || !Number.isFinite(planet.crawlerCapacity)) return '';
     const active = Math.min(count, planet.crawlerCapacity);
@@ -58,6 +60,22 @@
     return row('u-excavator', 'crawler_sites', formatNumber(active) + ' / ' + formatNumber(planet.crawlerCapacity)) +
       row('metal', 'crawler_yield', change(planet.crawlerBonus, '%')) +
       row('energy', 'crawler_power', change(planet.crawlerEnergy, ''));
+  }
+
+  function wireSatelliteYield(card, each) {
+    const input = $('.unit-form input', card);
+    const total = $('[data-yield-total]', card);
+    if (!input || !total) return;
+    const factors = $('[data-yield-factors]', card);
+    const update = () => {
+      const n = Number(input.value);
+      const quantity = Number.isSafeInteger(n) && n > 1 && n <= Number(input.max) ? n : 1;
+      factors.hidden = quantity === 1;
+      factors.textContent = factors.hidden ? '' : formatNumber(quantity) + ' × ' + formatNumber(each) + ' =';
+      total.textContent = '+' + formatNumber(quantity * each);
+    };
+    input.addEventListener('input', update);
+    update();
   }
 
   async function loadUnits(root, view) {
@@ -113,6 +131,8 @@
         $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
           `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${output}</dl>`);
       }
+      const satellite = $('[data-card="solar_satellite"]', root);
+      if (satellite) wireSatelliteYield(satellite, planet.satelliteOutput);
       wireUnitForms(root, options, (shipType, quantity) => sendOnce('/api/shipyard/build', { planetId: planet.id, shipType, quantity }), reload);
       wireCancel(root, (order) => `${at}/queue/${id(order)}/cancel`, reload);
       drawForecasts(root);

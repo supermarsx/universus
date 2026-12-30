@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../../src/client/gameplay/shipyard.js', import.meta.url), 'utf8');
-const render = new Function('icon','t','escapeHtml','formatNumber','language',
+const render = new Function('icon','t','escapeHtml','formatNumber','tipText',
   source.slice(source.indexOf('function unitProduction'), source.indexOf('async function loadUnits')) + '\nreturn unitProduction;'
-)(String,String,String,String,'en-US');
+)(String,String,String,String,() => '');
 
 test('planet-specific output is shown only for the corresponding unit', () => {
   const planet = {temperatureMin:44, temperatureMax:84, satelliteOutput:37, crawlerCapacity:5, crawlerBonus:1, crawlerEnergy:10};
-  assert.match(render('solar_satellite', planet, 1), /37 · 64 °C/);
+  const output = render('solar_satellite', planet, 1);
+  assert.match(output, /gameplay.expected_energy/);
+  assert.match(output, /data-yield-total>\+37</);
+  assert.doesNotMatch(output, /°C/);
   const working = render('excavator', planet, 4);
   assert.match(working, /4 \/ 5/);
   assert.match(working, /4% → 5%/);

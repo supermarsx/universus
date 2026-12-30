@@ -261,6 +261,7 @@
   "gameplay.crawler_sites": "Crawler attivi / capacità",
   "gameplay.crawler_yield": "Bonus miniere · ora → +1",
   "gameplay.crawler_power": "Consumo massimo · ora → +1",
+  "gameplay.expected_energy": "Produzione energetica prevista",
   "gameplay.satellite_output": "Energia per satellite al 100%",
   "gameplay.levels.energySupply": "Energia prodotta",
   "gameplay.levels.fusionFuelPerHour": "Carburante/h",

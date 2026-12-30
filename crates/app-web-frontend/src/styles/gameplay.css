@@ -933,6 +933,21 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .unit-stat { display: inline-flex; align-items: center; gap: .45rem; max-width: 100%; vertical-align: middle; }
 .unit-stat > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .unit-stat > .icon, .rapid-table summary .icon { flex: none; color: var(--ice); width: 1.05rem; height: 1.05rem; }
+.unit-summary .satellite-yield {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  padding-block: .2rem;
+  cursor: help;
+}
+.unit-summary .satellite-yield :is(dt, dd) { display: flex; align-items: center; gap: .45rem; margin: 0; }
+.unit-summary .satellite-yield dt { color: inherit; font-size: var(--text-s); }
+.satellite-yield .icon { width: 1rem; height: 1rem; color: var(--energy); }
+.satellite-yield small { color: var(--muted); }
+.satellite-yield strong { color: var(--good); font-weight: 600; }
 .unit-summary .unit-stat { gap: .3rem; }
 .unit-summary .unit-stat > .icon { width: .9rem; height: .9rem; }
 .rapid-table summary .icon { margin-inline-end: .45rem; vertical-align: -.2em; }
