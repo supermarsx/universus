@@ -25,6 +25,44 @@ async fn expire_scheduler_lease(db: &TestDatabase, task_id: i64) {
     );
 }
 
+#[tokio::test]
+async fn concurrent_polls_claim_each_due_task_once_and_respect_type_filters() {
+    let db = TestDatabase::create().await;
+    let database = db.database();
+    let mut ids = Vec::new();
+    for kind in ["other", "work", "work"] {
+        let task = database
+            .enqueue_scheduled_task(ScheduledTaskCreateInput {
+                task_type: kind.to_owned(),
+                payload: serde_json::json!({}),
+                run_at_unix: unix_timestamp() - 1,
+                task_key: None,
+            })
+            .await
+            .expect("enqueue");
+        ids.push(task.id);
+    }
+    let (a, b) = tokio::join!(
+        database.claim_due_scheduled_tasks_of("a", &["work"], 1, 30),
+        database.claim_due_scheduled_tasks_of("b", &["work"], 1, 30)
+    );
+    let mut claimed = Vec::new();
+    for (owner, result) in [("a", a), ("b", b)] {
+        let rows = result.expect("claim");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].lease_owner.as_deref(), Some(owner));
+        claimed.push(rows[0].id);
+    }
+    claimed.sort_unstable();
+    assert_eq!(claimed, ids[1..]);
+    let rest = database
+        .claim_due_scheduled_tasks("c", 3, 30)
+        .await
+        .expect("claim remaining tasks");
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].id, ids[0]);
+}
+
 /// Exercises every dynamic SQL path that converts an i64 Unix timestamp or
 /// duration into PostgreSQL temporal types, on the migrated schema.
 #[tokio::test]

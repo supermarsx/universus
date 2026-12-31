@@ -3,6 +3,7 @@
 
 use tokio_postgres::types::Json;
 
+use crate::cached::Cached;
 use crate::{Database, DbResult};
 
 #[derive(Clone)]
@@ -94,14 +95,12 @@ impl Database {
         limit: i64,
         lease_seconds: i64,
     ) -> DbResult<Vec<ScheduledTaskRow>> {
-        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let safe_limit = limit.clamp(1, 500);
         let safe_lease = lease_seconds.max(5);
-        let tx = client
-            .transaction()
-            .await
-            .map_err(|error| error.to_string())?;
-        let rows = tx
+        // PostgreSQL keeps the candidate locks through the UPDATE in this
+        // single statement. An explicit BEGIN and COMMIT add two trips per poll.
+        let rows = client
             .query(
                 "WITH candidates AS (
                     SELECT id
@@ -140,7 +139,6 @@ impl Database {
             )
             .await
             .map_err(|error| error.to_string())?;
-        tx.commit().await.map_err(|error| error.to_string())?;
         Ok(rows
             .into_iter()
             .map(|row| map_scheduled_task_row(&row))
