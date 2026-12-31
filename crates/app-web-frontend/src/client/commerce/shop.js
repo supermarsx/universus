@@ -59,7 +59,7 @@
       void loadShopExamples(root, shop, home);
       const [packs, list] = [$('#pack-offer', root), $('#order-list', root)];
       const [offer, orders] = await payments;
-      packs.innerHTML = offer.ok ? packList(offer.value) : `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(offer.error)}</p></section>`;
+      packs.innerHTML = offer.ok ? packList(offer.value) : unavailablePacks(offer.error);
       if (offer.ok && offer.value.providers.length && offer.value.currencyInherited != null) {
         const codes = [...new Set(offer.value.packs.flatMap(pack => pack.prices.map(price => price.currency)))];
         if (codes.length > 1) {
@@ -450,7 +450,7 @@
       ${writable ? `<button type="button" class="link-button" data-dismiss="always">${escapeHtml(t('commerce.always'))}</button>` : ''}</div></aside>` : '';
     if (shop.paidBoosts === 'none') return note + `<p><a class="button secondary" href="/matrix-shop">${escapeHtml(t('page.matrix-shop'))}</a></p>`;
     const groups = [...new Set(shop.items.map((item) => item.category))];
-    if (!groups.length) return note + `<section class="panel">${emptyState(t('commerce.no_items'))}</section>`;
+    if (!groups.length) return note + `<section class="panel"><div class="empty-page">${emptyBag}<p>${escapeHtml(t('commerce.no_items'))}</p></div></section>`;
     return note + groups.map((group) => `<section class="order-section"><h2>${escapeHtml(named(`commerce.category.${group}`, group))}</h2><ul class="order-grid">${shop.items.filter((item) => item.category === group).map((item) => itemCard(item, shop, planet)).join('')}</ul></section>`).join('');
   }
 

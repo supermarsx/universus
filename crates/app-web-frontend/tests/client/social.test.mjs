@@ -215,8 +215,14 @@ test('a payment counts as done only when it is credited', () => {
 test('without a payment provider nothing is for sale', () => {
   const { packList, money } = checkout();
   const packs = [{ code: 'dm-500', darkMatter: 500, prices: [{ currency: 'USD', amountMinor: 299, amount: '2.99' }] }];
-  assert.match(packList({ providers: [], packs }), /Not available/);
+  for (const offer of [{ providers: [], packs }, { providers: [{}], packs: [] }]) {
+    const empty = packList(offer);
+    assert.match(empty, /Not available/);
+    assert.match(empty, /class="empty-bag" aria-hidden="true"/);
+    assert.doesNotMatch(empty, /data-pack=/);
+  }
   const sold = packList({ providers: [{ provider: 'mollie', isTest: true }], packs });
+  assert.doesNotMatch(sold, /empty-bag/);
   assert.match(sold, /Test mode/);
   assert.match(sold, /\$2\.99/);
   assert.match(money({ currency: 'JPY', amount: '500' }), /500$/);
@@ -1097,16 +1103,18 @@ test('relationship changes wait for confirmation, bind the peer and revision, an
   assert.equal(calls.length, 2);
 });
 
-test('shop code warnings use the active policy and show the lock expiry', () => {
+test('shop code warnings omit thresholds but show an active lock expiry', () => {
   const { codeWarning } = functions(['commerce/shared.js'], ['codeWarning'], {
     shortOf: seconds => 'until-' + seconds, serverNow: () => 1000
   });
   const policy = { attemptsPerHour: 3, lockThreshold: 19, lockHours: 4, maxLockHours: 64, newAccountDays: 11 };
-  assert.match(codeWarning(policy), /3.*19.*4 h.*64 h.*11 days/);
-  assert.doesNotMatch(codeWarning({ ...policy, newAccountDays: 0 }), /first/);
+  const warning = codeWarning(policy);
+  assert.match(warning, /abuse.*temporary or permanent ban/);
+  assert.doesNotMatch(warning, /\d/);
+  assert.equal(codeWarning({ ...policy, newAccountDays: 0 }), warning);
   assert.match(codeWarning({ ...policy, lockedUntil: 200 }), /until-200/);
-  assert.match(codeWarning({ ...policy, lockedUntil: 1 }), /19/);
-  assert.doesNotMatch(codeWarning(), /undefined/);
+  assert.equal(codeWarning({ ...policy, lockedUntil: 1 }), warning);
+  assert.equal(codeWarning(), warning);
 });
 
 test('all twelve alliance presets have distinct metal emblems and uploaded logos take precedence', () => {

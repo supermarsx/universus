@@ -1168,6 +1168,11 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
   align-items: center;
 }
 .dm-shortfall > strong, .dm-shortfall .topup-partial { color: var(--warn); }
+.empty-bag {
+  display: block; flex: none; width: 3.25rem; aspect-ratio: 1;
+  background: url(static:empty-bag.webp) center / cover no-repeat; border-radius: var(--radius);
+}
+.empty-page > .empty-bag { width: clamp(5rem, 12vw, 7rem); }
 .dm-shortfall [data-suggestion], .topup-return { display: grid; gap: .55rem; margin-block-start: .55rem; }
 .dm-shortfall .topup-offer .shop-art { width: 3.25rem; flex: none; }
 .dm-shortfall .topup-offer b { display: block; }

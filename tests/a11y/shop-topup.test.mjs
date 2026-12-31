@@ -9,6 +9,28 @@ const css = withFonts(['tokens', 'base', 'components', 'gameplay', 'social'].map
 const scripts = ['social/shared','commerce/shared','commerce/shop','commerce/checkout','commerce/matrix-shop'].map(file => read('src/client/' + file + '.js')).join('\n');
 const words = JSON.parse(read('locales/en-US/commerce.json'));
 
+test('unavailable Dark Matter offers show the empty bag and keep errors as text', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const page = await b.tab();
+  const bag = readFileSync(new URL('../../crates/app-web-frontend/static/art/empty-bag.webp', import.meta.url)).toString('base64');
+  const styles = css.replace('static:empty-bag.webp', 'data:image/webp;base64,' + bag);
+  await page.size(320,740);
+  const result = await page.js(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(styles)};
+    const texts = ${JSON.stringify(words)}, t = key => texts[key], escapeHtml = s => s.replaceAll('<','&lt;');
+    ${scripts}
+    document.body.innerHTML = packList({providers:[],packs:[]}) + unavailablePacks('<img>');
+    const bags = [...document.querySelectorAll('.empty-bag')];
+    const image = new Image();
+    image.src = getComputedStyle(bags[0]).backgroundImage.split('"')[1];
+    await image.decode();
+    return [image.naturalWidth, bags.length, bags.every(el => el.offsetWidth === el.offsetHeight && el.offsetWidth >= 64),
+      document.documentElement.scrollWidth <= innerWidth, document.querySelectorAll('img,button').length];
+  })()`);
+  assert.deepEqual(result,[256,2,true,true,0]);
+});
+
 test('underfunded shop reviews use validated prices, preserve consent and never order on a top-up click', async t => {
   const b = await browser();
   t.after(() => b.close());

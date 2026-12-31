@@ -1,5 +1,10 @@
   // --- Shop: names and prices -----------------------------------------------------------
 
+  const emptyBag = '<span class="empty-bag" aria-hidden="true"></span>';
+  function unavailablePacks(message) {
+    return `<section class="panel empty-page">${emptyBag}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(message)}</p></section>`;
+  }
+
   const premiumKey = (code) => String(code).replaceAll('-', '_');
   // Four columns per sheet. Codes stay fixed even when the shop is filtered,
   // translated, reordered or a product is no longer sold.
@@ -146,7 +151,10 @@
       const result = await offer;
       if (turn !== revision || !form.isConnected) return;
       const pack = topUpPack(result.value, missing);
-      if (!pack) { target.textContent = t('commerce.buy.unavailable_text'); return; }
+      if (!pack) {
+        target.innerHTML = `<div class="topup-offer">${emptyBag}<span>${escapeHtml(t('commerce.buy.unavailable_text'))}</span></div>`;
+        return;
+      }
       const left = missing - numeric(pack.darkMatter);
       const note = left > 0 ? t('commerce.topup.partial', { amount: darkMatterText(left) })
         : t('commerce.topup.cover', { amount: darkMatterText(-left || 0) });
@@ -211,15 +219,8 @@
 
   // The same server limit covers promo checks, purchases and gift codes.
   function codeWarning(policy) {
-    if (!policy) return t('commerce.code.caution');
-    if (policy.lockedUntil && policy.lockedUntil * 1000 > serverNow()) {
+    if (policy?.lockedUntil && policy.lockedUntil * 1000 > serverNow()) {
       return t('commerce.code.locked_until', { time: shortOf(policy.lockedUntil) });
     }
-    const warning = t('commerce.code.warning', {
-      limit: policy.attemptsPerHour, threshold: policy.lockThreshold,
-      hours: policy.lockHours, cap: policy.maxLockHours
-    });
-    return policy.newAccountDays > 0 && policy.lockHours < policy.maxLockHours
-      ? warning + ' ' + t('commerce.code.new_account', { days: policy.newAccountDays })
-      : warning;
+    return t('commerce.code.warning');
   }

@@ -5,7 +5,7 @@
 
   function packList(offer) {
     if (!offer.providers.length || !offer.packs.length) {
-      return `<section class="panel empty-page">${icon('shop')}<h2>${escapeHtml(t('commerce.buy.unavailable'))}</h2><p>${escapeHtml(t('commerce.buy.unavailable_text'))}</p></section>`;
+      return unavailablePacks(t('commerce.buy.unavailable_text'));
     }
     const price = (item) => `<li><strong>${escapeHtml(money(item))}</strong>${item.regular ? saleNote({ regular: escapeHtml(money(item.regular)), endsAt: item.saleEndsAt, stockLeft: item.stockLeft }) : ''}</li>`;
     return `<section class="order-section"><h2>${escapeHtml(t('commerce.tab.buy'))}</h2>${offer.providers.every((provider) => provider.isTest) ? testMark() : ''}<p>${escapeHtml(t('commerce.buy.about'))}${offer.supportsGifts ? ' ' + escapeHtml(t('commerce.pack_gift.options')) : ''}</p><ul class="order-grid">${offer.packs.map((pack) => orderCard({
