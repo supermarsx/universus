@@ -129,7 +129,7 @@
         drawn = picture;
         $('.page-picture', node).innerHTML = picture;
       }
-      const showColony = !node.dataset.head.startsWith("settings-") && !['leaderboard', 'notifications', 'announcements', 'support', 'vacation', 'settings', 'shop', 'matrix-shop', 'marketplace', 'alliance', 'wars', 'treasury', 'diplomacy', 'manage', 'find'].includes(node.dataset.head);
+      const showColony = !node.dataset.head.startsWith("settings-") && !['lobby', 'leaderboard', 'notifications', 'announcements', 'support', 'vacation', 'settings', 'shop', 'matrix-shop', 'marketplace', 'alliance', 'wars', 'treasury', 'diplomacy', 'manage', 'find'].includes(node.dataset.head);
       $('.page-place', node).innerHTML = showColony && place ? `<span dir="auto">${escapeHtml(place.name)}</span> ${galaxyLink(place)}` : '';
       const { facts = showColony ? usualFacts(place) : [], running = null, action = null } = filled || {};
       const work = running ? `<div class="is-running">${running.order && queuePortrait(running.order) || icon(running.symbol)}<dt>${escapeHtml(running.text)}</dt><dd><time class="queue-time" data-ends="${serverNow() + numeric(running.endsIn) * 1000}">${escapeHtml(formatDuration(running.endsIn))}</time></dd></div>` : '';

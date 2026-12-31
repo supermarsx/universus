@@ -50,6 +50,8 @@
 .page-head[data-head="moons"][data-light="night"] { --scene: url(static:moons-night-960.webp); --scene-large: url(static:moons-night-1920.webp); --scene-height: 48%; }
 .page-head[data-head="missiles"][data-light="night"] { --scene: url(static:missiles-night-960.webp); --scene-large: url(static:missiles-night-1920.webp); }
 .page-head[data-head="reports"][data-light="night"] { --scene: url(static:reports-night-960.webp); --scene-large: url(static:reports-night-1920.webp); }
+.page-head[data-head="lobby"] { --scene: url(static:lobby-960.webp); --scene-large: url(static:lobby-1920.webp); --scene-height: 39%; --scene-x: 62%; }
+.page-head[data-head="lobby"][data-light="night"] { --scene: url(static:lobby-night-960.webp); --scene-large: url(static:lobby-night-1920.webp); }
 .page-head[data-head="support"] { --scene: url(static:support-960.webp); --scene-large: url(static:support-1920.webp); --scene-height: 70%; }
 .page-head[data-head="support"][data-light="night"] { --scene: url(static:support-night-960.webp); --scene-large: url(static:support-night-1920.webp); --scene-height: 63%; --exposure: brightness(.97) contrast(1.02); }
 .page-head[data-head="announcements"] { --scene: url(static:announcements-960.webp); --scene-large: url(static:announcements-1920.webp); --scene-height: 51%; }
@@ -104,7 +106,7 @@
 .page-picture img, .page-picture::before { filter: var(--exposure, none); }
 :root[data-motion="full"] .page-picture img { transition: filter 1.2s ease; }
 /* Keep the subject above the fold on panoramic screens. Only luminance changes. */
-:root[data-motion="full"] .page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="buildings"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="vacation"], [data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="notifications"], [data-head="announcements"], [data-head="support"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
+:root[data-motion="full"] .page-head:is([data-head="alliance"], [data-head="diplomacy"], [data-head="treasury"], [data-head="buildings"], [data-head="depot"], [data-head="wars"], [data-head="manage"], [data-head="find"], [data-head="marketplace"], [data-head="shop"], [data-head="matrix-shop"], [data-head^="settings"], [data-head="vacation"], [data-head="fleet"], [data-head="galaxy"], [data-head="moons"], [data-head="missiles"], [data-head="research"], [data-head="reports"], [data-head="achievements"], [data-head="notifications"], [data-head="announcements"], [data-head="support"], [data-head="lobby"], [data-head="simulator"], [data-head="leaderboard"]) .page-picture::before {
   animation: scene-light 9s ease-in-out infinite alternate;
 }
 @keyframes scene-light { from { filter: var(--exposure, brightness(1)) brightness(.97); } to { filter: var(--exposure, brightness(1)) brightness(1.055); } }
@@ -215,7 +217,7 @@
 .page-head:is([data-head="announcements"], [data-head="support"]) .page-picture::before {
   inset-inline-start: 32%; mask-image: linear-gradient(90deg, transparent, black 28%);
 }
-.page-head:is([data-head="announcements"], [data-head="support"], [data-head="notifications"], [data-head="leaderboard"]) .page-place:empty { display: none; }
+.page-head:is([data-head="lobby"], [data-head="announcements"], [data-head="support"], [data-head="notifications"], [data-head="leaderboard"]) .page-place:empty { display: none; }
 
 /* The depot was photographed against an unlit hangar. Lift the apron without
    warming the floodlights or brightening the text overlay. */
