@@ -304,6 +304,7 @@
     dialog.insertAdjacentHTML('beforeend', `<div class="shop-overview">${portrait}<div>
       <div class="shop-traits">${badges}</div>${about ? `<p>${escapeHtml(about)}</p>` : ''}</div></div>
       ${typeof skinPreview === 'function' ? skinPreview(source.dataset?.card) : ''}
+      ${source.dataset?.card === 'neon-fleet-trail' ? '<progress class="neon-preview" aria-hidden="true" value="74" max="100"></progress>' : ''}
       ${specs.outerHTML}${available() ? `<button type="button" data-shop-continue>${escapeHtml(order.textContent)}</button>` : ''}`);
     if (typeof wireThemeSample === 'function') wireThemeSample(dialog, source.dataset?.card);
     // Reuse the live purchase handler, including its confirmation and balance

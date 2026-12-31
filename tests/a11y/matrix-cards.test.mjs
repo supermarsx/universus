@@ -58,6 +58,14 @@ test('Matrix cards keep artwork, availability and actions legible across devices
     window.draw = words => {
       texts=words;
       const base = {kind:'avatar',price:1200,rarity:'epic',unlocked:true};
+      for (const owned of [true,false]) {
+        const sample=document.createElement('ul'), dialog=document.createElement('dialog');
+        sample.innerHTML=cosmeticCard({...base,kind:'ship_skin',code:'neon-fleet-trail',owned});
+        const card=sample.firstElementChild;
+        if (card.querySelector('.neon-preview')) return false;
+        showShopDetails(dialog,card,'','',card.querySelector('.shop-specs'));
+        if (dialog.querySelectorAll('.neon-preview').length!==1) return false;
+      }
       const items=[
         {code:'voidwhale-avatar',stockRemaining:9,stockLimit:25},
         {code:'archivist-avatar',unlocked:false,matrixLevel:12},

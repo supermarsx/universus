@@ -173,7 +173,6 @@
       symbol, thing: '', portrait: shopArt(item.code, 'cosmetic'), title: cosmeticName(item), about: cosmeticAbout(item),
       key: item.code, locked: isLocked, badge: kind + rarityChip(item.rarity),
       body: `<div class="shop-specs">${traits ? `<div class="shop-traits">${traits}</div>` : ''}
-        ${item.code === 'neon-fleet-trail' ? '<progress class="neon-preview" aria-hidden="true" value="74" max="100"></progress>' : ''}
         ${item.owned || soldOut ? '' : deal + price}</div>`,
       action
     });
