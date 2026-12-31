@@ -402,6 +402,65 @@ pub(super) async fn cancel(work: &Work<'_>, universe_id: i64, id: i32) -> Result
 }
 
 impl Database {
+    /// Lightweight discovery only. Audience eligibility and reward-specific
+    /// authority are checked again under lock when the event is written.
+    pub async fn event_recipients(
+        &self,
+        universe_id: i64,
+        mentions: Option<&str>,
+        prefix: Option<&str>,
+    ) -> Result<Vec<Value>, StaffError> {
+        let valid = |name: &str, min| {
+            (min..=32).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        };
+        // Match the eligibility check in validate_audience. The explicit
+        // positive scope enables the partial username index from step 387.
+        const BASE: &str =
+            "SELECT jsonb_build_object('id',id,'username',username,'universeId',universe_id)
+            FROM users WHERE universe_id=$1 AND universe_id>0 AND NOT is_bot
+              AND deleted_at IS NULL AND account_status IS DISTINCT FROM 'deleted'
+              AND privacy_erased_at IS NULL AND NOT privacy_erasure_pending
+              AND NOT privacy_restriction_active AND NOT is_banned";
+        let rows = match (mentions, prefix) {
+            (Some(csv), None) => {
+                let names: Vec<_> = csv.split(',').take(101).map(str::trim).collect();
+                if names.len() > 100 || !names.iter().all(|name| valid(name, 3)) {
+                    return Err(StaffError::Invalid("input"));
+                }
+                // Never truncate an ambiguous exact match into a unique one.
+                self.pool
+                    .get()
+                    .await?
+                    .query(
+                        &format!(
+                            r#"{BASE} AND lower(username) COLLATE "C" = ANY(
+                        ARRAY(SELECT lower(name) FROM unnest($2::text[]) AS names(name)))
+                        ORDER BY lower(username) COLLATE "C", id LIMIT 101"#
+                        ),
+                        &[&universe_id, &names],
+                    )
+                    .await?
+            }
+            (None, Some(term)) if valid(term, 2) => {
+                // A half-open range keeps underscores literal and permits an
+                // index seek even with a generic prepared query plan.
+                self.pool.get().await?.query(
+                    &format!(r#"{BASE} AND lower(username) COLLATE "C" >= lower($2)
+                      AND lower(username) COLLATE "C" < left(lower($2),-1) || chr(ascii(right(lower($2),1))+1)
+                      ORDER BY lower(username) COLLATE "C", id LIMIT 8"#),
+                    &[&universe_id,&term]).await?
+            }
+            _ => return Err(StaffError::Invalid("input")),
+        };
+        if rows.len() > 100 {
+            return Err(StaffError::Invalid("input"));
+        }
+        Ok(rows.into_iter().map(|row| row.get(0)).collect())
+    }
+
     pub async fn timed_events_for_staff(&self, universe_id: i64) -> Result<Vec<Value>, StaffError> {
         let client = self.pool.get().await?;
         let rows=client.query(

@@ -265,6 +265,79 @@ async fn seasons_are_created_once_and_score_checks_are_shown() {
 }
 
 #[tokio::test]
+async fn event_recipient_lookup_is_scoped_minimal_and_literal() {
+    let db = TestDatabase::create().await;
+    let app = app_admin_api::build_router(AppState::new(db.database()));
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (_, reader) = sign_in(&db, "Reader", Some("mod")).await;
+    let (alice, _) = sign_in(&db, "Alice", None).await;
+    let sql = db.client().await;
+    sql.batch_execute("INSERT INTO universes (id,name,speed) VALUES(2,'Second',1);
+        INSERT INTO users (username,email,password_hash,universe_id)
+        SELECT name,name || '@example.test','!test!',CASE WHEN name='AlAway' THEN 2 ELSE 1 END
+        FROM unnest(ARRAY['AlAway','AlGone','AlBot','AlBanned','AlPrivate','AlErased','AlPending','Al_One','Al-Two']) AS names(name);
+        INSERT INTO users (username,email,password_hash,universe_id)
+        SELECT 'Alice'||n,n||'@example.test','!test!',1 FROM generate_series(1,12) n;
+        UPDATE users SET is_bot=true,show_bot_badge=false WHERE username='AlBot';
+        UPDATE users SET deleted_at=now() WHERE username='AlGone';
+        UPDATE users SET is_banned=true WHERE username='AlBanned';
+        UPDATE users SET privacy_restriction_active=true WHERE username='AlPrivate';
+        INSERT INTO gdpr_requests (user_id,universe_id,request_type,idempotency_key)
+            SELECT id,universe_id,'erasure','event-lookup-erasure' FROM users WHERE username='AlErased';
+        SELECT set_config('app.communication_actor_subject_hmac',repeat('a',64),true),
+               set_config('app.communication_change_reason','test.event_recipient_erasure',true);
+        UPDATE users SET privacy_erased_at=now(),privacy_subject_hmac=decode(repeat('11',32),'hex'),
+            privacy_erasure_request_id=(SELECT id FROM gdpr_requests WHERE idempotency_key='event-lookup-erasure'),
+            account_status='deleted',is_banned=true,privacy_restriction_active=true,
+            email_verified=false,phone_verified=false,phone_number=NULL WHERE username='AlErased';
+        UPDATE users SET privacy_erasure_pending=true WHERE username='AlPending';").await.unwrap();
+    let path = "GET /api/admin/users?universeId=1";
+    let exact = format!("{path}&eventMentions=aLICE%2CAlAway,AlGone,AlBot,AlBanned,AlPrivate,AlErased,AlPending,Unknown");
+    let prefix = format!("{path}&eventPrefix=ALicE");
+    for route in [&prefix, &exact] {
+        assert_eq!(call(&app, route, &reader, Value::Null).await.0, 403);
+    }
+    let (status, result) = call(&app, &exact, &boss, Value::Null).await;
+    assert_eq!(status, 200, "{result}");
+    let player = json!({"username":"Alice","id":alice,"universeId":1});
+    assert_eq!(result["data"], json!({"players":[player]}));
+    let (status, result) = call(&app, &prefix, &boss, Value::Null).await;
+    assert_eq!(status, 200, "{result}");
+    let rows = result["data"]["players"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    assert_eq!(rows[0], player);
+    assert_eq!(rows[1]["username"], "Alice1");
+    assert_eq!(rows[2]["username"], "Alice10");
+    for (term, expected) in [("al_", "Al_One"), ("AL-", "Al-Two")] {
+        let (_, v) = call(
+            &app,
+            &format!("{path}&eventPrefix={term}"),
+            &boss,
+            Value::Null,
+        )
+        .await;
+        let rows = v["data"]["players"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["username"], expected);
+    }
+    for route in [
+        "GET /api/admin/users?eventPrefix=al".to_owned(),
+        format!("{path}&eventPrefix=a"),
+        format!("{path}&eventPrefix=al%25"),
+        format!("{path}&eventPrefix=al&eventMentions=Alice"),
+        format!("{path}&eventMentions=Alice,,Bob"),
+        format!("{path}&eventMentions=Alice&count=true"),
+        format!("{path}&eventMentions={}", vec!["Alice"; 101].join(",")),
+    ] {
+        assert_eq!(
+            call(&app, &route, &boss, Value::Null).await.0,
+            400,
+            "{route}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn timed_player_event_conditions_validate_bounds_and_report_initial_state() {
     let db = TestDatabase::create().await;
     let app = app_admin_api::build_router(AppState::new(db.database()));

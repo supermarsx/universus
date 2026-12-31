@@ -378,7 +378,7 @@ struct EventScope {
     universe_id: i64,
 }
 
-fn check_event_scope(staff: &Staff, universe_id: i64) -> Result<(), StaffError> {
+pub(crate) fn check_event_scope(staff: &Staff, universe_id: i64) -> Result<(), StaffError> {
     check_universe(staff, Permission::GameEvents, universe_id)?;
     check_universe(staff, Permission::AdminManage, universe_id)
 }

@@ -144,6 +144,9 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .event-clause > button { justify-self: end; }
 .event-draft .stacked-form [data-event-latch] { width: auto; }
 .event-draft label:has([data-event-latch]) { display: flex; align-items: center; gap: .55rem; }
+.event-mentions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.event-mentions button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.event-mentions button[aria-selected="true"] { outline: 2px solid var(--sun-bright); outline-offset: 1px; }
 .event-draft .comparison td { white-space: pre-line; }
 @media (max-width: 35rem) {
   .event-draft .field:has(.event-clock) { grid-template-columns: minmax(0, 1fr); }

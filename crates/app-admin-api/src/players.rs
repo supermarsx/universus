@@ -136,6 +136,8 @@ pub fn router() -> Router<AppState> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SearchQuery {
     universe_id: Option<i64>,
+    event_mentions: Option<String>,
+    event_prefix: Option<String>,
     count: Option<bool>,
     search: Option<String>,
     email: Option<String>,
@@ -196,6 +198,42 @@ async fn search(
     Extension(staff): Extension<Staff>,
     Query(query): Query<SearchQuery>,
 ) -> Response {
+    if query.event_mentions.is_some() || query.event_prefix.is_some() {
+        let Some(world) = query.universe_id.filter(|id| *id > 0) else {
+            return error(StatusCode::BAD_REQUEST, "input");
+        };
+        if !staff.access.allows_in(Permission::UserRead, world) {
+            return error(StatusCode::FORBIDDEN, "permission_denied");
+        }
+        if let Err(refused) = crate::achievements::check_event_scope(&staff, world) {
+            return staff_error(refused);
+        }
+        if query.count.is_some()
+            || query.search.is_some()
+            || query.email.is_some()
+            || query.banned.is_some()
+            || query.bot.is_some()
+            || query.inactivity.is_some()
+            || query.sort.is_some()
+            || query.direction.is_some()
+            || query.after_id.is_some()
+            || query.limit.is_some()
+        {
+            return error(StatusCode::BAD_REQUEST, "input");
+        }
+        return match state
+            .database
+            .event_recipients(
+                world,
+                query.event_mentions.as_deref(),
+                query.event_prefix.as_deref(),
+            )
+            .await
+        {
+            Ok(players) => ok(json!({"players":players})),
+            Err(refused) => staff_error(refused),
+        };
+    }
     // An address may be searched only where addresses may be seen: otherwise the
     // hit itself would tell whose it is.
     if !matches!(

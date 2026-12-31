@@ -18,6 +18,12 @@ Edit the avatar under the shop's cosmetics. Leave the cap empty for unlimited av
 
 In Admin → Seasons → Player events, select the universe and open the event creation page. Use the date and time pickers to schedule the start in UTC. Choose a duration, set a specific end date and time, or leave the event open until staff pause or cancel it. A fixed window can last up to 30 days. Choose the audience and optional reward. Clear **Enable on schedule** to save an inactive event. Activate it when ready. Reward approvals apply when enabling an event. The schedule continues while disabled. Re-enabling preserves the original end and every previous claim. Cancellation is permanent. Use a new event for another run.
 
+### Selected players
+
+Staff with access to player search can mix IDs and mentions in the audience field. For example, enter `42, @Nova, #73`. Type `@` and at least two characters to see suggestions from the selected universe. Choose with the arrow keys and Enter, or click a suggestion. You can also paste complete mentions.
+
+Review resolves exact usernames and shows their IDs. If a name is missing or ambiguous, enter the numeric ID instead. A player can appear only once, including when a mention and an ID refer to the same person. Confirmation and approval use the IDs you reviewed. Without player search permission, use numeric IDs.
+
 ### Activation conditions
 
 Leave conditions empty to run continuously within the event window. Add up to eight conditions and choose whether **all** or **any** must match. The start and end always apply.

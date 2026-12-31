@@ -22,6 +22,138 @@
     return new Set(parts).size === parts.length ? parts.map(Number) : null;
   }
 
+  function eventRecipients(text) {
+    const parts = text.trim().split(/[,\s]+/).map(part => part.replace(/^#(?=\d+$)/, ''));
+    if (parts.length > 100 || parts.some(part => !/^@[a-z0-9_-]{3,32}$/i.test(part) &&
+        (!/^[1-9]\d*$/.test(part) || Number(part) > 2147483647))) return null;
+    return parts;
+  }
+
+  async function eventDirectory(universeId, key, query) {
+    const params = new URLSearchParams({ universeId, [key]: query });
+    const answer = await staffApi('/api/admin/users?' + params, { headers: universeOf({ universeId }) });
+    if (answer.unavailableShards?.length || !Array.isArray(answer.players) ||
+        answer.players.some(row => Number(row.universeId) !== universeId ||
+          !Number.isInteger(row.id) || row.id <= 0 || !/^[a-z0-9_-]{3,32}$/i.test(row.username))) {
+      throw new Error(t('configuration.settings.unavailable'));
+    }
+    return answer.players;
+  }
+
+  async function resolveEventMentions(universeId, parts) {
+    const names = parts.filter(part => part.startsWith('@')).map(part => part.slice(1));
+    const players = await eventDirectory(universeId, 'eventMentions', names.join(','));
+    const ids = [], labels = [], missing = [];
+    for (const part of parts) {
+      if (!part.startsWith('@')) {
+        ids.push(Number(part));
+        labels.push('#' + part);
+        continue;
+      }
+      const matches = players.filter(row => row.username.toLowerCase() === part.slice(1).toLowerCase());
+      if (matches.length !== 1) { missing.push(part); continue; }
+      const { username, id } = matches[0];
+      ids.push(id);
+      labels.push('@' + username + ' (#' + id + ')');
+    }
+    if (missing.length) throw new Error(t('configuration.timed.unresolved') + ' ' + missing.join(', '));
+    if (new Set(ids).size !== ids.length) throw new Error(t('configuration.timed.duplicate'));
+    return { csv: ids.join(','), summary: labels.join(', ') };
+  }
+
+  FIELD_TYPES.eventRecipients = {
+    ...FIELD_TYPES.area,
+    show: (_, value) => value.summary || value
+  };
+
+  function wireEventMentions(dialog, universeId) {
+    const input = $('#edit-playerIds', dialog);
+    const audience = $('#edit-audience', dialog);
+    const list = document.createElement('div');
+    list.className = 'event-mentions';
+    list.id = 'event-mentions';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', t('configuration.timed.recipients'));
+    input.after(list);
+    input.setAttribute('aria-controls', list.id);
+    input.setAttribute('aria-autocomplete', 'list');
+    input.spellcheck = false;
+    let timer, turn = 0, selected = -1;
+    function close() {
+      clearTimeout(timer);
+      turn++;
+      selected = -1;
+      input.removeAttribute('aria-activedescendant');
+      list.hidden = true;
+      list.replaceChildren();
+    }
+    function token() {
+      const cursor = input.selectionStart;
+      if (cursor !== input.selectionEnd || audience.value !== 'ids') return null;
+      const match = input.value.slice(0, cursor).match(/(?:^|[\s,])@([a-z0-9_-]{2,32})$/i);
+      if (!match) return null;
+      const end = cursor + input.value.slice(cursor).match(/^[a-z0-9_-]*/i)[0].length;
+      return { prefix: match[1], start: cursor - match[1].length - 1, end };
+    }
+    function search() {
+      close();
+      const item = token();
+      if (!item) return;
+      const current = turn;
+      timer = setTimeout(async () => {
+        if (!input.isConnected || current !== turn) return;
+        let players;
+        try { players = await eventDirectory(universeId, 'eventPrefix', item.prefix); }
+        catch { return; } // Review retries the exact lookup and reports any error.
+        if (!input.isConnected || current !== turn || !players.length || token()?.start !== item.start) return;
+        for (const { username, id } of players) {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.className = 'secondary compact-button';
+          option.tabIndex = -1;
+          option.id = list.id + '-' + id;
+          option.setAttribute('role', 'option');
+          option.setAttribute('aria-selected', 'false');
+          option.textContent = '@' + username + '  #' + id;
+          option.addEventListener('mousedown', event => event.preventDefault());
+          option.addEventListener('click', () => {
+            const suffix = item.end === input.value.length ? ' ' : '';
+            input.setRangeText('@' + username + suffix, item.start, item.end, 'end');
+            input.focus();
+            close();
+            fieldError(input, '');
+          });
+          list.append(option);
+        }
+        list.hidden = false;
+      }, 220);
+    }
+    input.addEventListener('input', event => {
+      fieldError(input, '');
+      if (event.isComposing) close(); else search();
+    });
+    input.addEventListener('click', search);
+    audience.addEventListener('change', close);
+    input.addEventListener('blur', event => { if (!list.contains(event.relatedTarget)) close(); });
+    input.addEventListener('keydown', event => {
+      if (event.isComposing || list.hidden) return;
+      if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+      if (event.key === 'Enter' && selected >= 0) {
+        event.preventDefault();
+        list.children[selected].click();
+        return;
+      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      const count = list.children.length;
+      selected = event.key === 'ArrowDown' ? (selected + 1) % count : (selected <= 0 ? count : selected) - 1;
+      Array.from(list.children).forEach((option, i) => option.setAttribute('aria-selected', String(i === selected)));
+      input.setAttribute('aria-activedescendant', list.children[selected].id);
+      list.children[selected].scrollIntoView({ block: 'nearest' });
+    });
+    close();
+  }
+
   function playerEventState(event, now = playerEventNow()) {
     if (event.cancelled) return 'cancelled';
     if (event.endsAt != null && now >= event.endsAt) return 'closed';
@@ -100,6 +232,8 @@
       const active = count > 1 || !!$('[data-event-metric]', list).value;
       $('[data-event-mode]', node).closest('label').hidden = count < 2;
       $('[data-event-latch]', node).closest('label').hidden = !active;
+      $('#event-latch-help', node).hidden = !active;
+      $('#event-hour-help', node).hidden = !$$('[data-event-metric]', list).some(input => input.value === 'utcHour');
       add.hidden = !active || count >= 8;
       Array.from(list.children).forEach((row, index) => {
         $('legend', row).textContent = t('configuration.timed.condition') + ' ' + (index + 1);
@@ -118,6 +252,8 @@
       for (const input of $$('[data-event-min],[data-event-max]', bounds)) {
         input.value = '';
         input.max = metric.value === 'utcHour' ? '23' : '1000000000000';
+        if (metric.value === 'utcHour') input.setAttribute('aria-describedby', 'event-hour-help');
+        else input.removeAttribute('aria-describedby');
       }
       refresh();
     });
@@ -158,7 +294,9 @@
           <option value="any">${escapeHtml(t('configuration.timed.any_of'))}</option></select></label>
       <div data-clauses>${eventConditionRow()}</div>
       <button type="button" class="secondary" data-add-condition hidden>${escapeHtml(t('configuration.timed.add'))}</button>
-      <label class="field-check" hidden><input type="checkbox" data-event-latch>${escapeHtml(t('configuration.timed.latch'))}</label>`,
+      <p class="field-hint" id="event-hour-help" hidden>${escapeHtml(t('configuration.timed.hour_example'))}</p>
+      <label class="field-check" hidden><input type="checkbox" data-event-latch aria-describedby="event-latch-help">${escapeHtml(t('configuration.timed.latch'))}</label>
+      <p class="field-hint" id="event-latch-help" hidden>${escapeHtml(t('configuration.timed.latch_help'))}</p>`,
     read: (_, node) => {
       const conditions = $$('.event-clause', node).map(eventConditionLeaf);
       if (conditions.length === 1 && !conditions[0].metric) return null;
@@ -289,6 +427,9 @@
 
   function playerEventEditor(universe, rules = [], events = []) {
     const universeId = Number(universe.id);
+    const mentions = can('user:read');
+    const recipientLabel = t(mentions ? 'configuration.timed.recipients' : 'configuration.timed.ids');
+    const recipientHint = t(mentions ? 'configuration.timed.mention_hint' : 'configuration.timed.id_hint');
     // A retry after a network error must keep the original start and command.
     let submitted;
     const required = value => value ? '' : t('shell.field.required');
@@ -314,15 +455,22 @@
             return validEventEnd(value, start) ? '' : t('configuration.timed.end_invalid');
           } },
         { name: 'condition', label: t('configuration.timed.condition'), type: 'eventCondition', hint: t('configuration.timed.condition_hint') },
-        { name: 'audience', label: t('configuration.timed.audience'), type: 'choice', options: [['all', t('configuration.timed.all')], ['ids', t('configuration.timed.ids')]] },
-        { name: 'playerIds', label: t('configuration.timed.ids'), type: 'area', max: 1400, onlyIf: ['audience', 'ids'],
-          hint: t('configuration.timed.id_hint'), check: text => playerEventIds(text) ? '' : t('configuration.timed.id_hint') },
+        { name: 'audience', label: t('configuration.timed.audience'), type: 'choice', options: [['all', t('configuration.timed.all')], ['ids', recipientLabel]] },
+        { name: 'playerIds', label: recipientLabel, type: 'eventRecipients', max: 3600, onlyIf: ['audience', 'ids'],
+          hint: recipientHint,
+          check: text => {
+            const parts = eventRecipients(text);
+            if (!parts || (!mentions && text.includes('@'))) return recipientHint;
+            return new Set(parts.map(part => part.toLowerCase())).size === parts.length ? '' : t('configuration.timed.duplicate');
+          },
+          resolve: text => mentions && text.includes('@') ? resolveEventMentions(universeId, eventRecipients(text)) : null },
         ...(rules.length ? [{ name: 'ruleOverrides', label: t('configuration.timed.rules'), type: 'eventRules',
           hint: t('configuration.timed.rules_hint'), rules, events }] : []),
         { name: 'rewardDm', label: t('people.dark_matter'), type: 'whole', min: 0, max: 1000, hint: t('configuration.timed.reward') }
       ],
       values: { enabled: true, when: 'now', duration: 1440, rewardDm: 0 },
       wire: dialog => {
+        if (mentions) wireEventMentions(dialog, universeId);
         if (rules.length) wireEventRules(dialog, rules);
         wireEventConditions($('#edit-condition', dialog));
       },
@@ -338,7 +486,8 @@
         if (!submitted && announceAt != null && !validAnnouncement(announceAt, startsAt)) throw new Error(t('configuration.timed.announce_invalid'));
         const endsAt = eventEnd(startsAt, duration, minutes, values.endsAt);
         if (!submitted && duration === 'until' && !validEventEnd(endsAt, startsAt)) throw new Error(t('configuration.timed.end_invalid'));
-        const ids = audience === 'ids' ? playerEventIds(playerIds) : audience === 'all' ? [] : null;
+        const rawIds = typeof playerIds === 'string' ? playerIds : playerIds?.csv;
+        const ids = audience === 'ids' ? playerEventIds((rawIds || '').replace(/(^|[\s,])#(?=\d)/g, '$1')) : audience === 'all' ? [] : null;
         if (!ids) throw new Error(t('configuration.timed.id_hint'));
         const issue = conditionProblem(values.condition);
         if (issue) throw new Error(issue);

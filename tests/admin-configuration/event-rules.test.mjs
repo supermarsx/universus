@@ -85,12 +85,18 @@ test('temporary rule picker, presets, ID exclusion, review, overlap and removal 
   assert.equal(await js('Object.hasOwn(data(),"ruleOverrides")'),false);
   await js('set("#edit-duration","open"),set("[data-event-metric]","utcHour")');
   assert.equal(await js('read()'),null);
+  assert.equal(await js('q("#event-hour-help").hidden'), false);
+  assert.match(await js('q("#event-hour-help").textContent'), /18:00.*20:59.*22–23.*0–2/);
+  assert.equal(await js('q("#event-latch-help").hidden'), false);
+  assert.match(await js('q("#event-latch-help").textContent'), /first match.*ends.*paus/i);
   await js('set("[data-event-min]",0),set("[data-event-max]",24)');
   assert.equal(await js('read()'),null);
   await js('set("[data-event-max]",23)');
   assert.deepEqual(await js('read().condition'),{metric:'utcHour',min:0,max:23});
   await js('set("[data-event-metric]","total"),set("[data-event-min]",100),set("[data-event-players] input",2)');
   await tab.click('[data-event-latch]');
+  assert.equal(await js('q("#event-hour-help").hidden'), true);
+  assert.equal(await js('q("#event-latch-help").hidden'), false);
   assert.deepEqual(await js('read().condition'),{metric:'total',min:100,players:2,latch:true});
   await js('next()');
   assert.match(await js('q("[data-comparison]").textContent'),/No end date.*Total points ≥ 100.*Players required ≥ 2.*Keep active once reached/s);
@@ -127,7 +133,7 @@ test('direct event page on mobile reviews UTC date and time, shared latch and ap
     document.body.innerHTML = '<main id="main"><h1>Seasons</h1><div id="content"><div data-view="seasons"></div></div></main>';
     const $ = window.q = (s,r=document) => r.querySelector(s), $$ = (s,r=document) => [...r.querySelectorAll(s)];
     const page = { root:$('[data-view]') }, apiPrefix='/staff', language='en-US', location={href:'https://example.test/staff/seasons'};
-    const texts = ${read('locales/en-US/configuration.json')}, t=k=>texts[k]||k, can=key=>['game:events','admin:manage'].includes(key);
+    const texts = ${read('locales/en-US/configuration.json')}, t=k=>texts[k]||k, can=key=>['game:events','admin:manage','user:read'].includes(key);
     const clock = {now:()=>${now}*1000}, crypto={randomUUID:()=>'sample-command'}, jsonBody=JSON.stringify;
     const feedback=()=>{}, formatNumber=String, formatDuration=String, escapeHtml=String, reasonField=()=>'<input name="reason" id="edit-reason">',
       fieldError=(node,error)=>node.setAttribute('aria-invalid',String(!!error)), fieldProblem=el=>el.validationMessage;
@@ -139,6 +145,12 @@ test('direct event page on mobile reviews UTC date and time, shared latch and ap
       if(path==='/api/admin/revision') return {revision:'rev5'};
       if(path==='/api/admin/places') return {universes:[{id:1,name:'First'},{id:5,name:'West'}]};
       if(path==='/api/admin/events?universeId=5') return {events:[]};
+      if(path.startsWith('/api/admin/users?')){
+        const params=new URL(path,location.href).searchParams;
+        if(params.get('universeId') !== '5' || options.headers['X-Universus-Universe'] !== '5') throw Error('Wrong universe');
+        const name = params.get('eventMentions') || params.get('eventPrefix');
+        return {players:['No','Nova','nova'].includes(name) ? [{id:61,username:'Nova',universeId:5}] : []};
+      }
       window.saved={path, headers:options.headers,body:JSON.parse(options.body)};
       return {waiting:true};
     };
@@ -170,13 +182,26 @@ test('direct event page on mobile reviews UTC date and time, shared latch and ap
   await tab.click('[data-back]');
   await tab.click('[data-add-condition]');
   await tab.click('.event-clause:last-child [data-drop-condition]');
+  await js(`set('#edit-audience','ids'),set('#edit-playerIds','@Unknown'),q('[data-edit]').requestSubmit()`);
+  assert(await tab.until('q("#edit-playerIds").getAttribute("aria-invalid")==="true"'));
+  await js(`set('#edit-playerIds','61, @nova'),q('[data-edit]').requestSubmit()`);
+  assert(await tab.until('q("#edit-playerIds").getAttribute("aria-invalid")==="true"'));
+  assert.equal(await js('q("[data-review]").hidden'),true);
+  await js(`set('#edit-playerIds','42, #73, @No'),q('#edit-playerIds').focus(),q('#edit-playerIds').dispatchEvent(new Event('input'))`);
+  assert(await tab.until('!!q(".event-mentions button")'));
+  await tab.key('ArrowDown');
+  await tab.key('Enter');
+  assert.equal(await js('q("#edit-playerIds").value.trim()'),'42, #73, @Nova');
   await tab.click('[data-edit] button[type=submit]');
+  assert(await tab.until('!q("[data-review]").hidden'));
+  assert.match(await js('q("[data-comparison]").textContent'), /#42, #73, @Nova \(#61\)/);
   await js('set("#edit-reason","Planned test event")');
   await tab.click('[data-review] button[type=submit]');
   await tab.until('!!window.done');
   const saved = await js('window.saved');
   assert.equal(saved.path,'/api/admin/events');
   assert.deepEqual(saved.headers,{'X-Universus-Universe':'5','X-Universus-Seen-Revision':'rev5'});
+  assert.deepEqual(saved.body.playerIds,[42,73,61]);
   assert.equal(saved.body.reason, 'Planned test event');
   assert.equal(saved.body.commandId, 'sample-command');
   assert.equal(saved.body.endsAt, Date.UTC(2031,0,4,6)/1000);

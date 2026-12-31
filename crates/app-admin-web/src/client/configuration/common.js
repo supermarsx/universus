@@ -352,10 +352,34 @@
         }, { once: true });
       };
 
-      edit?.addEventListener('submit', (event) => {
+      edit?.addEventListener('submit', async (event) => {
         event.preventDefault();
+        if (edit.inert) return;
         const read = readFields(fields, 'edit');
         if (!read) return;
+        // Resolve references once for review. Confirmation and retries use the
+        // reviewed identifiers even if a name changes in the meantime.
+        for (const field of fields) {
+          if (!field.resolve || read[field.name] == null) continue;
+          const pending = field.resolve(read[field.name]);
+          if (!pending) continue;
+          edit.inert = true;
+          feedback(edit, t('configuration.loading'));
+          try {
+            read[field.name] = await pending;
+          } catch (error) {
+            edit.inert = false;
+            if (!dialog.isConnected) return;
+            feedback(edit, '');
+            const input = $(`#edit-${field.name}`, edit);
+            fieldError(input, error.message);
+            input.focus();
+            return;
+          } finally {
+            edit.inert = false;
+          }
+          if (!dialog.isConnected) return;
+        }
         chosen = read;
         if (!compare()) return feedback(edit, t('configuration.unchanged'), true);
         feedback(edit, '');
