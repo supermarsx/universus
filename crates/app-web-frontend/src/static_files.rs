@@ -9,9 +9,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
 use app_admin_web::PackedFile;
-use axum::extract::{Extension, Path};
+use axum::body::Body;
+use axum::extract::{Extension, FromRequestParts, Path};
 use axum::http::header::CACHE_CONTROL;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use crate::{client, i18n, objects, styles, AppState};
@@ -331,15 +332,94 @@ pub(crate) fn url(name: &str) -> &'static str {
 
 pub(crate) async fn serve(
     Extension(state): Extension<Arc<AppState>>,
-    Path(file): Path<String>,
-    asked: HeaderMap,
+    request: Request<Body>,
 ) -> Response {
-    match FILES.files.get(&file) {
-        Some(file) if state.developer_pages || !file.developer => (
+    // All generated URLs are plain ASCII. Borrow the key and headers directly:
+    // extracting HeaderMap clones even the cookies for each portrait or tile.
+    if let Some(name) = request.uri().path().strip_prefix(PREFIX) {
+        if !name.contains('%') {
+            return answer(name, state.developer_pages, request.headers());
+        }
+    }
+    // Preserve Axum's decoding and rejection of invalid UTF-8 for escaped URLs.
+    let (mut parts, _) = request.into_parts();
+    match Path::<String>::from_request_parts(&mut parts, &()).await {
+        Ok(Path(name)) => answer(&name, state.developer_pages, &parts.headers),
+        Err(error) => error.into_response(),
+    }
+}
+
+fn answer(name: &str, developer: bool, asked: &HeaderMap) -> Response {
+    match FILES.files.get(name) {
+        Some(file) if developer || !file.developer => (
             [(CACHE_CONTROL, "public, max-age=31536000, immutable")],
-            file.contents.answer(&asked),
+            file.contents.answer(asked),
         )
             .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE};
+    use axum::{routing::get, Router};
+    use tower::ServiceExt;
+
+    async fn fetch(path: &str, developer: bool) -> Response {
+        let mut state = crate::test_support::test_state();
+        state.developer_pages = developer;
+        Router::new()
+            .route(ROUTE, get(serve))
+            .layer(Extension(Arc::new(state)))
+            .oneshot(
+                Request::get(path)
+                    .header(ACCEPT_ENCODING, "gzip")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn static_delivery_preserves_encoding_and_escapes() {
+        let image = objects::resource_url("metal").unwrap();
+        let response = fetch(&format!("{image}?v=1"), false).await;
+        assert_eq!(response.headers()[CONTENT_TYPE], "image/webp");
+        assert!(!response.headers().contains_key(CONTENT_ENCODING));
+        for path in [
+            url("site.js").to_owned(),
+            url("site.js").replace("site.", "%73ite."),
+        ] {
+            let response = fetch(&path, false).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
+            assert_eq!(
+                response.headers()[CACHE_CONTROL],
+                "public, max-age=31536000, immutable"
+            );
+        }
+        assert_eq!(
+            fetch("/static/%FF", false).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            fetch("/static/unknown.js", false).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    async fn static_delivery_protects_developer_assets() {
+        for path in [
+            url("gallery.js").to_owned(),
+            url("gallery.js").replace("gallery.", "%67allery."),
+        ] {
+            assert_eq!(fetch(&path, false).await.status(), StatusCode::NOT_FOUND);
+            assert_eq!(fetch(&path, true).await.status(), StatusCode::OK);
+        }
     }
 }
