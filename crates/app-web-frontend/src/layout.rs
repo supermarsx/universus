@@ -85,6 +85,10 @@ pub(crate) struct Document<'a> {
 impl Document<'_> {
     pub(crate) fn render(&self) -> String {
         let tag = self.locale.tag;
+        let game_css = match self.script {
+            "public.js" | "offline.js" => String::new(),
+            _ => format!(r#"<link rel="stylesheet" href="{}">"#, url("play.css")),
+        };
         let texts = match self.script {
             "offline.js" => None,
             "public.js" => Some(format!("text-{tag}.public.js")),
@@ -113,7 +117,7 @@ impl Document<'_> {
   <title>{title} - Universus</title>
   <link rel="icon" type="image/webp" href="{favicon}">
   <link rel="preload" href="{font}" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="{css}">
+  <link rel="stylesheet" href="{css}">{game_css}
   {meta}
   {texts}<script src="{script}" defer></script>
 </head>
@@ -345,6 +349,27 @@ mod tests {
     fn hero_preload_is_optional_and_bounded() {
         for (input, expected) in [("", 3), ("invalid", 3), (" 0 ", 0), ("5", 5), ("999", 8)] {
             assert_eq!(hero_limit(input), expected);
+        }
+    }
+
+    #[test]
+    fn public_sheet_is_reused_and_game_styles_precede_custom_looks() {
+        for script in ["public.js", "offline.js", "site.js"] {
+            let html = Document {
+                locale: i18n::default_locale(),
+                title: "x",
+                meta: r#"<link rel="stylesheet" href="/look/page.css">"#,
+                attributes: "",
+                body: "",
+                script,
+            }
+            .render();
+            let shared = html.find(url("site.css")).unwrap();
+            let game = html.find(url("play.css"));
+            assert_eq!(game.is_some(), script == "site.js");
+            if let Some(game) = game {
+                assert!(game > shared && game < html.find("/look/page.css").unwrap());
+            }
         }
     }
 

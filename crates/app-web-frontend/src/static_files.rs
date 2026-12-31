@@ -269,8 +269,10 @@ static FILES: LazyLock<StaticFiles> = LazyLock::new(|| {
         "space/space-stars-warm-2880.webp" => "space-stars-warm-2880.webp",
     );
     files.add("offline.js", client::OFFLINE_JS.as_bytes());
-    let css = styles::style_sheet(|name| files.urls[name].clone());
+    let css = styles::shared_sheet(|name| files.urls[name].clone());
     files.add("site.css", css.into_bytes());
+    let game = styles::game_sheet(|name| files.urls[name].clone());
+    files.add("play.css", game.into_bytes());
     files.add("picker.css", include_bytes!("styles/picker.css").as_slice());
     for (file, bytes) in objects::files() {
         let contents = PackedFile::new("webp", bytes.into());

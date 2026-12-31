@@ -151,8 +151,10 @@ fn render(html: String, style: &Style) -> String {
     let game = html.contains(r#"<meta name="session-mark""#);
     let mut html = brand::apply(html, &style.name, &style.logo, &style.accent, &style.theme);
     if !style.css.is_empty() || !style.theme.is_empty() || !style.accent.is_empty() {
+        // Operator overrides follow both built-in sheets and precede the player's look.
         if let Some(at) = html
-            .find("<link rel=\"stylesheet\"")
+            .find(crate::static_files::url("play.css"))
+            .or_else(|| html.find("<link rel=\"stylesheet\""))
             .and_then(|i| html[i..].find('>').map(|j| i + j + 1))
         {
             html.insert_str(at, r#"<link rel="stylesheet" href="/branding/site.css">"#);
@@ -238,15 +240,24 @@ mod tests {
                 format!(
                     r#"<head><link rel="stylesheet" href="site.css">{}<link href="/look/page.css"></head>"#,
                     if game {
-                        r#"<meta name="session-mark" content="example">"#
+                        format!(
+                            r#"<link rel="stylesheet" href="{}"><meta name="session-mark" content="example">"#,
+                            crate::static_files::url("play.css")
+                        )
                     } else {
-                        ""
+                        String::new()
                     }
                 ),
                 &style,
             );
             assert_eq!(html.contains("/branding/site.js"), game);
             assert!(!html.contains("void 0"));
+            let last_builtin = if game {
+                crate::static_files::url("play.css")
+            } else {
+                "site.css"
+            };
+            assert!(html.find(last_builtin).unwrap() < html.find("/branding/site.css").unwrap());
             assert!(
                 html.find("/branding/site.css").unwrap() < html.find("/look/page.css").unwrap()
             );

@@ -702,6 +702,20 @@ dialog.world-rules-dialog { width: min(49rem, 100% - 1rem); padding: clamp(.75re
 .signup-rules dt { color: var(--muted); }
 .signup-rules dd { margin: 0; text-align: end; font-weight: 600; font-variant-numeric: tabular-nums; }
 .signup-rules .field-hint { margin-block-end: .75rem; }
+.event-changes { margin-block: .55rem; font-size: var(--text-s); }
+.event-changes summary { color: var(--sun); cursor: pointer; }
+.event-changes dl { margin-block: .35rem 0; }
+.event-changes dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .15rem .65rem;
+  padding-block: .25rem;
+  border-block-start: 1px solid var(--line);
+}
+.event-changes dt { color: var(--muted); }
+.event-changes dd { margin: 0; font-variant-numeric: tabular-nums; }
 .auth-form [data-step], .auth-form [data-method] { display: grid; gap: .9rem; }
 .auth-form .form-feedback:empty { display: none; }
 .form-aside { font-size: .875rem; }

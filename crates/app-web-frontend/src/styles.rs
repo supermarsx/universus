@@ -4,16 +4,22 @@
 /// Page background, also used by the browser's own bars.
 pub(crate) const BACKGROUND: &str = "#0b0e1c";
 
-const PARTS: [&str; 21] = [
+// Shared by the entry pages and the signed-in game. This is also the only
+// sheet the service worker needs to precache for the offline page.
+const SHARED_PARTS: &[&str] = &[
     include_str!("styles/tokens.css"),
     include_str!("styles/base.css"),
     include_str!("styles/space.css"),
     include_str!("styles/shell.css"),
-    include_str!("styles/page_head.css"),
     include_str!("styles/components.css"),
     include_str!("styles/tooltip.css"),
     include_str!("styles/ads.css"),
     include_str!("styles/legacy.css"),
+    include_str!("styles/resource_pictures.css"),
+];
+
+const GAME_PARTS: &[&str] = &[
+    include_str!("styles/page_head.css"),
     include_str!("styles/gameplay.css"),
     include_str!("styles/portrait_light.css"),
     include_str!("styles/livery.css"),
@@ -24,20 +30,28 @@ const PARTS: [&str; 21] = [
     include_str!("styles/shop_art.css"),
     include_str!("styles/social.css"),
     include_str!("styles/funding.css"),
-    include_str!("styles/resource_pictures.css"),
     game_guide::site::STYLE,
 ];
 
-/// The complete style sheet. `url(static:name)` becomes the address of an
-/// embedded file.
-pub(crate) fn style_sheet(address: impl Fn(&str) -> String) -> String {
+pub(crate) fn shared_sheet(address: impl Fn(&str) -> String) -> String {
     let licenses = concat!(
         "/*! ",
         include_str!("../static/fonts/OFL.txt"),
         include_str!("../static/fonts/inter-OFL.txt"),
         " */"
     );
-    let css = [licenses, &PARTS.concat(), &crate::look::swatches()].concat();
+    fill_addresses(&[licenses, &SHARED_PARTS.concat()].concat(), address)
+}
+
+pub(crate) fn game_sheet(address: impl Fn(&str) -> String) -> String {
+    fill_addresses(
+        &[GAME_PARTS.concat(), crate::look::swatches()].concat(),
+        address,
+    )
+}
+
+/// Resolve embedded asset URLs once, before the sheet is fingerprinted.
+fn fill_addresses(css: &str, address: impl Fn(&str) -> String) -> String {
     let mut pieces = css.split("static:");
     let mut result = pieces.next().unwrap_or_default().to_string();
     for piece in pieces {
@@ -54,8 +68,8 @@ mod tests {
 
     #[test]
     fn colours_are_defined_once() {
-        assert!(PARTS[0].contains(&format!("--void: {BACKGROUND};")));
-        for (index, part) in PARTS.iter().enumerate().skip(1) {
+        assert!(SHARED_PARTS[0].contains(&format!("--void: {BACKGROUND};")));
+        for (index, part) in SHARED_PARTS.iter().chain(GAME_PARTS).enumerate().skip(1) {
             let colour = part.split('#').skip(1).find(|rest| {
                 let digits = rest.chars().take_while(char::is_ascii_hexdigit).count();
                 matches!(digits, 3 | 4 | 6 | 8)
@@ -66,7 +80,8 @@ mod tests {
 
     #[test]
     fn addresses_are_filled_in() {
-        let css = style_sheet(|name| format!("/x/{name}"));
+        let address = |name: &str| format!("/x/{name}");
+        let css = shared_sheet(address) + &game_sheet(address);
         assert!(css.contains("url(/x/archivo.woff2)"));
         assert!(css.contains("url(/x/inter.woff2)"));
         assert!(css.contains("The Inter Project Authors"));
@@ -76,10 +91,50 @@ mod tests {
         assert!(!css.contains("icons-core-") && !css.contains("icons-things-"));
     }
 
+    #[test]
+    fn public_sheet_skips_the_game_and_keeps_entry_controls() {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+        let size = |text: &str| {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(text.as_bytes()).unwrap();
+            encoder.finish().unwrap().len()
+        };
+        let address = |name: &str| crate::static_files::url(name).to_string();
+        let entry = shared_sheet(address);
+        let game = game_sheet(address);
+        for selector in [
+            ".landing-hero",
+            "#login-form",
+            ".signup-rules",
+            ".event-changes",
+            ".resource-picture",
+        ] {
+            assert!(entry.contains(selector), "{selector}");
+        }
+        for selector in [
+            ".order-card {",
+            ".chat-lines {",
+            ".swatch-command",
+            ".page-picture {",
+        ] {
+            assert!(
+                !entry.contains(selector) && game.contains(selector),
+                "{selector}"
+            );
+        }
+        let bytes = size(&entry);
+        let together = size(&(entry + &game));
+        assert!(
+            bytes * 2 < together,
+            "{bytes} of {together} compressed bytes"
+        );
+    }
+
     /// Logical properties let a right-to-left language work without new pages.
     #[test]
     fn layout_has_no_fixed_left_or_right() {
-        for part in PARTS {
+        for part in SHARED_PARTS.iter().chain(GAME_PARTS) {
             for word in [
                 "margin-left",
                 "margin-right",
