@@ -25,6 +25,9 @@
     'funding.membership_mode': ['off', 'optional', 'required']
   };
   const fundingDate = key => ['funding.starts_at', 'funding.ends_at'].includes(key);
+  // The admin language is fixed for this document. Share the formatter across
+  // current/default cells and temporary rule previews, never the values.
+  let settingNumberFormat;
   const settingValue = (setting, value) => {
     if (['chat.filter_action', 'chat.floating_position'].includes(setting?.key) && ['hide','refuse','report','left','right'].includes(value)) return t('configuration.settings.chat_' + value);
     if (setting?.key === 'gameplay.galaxy_shape' && galaxyChoices.includes(value)) return t('configuration.galaxy.' + value);
@@ -52,7 +55,10 @@
     if (setting?.key === 'branding.logo') return brandLogoSummary(value);
     if (fundingDate(setting?.key)) return FIELD_TYPES.fundingUtc.show(null, value);
     if (fundingChoices[setting?.key]?.includes(value)) return t('configuration.funding.' + value);
-    if (setting?.dataType === 'number' && String(Number(value)).length <= 15) return new Intl.NumberFormat(language, { maximumFractionDigits: 12 }).format(value);
+    if (setting?.dataType === 'number' && String(Number(value)).length <= 15) {
+      settingNumberFormat ??= new Intl.NumberFormat(language, { maximumFractionDigits: 12 });
+      return settingNumberFormat.format(value);
+    }
     return value;
   };
 

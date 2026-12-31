@@ -377,17 +377,29 @@
     const search = $('[data-rule-search]', node);
     const picker = $('[data-rule-picker]', node);
     const list = $('[data-rule-list]', node);
+    // Keep this index local to the authorized settings snapshot. The enabled
+    // audience and chosen rules can change without reformatting every result.
+    const choices = rules.map((rule, index) => ({
+      group: rule.group,
+      terms: [rule.name, rule.key, rule.group, rule.description].join(' ').toLowerCase(),
+      button: `<button type="button" class="secondary compact-button" data-pick-rule="${index}">+ ${escapeHtml(rule.name)} · ${escapeHtml(settingValue(rule, rule.value))}<code>${escapeHtml(rule.key)}</code></button>`
+    }));
+    let lastResults;
     const refresh = () => {
       const selected = new Set($$('[data-rule]', list).map(row => Number(row.dataset.rule)));
       const query = search.value.toLowerCase().trim();
       const groups = new Map();
-      rules.forEach((rule, index) => {
-        if (selected.has(index) || ![rule.name, rule.key, rule.group, rule.description].join(' ').toLowerCase().includes(query)) return;
-        if (!groups.has(rule.group)) groups.set(rule.group, []);
-        groups.get(rule.group).push(`<button type="button" class="secondary compact-button" data-pick-rule="${index}">+ ${escapeHtml(rule.name)} · ${escapeHtml(settingValue(rule, rule.value))}<code>${escapeHtml(rule.key)}</code></button>`);
+      choices.forEach(({ group, terms, button }, index) => {
+        if (selected.has(index) || !terms.includes(query)) return;
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(button);
       });
-      picker.innerHTML = selected.size >= 32 ? escapeHtml(t('configuration.timed.rules_hint')) :
+      const results = selected.size >= 32 ? escapeHtml(t('configuration.timed.rules_hint')) :
         [...groups].map(([group, buttons]) => `<details${query ? ' open' : ''}><summary>${escapeHtml(group)} (${buttons.length})</summary>${buttons.join('')}</details>`).join('') || escapeHtml(t('configuration.settings.no_matches'));
+      if (results !== lastResults) {
+        picker.innerHTML = results;
+        lastResults = results;
+      }
     };
     search.addEventListener('input', refresh);
     search.addEventListener('keydown', event => {
