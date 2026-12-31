@@ -87,6 +87,25 @@ test('game effects respect motion changes, pulse limits and non-colour cues', as
     const exposed = frames.filter(([,opacity]) => opacity < .5);
     return duration * (exposed.at(-1)[0] - exposed[0][0]);
   };
+  const rack = tracks.find(track => track.name === 'launcher-row');
+  const salvo = tracks.find(track => track.name === 'ignition');
+  assert.equal(rack.duration, 3 * salvo.duration);
+  assert.equal(salvo.frames.filter(([,opacity]) => opacity === 1).length, 4);
+  const rows = await page.js(`(() => {
+    const launcher = document.querySelector('[data-art="rocket_launcher"]');
+    const move = launcher.getAnimations({subtree:true}).find(a => a.animationName === 'launcher-row');
+    const rows = [0,1,2].map(row => {
+      move.currentTime = move.effect.getTiming().delay + move.effect.getTiming().duration * (row + .25) / 3;
+      return getComputedStyle(launcher,'::before').translate;
+    });
+    move.currentTime = 0;
+    return rows;
+  })()`);
+  assert.equal(new Set(rows).size,3);
+  assert.ok(burst('gauss-shot') >= 240);
+  for (const name of ['gauss-charge','gauss-pressure','capacitor']) {
+    assert.equal(tracks.find(track => track.name === name).duration, tracks.find(track => track.name === 'gauss-shot').duration);
+  }
   assert.ok(burst('laser-shot') < 250);
   assert.ok(burst('heavy-shot') > 1200);
   assert.ok(burst('ion-shot') >= 950);

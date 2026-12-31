@@ -391,7 +391,7 @@
   72% { opacity: .1; }
   85% { opacity: .16; }
 }
-.art[data-art="rocket_launcher"] { --light-at: 19.3% 21.1%; --lamp: var(--sun-bright); }
+.art[data-art="rocket_launcher"] { --light-at: 13.5% 21.7%; --lamp: var(--sun-bright); }
 .art[data-art="gauss_cannon"] { --light-at: 77% 20%; --lamp: var(--sun-bright); }
 .art[data-art="small_shield_dome"] { --light-at: 74% 17.85%; }
 .art[data-art="large_shield_dome"] { --light-at: 70.9% 14.6%; }
@@ -623,30 +623,38 @@
 @keyframes starlight { 0%, 75% { opacity: .18; } 40%, 100% { opacity: .82; } }
 @keyframes beacon-fade { 0%, 32%, 100% { opacity: .08; } 16% { opacity: .8; } }
 
-/* The middle row of the square launcher is visible in both views. The
+/* Use the square launcher coordinates in both views. The
    3:2 crop with 20% alignment removes 10% of the card height at the top. */
 .order-card.facility > .art[data-art="rocket_launcher"] img { object-position: 50% 20%; }
 .order-card.facility > .art[data-art="rocket_launcher"] { --trace-inset: -10% 0 -40%; }
 :root[data-motion="full"] .art[data-art="rocket_launcher"]::before {
   transform-origin: var(--light-at);
   background:
-    radial-gradient(ellipse 2.4% 2.8% at var(--light-at), var(--fx-core-1) 12%, var(--fx-core-5) 40%, var(--fx-fire-6) 72%, transparent),
-    radial-gradient(ellipse 1.8% 3.6% at 19.4% 18.5%, var(--fx-fire-11), transparent),
-    radial-gradient(ellipse 6% 6% at var(--light-at), var(--fx-fire-4), transparent);
-  animation: ignition 7.5s ease-out -1s infinite;
+    radial-gradient(ellipse 2.8% 3.2% at var(--light-at), white 22%, var(--fx-core-5) 48%, var(--fx-fire-6) 72%, transparent),
+    radial-gradient(ellipse 2% 5% at 13.5% 18.4%, var(--fx-core-1), var(--fx-fire-11) 46%, transparent),
+    radial-gradient(ellipse 7% 7% at var(--light-at), var(--fx-fire-4), transparent);
+  animation: ignition 7.5s ease-out -1s infinite, launcher-row 22.5s steps(1,end) -1s infinite;
 }
-/* Move only in darkness. Each hot core stays on its own tube as the
-   exhaust briefly extends towards the upper left. */
+/* Translate the rack offset independently of each tube's local plume.
+   The row changes only during the dark interval between salvos. */
+@keyframes launcher-row {
+  0% { translate: 2% -6.6%; }
+  33.333% { translate: 0 0; }
+  66.667%, 100% { translate: -1.6% 6.7%; }
+}
 @keyframes ignition {
   0%, 19% { opacity: 0; transform: rotate(-42deg) scale(.5); }
-  21% { opacity: .94; transform: rotate(-42deg) scale(1); }
+  21% { opacity: 1; transform: rotate(-42deg); }
   25% { opacity: 0; transform: rotate(-42deg) scale(1.14, 1.55); }
-  26% { opacity: 0; transform: translate(6.5%, -1%) rotate(-42deg) scale(.5); }
-  28% { opacity: .9; transform: translate(6.5%, -1%) rotate(-42deg) scale(1); }
-  32% { opacity: 0; transform: translate(6.5%, -1%) rotate(-42deg) scale(1.14, 1.55); }
-  33% { opacity: 0; transform: translate(13.3%, -1.8%) rotate(-42deg) scale(.5); }
-  35% { opacity: .96; transform: translate(13.3%, -1.8%) rotate(-42deg) scale(1); }
-  39%, 100% { opacity: 0; transform: translate(13.3%, -1.8%) rotate(-42deg) scale(1.14, 1.55); }
+  26% { opacity: 0; transform: translate(6%, -.7%) rotate(-42deg) scale(.5); }
+  28% { opacity: 1; transform: translate(6%, -.7%) rotate(-42deg); }
+  32% { opacity: 0; transform: translate(6%, -.7%) rotate(-42deg) scale(1.14, 1.55); }
+  33% { opacity: 0; transform: translate(12.3%, -1.4%) rotate(-42deg) scale(.5); }
+  35% { opacity: 1; transform: translate(12.3%, -1.4%) rotate(-42deg); }
+  39% { opacity: 0; transform: translate(12.3%, -1.4%) rotate(-42deg) scale(1.14, 1.55); }
+  40% { opacity: 0; transform: translate(19%, -2.2%) rotate(-42deg) scale(.5); }
+  42% { opacity: 1; transform: translate(19%, -2.2%) rotate(-42deg); }
+  46%, 100% { opacity: 0; transform: translate(19%, -2.2%) rotate(-42deg) scale(1.14, 1.55); }
 }
 
 /* The rings spread along the tangent of the dome, compressed across its
@@ -684,12 +692,34 @@
   61%, 100% { opacity: 0; transform: translate(10.2%, 22.2%) rotate(74deg) scale(1.65); }
 }
 :root[data-motion="full"] .art[data-art="gauss_cannon"]::before {
-  --trace-origin: 77% 20%;
-  --trace: radial-gradient(ellipse 9% 12% at 77% 20%, white 24%, var(--lamp) 54%, transparent),
-    radial-gradient(ellipse 13% 10% at 84% 15%, white 5%, var(--lamp) 40%, transparent),
-    radial-gradient(ellipse 7% 6% at 90% 10%, var(--lamp), transparent),
-    radial-gradient(ellipse 24% 31% at 74% 21%, color-mix(in srgb,var(--lamp) 55%,transparent), transparent);
+  --trace-origin: var(--light-at);
+  --trace: radial-gradient(ellipse 8% 13% at 77% 20%, white 32%, var(--lamp) 65%, transparent),
+    radial-gradient(ellipse 12% 11% at 85% 15%, white 16%, var(--lamp) 44%, transparent),
+    radial-gradient(ellipse 7% 8% at 91% 8%, var(--lamp), transparent),
+    radial-gradient(ellipse 30% 42% at 72% 25%, color-mix(in srgb,var(--lamp) 58%,transparent), transparent);
   animation: capacitor 8s linear infinite;
+}
+/* Heat builds inside the bore. The idle exposure takes it away on discharge. */
+:root[data-motion="full"] .art[data-art="gauss_cannon"][data-effects-ready] .rest-frame::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; mix-blend-mode: screen;
+  background: radial-gradient(ellipse 5.7% 12% at var(--light-at), var(--lamp), var(--fx-fire-6) 56%, transparent);
+  animation: gauss-charge 8s ease-in infinite;
+}
+:root[data-motion="full"] .art[data-art="gauss_cannon"][data-effects-ready]::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  box-shadow: none; mix-blend-mode: screen; transform-origin: var(--light-at);
+  background: radial-gradient(ellipse 12% 24% at var(--light-at), transparent 68%,
+    color-mix(in srgb, var(--lamp) 28%, transparent) 82%, white 87%, transparent 92%);
+  animation: gauss-pressure 8s ease-out infinite;
+}
+@keyframes gauss-charge {
+  0%, 45%, 63%, 100% { opacity: 0; }
+  62% { opacity: .9; }
+}
+@keyframes gauss-pressure {
+  0%, 62.4% { opacity: 0; transform: scale(.5); }
+  63.3% { opacity: .52; transform: translate(3%, -2%) scale(.91); }
+  68%, 100% { opacity: 0; transform: translate(11%, -8%) scale(1.85); }
 }
 /* Local motion uses the same building geometry in both exposures. */
 .art[data-art="deuterium_tank"] {
@@ -848,13 +878,13 @@
   mask-image:linear-gradient(90deg,transparent 54%,black 59%);
   animation: laser-pulse 6s linear infinite;
 }
-@keyframes gauss-shot { 0%, 62%, 68%, 100% { opacity:1; } 62.4%, 64% { opacity:0; } }
+@keyframes gauss-shot { 0%, 62%, 71%, 100% { opacity:1; } 62.4%, 65.5% { opacity:0; } }
 @keyframes capacitor {
   0%, 61%, 100% { opacity:0; transform:scale(.38); }
-  62.4% { opacity:1; transform:scale(.89); }
-  63.4% { opacity:.88; transform:scale(1.33); }
-  65% { opacity:.32; transform:scale(1.48); }
-  69% { opacity:0; transform:scale(1.62); }
+  62.4% { opacity:1; transform:scale(1.08); }
+  63.4% { opacity:.92; transform:scale(1.38); }
+  66% { opacity:.43; transform:scale(1.18); }
+  73% { opacity:0; transform:scale(.64); }
 }
 @keyframes laser-shot { 0%, 26%, 31.5%, 100% { opacity:1; } 26.6%, 29.5% { opacity:0; } }
 @keyframes laser-pulse {
