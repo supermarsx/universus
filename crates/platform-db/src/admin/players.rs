@@ -290,6 +290,22 @@ impl Database {
                 .filter(|text| !text.is_empty())
                 .map(str::to_string)
         };
+        // A pasted #ID is exact. Plain digits still find names containing those digits.
+        let mut term = given(&filter.search);
+        let exact = term
+            .as_deref()
+            .and_then(|s| s.strip_prefix('#'))
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<i32>().ok());
+        if exact.is_some() {
+            term = None;
+        } else if let Some(name) = term
+            .as_deref()
+            .and_then(|s| s.strip_prefix('@'))
+            .filter(|s| !s.is_empty())
+        {
+            term = Some(name.to_string());
+        }
         let sort = filter.sort.as_deref().unwrap_or("id");
         let sql = player_page(sort, filter.descending)?;
         let client = self.pool.get().await?;
@@ -298,8 +314,8 @@ impl Database {
                 &sql,
                 &[
                     &universes_of(scope),
-                    &None::<i32>,
-                    &given(&filter.search),
+                    &exact,
+                    &term,
                     &given(&filter.email),
                     &filter.banned,
                     &filter.after_id,

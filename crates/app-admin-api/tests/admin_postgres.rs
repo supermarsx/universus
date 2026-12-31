@@ -1153,6 +1153,17 @@ async fn player_search_filters_universe_totals_and_cursors_by_permission() {
     assert_eq!(first["total"], 2);
     assert_eq!(first["players"][0]["username"], "Pilot2");
     let cursor = first["players"][0]["id"].as_i64().unwrap();
+    let exact = format!("/api/admin/users?search=%23{cursor}&count=true");
+    assert_eq!(site.read(&exact, &scoped).await["total"], 1);
+    assert_eq!(
+        site.read(&format!("{exact}&universeId=2"), &boss).await["total"],
+        0
+    );
+    assert_eq!(
+        site.read("/api/admin/users?search=%40Pilot&count=true", &scoped)
+            .await["total"],
+        3
+    );
     let next = site
         .read(&format!("{query}&universeId=1&afterId={cursor}"), &scoped)
         .await;

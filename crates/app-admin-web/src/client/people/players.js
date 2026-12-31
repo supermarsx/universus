@@ -89,11 +89,11 @@
     return row.leaderboardHidden === false ? say('people.ranking.unranked') : nothing;
   }
 
-  function playerColumns(several) {
+  function playerColumns(several, names = new Map()) {
     return [
-      ['username', t('people.name'), row => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}${row.isBot ? ' ' + statusChip(t('people.bot')) : ''}${playerPresence(row)}</div></div>`],
+      ['username', t('people.name'), row => `<div class="player-identity">${several ? `<input type="checkbox" class="pick" data-pick="${Number(row.id)}" data-player-key="${escapeHtml(playerKey(row))}" aria-label="${escapeHtml(t('people.several.pick', { name: row.username }))}">` : ''}<div>${player(row.id, row.username, row.shardId)}${row.isBot ? ' ' + statusChip(t('people.bot')) : ''}${playerPresence(row)}<small class="row-note">#${Number(row.id)}</small></div></div>`],
       ['leaderboard', t('people.leaderboard'), playerRanking],
-      ['universe', t('people.universe'), row => String(Number(row.universeId))],
+      ['universe', t('people.universe'), row => escapeHtml(names.get(String(row.universeId)) || '#' + Number(row.universeId))],
       ['score', t('people.score'), row => formatNumber(row.totalScore)],
       ['alliance', t('people.alliance'), row => row.allianceTag ? written(row.allianceTag) : nothing],
       ['registered', t('people.registered'), row => time(row.registeredAtUnix)],
@@ -167,14 +167,19 @@
     }
     const several = can('user:ban') || can('user:warn');
     root.innerHTML = `${missingShards(places.unavailableShards || [])}<form class="panel player-filters search" role="search" aria-label="${say('people.list')}" method="post" novalidate>
-        ${control({ name: 'search', type: 'search', label: t('people.search.name'), value: before.search || '', attributes: 'maxlength="60" autocomplete="off" enterkeyhint="search" spellcheck="false" autocapitalize="none"' })}
-        ${can('user:personal') ? control({ name: 'email', label: t('people.search.email'), type: 'text', value: before.email || '', attributes: 'maxlength="254" inputmode="email" autocomplete="off" spellcheck="false" autocapitalize="none"' }) : ''}
+        ${control({ name: 'search', type: 'search', label: t('people.search.name'), value: before.search || '', attributes: `placeholder="${say('people.search.example')}" maxlength="60" autocomplete="off" enterkeyhint="search" spellcheck="false" autocapitalize="none"` })}
         ${control({ name: 'universeId', label: t('people.universe'), value: before.universeId || '', options: [['', t('people.search.all')], ...choices] })}
+        <div class="player-filter-actions"><button type="submit">${say('people.search')}</button>
+          <button type="button" class="secondary" data-clear-search>${say('people.search.clear')}</button></div>
+        <details class="player-more"${before.email || before.bot || before.banned || before.inactivity ? ' open' : ''}>
+          <summary>${say('people.search.filters')}<span data-filter-count></span></summary>
+          <div class="player-options">
+        ${can('user:personal') ? control({ name: 'email', label: t('people.search.email'), type: 'text', value: before.email || '', attributes: 'maxlength="254" inputmode="email" autocomplete="off" spellcheck="false" autocapitalize="none"' }) : ''}
         ${control({ name: 'bot', label: t('people.account_kind'), value: before.bot || '', options: [['', t('people.search.all')], ['false', t('people.human')], ['true', t('people.bot')]] })}
         ${control({ name: 'banned', label: t('people.search.state'), value: before.banned || '', options: [['', t('people.search.all')], ['true', t('people.search.banned')], ['false', t('people.search.not_banned')]] })}
         ${can('user:personal') ? control({ name: 'inactivity', label: t('people.inactivity'), value: before.inactivity || '', options: [['', t('people.search.all')], ...inactivityOptions()] }) : ''}
-        <div class="player-filter-actions"><button type="submit">${say('people.search')}</button>
-          <button type="button" class="secondary" data-clear-search>${say('people.search.clear')}</button></div>
+          </div>
+        </details>
       </form><section class="panel player-results"><div data-list></div><div class="several" data-several hidden></div></section>`;
     const form = $('form', root);
     const list = $('[data-list]', root);
@@ -194,7 +199,7 @@
       bar.hidden = !chosen.size;
       bar.innerHTML = chosen.size ? `<strong role="status">${say('people.several.chosen', { count: chosen.size })}</strong>${button('none', t('people.several.none'))}<div class="row-actions">${can('user:warn') ? button('warn', t('people.warn')) : ''}${can('user:ban') ? button('block', t('people.ban'), { tone: 'danger' }) : ''}</div>` : '';
     };
-    const columns = playerColumns(several);
+    const columns = playerColumns(several, new Map(choices));
     let sort = columns.some(([key]) => key === before.sort) ? before.sort : 'leaderboard';
     let direction = before.direction === 'desc' ? 'desc' : 'asc';
     let revision = 0;
@@ -203,13 +208,30 @@
       const row = visible.find(item => item.id === Number(pressed.dataset.id) && (item.shardId || undefined) === pressed.dataset.value);
       if (row?.canViewGame) return viewGame(row);
     } });
-    async function show(keep = false) {
+    async function show(keep = false, preserve = false) {
       const turn = ++revision;
       const active = () => turn === revision && list.isConnected;
       if (!keep) applied = { universeId: form.elements.universeId.value, search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', bot: form.elements.bot.value, banned: form.elements.banned.value, inactivity: form.elements.inactivity?.value || '' };
       const filter = { ...applied, sort, direction };
       window.history.replaceState({ ...window.history.state, players: filter }, '');
       const read = playerSearch(filter, worlds);
+      // Keep the old table in place while a new query is in flight. Its
+      // accounts must not be selectable under the new filter.
+      let firstPage;
+      if (preserve) {
+        try {
+          firstPage = await read(0);
+        } catch (error) {
+          if (!active()) return;
+          list.inert = false;
+          list.removeAttribute('aria-busy');
+          return failure(list, error, apply);
+        }
+        if (!active()) return;
+      }
+      list.inert = false;
+      list.removeAttribute('aria-busy');
+      visible = [];
       const heading = columns.map(([key, label]) => {
         const order = sort !== key ? 'none' : direction === 'asc' ? 'ascending' : 'descending';
         return `<th scope="col" aria-sort="${order}"><button type="button" class="link-button" data-sort="${key}">${escapeHtml(label)} <span aria-hidden="true">${order === 'none' ? '↕' : direction === 'asc' ? '↑' : '↓'}</span></button></th>`;
@@ -266,13 +288,17 @@
         pane.setAttribute('aria-busy', 'true');
         loading(status, t('people.list'));
         try {
-          const { rows, more, missing, total } = await read(number);
+          const { rows, more, missing, total } = firstPage ?? await read(number);
+          firstPage = null;
           if (!active()) return;
           status.replaceChildren();
           finish(status);
           $('[data-missing]', list).innerHTML = missingShards(missing);
           if (!rows.length) {
-            if (!batches.length) status.textContent = t('people.none');
+            if (!batches.length) {
+              status.textContent = t('people.none') + ' ' + t('people.search.retry');
+              if (!missing.length) $('[data-range]', list).textContent = t('people.page.visible', { count: '0' });
+            }
             if (!back) next.hidden = true;
             if (batches.length && !back) batches.at(-1).more = false;
             return;
@@ -329,13 +355,37 @@
       }, { passive: true });
       await load(false);
     }
-    function apply() {
+    let timer;
+    function filterCount() {
+      const count = $$('input,select', $('.player-more', form)).filter(field => field.value.trim()).length;
+      $('[data-filter-count]', form).textContent = count ? ' (' + count + ')' : '';
+    }
+    function changing() {
+      clearTimeout(timer);
+      revision++;
       chosen.clear();
       drawBar();
-      return show();
+      filterCount();
+      list.inert = true;
+      list.setAttribute('aria-busy', 'true');
     }
+    function apply() {
+      if (!form.isConnected) return;
+      changing();
+      return show(false, true);
+    }
+    function schedule(event) {
+      if (event.isComposing) return;
+      changing();
+      timer = setTimeout(apply, 300);
+    }
+    filterCount();
     form.addEventListener('submit', event => { event.preventDefault(); apply(); });
-    form.elements.universeId.addEventListener('change', apply);
+    for (const field of $$('select', form)) field.addEventListener('change', apply);
+    form.elements.search.addEventListener('input', schedule);
+    form.elements.search.addEventListener('compositionend', schedule);
+    // Exact email lookup is explicit so incomplete addresses aren't sent on each keystroke.
+    form.elements.email?.addEventListener('change', apply);
     $('[data-clear-search]', form).addEventListener('click', () => {
       $$('input,select', form).forEach(field => { field.value = ''; });
       sort = 'leaderboard';

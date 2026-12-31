@@ -33,6 +33,8 @@ test('universe narrows search, counts and subsequent pages, preserving staff tar
       if (path === '/api/admin/places') return {universes:[{id:1,name:'First',shardId:'a'},{id:2,name:'Second <img>',shardId:'b'}]};
       const q = Object.fromEntries(new URL(path, 'https://test.invalid').searchParams);
       calls.push({q,...options.headers});
+      if (q.search === 'slow') await new Promise(resolve => { window.completeSlow = resolve; });
+      if (q.search === 'absent') return {players:[],total:0,unavailableShards:[]};
       const limit = q.afterId ? 2 : 51;
       const players = Array.from({length:limit}, (_,i) => {
         const id = i + Number(q.afterId || 0) + 1;
@@ -70,6 +72,26 @@ test('universe narrows search, counts and subsequent pages, preserving staff tar
   await page.js('draw()');
   assert.equal(await page.js('calls.at(-1).q.sort'), 'username');
   assert.equal(await page.js('calls.at(-1).q.universeId'), '2');
+  assert.equal(await page.js('document.querySelector("tbody td:nth-child(3)").textContent'), 'Second <img> (#2)');
+  assert.equal(await page.js('document.querySelector("tbody img")'), null);
+  await page.js(`(() => {window.typeTerm = term => {
+    const field = document.querySelector('[name=search]');
+    field.focus();
+    field.value = term;
+    field.dispatchEvent(new Event('input'));
+  }; window.startCount = calls.length; typeTerm('s'); typeTerm('sl'); typeTerm('slow');})()`);
+  await page.until('!!window.completeSlow');
+  assert.equal(await page.js('calls.length - startCount'), 1);
+  assert.equal(await page.js('document.querySelector("[data-list]").inert'), true);
+  await page.js("typeTerm('absent')");
+  await page.until('document.querySelector("[data-load]").textContent.includes("No player matches")');
+  await page.js('completeSlow()');
+  assert.equal(await page.js('document.querySelectorAll("tbody tr").length'), 0);
+  assert.equal(await page.js('document.activeElement.name'), 'search');
+  assert.equal(await page.js('document.querySelector("[data-list]").inert'), false);
+  await page.js(`(() => {const bot = document.querySelector('[name=bot]');bot.value = 'true';bot.dispatchEvent(new Event('change'));})()`);
+  assert.equal(await page.js('calls.at(-1).q.bot'), 'true');
+  assert.equal(await page.js('document.querySelector("[data-filter-count]").textContent.trim()'), '(1)');
   await page.js('window.partial = true');
   await page.click('[data-clear-search]');
   assert.equal(await page.js('calls.at(-1).q.universeId'), undefined);
