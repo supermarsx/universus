@@ -2,7 +2,8 @@
 //! response outlive eviction without copying a full image under the lock.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+use tokio::sync::OnceCell;
 
 use axum::body::Bytes;
 
@@ -18,8 +19,15 @@ pub(super) struct Variant {
 #[derive(Clone)]
 pub(super) struct Cache(Arc<Mutex<Entries>>);
 
+// Only requests already waiting on a miss share a stand-in or failure.
+// Weak references allow a cancelled request to release its work immediately.
+pub(super) type Picture = Option<(Bytes, &'static str)>;
+type Flight = OnceCell<Picture>;
+const MAX_PENDING: usize = 256;
+
 #[derive(Default)]
 struct Entries {
+    pending: HashMap<Variant, Weak<Flight>>,
     budget: usize,
     used: usize,
     clock: u64,
@@ -46,6 +54,59 @@ impl Cache {
         entries.by_age.remove(&previous);
         entries.touch(key, bytes.clone());
         Some(bytes)
+    }
+
+    pub(super) async fn load<F>(&self, key: &Variant, read: F) -> Picture
+    where
+        F: std::future::Future<Output = Picture>,
+    {
+        if let Some(bytes) = self.get(key) {
+            return Some((bytes, "own"));
+        }
+        let Some(flight) = self.flight(key) else {
+            return read.await;
+        };
+        let result = flight
+            .get_or_init(|| async {
+                // Another request may have finished between the miss and joining.
+                if let Some(bytes) = self.get(key) {
+                    return Some((bytes, "own"));
+                }
+                read.await
+            })
+            .await
+            .clone();
+        if let Ok(mut entries) = self.0.lock() {
+            if entries
+                .pending
+                .get(key)
+                .is_some_and(|weak| weak.as_ptr() == Arc::as_ptr(&flight))
+            {
+                entries.pending.remove(key);
+            }
+        }
+        result
+    }
+
+    fn flight(&self, key: &Variant) -> Option<Arc<Flight>> {
+        let mut entries = self.0.lock().ok()?;
+        if entries.budget == 0 {
+            return None;
+        }
+        if let Some(flight) = entries.pending.get(key).and_then(Weak::upgrade) {
+            return Some(flight);
+        }
+        if entries.pending.len() >= MAX_PENDING {
+            entries
+                .pending
+                .retain(|_, flight| flight.strong_count() > 0);
+            if entries.pending.len() >= MAX_PENDING {
+                return None;
+            }
+        }
+        let flight = Arc::new(OnceCell::new());
+        entries.pending.insert(key.clone(), Arc::downgrade(&flight));
+        Some(flight)
     }
 
     pub(super) fn insert(&self, key: &Variant, data: Bytes) {
@@ -98,6 +159,28 @@ mod tests {
             name: name.into(),
             webp: true,
         }
+    }
+
+    #[tokio::test]
+    async fn concurrent_misses_share_one_read_and_never_pin_a_placeholder() {
+        let cache = Cache::new(MIB);
+        let key = image("pending");
+        let reads = std::cell::Cell::new(0);
+        let fetch = || {
+            cache.load(&key, async {
+                reads.set(reads.get() + 1);
+                tokio::task::yield_now().await;
+                Some((Bytes::from_static(b"preview"), "base"))
+            })
+        };
+        let (one, two, three) = tokio::join!(fetch(), fetch(), fetch());
+        assert_eq!(one, two);
+        assert_eq!(two, three);
+        assert_eq!(reads.get(), 1);
+        assert!(cache.get(&key).is_none());
+        assert!(cache.0.lock().unwrap().pending.is_empty());
+        assert_eq!(fetch().await, one);
+        assert_eq!(reads.get(), 2);
     }
 
     #[test]

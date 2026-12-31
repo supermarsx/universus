@@ -592,34 +592,34 @@ async fn picture_handler(
         name: name.into(),
         webp: takes_webp(&headers),
     };
-    if let Some(bytes) = cache.get(&variant) {
-        return reply(bytes, "own", variant.webp);
-    }
-    let pictures = Pictures::new(&accounts, &database);
-    let key = key_of(version, &spec);
-    let stored = match pictures.stored(&key).await {
-        Ok(stored) => stored,
-        Err(error) => {
-            // The stand-in says honestly what it is, and is not kept.
-            tracing::warn!(%error, "pictures are unavailable");
-            return picture(base_picture(&spec).to_vec(), "base", &variant, &cache).await;
+    let read = async {
+        let pictures = Pictures::new(&accounts, &database);
+        let key = key_of(version, &spec);
+        let stored = match pictures.stored(&key).await {
+            Ok(stored) => stored,
+            Err(error) => {
+                // The stand-in says honestly what it is, and is not kept.
+                tracing::warn!(%error, "pictures are unavailable");
+                return picture(base_picture(&spec).to_vec(), "base", &variant, &cache).await;
+            }
+        };
+        if let Some(platform_db::StoredPicture {
+            exact: true,
+            content,
+        }) = stored
+        {
+            return picture(content, "own", &variant, &cache).await;
+        }
+        // Nobody draws for an older renderer any more.
+        if version == GLOBE_RENDERER_VERSION as u16 {
+            pictures.order(&[key], priority_of(spec.kind)).await;
+        }
+        match stored {
+            Some(earlier) => picture(earlier.content, "earlier", &variant, &cache).await,
+            None => picture(base_picture(&spec).to_vec(), "base", &variant, &cache).await,
         }
     };
-    if let Some(platform_db::StoredPicture {
-        exact: true,
-        content,
-    }) = stored
-    {
-        return picture(content, "own", &variant, &cache).await;
-    }
-    // Nobody draws for an older renderer any more.
-    if version == GLOBE_RENDERER_VERSION as u16 {
-        pictures.order(&[key], priority_of(spec.kind)).await;
-    }
-    match stored {
-        Some(earlier) => picture(earlier.content, "earlier", &variant, &cache).await,
-        None => picture(base_picture(&spec).to_vec(), "base", &variant, &cache).await,
-    }
+    picture_response(cache.load(&variant, read).await, variant.webp)
 }
 
 impl Pictures {
@@ -641,7 +641,7 @@ async fn picture(
     source: &'static str,
     variant: &cache::Variant,
     cache: &cache::Cache,
-) -> Response {
+) -> cache::Picture {
     let bytes = if variant.webp {
         webp
     } else {
@@ -649,7 +649,7 @@ async fn picture(
             Ok(png) => png,
             Err(error) => {
                 tracing::error!(%error, "a stored picture could not be converted");
-                return service_unavailable("The picture is unavailable");
+                return None;
             }
         }
     };
@@ -657,7 +657,14 @@ async fn picture(
     if source == "own" {
         cache.insert(variant, bytes.clone());
     }
-    reply(bytes, source, variant.webp)
+    Some((bytes, source))
+}
+
+fn picture_response(image: cache::Picture, webp: bool) -> Response {
+    match image {
+        Some((bytes, source)) => reply(bytes, source, webp),
+        None => service_unavailable("The picture is unavailable"),
+    }
 }
 
 fn reply(bytes: Bytes, source: &'static str, webp: bool) -> Response {
@@ -889,7 +896,7 @@ mod tests {
             webp: false,
         };
         for source in ["earlier", "base"] {
-            let fallback = picture(vec![1], source, &webp, &cache).await;
+            let fallback = picture_response(picture(vec![1], source, &webp, &cache).await, true);
             assert_eq!(fallback.headers()[header::CACHE_CONTROL], DO_NOT_KEEP);
             assert!(cache.get(&webp).is_none());
         }
@@ -904,7 +911,7 @@ mod tests {
         assert_eq!(hit.headers()[header::CONTENT_TYPE], "image/webp");
         assert_eq!(hyper::body::to_bytes(hit.into_body()).await.unwrap(), data);
         assert!(cache.get(&png).is_none());
-        let failed = picture(vec![1], "own", &png, &cache).await;
+        let failed = picture_response(picture(vec![1], "own", &png, &cache).await, false);
         assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(cache.get(&png).is_none());
         let _ = picture(data.to_vec(), "own", &png, &cache).await;

@@ -305,7 +305,9 @@ A picture is known by everything that can change its pixels: renderer version, i
 
 **Gateway memory.** Set `PLANET_IMAGE_CACHE_MIB` on each API gateway to budget the in-memory cache of finished planet and moon images. The default is 64 MiB per replica. Use an integer from 0 to 1024 and restart the gateway to apply a change. Zero disables caching. An invalid value also disables it and logs a warning. Allow extra memory for up to 8,192 index entries and in-flight responses.
 
-The gateway verifies each address before looking up its WebP or PNG variant. A hit skips the database read and PNG conversion. The least recently used images leave first when either limit is reached. Oversized pictures, temporary stand-ins, errors, player data and the pending-image API stay out of the cache. Newly rendered pictures replace stand-ins on the next request. Changes to the renderer version, construction stage or other picture inputs produce a new address immediately.
+The gateway verifies each address before looking up its WebP or PNG variant. A hit skips the database read and PNG conversion. With caching enabled, simultaneous requests for the same missing variant share one read and conversion. Each gateway tracks up to 256 such loads. Additional distinct variants load independently.
+
+The least recently used images leave first when either limit is reached. Oversized pictures, temporary stand-ins, errors, player data and the pending-image API stay out of the cache. Newly rendered pictures replace stand-ins on the next request. Changes to the renderer version, construction stage or other picture inputs produce a new address immediately.
 
 The stand-ins are part of the gateway program (`crates/app-api-gateway/planet_base`), and the drifting clouds part of the player site. Redraw them after any change of the renderer. `PLANET_WORKER_THREADS` limits the threads:
 
