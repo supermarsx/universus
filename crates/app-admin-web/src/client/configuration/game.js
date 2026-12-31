@@ -2118,8 +2118,12 @@
     const filter = { universeId: '', state: '' };
     const selected = new Map();
     const list = $('[data-list]', root);
-    const both = () => Promise.all([overview(), bots()]);
-    const overview = () => loadPanel($('[data-overview]', root), () => staffApi('/api/admin/bots/overview'), ({ enabled, universes }, seen) => {
+    const both = () => {
+      const snapshot = { revision: readRevision() };
+      return Promise.all([overview(snapshot), bots(snapshot)]);
+    };
+    const summary = (snapshot = {}) => snapshot.overview ??= staffApi('/api/admin/bots/overview');
+    const overview = snapshot => loadPanel($('[data-overview]', root), summary, ({ enabled, universes }, seen) => {
       const target = $('[data-overview]', root);
       const nameOf = (id) => universes.find((universe) => String(universe.universeId) === id).name;
       target.innerHTML = section(t('configuration.bots.universes'), `${enabled ? '' : `<p class="callout">${escapeHtml(t('configuration.bots.off'))}</p>`}${dataTable({
@@ -2170,18 +2174,19 @@
           request: () => ({ path: '/api/admin/bots/remove', body: { universeId: Number(id) } })
         }, t('configuration.bots.removing'))
       });
-    });
-    const bots = () => {
+    }, {}, snapshot);
+    const bots = snapshot => {
       const query = new URLSearchParams();
       if (filter.universeId) query.set('universeId', filter.universeId);
       if (filter.state) query.set('state', filter.state);
       let number = 0;
       let page = null;
-      const read = async () => {
-        const [{ shards }, { universes, enabled }] = await Promise.all([readPlaces(), staffApi('/api/admin/bots/overview')]);
+      const readRows = async () => {
+        if (page) return page(number);
+        const { shards } = await readPlaces();
         // Bots of universes that somebody may not see are left out of a page,
         // so only the answer of each shard says whether there are more.
-        page ||= shardPages({
+        page = shardPages({
           size: 50,
           names: shards.length > 1 ? shards.map(({ shardId }) => shardId) : [undefined],
           load: async ({ from, limit, headers }) => {
@@ -2191,11 +2196,22 @@
             return { rows: answer.bots, next: answer.nextAfter ?? null };
           }
         });
-        return { ...await page(number), universes, enabled };
+        return page(number);
       };
-      const show = () => loadPanel(list, read, ({ rows: found, more, universes, enabled }, seen) => {
+      const read = async shared => {
+        // A retry must not race a page still advancing its shard cursors or
+        // reuse a page from an earlier revision after the overview failed.
+        const [rows, info] = await Promise.allSettled([readRows(), summary(shared)]);
+        if (rows.status === 'rejected' || info.status === 'rejected') {
+          page = null;
+          throw rows.status === 'rejected' ? rows.reason : info.reason;
+        }
+        const { universes, enabled } = info.value;
+        return { ...rows.value, universes, enabled };
+      };
+      const show = shared => loadPanel(list, read, ({ rows: found, more, universes, enabled }, seen) => {
         const paused = bot => enabled === false || universes.some(one => one.universeId === bot.universeId && one.paused);
-        const reload = bots;
+        const reload = () => bots();
         for (const bot of found) {
           if (!manageableBot(bot)) selected.delete(botKey(bot));
           else if (selected.has(botKey(bot))) selected.set(botKey(bot), bot);
@@ -2247,8 +2263,8 @@
           },
           ...botRowActions(find, seen, reload, both)
         });
-      });
-      return show();
+      }, {}, shared);
+      return show(snapshot);
     };
     finish(root);
     return both();

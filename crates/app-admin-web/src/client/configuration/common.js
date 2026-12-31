@@ -532,7 +532,9 @@
    * Loads a panel: what it reads, then what it shows. Every load starts with
    * the revision, so changes made from it can be told from later ones.
    */
-  async function loadPanel(target, read, show, headers = {}) {
+  async function loadPanel(target, read, show, headers = {}, shared) {
+    // Paired panels may share one revision and its subsequent reads. A retry
+    // deliberately starts a new revision and never reuses a failed snapshot.
     const again = () => loadPanel(target, read, show, headers);
     // `loading` keeps what forms say as a notice. "Saving" is over by then.
     $$('form:has([data-pending="true"]) .form-feedback', target).forEach((node) => { node.textContent = ''; });
@@ -540,8 +542,8 @@
     let data;
     let seen;
     try {
-      seen = await readRevision(headers);
-      data = await read();
+      seen = await (shared?.revision ?? readRevision(headers));
+      data = shared ? await read(shared) : await read();
     } catch (error) { return failure(target, error, again); }
     target.onclick = null;
     show(data, seen, again);
