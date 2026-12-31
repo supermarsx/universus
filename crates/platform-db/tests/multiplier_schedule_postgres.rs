@@ -265,3 +265,53 @@ async fn a_score_increase_never_boosts_production_earned_before_the_crossing() {
     assert!((planet.metal - before - 45).abs() <= 1);
     assert_eq!(metal(&yard, &player).await, 60);
 }
+
+// Queue polling is an operational switch. Neither a speed multiplier nor a
+// temporary event should alter the interval selected by the administrator.
+#[tokio::test]
+async fn precise_queue_timing_inherits_until_pinned_and_rejects_non_booleans() {
+    const KEY: &str = "gameplay.precise_queue_timing";
+    async fn scoped(yard: &Yard) -> platform_db::SettingRow {
+        yard.database
+            .universe_settings(1)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.key == KEY)
+            .unwrap()
+    }
+    let yard = Yard::create().await;
+    let initial = scoped(&yard).await;
+    assert_eq!(initial.value.as_deref(), Some("false"));
+    assert_eq!(initial.default_value.as_deref(), Some("false"));
+    assert_eq!(initial.data_type, "boolean");
+    assert!(initial.is_editable && !initial.is_public && !initial.is_modified);
+    assert!(!platform_db::event_eligible(KEY));
+    let local = |value: &str| StaffChange::SetUniverseSetting {
+        universe_id: 1,
+        key: KEY.into(),
+        value: value.into(),
+    };
+    assert!(yard.change(local("25")).await.is_err());
+    yard.change(StaffChange::SetSetting {
+        key: KEY.into(),
+        value: "true".into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(scoped(&yard).await.value.as_deref(), Some("true"));
+    yard.change(local("false")).await.unwrap();
+    let pinned = scoped(&yard).await;
+    assert!(pinned.is_modified);
+    assert_eq!(pinned.value.as_deref(), Some("false"));
+    assert_eq!(pinned.default_value.as_deref(), Some("true"));
+    yard.change(StaffChange::ResetUniverseSetting {
+        universe_id: 1,
+        key: KEY.into(),
+    })
+    .await
+    .unwrap();
+    let reset = scoped(&yard).await;
+    assert_eq!(reset.value.as_deref(), Some("true"));
+    assert!(!reset.is_modified);
+}

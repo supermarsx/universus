@@ -207,6 +207,8 @@
   "configuration.schedule.build_cost": "Coste de construcción",
   "configuration.schedule.research_time": "Tiempo de investigación",
   "configuration.schedule.research_cost": "Coste de investigación",
+  "configuration.settings.precise_queue_timing": "Comprobación de colas de alta precisión",
+  "configuration.settings.precise_queue_timing_hint": "Intenta comprobar las colas del juego cada 25 ms en lugar de cada 250 ms. Esto puede aumentar la carga de la base de datos. La duración de las órdenes no cambia.",
   "configuration.settings.overall_multiplier": "Velocidad general",
   "configuration.settings.overall_multiplier_hint": "Se aplica después de los multiplicadores individuales. Los costes no cambian.",
   "configuration.settings.overall_production": "Aplicar a la producción",

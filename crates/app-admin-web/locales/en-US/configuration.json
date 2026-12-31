@@ -207,6 +207,8 @@
   "configuration.schedule.build_cost": "Construction cost",
   "configuration.schedule.research_time": "Research time",
   "configuration.schedule.research_cost": "Research cost",
+  "configuration.settings.precise_queue_timing": "High-precision queue checks",
+  "configuration.settings.precise_queue_timing_hint": "Target 25 ms between gameplay queue checks instead of 250 ms. More frequent checks can increase database load. Order durations stay the same.",
   "configuration.settings.overall_multiplier": "Overall speed",
   "configuration.settings.overall_multiplier_hint": "Applies after individual multipliers. Costs stay unchanged.",
   "configuration.settings.overall_production": "Scale production",

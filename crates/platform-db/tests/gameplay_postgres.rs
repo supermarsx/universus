@@ -1141,6 +1141,61 @@ async fn pass_time(client: &Client, table: &str, seconds: f64) {
         .unwrap();
 }
 
+#[tokio::test]
+async fn precise_checks_are_opt_in_scoped_and_settle_each_order_once() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Precise").await;
+    let world: i64 = client
+        .query_one(
+            "SELECT universe_id::BIGINT FROM planets WHERE id=$1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(database.precise_queue_universes().await.unwrap().is_empty());
+    client.batch_execute("UPDATE config_parameters SET current_value='true' WHERE parameter_key='gameplay.precise_queue_timing'").await.unwrap();
+    assert!(database
+        .precise_queue_universes()
+        .await
+        .unwrap()
+        .contains(&world));
+    client.batch_execute("UPDATE universes SET game_settings = game_settings || jsonb_build_object('gameplay.precise_queue_timing', false)").await.unwrap();
+    assert!(database.precise_queue_universes().await.unwrap().is_empty());
+    client.batch_execute("UPDATE config_parameters SET current_value='false' WHERE parameter_key='gameplay.precise_queue_timing';
+                          UPDATE universes SET game_settings = game_settings || jsonb_build_object('gameplay.precise_queue_timing', 'true')").await.unwrap();
+    let enabled = database.precise_queue_universes().await.unwrap();
+    assert!(enabled.contains(&world));
+    database
+        .gameplay_enqueue_building(&building_input(&player.user, &player.planet))
+        .await
+        .unwrap();
+    player
+        .order(&database, Unit::RocketLauncher, 2, 0)
+        .await
+        .unwrap();
+    for outside in [&[][..], &[world + 1][..]] {
+        let result = database
+            .process_precise_gameplay_queues(10, outside)
+            .await
+            .unwrap();
+        assert_eq!((result.buildings, result.ships), (0, 0));
+    }
+    let result = database
+        .process_precise_gameplay_queues(10, &enabled)
+        .await
+        .unwrap();
+    assert_eq!((result.buildings, result.ships, result.failed), (1, 1, 0));
+    assert!(database
+        .process_due_gameplay_queues(10)
+        .await
+        .unwrap()
+        .completions
+        .is_empty());
+}
+
 /// Makes updates of one planet fail while `condition` holds, as an unforeseen
 /// fault would.
 async fn poison_planet(client: &Client, planet_id: i32, condition: &str) {

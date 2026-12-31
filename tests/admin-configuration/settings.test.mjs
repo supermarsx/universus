@@ -68,3 +68,24 @@ test('global history and future categories stay accessible', () => {
   assert.deepEqual(root.tabs, ['custom', 'recent']);
   assert.deepEqual(root.query, {});
 });
+
+test('precise queue timing is a localized gameplay switch in the platform and universe editors', async () => {
+  for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
+    const texts = JSON.parse(read(`locales/${language}/configuration.json`));
+    const env = {
+      FIELD_TYPES: {}, registerView() {}, texts, t:key => texts[key], universeOf:scope => scope,
+      can:key => ['game:config', 'game:config:features'].includes(key),
+      staffApi: async (_, { headers }) => ({ settings: [{
+        key:'gameplay.precise_queue_timing', category:'gameplay', editable:true, dataType:'boolean',
+        value:'false', defaultValue:'false', minValue:null, maxValue:null, ...headers
+      }] })
+    };
+    const game = new Function(...Object.keys(env), source + '\nreturn {readSettings,settingField,mayChangeSetting};')(...Object.values(env));
+    for (const scope of [{}, {universeId:3}]) {
+      const { settings:[setting] } = await game.readSettings(scope);
+      assert.ok(setting.name && game.mayChangeSetting(setting));
+      assert.match(setting.description, /25 ms.*250 ms/);
+      assert.deepEqual(game.settingField(setting).options.map(([value]) => value), ['true','false']);
+    }
+  }
+});

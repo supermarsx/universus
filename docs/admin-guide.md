@@ -35,6 +35,12 @@ Players can use **Settings → Notifications** to grant permission on this devic
 
 Keep a signed-in tab open on HTTPS. Alerts use the live game connection. Closing every game tab stops delivery. Intervals apply per open page and skipped alerts remain in the inbox. Browser or operating system settings can block or silence delivery. Staff viewing a player cannot grant permission or receive their alerts.
 
+## Queue timing
+
+In **Settings → Gameplay**, **High-precision queue checks** (`gameplay.precise_queue_timing`) targets 25 ms between gameplay queue checks. The default is off, with a 250 ms target. Check database load before enabling it broadly. These intervals are targets, so load can delay processing. Order durations and costs are unchanged.
+
+Set the global default or pin one universe to either value. Resetting that universe restores inheritance. Temporary events cannot change this setting.
+
 ## Temporary universe rules
 
 Open **Universes → Manage events** for the universe, choose **Player events**, open the event creation page and expand **Temporary rules**. Choose a start and either a deadline or an open-ended run, then select up to 32 settings. See [activation conditions and overall speed](shop-grants-and-events.md#activation-conditions) for player thresholds, persistent milestones and recurring UTC hours. Choose the entire universe as the audience. Targeted events can offer rewards and messages only.

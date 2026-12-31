@@ -207,6 +207,8 @@
   "configuration.schedule.build_cost": "Custo de construção",
   "configuration.schedule.research_time": "Tempo de investigação",
   "configuration.schedule.research_cost": "Custo de investigação",
+  "configuration.settings.precise_queue_timing": "Verificação de filas de alta precisão",
+  "configuration.settings.precise_queue_timing_hint": "Tenta verificar as filas do jogo a cada 25 ms em vez de 250 ms. Isto pode aumentar a carga na base de dados. A duração das ordens mantém-se.",
   "configuration.settings.overall_multiplier": "Velocidade geral",
   "configuration.settings.overall_multiplier_hint": "Aplica-se após os multiplicadores individuais. Os custos mantêm-se.",
   "configuration.settings.overall_production": "Aplicar à produção",

@@ -207,6 +207,8 @@
   "configuration.schedule.build_cost": "Costo di costruzione",
   "configuration.schedule.research_time": "Tempo di ricerca",
   "configuration.schedule.research_cost": "Costo di ricerca",
+  "configuration.settings.precise_queue_timing": "Controllo ad alta precisione delle code",
+  "configuration.settings.precise_queue_timing_hint": "Punta a controllare le code di gioco ogni 25 ms anziché ogni 250 ms. Il carico sul database può aumentare. La durata degli ordini resta invariata.",
   "configuration.settings.overall_multiplier": "Velocità generale",
   "configuration.settings.overall_multiplier_hint": "Si applica dopo i moltiplicatori individuali. I costi non cambiano.",
   "configuration.settings.overall_production": "Applica alla produzione",

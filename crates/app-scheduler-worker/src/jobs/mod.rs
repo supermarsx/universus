@@ -43,13 +43,14 @@ pub struct JobContext<'a> {
 }
 
 impl JobContext<'_> {
+    const PAUSE: Duration = Duration::from_millis(250);
+
     /// Waits a moment before the next look. False when it is time to end, or the
     /// service was told to stop (WRK-005).
     pub async fn look_again(&self) -> bool {
-        const PAUSE: Duration = Duration::from_millis(250);
         match self.look_until {
-            Some(end) if !is_stopping() && Instant::now() + PAUSE < end => {
-                tokio::time::sleep(PAUSE).await;
+            Some(end) if !is_stopping() && Instant::now() + Self::PAUSE < end => {
+                tokio::time::sleep(Self::PAUSE).await;
                 !is_stopping()
             }
             _ => false,

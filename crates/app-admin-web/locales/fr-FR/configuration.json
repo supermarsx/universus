@@ -207,6 +207,8 @@
   "configuration.schedule.build_cost": "Coût de construction",
   "configuration.schedule.research_time": "Durée de recherche",
   "configuration.schedule.research_cost": "Coût de recherche",
+  "configuration.settings.precise_queue_timing": "Vérification haute précision des files d’attente",
+  "configuration.settings.precise_queue_timing_hint": "Vise un intervalle de 25 ms entre les vérifications des files du jeu au lieu de 250 ms. La charge de la base de données peut augmenter. La durée des ordres reste inchangée.",
   "configuration.settings.overall_multiplier": "Vitesse globale",
   "configuration.settings.overall_multiplier_hint": "S’applique après les multiplicateurs individuels. Les coûts restent identiques.",
   "configuration.settings.overall_production": "Appliquer à la production",

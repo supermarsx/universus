@@ -269,9 +269,7 @@ impl Database {
             let client = self.pool.get().await.map_err(|error| error.to_string())?;
             quarantine_stale_processing(&client).await?;
         }
-        for kind in GameplayCompletionKind::ALL {
-            self.process_queue(kind, limit, &mut result).await?;
-        }
+        self.process_queue_batch(limit, None, &mut result).await?;
         let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
         let client: &mut Client = &mut client;
         start_stranded_orders(client, limit).await?;
@@ -281,6 +279,88 @@ impl Database {
         Ok(result)
     }
 
+    /// One policy snapshot per game-loop job. Missing settings keep the
+    /// standard cadence, including during a rolling upgrade.
+    pub async fn precise_queue_universes(&self) -> DbResult<Vec<i64>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(
+                "SELECT u.id::BIGINT FROM universes u CROSS JOIN config_parameters c
+                 WHERE c.parameter_key = 'gameplay.precise_queue_timing'
+                   AND c.retired_at IS NULL
+                   AND COALESCE(u.game_settings->>c.parameter_key, c.current_value) = 'true'",
+                &[],
+            )
+            .await
+            .map_err(|error| describe_db_error(&error))?;
+        Ok(rows.iter().map(|row| row.get(0)).collect())
+    }
+
+    /// The extra checks only settle due orders. Recovery, refunds and
+    /// quarantining still run on the standard schedule for every universe.
+    pub async fn process_precise_gameplay_queues(
+        &self,
+        limit_per_queue: usize,
+        universes: &[i64],
+    ) -> DbResult<GameplayProcessResult> {
+        let mut result = GameplayProcessResult::default();
+        if !universes.is_empty() {
+            self.process_queue_batch(
+                limit_per_queue.clamp(1, MAX_PROCESS_BATCH),
+                Some(universes),
+                &mut result,
+            )
+            .await?;
+        }
+        Ok(result)
+    }
+
+    /// Pipeline the three indexed reads on one connection. Release it before
+    /// settlement, which rechecks eligibility under each order's normal locks.
+    async fn process_queue_batch(
+        &self,
+        limit: usize,
+        universes: Option<&[i64]>,
+        result: &mut GameplayProcessResult,
+    ) -> DbResult<()> {
+        static DUE: std::sync::LazyLock<[String; 3]> = std::sync::LazyLock::new(|| {
+            GameplayCompletionKind::ALL.map(|kind| {
+                format!(
+                    "SELECT {ORDER_KEY}, now() AS found_at FROM {source}
+                 WHERE q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
+                   AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
+                   AND q.id <> ALL($2)
+                   AND ($3::BIGINT[] IS NULL OR p.universe_id = ANY($3))
+                   AND NOT universe_is_held(p.universe_id)
+                 ORDER BY {due_at}, q.id LIMIT $1",
+                    source = kind.source(),
+                    due_at = kind.due_at(),
+                )
+            })
+        });
+        let initial = {
+            let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            let n = limit as i64;
+            let handled = Vec::<i32>::new();
+            let args: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&n, &handled, &universes];
+            client
+                .query_together(DUE.each_ref().map(|sql| (sql.as_str(), args)))
+                .await
+                .map_err(|error| describe_db_error(&error))?
+        };
+        for ((kind, sql), rows) in GameplayCompletionKind::ALL
+            .into_iter()
+            .zip(DUE.iter())
+            .zip(initial)
+        {
+            if !rows.is_empty() {
+                self.process_queue(kind, limit, result, sql, rows, universes)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Orders of different players have nothing in common, so they are settled
     /// side by side. Those of one player keep their order.
     async fn process_queue(
@@ -288,34 +368,14 @@ impl Database {
         kind: GameplayCompletionKind,
         limit: usize,
         result: &mut GameplayProcessResult,
+        sql: &str,
+        mut due: Vec<tokio_postgres::Row>,
+        universes: Option<&[i64]>,
     ) -> DbResult<()> {
         // Finishing a unit order can start one that is itself due after downtime,
         // so look again until nothing new turns up.
         let mut handled = Vec::<i32>::new();
-        while handled.len() < limit {
-            // Given back before the orders need connections of their own.
-            let client = self.pool.get().await.map_err(|error| error.to_string())?;
-            let due = client
-                .query(
-                    &format!(
-                        "SELECT {ORDER_KEY}, now() AS found_at FROM {source}
-                         WHERE q.status = 'queued' AND q.paused_at IS NULL AND {due_at} <= now()
-                           AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= now())
-                           AND q.id <> ALL($2)
-                           AND NOT universe_is_held(p.universe_id)
-                         ORDER BY {due_at}, q.id
-                         LIMIT $1",
-                        source = kind.source(),
-                        due_at = kind.due_at(),
-                    ),
-                    &[&((limit - handled.len()) as i64), &handled],
-                )
-                .await
-                .map_err(|error| describe_db_error(&error))?;
-            drop(client);
-            if due.is_empty() {
-                break;
-            }
+        while !due.is_empty() {
             let mut players = BTreeMap::<i32, Vec<(usize, OrderKey, SystemTime)>>::new();
             for (place, row) in due.iter().enumerate() {
                 let key = OrderKey::from_row(kind, row);
@@ -351,6 +411,17 @@ impl Database {
                     }
                 }
             }
+            if handled.len() >= limit {
+                break;
+            }
+            let client = self.pool.get().await.map_err(|error| error.to_string())?;
+            due = client
+                .query(
+                    sql,
+                    &[&((limit - handled.len()) as i64), &handled, &universes],
+                )
+                .await
+                .map_err(|error| describe_db_error(&error))?;
         }
         Ok(())
     }

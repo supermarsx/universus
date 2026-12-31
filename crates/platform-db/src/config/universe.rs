@@ -109,6 +109,7 @@ fn keys() -> Vec<&'static str> {
             "navigation.notification_popup_default",
             "gameplay.paid_boosts",
             "gameplay.multiplier_schedule",
+            "gameplay.precise_queue_timing",
             "gameplay.achievement_points_multiplier",
             "gameplay.season_prize_transfers_enabled",
             "gameplay.helpbot_enabled",

@@ -207,6 +207,8 @@
   "configuration.schedule.build_cost": "Baukosten",
   "configuration.schedule.research_time": "Forschungszeit",
   "configuration.schedule.research_cost": "Forschungskosten",
+  "configuration.settings.precise_queue_timing": "Präzisere Warteschlangenprüfung",
+  "configuration.settings.precise_queue_timing_hint": "Die Warteschlangen im Spiel sollen alle 25 ms statt alle 250 ms geprüft werden. Dies kann die Datenbank stärker belasten. Die Auftragsdauer bleibt gleich.",
   "configuration.settings.overall_multiplier": "Gesamtgeschwindigkeit",
   "configuration.settings.overall_multiplier_hint": "Gilt nach den einzelnen Multiplikatoren. Kosten bleiben gleich.",
   "configuration.settings.overall_production": "Produktion anpassen",
