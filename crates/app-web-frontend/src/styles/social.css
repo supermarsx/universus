@@ -494,7 +494,7 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 .depot-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
 
 /* Alliances. */
-.alliance-logo { display: grid; place-items: center; flex: none; width: 4.5rem; height: 4.5rem; overflow: hidden; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--deck); color: var(--sun); }
+.alliance-logo { display: grid; place-items: center; flex: none; width: 4.5rem; height: 4.5rem; color: var(--sun); }
 .alliance-logo img { width: 100%; height: 100%; object-fit: contain; }
 .alliance-pin, .alliance-frame .loading-state .spinner::before {
   display: block;
@@ -508,7 +508,7 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 .alliance-pin.pin-y-1 { background-position-y: 50%; }
 .alliance-pin.pin-y-2 { background-position-y: 100%; }
 .alliance-frame .loading-state .spinner { width: 2.75rem; height: 2.75rem; animation: none; }
-.alliance-frame .loading-state .spinner::before { content: ""; border-radius: 50%; }
+.alliance-frame .loading-state .spinner::before { content: ""; border-radius: 0; }
 .alliance-frame .loading-state .spinner::after { display: none; }
 :root[data-motion="full"] .alliance-frame .loading-state .spinner::after {
   display: block;
@@ -525,8 +525,8 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 .logo-choice legend { grid-column: 1 / -1; }
 .logo-choice label { position: relative; }
 .logo-choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.logo-choice label > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--deck); }
-.logo-choice :checked + span { border-color: var(--sun); color: var(--sun); background: var(--glow); }
+.logo-choice label > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.logo-choice :checked + span { border-color: var(--sun); color: var(--sun); }
 .logo-choice :focus-visible + span { outline: 2px solid var(--sun-bright); outline-offset: 2px; }
 .treasury-stock { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--space-3); margin-block-end: var(--space-3); }
 .treasury-stock li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--space-3); }
@@ -1170,7 +1170,7 @@ dialog.orbit-profile { width: min(23rem, calc(100vw - 2rem)); }
 .dm-shortfall > strong, .dm-shortfall .topup-partial { color: var(--warn); }
 .empty-bag {
   display: block; flex: none; width: 3.25rem; aspect-ratio: 1;
-  background: url(static:empty-bag.webp) center / cover no-repeat; border-radius: var(--radius);
+  background: url(static:empty-bag.webp) center / contain no-repeat;
 }
 .empty-page > .empty-bag { width: clamp(5rem, 12vw, 7rem); }
 .dm-shortfall [data-suggestion], .topup-return { display: grid; gap: .55rem; margin-block-start: .55rem; }
