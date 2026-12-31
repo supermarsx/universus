@@ -28,6 +28,11 @@ const WRITE_ATTEMPTS: usize = 3;
 // Only these reviewed gameplay parameters may be published before
 // sign-up. A new parameter must be reviewed before it joins the public list.
 const REGISTRATION_RULES: &[&str] = &[
+    "gameplay.overall_construction",
+    "gameplay.overall_fleet",
+    "gameplay.overall_multiplier",
+    "gameplay.overall_production",
+    "gameplay.overall_research",
     "resources.production_multiplier",
     "resources.metal_multiplier",
     "resources.crystal_multiplier",

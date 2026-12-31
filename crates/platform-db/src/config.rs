@@ -246,6 +246,10 @@ pub struct BalanceSettings {
     pub combat: CombatSettings,
     pub fleet: FleetSettings,
     pub economy: EconomySettings,
+    // Preserve independent components for replay of changes and event expiry.
+    pub(crate) production_before_overall: f64,
+    pub(crate) overall_multiplier: f64,
+    pub(crate) overall_production: bool,
     pub moon: MoonRules,
     pub moon_limits: MoonLimits,
     pub missiles: MissileSettings,
@@ -293,6 +297,11 @@ pub(crate) const BALANCE_KEYS: &[&str] = &[
     "fleet.min_destroy_flight_seconds",
     "fleet.ship_speed_multiplier",
     "fleet.speed_multiplier",
+    "gameplay.overall_construction",
+    "gameplay.overall_fleet",
+    "gameplay.overall_multiplier",
+    "gameplay.overall_production",
+    "gameplay.overall_research",
     "missiles.flight_base_seconds",
     "missiles.flight_seconds_per_system",
     "missiles.range_per_drive_level",
@@ -436,7 +445,26 @@ impl BalanceValues {
     }
 
     fn build(&self, revision: i64) -> Result<BalanceSettings, SettingsError> {
+        let overall_milli = self.milli::<i64>("gameplay.overall_multiplier")?;
+        let overall_multiplier = overall_milli as f64 / 1000.0;
+        let overall_production = self.get::<bool>("gameplay.overall_production")?;
+        let production_before_overall = self.get::<f64>("resources.production_multiplier")?;
+        let time = |key, switch| -> Result<f64, SettingsError> {
+            let duration = self.get::<f64>(key)?;
+            Ok(if self.get::<bool>(switch)? {
+                duration / overall_multiplier
+            } else {
+                duration
+            })
+        };
+        let mut fleet_speed = self.milli::<i64>("fleet.speed_multiplier")?;
+        if self.get::<bool>("gameplay.overall_fleet")? {
+            fleet_speed = (fleet_speed * overall_milli + 500) / 1000;
+        }
         let settings = BalanceSettings {
+            production_before_overall,
+            overall_multiplier,
+            overall_production,
             revision,
             building_demolition_enabled: self.get(BUILDING_DEMOLITION_ENABLED)?,
             attack_window_minutes: self.get("vacation.attack_window_minutes")?,
@@ -452,7 +480,7 @@ impl BalanceValues {
                 loot_fraction: self.get("combat.loot_percentage")?,
             },
             fleet: FleetSettings {
-                speed_multiplier_milli: self.milli("fleet.speed_multiplier")?,
+                speed_multiplier_milli: fleet_speed.clamp(1, 1_000_000) as i32,
                 ship_speed_multiplier_milli: self.milli("fleet.ship_speed_multiplier")?,
                 fuel_multiplier_milli: self.milli("fleet.fuel_consumption_multiplier")?,
                 cargo_multiplier_milli: self.milli("fleet.cargo_multiplier")?,
@@ -493,14 +521,25 @@ impl BalanceValues {
                 starting_metal: self.get("resources.starting_metal")?,
                 starting_crystal: self.get("resources.starting_crystal")?,
                 starting_deuterium: self.get("resources.starting_deuterium")?,
-                production_multiplier: self.get("resources.production_multiplier")?,
+                production_multiplier: production_before_overall
+                    * if overall_production {
+                        overall_multiplier
+                    } else {
+                        1.0
+                    },
                 metal_multiplier: self.get("resources.metal_multiplier")?,
                 crystal_multiplier: self.get("resources.crystal_multiplier")?,
                 deuterium_multiplier: self.get("resources.deuterium_multiplier")?,
                 building_cost_multiplier: self.get("buildings.cost_multiplier")?,
-                building_time_multiplier: self.get("buildings.time_multiplier")?,
+                building_time_multiplier: time(
+                    "buildings.time_multiplier",
+                    "gameplay.overall_construction",
+                )?,
                 research_cost_multiplier: self.get("research.cost_multiplier")?,
-                research_time_multiplier: self.get("research.time_multiplier")?,
+                research_time_multiplier: time(
+                    "research.time_multiplier",
+                    "gameplay.overall_research",
+                )?,
                 max_building_queue: self.get("buildings.max_queue_size")?,
                 max_units_per_order: self.get("ships.max_units_per_order")?,
                 max_waiting_unit_orders: self.get("ships.max_waiting_orders")?,

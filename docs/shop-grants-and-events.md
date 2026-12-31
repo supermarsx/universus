@@ -16,7 +16,26 @@ Edit the avatar under the shop's cosmetics. Leave the cap empty for unlimited av
 
 ## Schedule and pause an event
 
-In Admin → Seasons → Events select the universe. Set the UTC start and duration, audience and optional reward. Clear **Enable on schedule** to save an inactive event. Activate it when ready. Reward approvals apply when enabling an event. The schedule continues while disabled. Re-enabling preserves the original end and every previous claim. Cancellation is permanent. Use a new event for another run.
+In Admin → Seasons → Events select the universe. Set the UTC start, audience and optional reward. Choose a duration of up to 30 days or leave the event open until staff pause or cancel it. Clear **Enable on schedule** to save an inactive event. Activate it when ready. Reward approvals apply when enabling an event. The schedule continues while disabled. Re-enabling preserves the original end and every previous claim. Cancellation is permanent. Use a new event for another run.
+
+### Activation conditions
+
+Choose one condition per event. Leave it empty to run continuously within the event window.
+
+- **Population** counts human accounts in this universe, excluding deleted accounts and bots.
+- **Points** counts players whose total, economy, research or military score is within the selected range. A player with no recorded score counts as zero. For example, set research to a minimum of 5,000 and the required players to 20.
+- **First milestone** uses one required player and the option to stay active once reached. The event stays unlocked if the score falls later, even after a pause. This activates the event for its configured audience. It does not award a prize exclusively to the first player.
+- **UTC hour** uses inclusive hours. A range of 18 to 21 runs from 18:00 until 22:00 UTC each day. Leave the milestone option off for recurring windows.
+
+The scheduler checks enabled events every 10 seconds by default, using the latest stored scores. A threshold crossed and reversed between checks can be missed. If the scheduler stops, the last sampled condition persists until the next check or the scheduled end. A preview may appear before the start. Players can only claim a reward while the event is active and only once across all activations.
+
+### Overall speed
+
+In gameplay settings, choose the server default or select a universe to override it. Overall speed defaults to 1× and accepts 0.1× to 100× with up to three decimal places. Production, construction, research and fleet speed each have an independent switch, enabled by default.
+
+For example, at 2× overall speed a 1.5× production setting yields 3× production. A 60-minute research order takes 30 minutes. Turn off fleet scaling to keep flight speed unchanged. Existing speed limits still apply. Costs are unchanged.
+
+An event can override the factor or any switch for the whole universe. The event replaces each selected setting after scheduled changes. It never multiplies two overall factors together. Pausing or ending it restores the underlying settings. Enabled events reserve their selected keys for the full window, including time spent waiting for a condition. Pause an open-ended event before scheduling another override for the same key.
 
 ## Player controls
 

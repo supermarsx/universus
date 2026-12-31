@@ -96,7 +96,7 @@ async fn event_overrides_reach_rules_feed_and_restore_latest_defaults() {
     let sql = db.client().await;
     sql.batch_execute(r#"UPDATE universes SET game_settings='{"resources.production_multiplier":"1.5"}' WHERE id=1;
         INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,rule_overrides)
-        VALUES(1,'Foundry','Faster production',now()-interval '2 seconds',now()+interval '1 hour',0,
+        VALUES(1,'Foundry','Faster production',now()-interval '2 seconds',timestamptz '9999-12-31 23:59:59+00',0,
         '{"resources.production_multiplier":"2","buildings.time_multiplier":"0.5","combat.rapid_fire_enabled":"false","gameplay.achievement_points_multiplier":"3"}')"#).await.unwrap();
     let path = "/api/universe/1";
     let world = call(&app, "GET", path, &ada, None).await.1;
@@ -126,6 +126,7 @@ async fn event_overrides_reach_rules_feed_and_restore_latest_defaults() {
             .iter()
             .find(|i| i["title"] == "Foundry")
             .unwrap();
+        assert_eq!(item.get("endsAt"), Some(&serde_json::Value::Null), "{view}");
         assert_eq!(
             item["ruleChanges"]["resources.production_multiplier"],
             json!(["1.5", "2"]),
@@ -138,6 +139,134 @@ async fn event_overrides_reach_rules_feed_and_restore_latest_defaults() {
     assert_eq!(
         restored["data"]["rules"]["resources.production_multiplier"],
         1.25
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn conditional_events_gate_feed_claims_and_rule_periods_but_keep_latched_rewards() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let bot = sign_in(&db, "Robot", "player").await;
+    let gone = sign_in(&db, "Gone", "player").await;
+    let sql = db.client().await;
+    sql.execute(
+        "UPDATE users SET is_bot=true,show_bot_badge=false WHERE id=$1",
+        &[&bot.id],
+    )
+    .await
+    .unwrap();
+    sql.execute("UPDATE users SET deleted_at=now() WHERE id=$1", &[&gone.id])
+        .await
+        .unwrap();
+    // Both endpoints of the score range qualify. Bots and deleted accounts
+    // have qualifying scores but must never contribute to the two-player goal.
+    for (id, score) in [
+        (ada.id, 100_i64),
+        (ben.id, 99),
+        (bot.id, 150),
+        (gone.id, 150),
+    ] {
+        sql.execute("INSERT INTO player_scores(user_id,economy_score,military_score,research_score,total_score)
+            VALUES($1,$2,0,0,$2) ON CONFLICT(user_id) DO UPDATE SET
+            economy_score=EXCLUDED.economy_score,total_score=EXCLUDED.total_score", &[&id,&score]).await.unwrap();
+    }
+    let mut ids = Vec::new();
+    for (title, latch, rules) in [
+        (
+            "Rolling",
+            false,
+            json!({"resources.production_multiplier":"2"}),
+        ),
+        (
+            "Milestone",
+            true,
+            json!({"buildings.time_multiplier":"0.5"}),
+        ),
+    ] {
+        let condition = json!({"metric":"economy","min":100,"max":200,"players":2,"latch":latch});
+        let row = sql.query_one("INSERT INTO timed_player_events
+            (universe_id,title,message,starts_at,ends_at,reward_dm,rule_overrides,activation_condition)
+            VALUES(1,$1,'New milestone',now()-interval '1 minute',timestamptz '9999-12-31 23:59:59+00',5,$2,$3)
+            RETURNING id,condition_met", &[&title,&rules,&condition]).await.unwrap();
+        assert!(!row.get::<_, bool>(1));
+        ids.push(row.get::<_, i32>(0));
+    }
+    sql.batch_execute(
+        r#"INSERT INTO timed_player_events
+        (universe_id,title,message,announce_at,starts_at,ends_at,reward_dm,activation_condition)
+        VALUES(1,'Teaser','Coming soon',now()-interval '5 minutes',now()+interval '1 hour',
+        now()+interval '2 hours',5,'{"metric":"population","min":99999}')"#,
+    )
+    .await
+    .unwrap();
+    let claim = |id| format!("/api/achievements/events/{id}/claim");
+    for (stage, score, changes) in [(0, 99_i64, 0_i64), (1, 200, 2), (2, 201, 1)] {
+        sql.execute(
+            "UPDATE player_scores SET economy_score=$2,total_score=$2 WHERE user_id=$1",
+            &[&ben.id, &score],
+        )
+        .await
+        .unwrap();
+        let refresh = "SELECT refresh_event_conditions()";
+        assert_eq!(
+            sql.query_one(refresh, &[]).await.unwrap().get::<_, i64>(0),
+            changes
+        );
+        assert_eq!(
+            sql.query_one(refresh, &[]).await.unwrap().get::<_, i64>(0),
+            0
+        );
+        let rules: serde_json::Value = sql
+            .query_one("SELECT active_event_rules(1)", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            rules.get("resources.production_multiplier").is_some(),
+            stage == 1
+        );
+        assert_eq!(rules.get("buildings.time_multiplier").is_some(), stage != 0);
+        for (url, key) in [
+            ("/api/achievements/events", "events"),
+            ("/api/universe-feed", "announcements"),
+        ] {
+            let view = call(&app, "GET", url, &ada, None).await.1;
+            let rows = view["data"][key].as_array().unwrap();
+            let find = |name: &str| rows.iter().find(|row| row["title"] == name);
+            let preview = find("Teaser").unwrap();
+            assert_eq!(preview["condition"]["metric"], "population");
+            assert_eq!(preview["conditionMet"], false);
+            for (name, visible) in [("Rolling", stage == 1), ("Milestone", stage != 0)] {
+                let event = find(name);
+                assert_eq!(event.is_some(), visible, "{view}");
+                if let Some(item) = event {
+                    assert_eq!(item["condition"]["players"], 2);
+                    assert_eq!(item["conditionMet"], true);
+                }
+            }
+        }
+        for (id, available) in [(ids[0], stage == 1), (ids[1], stage != 0)] {
+            let (status, result) = call(&app, "POST", &claim(id), &ada, Some(json!({}))).await;
+            assert_eq!(status, if available { 200 } else { 409 }, "{result}");
+            if available {
+                assert_eq!(result["data"]["credited"], stage == 1);
+            }
+        }
+    }
+    // Once the score drops out of range, a new player can claim only the latched event.
+    assert_eq!(
+        call(&app, "POST", &claim(ids[0]), &ben, Some(json!({})))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(&app, "POST", &claim(ids[1]), &ben, Some(json!({})))
+            .await
+            .1["data"]["credited"],
+        true
     );
 }
 

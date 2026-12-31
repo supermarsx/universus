@@ -261,7 +261,7 @@
     const { Code: code, Reward: reward } = change || {};
     const event = reward?.CreateEvent || reward?.SetEventEnabled;
     if (event) return [t('people.universe') + ' #' + universeId, event.title || '#' + event.id,
-      event.endsAt && eventUtc(event.endsAt), event.playerIds?.join(', ')].filter(Boolean).join(' · ');
+      reward.CreateEvent && eventDeadline(event.endsAt), event.condition && eventConditionText(event.condition), event.playerIds?.join(', ')].filter(Boolean).join(' · ');
     const season = reward?.CreateSeason;
     return code ? `${t('configuration.code')}: ${code.code}`
       : season ? `${t('configuration.given.season')}: ${season.name}`

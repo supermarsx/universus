@@ -114,3 +114,33 @@ test('single request on double click, refreshes the balance, and handles expired
     ui.leave();
   }
 });
+
+test('open-ended milestones use the real start, pause polling while hidden, and never invent an end', async () => {
+  const condition = { metric:'research', min:200, players:4, latch:true };
+  const rows = [{ ...event, endsAt:null, condition, conditionMet:false }];
+  for (const locale of ['en-US','de-DE','es-ES','it-IT','fr-FR','pt-PT']) {
+    const {render} = harness(rows,locale);
+    assert.match(render(rows,99000,false),/≥ 200.*≥ 4.*@100.*data-event-until="100000"/s);
+    assert.equal(render(rows,100000,false),'');
+    const active = render([{...rows[0],conditionMet:true}],100000,false);
+    assert.match(active,/data-claim-event="8"/);
+    assert.doesNotMatch(active,/data-event-until|Infinity|NaN|@null|undefined/);
+  }
+  const ui = harness(rows);
+  ui.start();
+  await settle();
+  await ui.step(100000);
+  assert.equal(ui.target.hidden,true);
+  ui.claim();
+  await settle();
+  assert.equal(ui.sent,undefined);
+  rows[0].conditionMet = true;
+  await ui.hide(true);
+  await ui.hide(false);
+  assert.equal(ui.target.hidden,false);
+  assert.equal(ui.next,145000);
+  ui.claim();
+  await settle();
+  assert.deepEqual(ui.sent,[['/api/achievements/events/8/claim',{}]]);
+  ui.leave();
+});

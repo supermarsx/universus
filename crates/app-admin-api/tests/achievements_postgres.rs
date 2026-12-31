@@ -265,6 +265,76 @@ async fn seasons_are_created_once_and_score_checks_are_shown() {
 }
 
 #[tokio::test]
+async fn timed_player_event_conditions_validate_bounds_and_report_initial_state() {
+    let db = TestDatabase::create().await;
+    let app = app_admin_api::build_router(AppState::new(db.database()));
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let create = "POST /api/admin/events";
+    let input = |condition: &Value, id: usize| {
+        json!({"universeId":1,"title":"Threshold","message":"Milestone",
+            "startsAt":now()-1,"rewardDm":0,"playerIds":[],"condition":condition,
+            "commandId":format!("event-condition-{id}"),"reason":"Check threshold"})
+    };
+    for (i, invalid) in [
+        json!({"metric":"invalid","min":1}),
+        json!({"metric":"research"}),
+        json!({"metric":"military","min":-1}),
+        json!({"metric":"total","max":1_000_000_000_001_i64}),
+        json!({"metric":"economy","min":10,"max":9}),
+        json!({"metric":"population","min":1,"players":2}),
+        json!({"metric":"utcHour","max":23,"players":1}),
+        json!({"metric":"utcHour","min":24}),
+        json!({"metric":"total","min":10,"players":0}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (status, result) = call(&app, create, &boss, input(invalid, i)).await;
+        assert_eq!(status, 400, "{invalid}: {result}");
+    }
+    for (i, (condition, met)) in [
+        (json!({"metric":"utcHour","min":0,"max":23}), true),
+        (
+            json!({"metric":"population","max":1_000_000_000_000_i64}),
+            true,
+        ),
+        (
+            json!({"metric":"research","min":100,"players":2,"latch":true}),
+            false,
+        ),
+        (json!({"metric":"military","min":500}), false),
+        (json!({"metric":"economy","min":123,"max":123}), false),
+        (json!({"metric":"total","min":99999}), false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, result) = call(&app, create, &boss, input(&condition, 100 + i)).await;
+        assert_eq!(status, 200, "{result}");
+        let list = call(
+            &app,
+            "GET /api/admin/events?universeId=1",
+            &boss,
+            Value::Null,
+        )
+        .await
+        .1;
+        let row = list["data"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == result["data"]["id"])
+            .unwrap();
+        for data in [&result["data"], row] {
+            assert_eq!(data["conditionMet"], met, "{data}");
+            for (key, value) in condition.as_object().unwrap() {
+                assert_eq!(&data["condition"][key], value, "{data}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn timed_player_events_require_authority_valid_targets_and_grant_approval() {
     let db = TestDatabase::create().await;
     let app = app_admin_api::build_router(AppState::new(db.database()));
@@ -362,11 +432,12 @@ async fn timed_player_event_presets_gate_claims_and_keep_the_same_ledger_key() {
     let (reviewer_id, reviewer) = sign_in(&db, "Reviewer", Some("superadmin")).await;
     let (pilot, _) = sign_in(&db, "Pilot", None).await;
     let input = json!({"universeId":1,"title":"Homecoming","message":"Welcome home",
-        "startsAt":now()-1,"endsAt":now()+3600,"rewardDm":50,"playerIds":[],"enabled":false,
+        "startsAt":now()-1,"endsAt":null,"rewardDm":50,"playerIds":[],"enabled":false,
         "commandId":"preset-create-1","reason":"Prepare launch"});
     let (status, result) = call(&app, "POST /api/admin/events", &boss, input).await;
     assert_eq!(status, 200, "{result}");
     assert_eq!(result["data"]["enabled"], false);
+    assert_eq!(result["data"].get("endsAt"), Some(&Value::Null));
     let event = result["data"]["id"].as_i64().unwrap() as i32;
     let toggle = format!("POST /api/admin/events/{event}/enabled");
     let switch = |enabled: bool, i: i32| {
@@ -423,6 +494,7 @@ async fn timed_player_event_presets_gate_claims_and_keep_the_same_ledger_key() {
     }
     let list = database.timed_events_for_staff(1).await.unwrap();
     assert_eq!(list[0]["claims"], 1);
+    assert_eq!(list[0].get("endsAt"), Some(&Value::Null));
     assert_eq!(list[0]["enabled"], true);
     let cancel = format!("POST /api/admin/events/{event}/cancel");
     assert_eq!(
@@ -584,6 +656,8 @@ async fn timed_event_rules_follow_permissions_and_activation_intervals() {
             json!({"resources.production_multiplier":"101"}),
         ),
         ("playerIds", json!([pilot])),
+        ("endsAt", json!(253_402_300_799_i64)),
+        ("endsAt", json!(end + 31 * 86400)),
     ]
     .into_iter()
     .enumerate()
@@ -603,8 +677,15 @@ async fn timed_event_rules_follow_permissions_and_activation_intervals() {
     );
     let mut next = input("event-adjacent");
     next["startsAt"] = json!(end);
-    next["endsAt"] = json!(end + 3600);
-    assert_eq!(call(&app, create, &boss, next).await.0, 200);
+    next.as_object_mut().unwrap().remove("endsAt");
+    let (status, indefinite) = call(&app, create, &boss, next).await;
+    assert_eq!(status, 200, "{indefinite}");
+    assert_eq!(indefinite["data"].get("endsAt"), Some(&Value::Null));
+    // A future reservation still conflicts long after the usual 30-day window.
+    let mut later = input("event-after-indefinite");
+    later["startsAt"] = json!(end + 90 * 86400);
+    later["endsAt"] = json!(end + 91 * 86400);
+    assert_eq!(call(&app, create, &boss, later).await.0, 409);
     let mut draft = input("event-draft");
     draft["enabled"] = json!(false);
     let (status, result) = call(&app, create, &boss, draft).await;

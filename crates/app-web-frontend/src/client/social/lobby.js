@@ -73,6 +73,7 @@
           ${metric(t('public.rules.players'), formatNumber(world.playerCount))}
           ${metric(t('prizes.speed'), formatNumber(world.speed) + '×')}
           ${metric(t('prizes.local_fleet'), number.format(fleet) + '×')}
+          ${factor('gameplay.overall_multiplier', t('public.rules.overall_multiplier'))}
           ${factor('resources.production_multiplier', t('public.rules.production'))}
           ${factor('buildings.time_multiplier', t('public.rules.build_time'))}
           ${factor('research.time_multiplier', t('public.rules.research_time'))}

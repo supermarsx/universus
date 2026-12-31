@@ -207,6 +207,8 @@ fn bonus_factor(percent: f64) -> f64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProductionRate {
     UniverseSpeed,
+    Overall,
+    OverallProduction,
     All,
     Metal,
     Crystal,
@@ -218,6 +220,8 @@ impl ProductionRate {
     fn parse(key: &str) -> Option<Self> {
         Some(match key {
             "universe.speed" => Self::UniverseSpeed,
+            "gameplay.overall_multiplier" => Self::Overall,
+            "gameplay.overall_production" => Self::OverallProduction,
             "resources.production_multiplier" => Self::All,
             "resources.metal_multiplier" => Self::Metal,
             "resources.crystal_multiplier" => Self::Crystal,
@@ -311,9 +315,11 @@ pub(crate) const TIMED_BONUSES: &str = "SELECT modifier.effect, modifier.bonus_p
 /// Keep future day boundaries for near-term queue estimates. Never ask the
 /// play calendar to walk an open-ended or centuries-long interval.
 pub(crate) const EVENT_RATES: &str = "
-    SELECT e.temporary, rule.key, rule.value::double precision AS value,
+    SELECT e.temporary, rule.key,
+        CASE WHEN rule.key='gameplay.overall_production' THEN (rule.value::boolean)::int::double precision
+             ELSE rule.value::double precision END AS value,
         EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,span.begins))::double precision AS begins,
-        CASE WHEN NOT e.temporary AND span.ends > statement_timestamp()+interval '90 days' THEN 'Infinity'::double precision
+        CASE WHEN span.ends > statement_timestamp()+interval '90 days' THEN 'Infinity'::double precision
              ELSE EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,span.ends))::double precision
         END AS ends,
         EXTRACT(epoch FROM play_elapsed(p.universe_id,p.last_resource_update,statement_timestamp()))::double precision AS elapsed
@@ -337,7 +343,8 @@ pub(crate) const EVENT_RATES: &str = "
     ) span
     CROSS JOIN LATERAL jsonb_each_text(e.rule_overrides) rule
     WHERE p.id=$1 AND span.ends > span.begins
-      AND rule.key IN ('resources.production_multiplier','resources.metal_multiplier',
+      AND rule.key IN ('gameplay.overall_multiplier','gameplay.overall_production',
+                       'resources.production_multiplier','resources.metal_multiplier',
                        'resources.crystal_multiplier','resources.deuterium_multiplier')
     ORDER BY span.begins DESC, e.id DESC LIMIT $2";
 
@@ -434,7 +441,14 @@ impl ProductionHistory {
             let base = settings
                 .iter()
                 .find(|row| row.get::<_, &str>("parameter_key") == key)
-                .and_then(|row| row.get::<_, &str>("base_value").trim().parse::<f64>().ok())
+                .and_then(|row| {
+                    let raw = row.get::<_, &str>("base_value").trim();
+                    match raw {
+                        "true" if rate == ProductionRate::OverallProduction => Some(1.0),
+                        "false" if rate == ProductionRate::OverallProduction => Some(0.0),
+                        _ => raw.parse::<f64>().ok(),
+                    }
+                })
                 .filter(|value| value.is_finite())
                 .ok_or_else(|| GameplayWriteError::Database(format!("invalid base rate: {key}")))?;
             self.overlay_rate(rate, base, periods.into_iter());

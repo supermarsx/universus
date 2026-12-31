@@ -599,6 +599,11 @@
     }
     const fields = [
       ['economy'],
+      ['gameplay.overall_multiplier', 'overall_multiplier', 'x'],
+      ['gameplay.overall_production', 'overall_production'],
+      ['gameplay.overall_construction', 'overall_construction'],
+      ['gameplay.overall_research', 'overall_research'],
+      ['gameplay.overall_fleet', 'overall_fleet'],
       ['resources.production_multiplier', 'production', 'x'],
       ['resources.metal_multiplier', 'metal', 'x'],
       ['resources.crystal_multiplier', 'crystal', 'x'],
@@ -786,6 +791,7 @@
     const rules = item.rules || {};
     const stats = [
       ['speed', item.speed], ['local_fleet', item.fleetFactor],
+      ['overall_multiplier', rules['gameplay.overall_multiplier']],
       ['production', rules['resources.production_multiplier']], ['ship_speed', rules['fleet.ship_speed_multiplier']],
       ['build_time', rules['buildings.time_multiplier']], ['research_time', rules['research.time_multiplier']]
     ].filter(([, value]) => Number.isFinite(value));

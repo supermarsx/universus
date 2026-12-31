@@ -21,6 +21,11 @@ pub const JOB: Job = Job {
 
 fn run_achievements(context: JobContext<'_>) -> JobFuture<'_> {
     Box::pin(async move {
+        let changed = context
+            .database
+            .refresh_event_conditions()
+            .await
+            .map_err(|error| format!("event conditions failed: {error}"))?;
         let seasons = context
             .database
             .advance_seasons()
@@ -33,6 +38,7 @@ fn run_achievements(context: JobContext<'_>) -> JobFuture<'_> {
             .map_err(|error| format!("achievements failed: {error}"))?;
         Ok(ProcessedTask::new(serde_json::json!({
             "kind": "achievements_tick",
+            "eventTransitions": changed,
             "players": run.players,
             "unlocked": run.unlocked,
             "failed": run.failed + seasons.failed,

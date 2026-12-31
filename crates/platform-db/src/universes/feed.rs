@@ -54,7 +54,7 @@ impl Database {
                     (SELECT jsonb_agg(visible ORDER BY visible.starts DESC,visible.id DESC) FROM (
                         SELECT e.id, e.title, e.message, e.starts_at>statement_timestamp() AS upcoming,
                                unix_seconds(e.starts_at) AS starts,
-                               unix_seconds(e.ends_at) AS ends, event_rule_details(e.universe_id,e.rule_overrides) AS rules
+                               NULLIF(unix_seconds(e.ends_at),253402300799) AS ends, e.activation_condition AS condition, e.condition_met AS \"conditionMet\", event_rule_details(e.universe_id,e.rule_overrides) AS rules
                         {ELIGIBLE} AND e.universe_id=$2
                           AND COALESCE(e.announce_at,e.starts_at)<=statement_timestamp()
                         ORDER BY CASE WHEN e.starts_at>statement_timestamp() THEN e.announce_at
@@ -94,8 +94,10 @@ impl Database {
             let id = format!("{:x}", Sha256::digest(key.to_string().as_bytes()));
             let mut item = json!({"id":id,"kind":kind,"title":title,"message":message,
                               "startsAt":start,"endsAt":end});
-            if let Some(changes) = changes {
-                item["ruleChanges"] = changes.clone();
+            if let Some(event) = changes {
+                item["ruleChanges"] = event["rules"].clone();
+                item["condition"] = event["condition"].clone();
+                item["conditionMet"] = event["conditionMet"].clone();
             }
             items.push(item);
         };
@@ -153,7 +155,7 @@ impl Database {
                 &event["starts"],
                 &event["ends"],
                 &event["id"],
-                Some(&event["rules"]),
+                Some(event),
             );
         }
         if let Some(deadline) = row.get::<_, Option<i64>>("deadline") {

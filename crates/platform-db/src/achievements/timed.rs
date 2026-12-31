@@ -13,18 +13,29 @@ pub(crate) const ELIGIBLE: &str = "
       AND p.privacy_erased_at IS NULL AND NOT p.privacy_erasure_pending AND NOT p.privacy_restriction_active
       AND u.state='online' AND u.merged_into IS NULL AND season_access(u.id,p.id)='open'
       AND e.enabled AND e.cancelled_at IS NULL AND e.ends_at>statement_timestamp()
+      AND (e.condition_met OR e.starts_at>statement_timestamp())
       AND (cardinality(e.player_ids)=0 OR p.id=ANY(e.player_ids))
       AND (e.reward_dm=0 OR NOT EXISTS (
           SELECT 1 FROM unnest(ARRAY[e.created_by,e.approved_by] || e.activation_staff) staff_id
            WHERE staff_id IS NOT NULL AND same_household(staff_id,p.id)))";
 
 impl Database {
+    pub async fn refresh_event_conditions(&self) -> DbResult<i64> {
+        let db = self.pool.get().await.map_err(text)?;
+        Ok(db
+            .query_one("SELECT refresh_event_conditions()", &[])
+            .await
+            .map_err(text)?
+            .get(0))
+    }
+
     pub async fn timed_events_for_player(&self, user: i32) -> DbResult<Value> {
         let db = self.pool.get().await.map_err(text)?;
         let rows = db.query(&format!(
             "SELECT jsonb_build_object('id',e.id,'title',e.title,'message',e.message,
               'startsAt',ceil(extract(epoch from e.starts_at))::bigint,
-              'endsAt',ceil(extract(epoch from e.ends_at))::bigint,
+              'endsAt',NULLIF(ceil(extract(epoch from e.ends_at))::bigint,253402300799),
+              'condition',e.activation_condition,'conditionMet',e.condition_met,
               'ruleChanges',event_rule_details(e.universe_id,e.rule_overrides),
               'rewardDm',e.reward_dm,'claimed',EXISTS(
                 SELECT 1 FROM dark_matter_ledger WHERE user_id=p.id

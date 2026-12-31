@@ -316,6 +316,8 @@ pub(crate) const ON_VACATION: &str = "This is not possible in vacation mode";
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ProductionSettings {
     all: f64,
+    overall: f64,
+    scale_production: bool,
     metal: f64,
     crystal: f64,
     deuterium: f64,
@@ -324,7 +326,10 @@ pub(super) struct ProductionSettings {
 impl From<&EconomySettings> for ProductionSettings {
     fn from(economy: &EconomySettings) -> Self {
         Self {
+            // For a current snapshot the economy already includes the factor.
             all: economy.production_multiplier,
+            overall: 1.0,
+            scale_production: true,
             metal: economy.metal_multiplier,
             crystal: economy.crystal_multiplier,
             deuterium: economy.deuterium_multiplier,
@@ -454,6 +459,8 @@ impl ResourceAccrualSnapshot {
     fn set_rate(&mut self, rate: ProductionRate, value: f64) {
         match rate {
             ProductionRate::UniverseSpeed => self.universe_speed = value as i32,
+            ProductionRate::Overall => self.settings.overall = value,
+            ProductionRate::OverallProduction => self.settings.scale_production = value != 0.0,
             ProductionRate::All => self.settings.all = value,
             ProductionRate::Metal => self.settings.metal = value,
             ProductionRate::Crystal => self.settings.crystal = value,
@@ -591,7 +598,13 @@ pub(super) fn calculate_resource_materialization(
     let settings = snapshot.settings;
     let bonuses = snapshot.bonuses;
     // Base income needs no energy, so the production factor leaves it alone.
-    let base_multiplier = f64::from(snapshot.universe_speed) * settings.all;
+    let production = settings.all
+        * if settings.scale_production {
+            settings.overall
+        } else {
+            1.0
+        };
+    let base_multiplier = f64::from(snapshot.universe_speed) * production;
     let base_metal_rate =
         finite_nonnegative("base metal income", BASE_METAL_PER_HOUR * base_multiplier)?;
     let base_crystal_rate = finite_nonnegative(
@@ -606,7 +619,7 @@ pub(super) fn calculate_resource_materialization(
         game_economy::metal_production(snapshot.metal_mine, snapshot.universe_speed)
             * metal
             * mining
-            * settings.all
+            * production
             * settings.metal
             * bonuses.metal,
     )?;
@@ -615,7 +628,7 @@ pub(super) fn calculate_resource_materialization(
         game_economy::crystal_production(snapshot.crystal_mine, snapshot.universe_speed)
             * crystal
             * mining
-            * settings.all
+            * production
             * settings.crystal
             * bonuses.crystal,
     )?;
@@ -629,7 +642,7 @@ pub(super) fn calculate_resource_materialization(
         .max(0.0)
             * deuterium
             * mining
-            * settings.all
+            * production
             * settings.deuterium
             * bonuses.deuterium,
     )?;
@@ -1135,7 +1148,14 @@ async fn planet_accrual(
             max_temperature: row.get("max_temperature"),
             energy_technology: owner.get("energy_technology"),
             universe_speed: owner.get("universe_speed"),
-            settings: ProductionSettings::from(&economy),
+            // Replay changes to the underlying rate, factor and opt-in
+            // independently, including simultaneous event boundaries.
+            settings: ProductionSettings {
+                all: balance.production_before_overall,
+                overall: balance.overall_multiplier,
+                scale_production: balance.overall_production,
+                ..ProductionSettings::from(&economy)
+            },
             bonuses: ProductionBonuses::NONE,
         },
         &history,
@@ -1452,6 +1472,8 @@ pub(super) mod tests {
 
     const SETTINGS: ProductionSettings = ProductionSettings {
         all: 1.0,
+        overall: 1.0,
+        scale_production: true,
         metal: 1.0,
         crystal: 1.0,
         deuterium: 1.0,

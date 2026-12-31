@@ -17,10 +17,75 @@
 
   function playerEventState(event, now = playerEventNow()) {
     if (event.cancelled) return 'cancelled';
-    if (now >= event.endsAt) return 'closed';
+    if (event.endsAt != null && now >= event.endsAt) return 'closed';
     if (event.enabled === false) return 'disabled';
-    return now >= event.startsAt ? 'running' : 'scheduled';
+    if (now < event.startsAt) return 'scheduled';
+    return event.condition && !event.conditionMet ? 'waiting' : 'running';
   }
+
+  const conditionMetrics = {
+    population: 'configuration.timed.population', total: 'configuration.timed.total',
+    economy: 'configuration.timed.economy', research: 'configuration.timed.research',
+    military: 'configuration.timed.military', utcHour: 'configuration.timed.hour'
+  };
+
+  const scoreMetric = metric => ['total', 'economy', 'research', 'military'].includes(metric);
+
+  function eventConditionText(condition) {
+    if (!condition) return t('configuration.none');
+    const { metric, min, max } = condition;
+    const value = n => metric === 'utcHour' ? String(n).padStart(2, '0') : formatNumber(n);
+    const range = min == null ? '≤ ' + value(max) : max == null ? '≥ ' + value(min) : value(min) + ' – ' + value(max);
+    return [
+      t(conditionMetrics[metric]) + ' ' + range,
+      scoreMetric(metric) && t('configuration.timed.players') + ' ≥ ' + formatNumber(condition.players ?? 1),
+      condition.latch && t('configuration.timed.latch')
+    ].filter(Boolean).join(' · ');
+  }
+
+  function conditionProblem(condition) {
+    if (condition == null) return '';
+    const { metric, min, max } = condition;
+    if (condition.players != null && (!scoreMetric(metric) || !Number.isInteger(condition.players) ||
+        condition.players < 1 || condition.players > 1000000000)) return t('configuration.timed.invalid_players');
+    if (condition.latch != null && typeof condition.latch !== 'boolean') return t('configuration.timed.invalid_condition');
+    const limit = metric === 'utcHour' ? 23 : 1000000000000;
+    const valid = n => n == null || (Number.isInteger(n) && n >= 0 && n <= limit);
+    if (!Object.hasOwn(conditionMetrics, metric) || (min == null && max == null) || !valid(min) || !valid(max) ||
+        (min != null && max != null && min > max)) return t('configuration.timed.invalid_condition');
+    return '';
+  }
+
+  FIELD_TYPES.eventCondition = {
+    group: true,
+    input: () => `<label>${escapeHtml(t('configuration.timed.metric'))}
+      <select data-event-metric><option value="">${escapeHtml(t('configuration.none'))}</option>
+        ${Object.entries(conditionMetrics).map(([metric, key]) => `<option value="${metric}">${escapeHtml(t(key))}</option>`).join('')}
+      </select></label>
+      <div class="field-grid" data-event-bounds hidden>
+        <label>${escapeHtml(t('configuration.timed.minimum'))}<input data-event-min type="number" step="1" min="0"></label>
+        <label>${escapeHtml(t('configuration.timed.maximum'))}<input data-event-max type="number" step="1" min="0"></label>
+        <label data-event-players hidden>${escapeHtml(t('configuration.timed.players'))}<input type="number" step="1" value="1" min="1" max="1000000000"></label>
+        <label class="field-check"><input type="checkbox" data-event-latch>${escapeHtml(t('configuration.timed.latch'))}</label>
+      </div>`,
+    read: (_, node) => {
+      const metric = $('[data-event-metric]', node).value;
+      if (!metric) return null;
+      const condition = { metric };
+      for (const bound of ['min','max']) {
+        const input = $(`[data-event-${bound}]`, node);
+        if (input.value || input.validity.badInput) condition[bound] = input.valueAsNumber;
+      }
+      if (scoreMetric(metric)) {
+        const players = $('[data-event-players] input', node);
+        if (players.value || players.validity.badInput) condition.players = players.valueAsNumber;
+      }
+      if ($('[data-event-latch]', node).checked) condition.latch = true;
+      return condition;
+    },
+    problem: (_, node, condition) => conditionProblem(condition),
+    show: (_, condition) => eventConditionText(condition)
+  };
 
   function eligibleEventRules(universeId, { settings = [], categories = [] }) {
     return settings.filter(item => item.eventEligible === true && !item.secret && Number(item.universeId) === universeId && mayChangeSetting(item))
@@ -34,8 +99,14 @@
     }).join('\n');
   }
 
+  function eventEnd(start, duration, minutes) {
+    return duration === 'open' ? null : start + Number(duration === 'custom' ? minutes : duration) * 60;
+  }
+
+  const eventDeadline = end => end == null ? t('configuration.timed.no_end') : eventUtc(end);
+
   function eventRuleConflict(events, overrides, start, end) {
-    return events.find(event => event.enabled !== false && !event.cancelled && event.startsAt < end && event.endsAt > Math.max(start, playerEventNow()) &&
+    return events.find(event => event.enabled !== false && !event.cancelled && event.startsAt < (end ?? Infinity) && (event.endsAt ?? Infinity) > Math.max(start, playerEventNow()) &&
       Object.keys(overrides).some(key => Object.hasOwn(event.ruleOverrides || {}, key)));
   }
 
@@ -45,6 +116,7 @@
       const rule = rules.find(item => item.key === key);
       if (!rule || typeof value !== 'string') return t('configuration.field.refused');
       const field = settingField(rule);
+      if (rule.key === 'gameplay.overall_multiplier' && !/^\d+(?:\.\d{1,3})?$/.test(value)) return rule.name + ' · ' + t('configuration.field.refused');
       if (field.options && !field.options.some(([option]) => value === option)) return rule.name + ' · ' + t('configuration.field.refused');
       const error = field.check?.(value);
       if (error) return rule.name + ' · ' + error;
@@ -67,7 +139,7 @@
       if (problem || !Object.keys(overrides).length || !$('#edit-enabled').checked) return problem;
       const start = $('#edit-when').value === 'later' ? FIELD_TYPES.eventUtc.read({}, $('#edit-startsAt')) : playerEventNow();
       const duration = $('#edit-duration').value;
-      const end = start + Number(duration === 'custom' ? $('#edit-minutes').value : duration) * 60;
+      const end = eventEnd(start, duration, $('#edit-minutes').value);
       const conflict = eventRuleConflict(events, overrides, start, end);
       return conflict ? t('shell.error.event_rule_overlap') + ' · ' + conflict.title : '';
     },
@@ -149,8 +221,9 @@
           hint: t('configuration.timed.announce_hint'),
           check: value => value == null || validAnnouncement(value, FIELD_TYPES.eventUtc.read({}, $('#edit-startsAt'))) ? '' : t('configuration.timed.announce_invalid') },
         { name: 'duration', label: t('configuration.timed.duration'), type: 'choice',
-          options: [...[15, 60, 360, 1440, 4320, 10080, 43200].map(minutes => [minutes, formatDuration(minutes * 60)]), ['custom', t('configuration.timed.custom')]] },
+          options: [...[15, 60, 360, 1440, 4320, 10080, 43200].map(minutes => [minutes, formatDuration(minutes * 60)]), ['custom', t('configuration.timed.custom')], ['open', t('configuration.timed.no_end')]] },
         { name: 'minutes', label: t('configuration.timed.minutes'), type: 'whole', min: 1, max: 43200, onlyIf: ['duration', 'custom'] },
+        { name: 'condition', label: t('configuration.timed.condition'), type: 'eventCondition', hint: t('configuration.timed.condition_hint') },
         { name: 'audience', label: t('configuration.timed.audience'), type: 'choice', options: [['all', t('configuration.timed.all')], ['ids', t('configuration.timed.ids')]] },
         { name: 'playerIds', label: t('configuration.timed.ids'), type: 'area', max: 1400, onlyIf: ['audience', 'ids'],
           hint: t('configuration.timed.id_hint'), check: text => playerEventIds(text) ? '' : t('configuration.timed.id_hint') },
@@ -159,20 +232,35 @@
         { name: 'rewardDm', label: t('people.dark_matter'), type: 'whole', min: 0, max: 1000, hint: t('configuration.timed.reward') }
       ],
       values: { enabled: true, when: 'now', duration: 1440, rewardDm: 0 },
-      wire: rules.length ? dialog => wireEventRules(dialog, rules) : null,
+      wire: dialog => {
+        if (rules.length) wireEventRules(dialog, rules);
+        const metric = $('[data-event-metric]', dialog), bounds = $('[data-event-bounds]', dialog);
+        metric.addEventListener('change', () => {
+          bounds.hidden = !metric.value;
+          $('[data-event-players]', bounds).hidden = !scoreMetric(metric.value);
+          $('[data-event-players] input', bounds).value = '1';
+          $('[data-event-latch]', bounds).checked = false;
+          for (const input of $$('[data-event-min],[data-event-max]', bounds)) {
+            input.value = '';
+            input.max = metric.value === 'utcHour' ? '23' : '1000000000000';
+          }
+        });
+      },
       preview: values => {
         submitted = null;
-        const end = eventUtc((values.startsAt || playerEventNow()) + (values.duration === 'custom' ? values.minutes : values.duration) * 60);
-        return `<p>${escapeHtml(t('configuration.ends'))} ${escapeHtml(end)}</p>`;
+        const end = eventDeadline(eventEnd(values.startsAt || playerEventNow(), values.duration, values.minutes));
+        return `<p>${escapeHtml(values.duration === 'open' ? end : t('configuration.ends') + ' ' + end)}</p>`;
       },
       request: values => {
         const { title, message, rewardDm, duration, minutes, audience, playerIds } = values;
         const startsAt = values.when === 'later' ? values.startsAt : playerEventNow();
         const announceAt = values.when === 'later' ? values.announceAt : null;
         if (!submitted && announceAt != null && !validAnnouncement(announceAt, startsAt)) throw new Error(t('configuration.timed.announce_invalid'));
-        const endsAt = startsAt + (duration === 'custom' ? minutes : duration) * 60;
+        const endsAt = eventEnd(startsAt, duration, minutes);
         const ids = audience === 'ids' ? playerEventIds(playerIds) : audience === 'all' ? [] : null;
         if (!ids) throw new Error(t('configuration.timed.id_hint'));
+        const issue = conditionProblem(values.condition);
+        if (issue) throw new Error(issue);
         const overrides = values.ruleOverrides || {};
         const hasRules = Object.keys(overrides).length > 0;
         if (hasRules && ids.length) throw new Error(t('configuration.timed.rules_hint'));
@@ -180,6 +268,7 @@
         if (problem) throw new Error(problem);
         if (hasRules && !submitted && values.enabled !== false && eventRuleConflict(events, overrides, startsAt, endsAt)) throw new Error(t('shell.error.event_rule_overlap'));
         submitted ||= { universeId, title, message, startsAt, endsAt, rewardDm, playerIds: ids, enabled: values.enabled !== false,
+          ...(values.condition ? { condition: values.condition } : {}),
           ...(announceAt != null ? { announceAt } : {}), ...(hasRules ? { ruleOverrides: overrides } : {}) };
         return { path: '/api/admin/events', body: submitted };
       }
@@ -197,17 +286,21 @@
     };
     return loadPanel(target, read, (events, seen, reload) => {
       const options = { seen, seenOnShard: true, shard, command: true, reload };
-      const state = event => t(`configuration.seasons.state.${playerEventState(event)}`);
+      const state = event => playerEventState(event) === 'waiting' ? t('configuration.timed.waiting') : t(`configuration.seasons.state.${playerEventState(event)}`);
       const toggleLabel = event => t(event.enabled === false ? 'configuration.timed.enable' : 'configuration.timed.disable');
-      const cancellable = event => !event.cancelled && event.endsAt > playerEventNow();
+      const cancellable = event => !event.cancelled && (event.endsAt == null || event.endsAt > playerEventNow());
       const heading = `${t('configuration.timed.title')} · ${universe.name} #${universeId}`;
-      const ruleRows = event => eventRuleSummary(event.ruleOverrides) ? [[t('configuration.timed.rules'), '', eventRuleSummary(event.ruleOverrides)]] : [];
+      const ruleRows = event => [
+        ...(event.condition ? [[t('configuration.timed.condition'), '', eventConditionText(event.condition)]] : []),
+        ...(eventRuleSummary(event.ruleOverrides) ? [[t('configuration.timed.rules'), '', eventRuleSummary(event.ruleOverrides)]] : [])
+      ];
       const audience = event => event.playerIds.length ? event.playerIds.join(', ') : t('configuration.timed.all');
       target.innerHTML = section(heading, dataTable({
         caption: heading, rows: events, empty: t('configuration.timed.empty'), columns: [
           { label: t('configuration.name'), html: event => `<details class="long-text"><summary><bdi>${escapeHtml(event.title)}</bdi></summary><p dir="auto">${escapeHtml(event.message)}</p></details>` },
-          { label: t('configuration.payments.state'), html: event => statusChip(state(event), SEASON_TONES[playerEventState(event)]) },
-          { label: t('configuration.shop.period') + ' (UTC)', html: event => `${eventUtc(event.startsAt)}<span class="row-note">${eventUtc(event.endsAt)}</span>${event.announceAt != null ? `<span class="row-note">${escapeHtml(t('configuration.timed.announce'))} · ${eventUtc(event.announceAt)}</span>` : ''}` },
+          { label: t('configuration.payments.state'), html: event => statusChip(state(event), SEASON_TONES[playerEventState(event)] || '') +
+            (event.condition ? `<span class="row-note">${escapeHtml(eventConditionText(event.condition))}</span>` : '') },
+          { label: t('configuration.shop.period') + ' (UTC)', html: event => `${eventUtc(event.startsAt)}<span class="row-note">${escapeHtml(eventDeadline(event.endsAt))}</span>${event.announceAt != null ? `<span class="row-note">${escapeHtml(t('configuration.timed.announce'))} · ${eventUtc(event.announceAt)}</span>` : ''}` },
           { label: t('configuration.timed.audience'), html: event => event.playerIds.length ? `<details><summary>${escapeHtml(t('configuration.timed.ids'))} (${event.playerIds.length})</summary><span class="long-text">${escapeHtml(audience(event))}</span></details>` : escapeHtml(audience(event)) },
           { label: t('configuration.timed.rules'), html: event => {
             const summary = eventRuleSummary(event.ruleOverrides);
@@ -244,7 +337,7 @@
             rows: [[t('configuration.payments.state'), state(event), state({ ...event, enabled })],
               [t('configuration.timed.audience'), '', audience(event)],
               [t('people.dark_matter'), '', formatNumber(event.rewardDm)],
-              [t('configuration.ends'), '', eventUtc(event.endsAt)], ...ruleRows(event)],
+              [t('configuration.ends'), '', eventDeadline(event.endsAt)], ...ruleRows(event)],
             request: () => ({ path: `/api/admin/events/${event.id}/enabled`, body: { universeId, enabled } })
           });
         },

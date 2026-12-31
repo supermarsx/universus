@@ -58,12 +58,18 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
     function wireTabs${part('components','function wireTabs','/** Opens a')}
     const tabStrip${part('social/shared','const tabStrip','const panelHead')}
     function registrationRules${part('auth','function registrationRules','// Use only the same public projection')}
+    function eventRequirement${part('gameplay/overview','function eventRequirement','function eventOverview')}
     ${source}
+    window.conditional = announcementCard({
+      kind:'upcoming', id:'preview', title:'Frontier', message:'Build together', startsAt:1900000000, endsAt:null,
+      condition:{metric:'economy',min:100,max:900,players:12,latch:true}, conditionMet:false
+    },true);
     window.pinTest=announcementPins;
     window.launchSample=announcementCard({kind:'launch',id:'n',title:'Nova <img>',message:'Test <img>',endsAt:1900000000},true);
     watchAnnouncements();
     window.show=async()=>{ $('main').dataset.view='announcements'; await loadAnnouncements($('main')); };
   })()`);
+  assert.match(await page.js('conditional'), /Economy points 100 – 900.*Players required ≥ 12.*Remains active once reached.*1900000000.*No end date/s);
   assert.match(await page.js('launchSample'), /Nova &lt;img&gt;.*Test &lt;img&gt;.*Launch 1900000000/s);
   const badge = 'Array.from(document.querySelectorAll(".nav-unread .sr-only"),b=>b.textContent.trim())';
   assert.deepEqual(await page.js(badge), ['2 unread','2 unread']);

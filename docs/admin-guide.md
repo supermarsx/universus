@@ -37,7 +37,7 @@ Keep a signed-in tab open on HTTPS. Alerts use the live game connection. Closing
 
 ## Temporary universe rules
 
-Open **Universes → Manage events** for the universe, choose **Player events** and expand **Temporary rules**. Set a start and end, then select up to 32 settings. Choose the entire universe as the audience. Targeted events can offer rewards and messages only.
+Open **Universes → Manage events** for the universe, choose **Player events** and expand **Temporary rules**. Choose a start and either a deadline or an open-ended run, then select up to 32 settings. See [activation conditions and overall speed](shop-grants-and-events.md#activation-conditions) for player thresholds, persistent milestones and recurring UTC hours. Choose the entire universe as the audience. Targeted events can offer rewards and messages only.
 
 For a foundry weekend, set production to 2× and construction time to 0.5×. These replace the usual values. A universe with 1.5× production will run at 2× during the event. A separate event may change fleet fuel use at the same time. Two enabled schedules cannot overlap on the same setting.
 

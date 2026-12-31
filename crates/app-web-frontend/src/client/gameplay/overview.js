@@ -20,11 +20,28 @@
        <a href="/shop?tab=buy">${escapeHtml(t('commerce.tab.buy'))}</a></div>` : ''}</section>`;
   }
 
+  function eventRequirement({ metric, min, max, players, latch }) {
+    const labels = {
+      population: 'social.events.population', total: 'social.events.total', economy: 'social.events.economy',
+      research: 'social.events.research', military: 'social.events.military', utcHour: 'social.events.hour'
+    };
+    if (!Object.hasOwn(labels, metric)) return '';
+    const value = n => metric === 'utcHour' ? String(n).padStart(2, '0') : formatNumber(n);
+    const range = min == null ? '≤ ' + value(max) : max == null ? '≥ ' + value(min) : value(min) + ' – ' + value(max);
+    const details = [
+      t('social.events.condition'), t(labels[metric]) + ' ' + range,
+      ['total','economy','research','military'].includes(metric) && t('social.events.players') + ' ≥ ' + formatNumber(players ?? 1),
+      latch && t('social.events.latch')
+    ].filter(Boolean);
+    return `<p class="field-hint">${escapeHtml(details.join(' · '))}</p>`;
+  }
+
   function eventOverview(events, now, readOnly) {
     return events.map(event => {
-      const starts = event.startsAt * 1000, ends = event.endsAt * 1000;
+      const starts = event.startsAt * 1000, ends = event.endsAt === null ? Infinity : event.endsAt * 1000;
       if (!(starts < ends && now < ends)) return '';
       const active = now >= starts;
+      if (active && event.condition && !event.conditionMet) return '';
       const limit = active ? ends : starts;
       const label = active ? t('social.events.ends') : t('social.events.starts');
       const claim = t('social.check_in.claim');
@@ -34,9 +51,10 @@
         <div class="panel-heading"><h3 dir="auto">${escapeHtml(event.title)}</h3>
           ${statusChip(active ? t('social.events.active') : t('social.events.upcoming'), active ? 'good' : 'info')}</div>
         <p dir="auto">${escapeHtml(event.message)}</p>
+        ${event.condition ? eventRequirement(event.condition) : ''}
         ${event.ruleChanges ? registrationRules(event) : ''}
-        <div class="event-schedule"><span>${momentOf(event.startsAt)} – ${momentOf(event.endsAt)}</span>
-          <strong>${escapeHtml(label)} <span data-event-until="${limit}">${escapeHtml(formatDuration(Math.ceil((limit - now) / 1000)))}</span></strong></div>
+        <div class="event-schedule"><span>${momentOf(event.startsAt)} – ${event.endsAt === null ? escapeHtml(t('social.events.no_end')) : momentOf(event.endsAt)}</span>
+          ${Number.isFinite(limit) ? `<strong>${escapeHtml(label)} <span data-event-until="${limit}">${escapeHtml(formatDuration(Math.ceil((limit - now) / 1000)))}</span></strong>` : ''}</div>
         ${event.rewardDm > 0 ? `<div class="button-row">${darkMatter(event.rewardDm)}${action}</div>` : ''}
       </article>`;
     }).join('');
@@ -56,7 +74,7 @@
     };
     function draw() {
       const now = serverNow();
-      events = events.filter(event => event.endsAt * 1000 > now);
+      events = events.filter(event => event.endsAt === null || event.endsAt * 1000 > now);
       const signature = JSON.stringify(events.map(event => [event, event.startsAt * 1000 <= now]));
       if (signature !== rendered) {
         const focused = list.contains(document.activeElement);
@@ -107,7 +125,7 @@
       const button = event.target.closest('[data-claim-event]');
       if (!button || claiming || readOnly || !live()) return;
       const item = events.find(row => String(row.id) === button.dataset.claimEvent);
-      if (!item || item.claimed || item.rewardDm <= 0 || serverNow() < item.startsAt * 1000 || serverNow() >= item.endsAt * 1000) return refresh();
+      if (!item || item.claimed || (item.condition && !item.conditionMet) || item.rewardDm <= 0 || serverNow() < item.startsAt * 1000 || (item.endsAt !== null && serverNow() >= item.endsAt * 1000)) return refresh();
       withButtonLock(button, async () => {
         claiming = true;
         revision++;

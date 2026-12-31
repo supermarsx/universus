@@ -126,3 +126,44 @@ test('advance feed announcements use UTC, are optional, and must precede the sta
   const immediate = playerEventEditor(universe).request({ ...values, when: 'now', announceAt });
   assert.equal(immediate.body.announceAt, undefined);
 });
+
+test('open-ended presets keep conditions and remain available to activate, disable or cancel', async () => {
+  const condition = { metric:'research', min:0, max:1000000000000, players:3, latch:true };
+  const draft = { ...sample, endsAt:null, condition, conditionMet:false, enabled:false };
+  const { playerEventState, playerEventEditor, showPlayerEvents, clock } = setup(undefined,[draft]);
+  const values = { ...draft, duration:'open', audience:'all', when:'now' };
+  const editor = playerEventEditor(universe);
+  assert.match(editor.preview(values), /configuration.timed.no_end/);
+  const { body } = editor.request(values);
+  assert.deepEqual(body.condition, condition);
+  assert.equal(body.endsAt, null);
+  assert.equal(body.enabled,false);
+  clock.now = () => (now + 999999) * 1000;
+  assert.equal(playerEventState(draft),'disabled');
+  assert.equal(playerEventState({ ...draft, enabled:true }),'waiting');
+  assert.equal(playerEventState({ ...draft, enabled:true, conditionMet:true }),'running');
+  const target = {};
+  await showPlayerEvents(target, universe);
+  assert.match(target.innerHTML,/configuration.timed.no_end/);
+  assert.match(target.innerHTML,/configuration.timed.players ≥ 3/);
+  assert.match(target.innerHTML,/configuration.timed.latch/);
+  assert.equal(target.actions['toggle-event']('88').request().body.enabled,true);
+  assert.equal(target.actions['cancel-event']('88').danger,true);
+});
+
+test('event requirements accept zero and inclusive limits, reject inverted ranges or misplaced counts', () => {
+  const { playerEventEditor } = setup();
+  const request = condition => playerEventEditor(universe).request({ ...sample, duration:15, audience:'all', condition }).body.condition;
+  for (const metric of ['total','economy','research','military']) {
+    const condition = { metric, min:8, max:8, players:1000000000 };
+    assert.deepEqual(request(condition),condition);
+  }
+  for (const condition of [{metric:'utcHour',min:0,max:23},{metric:'population',max:0,latch:true}]) {
+    assert.deepEqual(request(condition),condition);
+  }
+  for (const condition of [
+    {metric:'other',min:0}, {metric:'total'}, {metric:'population',min:1,players:1}, {metric:'utcHour',min:24},
+    {metric:'utcHour',max:-1}, {metric:'military',min:2,max:1}, {metric:'economy',min:1.2},
+    {metric:'total',max:1000000000001}, {metric:'total',min:0,players:0}, {metric:'total',max:1,players:1000000001}
+  ]) assert.throws(() => request(condition));
+});

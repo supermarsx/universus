@@ -5,6 +5,40 @@ use crate::{Database, StaffError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+// 9999-12-31 23:59:59 UTC. Only a missing deadline maps to this timestamp.
+const OPEN_END: i64 = 253_402_300_799;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventCondition {
+    metric: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    players: Option<i64>,
+    #[serde(default)]
+    latch: bool,
+}
+
+impl EventCondition {
+    fn valid(&self) -> bool {
+        let limit = match self.metric.as_str() {
+            "utcHour" if self.players.is_none() => 23,
+            "population" if self.players.is_none() => 1_000_000_000_000,
+            "total" | "economy" | "research" | "military"
+                if (1..=1_000_000_000).contains(&self.players.unwrap_or(1)) =>
+            {
+                1_000_000_000_000
+            }
+            _ => return false,
+        };
+        let (lo, hi) = (self.min.unwrap_or(0), self.max.unwrap_or(limit));
+        (self.min.is_some() || self.max.is_some()) && 0 <= lo && lo <= hi && hi <= limit
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimedPlayerEvent {
@@ -13,8 +47,10 @@ pub struct TimedPlayerEvent {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub announce_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<EventCondition>,
     pub starts_at: i64,
-    pub ends_at: i64,
+    pub ends_at: Option<i64>,
     pub reward_dm: i32,
     pub player_ids: Vec<i32>,
     #[serde(default)]
@@ -127,14 +163,15 @@ impl TimedPlayerEvent {
             .query_one("SELECT unix_seconds(now())", &[])
             .await?
             .get(0);
-        if self.starts_at < now - 300
+        if self.condition.as_ref().is_some_and(|c| !c.valid())
+            || self.starts_at < now - 300
             || self.starts_at > now + 365 * 86400
             || self
                 .announce_at
                 .is_some_and(|at| at < now - 300 || at >= self.starts_at)
-            || self.ends_at <= now
-            || self.ends_at <= self.starts_at
-            || self.ends_at > self.starts_at + 30 * 86400
+            || self.ends_at.is_some_and(|end| {
+                end <= now || end <= self.starts_at || end > self.starts_at + 30 * 86400
+            })
             || !(0..=1000).contains(&self.reward_dm)
             || self.player_ids.len() > 100
         {
@@ -152,7 +189,8 @@ impl TimedPlayerEvent {
         let title = self.title.trim();
         let message = game_messaging::check_profile_text(self.message.trim(), 2000)
             .map_err(|_| StaffError::Invalid("input"))?;
-        if title.is_empty()
+        if self.condition.as_ref().is_some_and(|c| !c.valid())
+            || title.is_empty()
             || title.chars().any(char::is_control)
             || message.is_empty()
             || game_messaging::check_profile_text(title, 100).is_err()
@@ -166,26 +204,29 @@ impl TimedPlayerEvent {
         if !self.player_ids.is_empty() && rules.as_object().is_some_and(|r| !r.is_empty()) {
             return Err(StaffError::Invalid("input"));
         }
+        let end = self.ends_at.unwrap_or(OPEN_END);
         let rules = check_rules(
             work,
             self.universe_id,
             &rules,
-            self.enabled.then_some((self.starts_at, self.ends_at)),
+            self.enabled.then_some((self.starts_at, end)),
             true,
         )
         .await?;
         validate_audience(work, self.universe_id, &self.player_ids, self.reward_dm).await?;
         // A grant can wait for approval beyond its start, but never past its end.
-        let id:i32=work.transaction.query_opt(
-            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by,enabled,rule_overrides,announce_at)
-             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9,$10,$11,to_timestamp($12::BIGINT)
-             FROM universes WHERE id=$1 AND unix_seconds(now()) < $5::BIGINT RETURNING id",
-            &[&self.universe_id,&title,&message,&self.starts_at,&self.ends_at,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by,&self.enabled,&rules,&self.announce_at])
-            .await?.ok_or(StaffError::Conflict("state_changed"))?.get(0);
+        let condition = self.condition.as_ref().map(|value| json!(value));
+        let event=work.transaction.query_opt(
+            "INSERT INTO timed_player_events(universe_id,title,message,starts_at,ends_at,reward_dm,player_ids,created_by,approved_by,enabled,rule_overrides,announce_at,activation_condition)
+             SELECT id,$2,$3,to_timestamp($4::BIGINT),to_timestamp($5::BIGINT),$6,$7,$8,$9,$10,$11,to_timestamp($12::BIGINT),$13
+             FROM universes WHERE id=$1 AND unix_seconds(now()) < $5::BIGINT RETURNING id,condition_met",
+            &[&self.universe_id,&title,&message,&self.starts_at,&end,&self.reward_dm,&self.player_ids,&work.staff_id,&work.approved_by,&self.enabled,&rules,&self.announce_at,&condition])
+            .await?.ok_or(StaffError::Conflict("state_changed"))?;
+        let id: i32 = event.get(0);
         Ok(Done::new(
             Value::Null,
             json!({"id":id,"universeId":self.universe_id,
-            "title":title,"message":message,"announceAt":self.announce_at,"startsAt":self.starts_at,"endsAt":self.ends_at,
+            "condition":condition,"conditionMet":event.get::<_,bool>(1),"title":title,"message":message,"announceAt":self.announce_at,"startsAt":self.starts_at,"endsAt":self.ends_at,
             "rewardDm":self.reward_dm,"playerIds":self.player_ids,"ruleOverrides":rules,"enabled":self.enabled,"cancelled":false,"claims":0}),
         ))
     }
@@ -299,10 +340,11 @@ pub(super) async fn set_enabled(
     if updated != 1 {
         return Err(StaffError::Conflict("state_changed"));
     }
+    let end: i64 = row.get(5);
     Ok(Done::new(
         json!({"id":id,"enabled":!enabled,"revision":revision,"ruleOverrides":rules}),
         json!({"id":id,"universeId":universe_id,"enabled":enabled,"revision":revision+1,
-            "title":row.get::<_,String>(3),"startsAt":row.get::<_,i64>(4),"endsAt":row.get::<_,i64>(5),
+            "title":row.get::<_,String>(3),"startsAt":row.get::<_,i64>(4),"endsAt":(end != OPEN_END).then_some(end),
             "rewardDm":reward,"playerIds":players,"ruleOverrides":rules}),
     ))
 }
@@ -337,7 +379,7 @@ impl Database {
         let client = self.pool.get().await?;
         let rows=client.query(
             "SELECT jsonb_build_object('id',id,'universeId',universe_id,'title',title,
-                 'message',message,'announceAt',unix_seconds(announce_at),'startsAt',unix_seconds(starts_at),'endsAt',unix_seconds(ends_at),
+                 'condition',activation_condition,'conditionMet',condition_met,'message',message,'announceAt',unix_seconds(announce_at),'startsAt',unix_seconds(starts_at),'endsAt',NULLIF(unix_seconds(ends_at),253402300799),
                  'rewardDm',reward_dm,'playerIds',player_ids,'ruleOverrides',rule_overrides,'enabled',enabled,'cancelled',cancelled_at IS NOT NULL,
                  'claims',(SELECT count(*) FROM dark_matter_ledger WHERE kind='player_event' AND reference=e.id::TEXT))
              FROM timed_player_events e WHERE universe_id=$1 ORDER BY starts_at DESC,id DESC",
