@@ -828,9 +828,6 @@ dialog.output-dialog { width: min(50rem, 100% - 1.5rem); }
 .card-tree strong, .card-tree a { display: block; margin-block-start: .5rem; }
 .card-tree .requirements { margin-block: .35rem; }
 :is(.order-line, .thing-window) .forecast-badge { --badge-tone: var(--good); cursor: help; }
-.forecast-badge.power-upgrade { flex-wrap: wrap; column-gap: .4rem; row-gap: .1rem; text-align: start; white-space: normal; }
-.power-upgrade strong { font-weight: 600; color: var(--text); }
-.power-upgrade span { font-variant-numeric: tabular-nums; }
 .forecast-badge .icon { width: 1rem; height: 1rem; flex: none; }
 :is(.order-line, .thing-window) .forecast-badge.is-deficit { --badge-tone: var(--danger); }
 :is(.order-line, .thing-window) .forecast-badge:is(:focus-visible, :hover, [aria-describedby]) { border-color: currentColor; }

@@ -212,8 +212,12 @@
       const resource = MINE_OF[key];
       figures.push([resource, t('forecast.mine.now', { name: RESOURCE_LABELS[resource]() }), formatNumber(Math.round(rate)), formatNumber(Math.round(rate + numeric(next.gain)))]);
     }
-    if (next && numeric(next.net) !== numeric(energy.net)) {
-      figures.push(['energy', RESOURCE_LABELS.energy(), signed(energy.net), signed(next.net), numeric(next.net) < 0]);
+    const power = key === 'solar_plant' || key === 'fusion_reactor';
+    const showEnergy = power ? Number.isFinite(energy?.net) && Number.isFinite(next?.net)
+      : next && numeric(next.net) !== numeric(energy.net);
+    if (showEnergy) {
+      const detail = power ? powerChange(energy.net, next.net) : '';
+      figures.push(['energy', RESOURCE_LABELS.energy(), signed(energy.net), signed(next.net), numeric(next.net) < 0, detail]);
     }
     return figures;
   }
@@ -250,17 +254,19 @@
     return `<button type="button" class="forecast-badge${deficit ? ' is-deficit' : ''}"${hint || tipText(`${label} · ${values}`)}>${resource ? icon(resource) : ''}<span class="${showLabel ? 'forecast-label' : 'sr-only'}">${escapeHtml(label)}</span><span>${escapeHtml(values)}</span></button>`;
   }
 
-  // Use the effective grid balance, including production sliders and fuel,
-  // rather than the isolated full-capacity figures from the levels table.
-  function powerUpgrade(key, outlook, hint) {
-    const next = outlook?.nextLevels?.find(row => row.building === key);
-    if (!next || !Number.isFinite(outlook.net) || !Number.isFinite(next.net)) return '';
-    const delta = next.net - outlook.net;
-    const gain = t('gameplay.power_change', {amount:signed(delta)});
-    const balance = next.net < 0 ? t('gameplay.power_short', {amount:formatNumber(-next.net)})
-      : next.net > 0 ? t('gameplay.power_spare', {amount:formatNumber(next.net)}) : t('gameplay.power_even');
-    const tip = hint || tipText(t('gameplay.crawler_net') + ' · ' + signed(outlook.net) + ' → ' + signed(next.net));
-    return `<button type="button" class="forecast-badge power-upgrade${next.net < 0 ? ' is-deficit' : ''}"${tip}>${icon('energy')}<strong>${escapeHtml(gain)}</strong><span>${escapeHtml(balance)}</span></button>`;
+  // Compare effective balances so the output sliders and fuel limits still apply.
+  function powerChange(before, after) {
+    const gain = t('gameplay.power_change', {amount:signed(after - before)});
+    const balance = after < 0 ? t('gameplay.power_short', {amount:formatNumber(-after)})
+      : after > 0 ? t('gameplay.power_spare', {amount:formatNumber(after)}) : t('gameplay.power_even');
+    return gain + ' · ' + balance;
+  }
+
+  function buildingEffectBadges(figures, hint) {
+    return figures.map(([resource, label, before, after, deficit, detail]) => {
+      const tip = hint || (detail && tipText(`${t('gameplay.crawler_net')} · ${before} → ${after} · ${detail}`));
+      return forecastBadge(resource, label, before, after, deficit, tip);
+    }).join('');
   }
 
   // Match the time forecast's level. Queued upgrades start at the level
@@ -327,10 +333,7 @@
     }
     const comparison = plan && !demolishing ? buildingEstimates(item, key, energy, plan) : null;
     const figures = comparison?.figures ?? buildingFigures(key, energy);
-    const power = key === 'solar_plant' || key === 'fusion_reactor';
-    const stats = power ? powerUpgrade(key, comparison?.outlook ?? energy, comparison?.hint)
-      : figures.map(([resource, label, before, after, deficit]) =>
-        forecastBadge(resource, label, before, after, deficit, comparison?.hint)).join('');
+    const stats = buildingEffectBadges(figures, comparison?.hint);
     const cost = priceOf(item.quote);
     return orderCard({
       symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, tree, action, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats + improvementBadge(item, key, comparison ? plan : null), body: levels

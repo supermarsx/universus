@@ -72,9 +72,9 @@
         if (estimate.until) rows.push([t('gameplay.buildings.queue'), formatDuration(delay)]);
         rows.push([t('gameplay.duration'), formatDuration(estimate.seconds)]);
         rows.push([t('tooltips.done_at'), shortMoment(now / 1000 + delay + estimate.seconds)]);
-        for (const [resource, , before, after, deficit] of estimate.figures) {
+        for (const [resource, , before, after, deficit, detail] of estimate.figures) {
           const label = resource === 'energy' ? RESOURCE_LABELS.energy() : t('forecast.build.hour', { name: RESOURCE_LABELS[resource]() });
-          rows.push([label, `${before} → ${after}`, deficit ? 'danger' : '']);
+          rows.push([label, `${before} → ${after}` + (detail ? ' · ' + detail : ''), deficit ? 'danger' : '']);
         }
       }
       return { title, icon: symbol, rows, note: t('forecast.build.assumption') };
