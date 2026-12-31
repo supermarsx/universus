@@ -24,6 +24,8 @@ test('group only recent lines from the same author on the same day without hidin
 function room(request, mine = false) {
   const children = [];
   const listeners = {};
+  const quotes = new Map();
+  const refreshed = [];
   const timers = new Map();
   let now = start;
   const element = {
@@ -57,20 +59,50 @@ function room(request, mine = false) {
   };
   const bindings = {
     $: (selector, row) => selector === '.chat-lines' ? list
+      : selector === '[data-quote]' ? quotes.get(row.dataset.line)
       : row.controls?.has(selector) ? { remove() { row.controls.delete(selector); } } : null,
     id: String, CSS: { escape: String }, serverNow: () => now, unixOf: date => Date.parse(date) / 1000,
     api: request, captureApi: async path => ({ ok: true, value: await request(path) }),
-    tellRefusal: assert.fail, document: {}, pruneChatReplies() {}, emptyState: String, t: String,
+    tellRefusal: assert.fail, document: {}, emptyState: String, t: String,
+    updateChatQuotes(nodes, source) {
+      for (const quote of nodes) {
+        refreshed.push(quote.id);
+        quote.source = source?.dataset.line;
+      }
+    },
     window: { clearTimeout: key => timers.delete(key), setTimeout(cb, delay) { timers.set(cb, now + delay); return cb; } }
   };
   const create = new Function(...Object.keys(bindings), source + '\nreturn chatHistory;')(...Object.values(bindings));
-  const history = create({ root: element, log: element, channel: { id: 8 }, scroll, older, lineHtml: line => line.id + ' ', toEnd() {},
+  const history = create({ root: element, log: element, channel: { id: 8 }, scroll, older, lineHtml(line) {
+    if (line.replyToId) quotes.set(String(line.id), { id: line.id, dataset: { quote: String(line.replyToId) } });
+    return line.id + ' ';
+  }, toEnd() {},
     updateLine(row, change) { row.updated = change.text; }, expireTools(row) { row.closed = true; } });
   return {
-    ...history, older, scroll, listeners, children, ids: () => children.map(row => Number(row.dataset.line)),
+    ...history, older, scroll, listeners, children, quotes, refreshed, ids: () => children.map(row => Number(row.dataset.line)),
     advance(ms) { now += ms; for (const [cb, due] of [...timers]) if (due <= now) cb(); }
   };
 }
+
+test('only affected quotes refresh on older pages, new messages, edits, removal and blocking', async () => {
+  const chat = room(async () => ({ lines: [line(1), line(2)], hasMore: false }));
+  chat.loaded({ lines: [{ ...line(3), replyToId: 1 }, { ...line(4), replyToId: 2 }], hasMore: true });
+  assert.equal(chat.quotes.get('3').source, undefined);
+  await chat.listeners.click();
+  assert.equal(chat.quotes.get('3').source, '1');
+  assert.equal(chat.quotes.get('4').source, '2');
+  chat.refreshed.length = 0;
+  chat.append([line(5)]);
+  assert.deepEqual(chat.refreshed, []);
+  chat.edit({ lineId: 1, text: 'edited', editedAt: new Date(start + 1).toISOString() });
+  assert.deepEqual(chat.refreshed, [3]);
+  chat.remove(3);
+  chat.remove(1);
+  assert.deepEqual(chat.refreshed, [3], 'removed quotes are forgotten');
+  chat.append([{ ...line(7), replyToId: 2 }]);
+  chat.block(0);
+  assert.equal(chat.quotes.get('7').source, undefined);
+});
 
 test('server deadlines close own actions independently and edits never extend either window', () => {
   const chat = room(assert.fail, true);

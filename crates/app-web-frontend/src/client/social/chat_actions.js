@@ -142,15 +142,11 @@
     return row.dataset.handle + ' · ' + (text.length > 92 ? text.slice(0, 90) + '…' : text);
   }
 
-  function pruneChatReplies(root) {
-    const quotes = $$('[data-quote]', root);
-    if (!quotes.length) return;
-    const visible = new Map($$('[data-line]', root).map(row => [row.dataset.line, row]));
+  function updateChatQuotes(quotes, source) {
+    const text = source ? chatSnippet(source) : t('social.chat.earlier');
     for (const quote of quotes) {
-      const source = visible.get(quote.dataset.quote);
-      const text = source ? chatSnippet(source) : t('social.chat.earlier');
       if (quote.textContent !== text) quote.textContent = text;
-      quote.disabled = !source;
+      if (quote.disabled !== !source) quote.disabled = !source;
     }
   }
 

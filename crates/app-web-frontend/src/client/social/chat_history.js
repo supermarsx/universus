@@ -41,7 +41,10 @@
     const live = () => !stopped && root.isConnected && log.isConnected;
     const deleted = new Set();
     const blocked = new Set();
-    const expires = new Map();
+    // Both indexes belong to this reader. A reply can arrive before its
+    // source, including when that source is on an older page.
+    const visible = new Map();
+    const replies = new Map();
     const editable = new Set();
     const edits = new Map();
     let list;
@@ -50,6 +53,7 @@
     let catchingUp = false;
     let repeat = false;
     let expiryTimer;
+    let nextExpiry = Infinity;
     let pending = [];
     let lastTop = 0;
     let cursor;
@@ -61,33 +65,45 @@
       older.removeEventListener('click', earlier);
     }
 
+    function refreshQuotes(key) {
+      const quotes = replies.get(key);
+      if (quotes) updateChatQuotes(quotes, visible.get(key)?.row);
+    }
+
+    function forget(key) {
+      const { row, quote } = visible.get(key);
+      if (quote) {
+        const target = quote.dataset.quote;
+        const quotes = replies.get(target);
+        quotes.delete(quote);
+        if (!quotes.size) replies.delete(target);
+      }
+      visible.delete(key);
+      refreshQuotes(key);
+      const next = row.nextElementSibling;
+      row.remove();
+      if (next) groupChatLine(next, next.previousElementSibling);
+    }
+
     function prune() {
       if (!live() || !list) return;
       window.clearTimeout(expiryTimer);
       const now = serverNow();
       const rows = list.children;
-      const restore = chatAnchor(scroll, rows);
+      let restore;
       let next = Infinity;
-      let changed = false;
-      for (const [key, until] of expires) {
+      for (const [key, { until }] of visible) {
         if (until <= now || deleted.has(key)) {
-          const row = list.querySelector(`[data-line="${CSS.escape(key)}"]`);
-          row?.remove();
-          expires.delete(key);
-          changed = true;
+          restore ??= chatAnchor(scroll, rows);
+          forget(key);
         } else next = Math.min(next, until);
       }
       while (rows.length > CHAT_KEPT) {
-        expires.delete(rows[0].dataset.line);
-        rows[0].remove();
-        changed = true;
+        restore ??= chatAnchor(scroll, rows);
+        forget(rows[0].dataset.line);
       }
       if (!rows.length || rows.length >= CHAT_KEPT) older.hidden = true;
-      if (changed) {
-        for (let i = 0; i < rows.length; i++) groupChatLine(rows[i], rows[i - 1]);
-        pruneChatReplies(root);
-        restore();
-      }
+      restore?.();
       // Share the history timer across the entire room, including open menus.
       for (const row of editable) {
         const sent = Number(row.dataset.sent) * 1000;
@@ -104,6 +120,7 @@
         if (del && now >= sent + CHAT_DELETE_WINDOW) del.remove();
         else if (del) next = Math.min(next, sent + CHAT_DELETE_WINDOW);
       }
+      nextExpiry = next;
       if (Number.isFinite(next)) expiryTimer = window.setTimeout(prune, Math.max(1, next - now));
     }
 
@@ -111,7 +128,7 @@
       const key = String(change.lineId);
       const at = unixOf(change.editedAt);
       if (!live() || deleted.has(key) || !Number.isFinite(at) || typeof change.text !== 'string') return;
-      const row = list?.querySelector(`[data-line="${CSS.escape(key)}"]`);
+      const row = visible.get(key)?.row;
       if (!row) {
         // A live edit can overtake the history response containing the original.
         if ((!list || loadingOlder || catchingUp) && at > (edits.get(key)?.at ?? 0)) edits.set(key, { at, change });
@@ -123,40 +140,59 @@
       row.editedAt = at;
       if (editable.has(row)) row.originalText = change.text;
       updateLine(row, change);
-      pruneChatReplies(root);
+      refreshQuotes(key);
       restore();
     }
 
     function insert(lines, before = false) {
       const fresh = [];
       const now = serverNow();
+      let reschedule = now >= nextExpiry;
       for (const line of lines) {
         const key = String(line.id);
         const until = unixOf(line.sentAt) * 1000 + CHAT_AGE;
-        if (expires.has(key) || deleted.has(key) || blocked.has(String(line.authorId)) || !(until > now)) continue;
-        expires.set(key, until);
+        if (visible.has(key) || deleted.has(key) || blocked.has(String(line.authorId)) || !(until > now)) continue;
+        visible.set(key, { until });
+        if (until < nextExpiry) reschedule = true;
         const pendingEdit = edits.get(key);
         edits.delete(key);
         fresh.push(pendingEdit && (!line.editedAt || pendingEdit.at > unixOf(line.editedAt))
           ? { ...line, text: pendingEdit.change.text, editedAt: pendingEdit.change.editedAt } : line);
       }
       if (!fresh.length) return;
-      $('.empty-state', log)?.remove();
       const rows = list.children;
+      if (!rows.length) $('.empty-state', log)?.remove();
       const start = before ? 0 : rows.length;
       list.insertAdjacentHTML(before ? 'afterbegin' : 'beforeend', fresh.map(lineHtml).join(''));
       fresh.forEach((line, i) => {
         const row = rows[start + i];
+        const entry = visible.get(String(line.id));
+        entry.row = row;
+        if (line.replyToId) {
+          const target = String(line.replyToId);
+          const quote = entry.quote = $('[data-quote]', row);
+          if (!replies.has(target)) replies.set(target, new Set());
+          replies.get(target).add(quote);
+        }
         row.editedAt = line.editedAt ? unixOf(line.editedAt) : 0;
         if (row.classList?.contains('is-mine') && $('[data-chat-more]', row)) {
           row.originalText = line.text;
           editable.add(row);
+          reschedule = true;
         }
       });
       const end = before ? Math.min(fresh.length + 1, rows.length) : rows.length;
       for (let i = start; i < end; i++) groupChatLine(rows[i], rows[i - 1]);
-      prune();
-      pruneChatReplies(root);
+      // The room timer already covers later arrivals, except when an
+      // earlier deadline, own tools or the history cap needs attention.
+      if (reschedule || rows.length >= CHAT_KEPT) prune();
+      // Resolve after the entire page is indexed and expired sources removed.
+      for (const line of fresh) {
+        const entry = visible.get(String(line.id));
+        if (!entry) continue;
+        refreshQuotes(String(line.id));
+        if (entry.quote) updateChatQuotes([entry.quote], visible.get(entry.quote.dataset.quote)?.row);
+      }
     }
 
     function append(lines) {
