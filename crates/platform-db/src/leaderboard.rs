@@ -10,9 +10,10 @@ mod recount;
 pub use recount::*;
 
 use game_leaderboard::{page_of_rank, Board, ScoreCategory, MAX_PAGE_SIZE};
-use tokio_postgres::{IsolationLevel, Row, Transaction};
+use tokio_postgres::{IsolationLevel, Row};
 
 use crate::achievements::badge_row;
+use crate::cached::{Cached, Transaction};
 use crate::{BadgeRow, Database, DbResult};
 
 /// Shared population for personal position and universe achievement rates.
@@ -285,20 +286,29 @@ impl Database {
         cached: &CachedRanking,
     ) -> DbResult<Option<RankingPage>> {
         let size = query.page_size.clamp(1, MAX_PAGE_SIZE);
-        let mut client = self.pool.get().await.map_err(text)?;
-        let transaction = read_only(&mut client).await?;
-        let is_current: bool = transaction
-            .query_one(
-                "SELECT ranking_order_is_current($1::TEXT::PG_SNAPSHOT) AS yes",
-                &[&cached.snapshot],
-            )
-            .await
-            .map_err(text)?
-            .get("yes");
-        if !is_current {
-            return Ok(None);
-        }
-        let entries = entries(&transaction, query, &cached.ids, (cached.page - 1) * size).await?;
+        let client = self.pool.get().await.map_err(text)?;
+        // Validate and hydrate under a single statement snapshot. An empty
+        // page still needs validation, but has no entries to fetch.
+        let entries = if cached.ids.is_empty() {
+            let current: bool = client
+                .query_one(
+                    "SELECT ranking_order_is_current($1::TEXT::PG_SNAPSHOT)",
+                    &[&cached.snapshot],
+                )
+                .await
+                .map_err(text)?
+                .get(0);
+            if !current {
+                return Ok(None);
+            }
+            Vec::new()
+        } else {
+            let rows = client
+                .query(&entry_sql(query, true), &[&cached.ids, &cached.snapshot])
+                .await
+                .map_err(text)?;
+            read_entries(&rows, (cached.page - 1) * size)
+        };
         // Never a hole: an id without a row was not from this database.
         if entries.len() != cached.ids.len() {
             return Ok(None);
@@ -747,8 +757,23 @@ async fn entries(
     ids: &[i32],
     before: i64,
 ) -> DbResult<Vec<RankingEntry>> {
+    let rows = transaction
+        .query(&entry_sql(query, false), &[&ids])
+        .await
+        .map_err(text)?;
+    Ok(read_entries(&rows, before))
+}
+
+fn entry_sql(query: &RankingQuery, validate: bool) -> String {
+    // When the cached order has expired, unnest produces no rows. The
+    // missing entries trigger the normal ranking recalculation.
+    let ids = if validate {
+        "CASE WHEN ranking_order_is_current($2::TEXT::PG_SNAPSHOT) THEN $1::INTEGER[] END"
+    } else {
+        "$1::INTEGER[]"
+    };
     let category = query.category.key();
-    let sql = match query.board {
+    match query.board {
         Board::Players => format!(
             "SELECT wanted.place, account.id, account.username AS name,
                     visible_staff_badge(account.id, 'leaderboard') AS staff_badge,
@@ -757,7 +782,7 @@ async fn entries(
                     alliance.id AS alliance_id, alliance.tag, score.total_score,
                     score.economy_score, score.research_score, score.military_score,
                     account.vacation_mode, NULL::BIGINT AS members, past.rank AS previous_rank
-             FROM unnest($1::INTEGER[]) WITH ORDINALITY AS wanted (id, place)
+             FROM unnest({ids}) WITH ORDINALITY AS wanted (id, place)
              JOIN users AS account ON account.id = wanted.id AND NOT account.leaderboard_hidden
              JOIN player_scores AS score ON score.user_id = wanted.id
              LEFT JOIN alliance_members AS member ON member.user_id = wanted.id
@@ -774,7 +799,7 @@ async fn entries(
             "SELECT wanted.place, alliance.id, alliance.name, NULL::TEXT AS avatar,
                     NULL::TEXT AS staff_badge, alliance.id AS alliance_id,
                     alliance.tag, sums.*, FALSE AS vacation_mode, past.rank AS previous_rank
-             FROM unnest($1::INTEGER[]) WITH ORDINALITY AS wanted (id, place)
+             FROM unnest({ids}) WITH ORDINALITY AS wanted (id, place)
              JOIN alliances AS alliance ON alliance.id = wanted.id
              JOIN LATERAL (
                  SELECT SUM(score.total_score)::BIGINT AS total_score,
@@ -793,10 +818,11 @@ async fn entries(
              ) AS past ON TRUE
              ORDER BY wanted.place"
         ),
-    };
-    let rows = transaction.query(&sql, &[&ids]).await.map_err(text)?;
-    Ok(rows
-        .iter()
+    }
+}
+
+fn read_entries(rows: &[Row], before: i64) -> Vec<RankingEntry> {
+    rows.iter()
         .map(|row| RankingEntry {
             rank: before + row.get::<_, i64>("place"),
             id: row.get("id"),
@@ -811,7 +837,7 @@ async fn entries(
             on_vacation: row.get("vacation_mode"),
             members: row.get("members"),
         })
-        .collect())
+        .collect()
 }
 
 async fn standing(transaction: &Transaction<'_>, user_id: i32) -> DbResult<Option<PlayerStanding>> {

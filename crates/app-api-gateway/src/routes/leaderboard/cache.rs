@@ -114,11 +114,29 @@ impl RankingCache {
         first.atomic().get(&snapshot_key).zcard(key);
         // Nobody has the number 0.
         first.zscore(key, own_id.unwrap_or(0));
+        let size = query.page_size.clamp(1, MAX_PAGE_SIZE) as isize;
+        // A numbered page (including the default first page) and a viewer
+        // with no ranking identity have a known offset before the first read.
+        // Fetch their whole page in the same Redis transaction.
+        if query.page.is_some() || own_id.is_none() {
+            let page = wanted_ranking_page(query, None);
+            let start = (page as isize - 1) * size;
+            first.zrange(key, start, start + size - 1);
+            let (snapshot, total, own_rank, ids): (Option<String>, i64, Option<i64>, Vec<i32>) =
+                self.ask(&first).await?;
+            return Some(CachedRanking {
+                snapshot: snapshot?,
+                total,
+                own_rank: own_id.and(own_rank),
+                page,
+                ids,
+            });
+        }
+        // For page=own the first result determines the range of the second.
         let (snapshot, total, own_rank): (Option<String>, i64, Option<i64>) =
             self.ask(&first).await?;
         let snapshot = snapshot?;
         let page = wanted_ranking_page(query, own_rank);
-        let size = query.page_size.clamp(1, MAX_PAGE_SIZE) as isize;
         let start = (page as isize - 1) * size;
         let mut second = redis::pipe();
         second

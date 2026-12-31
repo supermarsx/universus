@@ -68,6 +68,14 @@ impl Redis {
     fn cli(&self, arguments: &[&str]) -> String {
         docker(&[&["exec", &self.0, "valkey-cli"], arguments].concat())
     }
+
+    fn transactions(&self) -> u64 {
+        self.cli(&["INFO", "commandstats"])
+            .lines()
+            .find_map(|line| line.strip_prefix("cmdstat_exec:calls="))
+            .and_then(|values| values.split(',').next()?.parse().ok())
+            .expect("ranking transactions after cache fill")
+    }
 }
 
 impl Drop for Redis {
@@ -180,11 +188,44 @@ async fn redis_changes_nothing_and_shards_do_not_mix() {
     assert_eq!(swapped["data"]["entries"][0]["points"], 10);
     assert_eq!(read(&app, uri, bela).await, calculated[1]);
 
+    // Both explicit and default page one must use the cached order, still
+    // report the viewer's rank and need only one atomic read each.
+    let numbered = "/api/leaderboard/players?page=1";
+    let before = redis.transactions();
+    assert_eq!(read(&app, numbered, anna).await, swapped);
+    assert_eq!(read(&app, "/api/leaderboard/players", anna).await, swapped);
+    let beyond = read(&app, "/api/leaderboard/players?page=2", anna).await;
+    assert!(names(&beyond).is_empty());
+    assert_eq!(beyond["data"]["page"], 2);
+    assert_eq!(beyond["data"]["total"], 2);
+    assert_eq!(beyond["data"]["ownRank"], 1);
+    assert_eq!(redis.transactions() - before, 3);
+
+    // Neither player has an alliance. Even page=own has a known first page
+    // here. Seed the empty board with the same shard's current snapshot.
+    let snapshot = redis.cli(&["GET", &format!("{}:snapshot", keys[0])]);
+    assert!(!snapshot.is_empty());
+    redis.cli(&[
+        "SET",
+        "ranking:v1:shard-1:1:alliances:total:snapshot",
+        &snapshot,
+        "EX",
+        "300",
+    ]);
+    let before = redis.transactions();
+    let empty = read(&app, "/api/leaderboard/alliances?page=own", anna).await;
+    assert_eq!(empty["data"]["page"], 1);
+    assert_eq!(empty["data"]["total"], 0);
+    assert!(empty["data"]["ownRank"].is_null());
+    assert!(names(&empty).is_empty());
+    assert_eq!(redis.transactions() - before, 1);
+
     // A new score counts at once, whatever Redis holds.
     give_scores(&first, &[(anna.id, 15)]).await;
     let after = read(&app, uri, anna).await;
     assert_eq!(names(&after), ["Aron", "Anna"]);
     assert_eq!(after["data"]["entries"][1]["points"], 15);
+    assert_eq!(read(&app, numbered, anna).await, after);
 
     drop(redis);
     for (player, expected) in [(anna, &after), (bela, &calculated[1])] {
