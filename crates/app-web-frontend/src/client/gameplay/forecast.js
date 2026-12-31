@@ -240,7 +240,7 @@
     setText($('[data-text]', mark), text);
     // An empty name, because the button of the order is described by it even while it is hidden.
     if (mark.getAttribute('aria-label') !== label) mark.setAttribute('aria-label', label);
-    mark.hidden = !label;
+    if (mark.hidden !== !label) mark.hidden = !label;
   }
 
   /**
@@ -255,7 +255,7 @@
 
   const setText = (node, text) => {
     if (node.textContent !== text) node.textContent = text;
-    node.hidden = !text;
+    if (node.hidden !== !text) node.hidden = !text;
   };
 
   /** A moon has what its answer said: nothing is produced there. */
@@ -263,8 +263,17 @@
     ? { planet: { ...stock.moon, isMoon: true }, at: serverNow(), onVacation: false, cap: { metal: 0, crystal: 0, deuterium: 0 }, energy: Infinity, stock, rate: { metal: 0, crystal: 0, deuterium: 0 }, drained: null }
     : outlooks.get(String(stock.planet)));
 
+  // A line keeps its source data until a refreshed catalogue changes it.
+  // Never cache the colony outlook, order quantity or current affordability.
+  const waitInputs = new WeakMap();
   function drawWait(line) {
-    const { cost, stock, units } = JSON.parse(line.dataset.wait);
+    const raw = line.dataset.wait;
+    let input = waitInputs.get(line);
+    if (input?.raw !== raw) {
+      input = { raw, ...JSON.parse(raw) };
+      waitInputs.set(line, input);
+    }
+    const { cost, stock, units } = input;
     // Older gateways only send the raw stock for the other colonies.
     const outlook = outlookFor(stock) ?? outlookOf(stock.place ?? stock, {});
     const now = serverNow();
@@ -291,13 +300,7 @@
     setText($('[data-order-block]', card), status);
     const deficit = $('[data-deficit]', line);
     const missing = missingAmounts(wait);
-    const amounts = Object.keys(missing).length ? costList(missing) : '';
-    if (deficit.dataset.shown !== amounts) {
-      deficit.dataset.shown = amounts;
-      deficit.innerHTML = amounts;
-      deficit.parentElement.hidden = !amounts;
-      setText($('[data-order-short]', line), amounts ? t('forecast.resources_short') : '');
-    }
+    drawDeficit(line, deficit, missing);
     const needs = $('[data-storage-needs]', line);
     const badge = storageBadge(reasons, whole, outlook.cap);
     if (needs && needs.dataset.shown !== badge) {
@@ -312,14 +315,14 @@
       drawMark(mark, { icons: ['warning'], text: label, label });
     }
     else {
-      const label = t('forecast.enough_in', { time: waitText(wait.seconds) });
-      drawMark(mark, { icons: ['wait'], text: waitText(wait.seconds), label });
+      const time = waitText(wait.seconds);
+      drawMark(mark, { icons: ['wait'], text: time, label: t('forecast.enough_in', { time }) });
     }
     const ways = isShort ? shortcuts(wait, outlook.planet) : [];
     const storage = $('.art [data-storage-way]', card);
     if (storage) drawWays(storage, ways.filter(way => way.key.startsWith('raise-')));
     drawWays($('[data-ways]', line), storage ? ways.filter(way => !way.key.startsWith('raise-')) : ways);
-    const shortfall = orderShortfall(wait);
+    const shortfall = orderShortfall(wait, missing);
     describeOrder(line, mark, blocked || shortfall);
     drawPrice(line, cost, { ...present, energy: outlook.energy });
     if (units) drawMost(line, most, outlook.onVacation ? t('refusals.on_vacation') : unitBlock(units, 1));
@@ -332,8 +335,7 @@
     return missing;
   }
 
-  function orderShortfall(wait) {
-    const missing = missingAmounts(wait);
+  function orderShortfall(wait, missing = missingAmounts(wait)) {
     return Object.keys(missing).length ? t('forecast.missing', { amounts: amountsText(missing) }) : '';
   }
 
@@ -368,20 +370,61 @@
       target.dataset.shown = key;
       target.innerHTML = ways.map((way) => `<a class="wait-way" href="${escapeHtml(way.href)}" aria-label="${escapeHtml(way.label)}"${tipText(way.label)}>${icon(way.icon)}</a>`).join('');
     }
-    target.hidden = !ways.length;
+    if (target.hidden !== !ways.length) target.hidden = !ways.length;
+    if (!ways.length) return;
     $$('a', target).forEach((link, index) => { if (link.getAttribute('href') !== ways[index].href) link.setAttribute('href', ways[index].href); });
   }
 
-  /** Marks in the price what is missing now. */
+  // The lists share costList's markup. Rebuild only when resources enter
+  // or leave a list. A tick must not discard the images or a focused price.
+  const deficitValues = new WeakMap();
+  const priceValues = new WeakMap();
+  const sameResources = (names, previous) => previous &&
+    names.length === Object.keys(previous).length && names.every(name => Object.hasOwn(previous, name));
+
+  function drawDeficit(line, deficit, missing) {
+    const previous = deficitValues.get(deficit);
+    const names = Object.keys(missing);
+    if (sameResources(names, previous)) {
+      for (const name of names) {
+        if (previous[name] !== missing[name]) {
+          // A deficit has no warning icon or note after the amount.
+          $(`.resource-${name}`, deficit).lastChild.textContent = formatNumber(missing[name]);
+        }
+      }
+    } else {
+      deficit.innerHTML = names.length ? costList(missing) : '';
+      deficit.parentElement.hidden = !names.length;
+      setText($('[data-order-short]', line), names.length ? t('forecast.resources_short') : '');
+    }
+    deficitValues.set(deficit, missing);
+  }
+
   function drawPrice(line, cost, present) {
-    const pay = line.closest('.order-pay');
-    const list = $('.cost', pay);
-    const html = list && costList(cost, present);
-    if (!list || list.dataset.shown === html) return;
-    list.dataset.shown = html;
-    // The mark for energy stays, with its focus and its open tooltip.
-    $$('li:not(.energy-mark)', list).forEach((item) => item.remove());
-    list.insertAdjacentHTML('afterbegin', html.replace(/^<ul[^>]*>|<\/ul>$/g, ''));
+    const list = $('.cost', line.closest('.order-pay'));
+    if (!list) return;
+    const previous = priceValues.get(list);
+    const missing = {};
+    for (const name of Object.keys(RESOURCE_LABELS)) {
+      const amount = numeric(cost[name]);
+      const short = amount - numeric(present[name]);
+      if (amount > 0 && short > 0) missing[name] = Math.ceil(short);
+    }
+    const names = Object.keys(missing);
+    if (previous?.cost === cost && sameResources(names, previous.missing)) {
+      for (const name of names) {
+        if (previous.missing[name] === missing[name]) continue;
+        const item = $(`.resource-${name}.is-short`, list);
+        const note = t('shell.cost.missing', { amount: missing[name] });
+        item.dataset.tip = RESOURCE_LABELS[name]() + ' · ' + note;
+        item.lastElementChild.firstChild.data = note;
+      }
+    } else {
+      // Keep the separate energy control, including its open tooltip.
+      $$('li:not(.energy-mark)', list).forEach(item => item.remove());
+      list.insertAdjacentHTML('afterbegin', costList(cost, present).replace(/^<ul[^>]*>|<\/ul>$/g, ''));
+    }
+    priceValues.set(list, { cost, missing });
   }
 
   /** The form beside it: how many can be ordered, and why none. */
