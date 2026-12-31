@@ -335,6 +335,66 @@ async fn timed_player_event_conditions_validate_bounds_and_report_initial_state(
 }
 
 #[tokio::test]
+async fn grouped_event_conditions_validate_before_grants_and_survive_approval() {
+    let db = TestDatabase::create().await;
+    let app = app_admin_api::build_router(AppState::new(db.database()));
+    let (_, boss) = sign_in(&db, "Boss", Some("superadmin")).await;
+    let (_, reviewer) = sign_in(&db, "Reviewer", Some("superadmin")).await;
+    let path = "POST /api/admin/events";
+    let create = |id: usize, condition: Value| {
+        json!({
+            "commandId":format!("conditional-grant-{id}"),"reason":"Approve milestone",
+            "universeId":1,"title":"Shared goal","message":"Welcome","playerIds":[],
+            "rewardDm":50,"startsAt":now()-1,"condition":condition
+        })
+    };
+    let human = json!({"metric":"population","min":1,"latch":false});
+    let score = json!({"metric":"research","min":100,"players":2,"latch":false});
+    let group = json!({"mode":"any","conditions":[human,score],"latch":true});
+    for (id, bad) in [
+        json!({"mode":"all","conditions":[human]}),
+        json!({"mode":"any","conditions":vec![human.clone();9]}),
+        json!({"mode":"none","conditions":[human,score]}),
+        json!({"mode":"all","conditions":[human,group]}),
+        json!({"mode":"any","conditions":[human,{"metric":"total","min":10,"latch":true}]}),
+        json!({"mode":"any","conditions":[human,{"metric":"utcHour","max":24}]}),
+        json!({"mode":"any","conditions":[human,{"metric":"population","min":1,"players":1}]}),
+        json!({"mode":"any","conditions":[human,score],"metric":"total","min":0}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, result) = call(&app, path, &boss, create(id, bad)).await;
+        assert_eq!(status, 400, "{result}");
+    }
+    let mut max_group = create(20, json!({"mode":"all","conditions":vec![human.clone();8]}));
+    max_group["rewardDm"] = json!(0);
+    let (status, created) = call(&app, path, &boss, max_group).await;
+    assert_eq!(status, 200, "{created}");
+    assert_eq!(created["data"]["conditionMet"], true);
+    let (status, pending) = call(&app, path, &boss, create(21, group.clone())).await;
+    assert_eq!(status, 200, "{pending}");
+    assert_eq!(pending["data"]["waiting"], true);
+    assert_eq!(
+        db.database().timed_events_for_staff(1).await.unwrap().len(),
+        1
+    );
+    let decision = format!(
+        "POST /api/admin/grants/{}/decision",
+        pending["data"]["grantId"]
+    );
+    let approval =
+        json!({"commandId":"grouped-approval-1","reason":"Checked audience","approve":true});
+    let (status, result) = call(&app, &decision, &reviewer, approval).await;
+    assert_eq!(status, 200, "{result}");
+    let rows = db.database().timed_events_for_staff(1).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let approved = rows.iter().find(|row| row["rewardDm"] == 50).unwrap();
+    assert_eq!(approved["condition"], group);
+    assert_eq!(approved["conditionMet"], true);
+}
+
+#[tokio::test]
 async fn timed_player_events_require_authority_valid_targets_and_grant_approval() {
     let db = TestDatabase::create().await;
     let app = app_admin_api::build_router(AppState::new(db.database()));

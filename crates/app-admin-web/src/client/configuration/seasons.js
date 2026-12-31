@@ -32,13 +32,17 @@
   const scoreName = (key) => texts[`name.score.${key}`] ? t(`name.score.${key}`) : pretty(key);
   const SEASON_TONES = { scheduled: 'info', running: 'good', closed: '', cancelled: 'warn' };
 
-  registerView('seasons', (root) => perUniverse(root, (target, universe, on) => {
-    if (!canManagePlayerEvents()) return showCompetitionSeasons(target, universe, on);
-    return tabbedView(target, universe.name, [
-      { name: 'seasons', title: t('configuration.seasons.title'), load: panel => showCompetitionSeasons(panel, universe, on) },
-      { name: 'events', title: t('configuration.timed.title'), load: panel => showPlayerEvents(panel, universe) }
-    ], { universe: universe.id });
-  }));
+  registerView('seasons', (root) => {
+    const params = staffAddress().searchParams;
+    if (params.get('tab') === 'new-event') return showNewPlayerEvent(root, params.get('universe'));
+    return perUniverse(root, (target, universe, on) => {
+      if (!canManagePlayerEvents()) return showCompetitionSeasons(target, universe, on);
+      return tabbedView(target, universe.name, [
+        { name: 'seasons', title: t('configuration.seasons.title'), load: panel => showCompetitionSeasons(panel, universe, on) },
+        { name: 'events', title: t('configuration.timed.title'), load: panel => showPlayerEvents(panel, universe) }
+      ], { universe: universe.id });
+    });
+  });
 
   function showCompetitionSeasons(target, universe, on) {
     const route = `/api/admin/seasons/${universe.id}`;

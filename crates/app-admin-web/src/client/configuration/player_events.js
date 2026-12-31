@@ -4,8 +4,15 @@
 
   // This editor uses UTC even if the administrator changes time zones.
   FIELD_TYPES.eventUtc = {
-    input: (field, value, attributes) => `<input ${attributes} type="datetime-local">`,
-    read: (field, input) => field.optional && !input.value ? null : Date.parse(input.value + 'Z') / 1000,
+    input: (field, value, attributes) => `<input ${attributes} type="date">
+      <label class="event-clock">${escapeHtml(t('configuration.timed.time'))}
+        <input type="time" step="60" data-event-time${field.optional ? '' : ' required'}></label>`,
+    read: (field, input) => {
+      const time = input.closest?.('.field')?.querySelector('[data-event-time]');
+      if (field.optional && !input.value && !time?.value && !time?.validity.badInput) return null;
+      if (time && (!time.value || !input.value || !time.validity.valid)) return NaN;
+      return Date.parse(input.value + (time ? 'T' + time.value : '') + 'Z') / 1000;
+    },
     show: (field, value) => value == null ? t('configuration.none') : eventUtc(value)
   };
 
@@ -33,6 +40,11 @@
 
   function eventConditionText(condition) {
     if (!condition) return t('configuration.none');
+    if (Array.isArray(condition.conditions)) {
+      const mode = t(condition.mode === 'any' ? 'configuration.timed.any_of' : 'configuration.timed.all_of');
+      return [mode, ...condition.conditions.map((leaf, index) => (index + 1) + '. ' + eventConditionText(leaf)),
+        condition.latch && t('configuration.timed.latch')].filter(Boolean).join('\n');
+    }
     const { metric, min, max } = condition;
     const value = n => metric === 'utcHour' ? String(n).padStart(2, '0') : formatNumber(n);
     const range = min == null ? '≤ ' + value(max) : max == null ? '≥ ' + value(min) : value(min) + ' – ' + value(max);
@@ -45,6 +57,15 @@
 
   function conditionProblem(condition) {
     if (condition == null) return '';
+    if (condition.conditions != null || condition.mode != null) {
+      const leaves = condition.conditions;
+      if (!['all','any'].includes(condition.mode) || !Array.isArray(leaves) || leaves.length < 2 || leaves.length > 8 ||
+          (condition.latch != null && typeof condition.latch !== 'boolean') ||
+          leaves.some(leaf => !leaf || (Object.hasOwn(leaf, 'latch') && leaf.latch !== false) || leaf.mode != null || leaf.conditions != null || conditionProblem(leaf))) {
+        return t('configuration.timed.invalid_condition');
+      }
+      return '';
+    }
     const { metric, min, max } = condition;
     if (condition.players != null && (!scoreMetric(metric) || !Number.isInteger(condition.players) ||
         condition.players < 1 || condition.players > 1000000000)) return t('configuration.timed.invalid_players');
@@ -56,9 +77,9 @@
     return '';
   }
 
-  FIELD_TYPES.eventCondition = {
-    group: true,
-    input: () => `<label>${escapeHtml(t('configuration.timed.metric'))}
+  function eventConditionRow() {
+    return `<fieldset class="event-clause"><legend></legend>
+      <label>${escapeHtml(t('configuration.timed.metric'))}
       <select data-event-metric><option value="">${escapeHtml(t('configuration.none'))}</option>
         ${Object.entries(conditionMetrics).map(([metric, key]) => `<option value="${metric}">${escapeHtml(t(key))}</option>`).join('')}
       </select></label>
@@ -66,20 +87,82 @@
         <label>${escapeHtml(t('configuration.timed.minimum'))}<input data-event-min type="number" step="1" min="0"></label>
         <label>${escapeHtml(t('configuration.timed.maximum'))}<input data-event-max type="number" step="1" min="0"></label>
         <label data-event-players hidden>${escapeHtml(t('configuration.timed.players'))}<input type="number" step="1" value="1" min="1" max="1000000000"></label>
-        <label class="field-check"><input type="checkbox" data-event-latch>${escapeHtml(t('configuration.timed.latch'))}</label>
-      </div>`,
+      </div>
+      <button type="button" class="secondary compact-button" data-drop-condition hidden>${escapeHtml(t('configuration.timed.drop'))}</button>
+    </fieldset>`;
+  }
+
+  function wireEventConditions(node) {
+    const list = $('[data-clauses]', node);
+    const add = $('[data-add-condition]', node);
+    const refresh = () => {
+      const count = list.children.length;
+      const active = count > 1 || !!$('[data-event-metric]', list).value;
+      $('[data-event-mode]', node).closest('label').hidden = count < 2;
+      $('[data-event-latch]', node).closest('label').hidden = !active;
+      add.hidden = !active || count >= 8;
+      Array.from(list.children).forEach((row, index) => {
+        $('legend', row).textContent = t('configuration.timed.condition') + ' ' + (index + 1);
+        $('[data-drop-condition]', row).hidden = count < 2;
+        $('[data-event-metric] option', row).disabled = count > 1;
+      });
+    };
+    node.addEventListener('change', event => {
+      const metric = event.target;
+      if (!metric.matches('[data-event-metric]')) return;
+      const bounds = $('[data-event-bounds]', metric.closest('.event-clause'));
+      bounds.hidden = !metric.value;
+      $('[data-event-players]', bounds).hidden = !scoreMetric(metric.value);
+      $('[data-event-players] input', bounds).value = '1';
+      if (!metric.value) $('[data-event-latch]', node).checked = false;
+      for (const input of $$('[data-event-min],[data-event-max]', bounds)) {
+        input.value = '';
+        input.max = metric.value === 'utcHour' ? '23' : '1000000000000';
+      }
+      refresh();
+    });
+    add.addEventListener('click', () => {
+      if (list.children.length >= 8) return;
+      list.insertAdjacentHTML('beforeend', eventConditionRow());
+      refresh();
+      $('[data-event-metric]', list.lastElementChild).focus();
+    });
+    list.addEventListener('click', event => {
+      const remove = event.target.closest('[data-drop-condition]');
+      if (!remove || list.children.length < 2) return;
+      remove.closest('.event-clause').remove();
+      refresh();
+      $('[data-event-metric]', list.lastElementChild).focus();
+    });
+    refresh();
+  }
+
+  function eventConditionLeaf(node) {
+    const metric = $('[data-event-metric]', node).value;
+    const condition = { metric };
+    for (const bound of ['min','max']) {
+      const input = $(`[data-event-${bound}]`, node);
+      if (input.value || input.validity.badInput) condition[bound] = input.valueAsNumber;
+    }
+    if (scoreMetric(metric)) {
+      const players = $('[data-event-players] input', node);
+      if (players.value || players.validity.badInput) condition.players = players.valueAsNumber;
+    }
+    return condition;
+  }
+
+  FIELD_TYPES.eventCondition = {
+    group: true,
+    input: () => `<label hidden>${escapeHtml(t('configuration.timed.combine'))}
+        <select data-event-mode><option value="all">${escapeHtml(t('configuration.timed.all_of'))}</option>
+          <option value="any">${escapeHtml(t('configuration.timed.any_of'))}</option></select></label>
+      <div data-clauses>${eventConditionRow()}</div>
+      <button type="button" class="secondary" data-add-condition hidden>${escapeHtml(t('configuration.timed.add'))}</button>
+      <label class="field-check" hidden><input type="checkbox" data-event-latch>${escapeHtml(t('configuration.timed.latch'))}</label>`,
     read: (_, node) => {
-      const metric = $('[data-event-metric]', node).value;
-      if (!metric) return null;
-      const condition = { metric };
-      for (const bound of ['min','max']) {
-        const input = $(`[data-event-${bound}]`, node);
-        if (input.value || input.validity.badInput) condition[bound] = input.valueAsNumber;
-      }
-      if (scoreMetric(metric)) {
-        const players = $('[data-event-players] input', node);
-        if (players.value || players.validity.badInput) condition.players = players.valueAsNumber;
-      }
+      const conditions = $$('.event-clause', node).map(eventConditionLeaf);
+      if (conditions.length === 1 && !conditions[0].metric) return null;
+      const condition = conditions.length === 1 ? conditions[0] : { mode: $('[data-event-mode]', node).value, conditions };
       if ($('[data-event-latch]', node).checked) condition.latch = true;
       return condition;
     },
@@ -99,7 +182,8 @@
     }).join('\n');
   }
 
-  function eventEnd(start, duration, minutes) {
+  function eventEnd(start, duration, minutes, endsAt) {
+    if (duration === 'until') return endsAt;
     return duration === 'open' ? null : start + Number(duration === 'custom' ? minutes : duration) * 60;
   }
 
@@ -139,7 +223,7 @@
       if (problem || !Object.keys(overrides).length || !$('#edit-enabled').checked) return problem;
       const start = $('#edit-when').value === 'later' ? FIELD_TYPES.eventUtc.read({}, $('#edit-startsAt')) : playerEventNow();
       const duration = $('#edit-duration').value;
-      const end = eventEnd(start, duration, $('#edit-minutes').value);
+      const end = eventEnd(start, duration, $('#edit-minutes').value, FIELD_TYPES.eventUtc.read({}, $('#edit-endsAt')));
       const conflict = eventRuleConflict(events, overrides, start, end);
       return conflict ? t('shell.error.event_rule_overlap') + ' · ' + conflict.title : '';
     },
@@ -200,6 +284,7 @@
     refresh();
   }
 
+  const validEventEnd = (end, start) => Number.isInteger(end) && end > start && end <= start + 30 * 86400;
   const validAnnouncement = (at, start) => Number.isInteger(at) && at >= playerEventNow() && at < start;
 
   function playerEventEditor(universe, rules = [], events = []) {
@@ -221,8 +306,13 @@
           hint: t('configuration.timed.announce_hint'),
           check: value => value == null || validAnnouncement(value, FIELD_TYPES.eventUtc.read({}, $('#edit-startsAt'))) ? '' : t('configuration.timed.announce_invalid') },
         { name: 'duration', label: t('configuration.timed.duration'), type: 'choice',
-          options: [...[15, 60, 360, 1440, 4320, 10080, 43200].map(minutes => [minutes, formatDuration(minutes * 60)]), ['custom', t('configuration.timed.custom')], ['open', t('configuration.timed.no_end')]] },
+          options: [...[15, 60, 360, 1440, 4320, 10080, 43200].map(minutes => [minutes, formatDuration(minutes * 60)]), ['custom', t('configuration.timed.custom')], ['until', t('configuration.timed.until')], ['open', t('configuration.timed.no_end')]] },
         { name: 'minutes', label: t('configuration.timed.minutes'), type: 'whole', min: 1, max: 43200, onlyIf: ['duration', 'custom'] },
+        { name: 'endsAt', label: t('configuration.ends') + ' (UTC)', type: 'eventUtc', onlyIf: ['duration', 'until'],
+          check: value => {
+            const start = $('#edit-when').value === 'later' ? FIELD_TYPES.eventUtc.read({}, $('#edit-startsAt')) : playerEventNow();
+            return validEventEnd(value, start) ? '' : t('configuration.timed.end_invalid');
+          } },
         { name: 'condition', label: t('configuration.timed.condition'), type: 'eventCondition', hint: t('configuration.timed.condition_hint') },
         { name: 'audience', label: t('configuration.timed.audience'), type: 'choice', options: [['all', t('configuration.timed.all')], ['ids', t('configuration.timed.ids')]] },
         { name: 'playerIds', label: t('configuration.timed.ids'), type: 'area', max: 1400, onlyIf: ['audience', 'ids'],
@@ -234,21 +324,11 @@
       values: { enabled: true, when: 'now', duration: 1440, rewardDm: 0 },
       wire: dialog => {
         if (rules.length) wireEventRules(dialog, rules);
-        const metric = $('[data-event-metric]', dialog), bounds = $('[data-event-bounds]', dialog);
-        metric.addEventListener('change', () => {
-          bounds.hidden = !metric.value;
-          $('[data-event-players]', bounds).hidden = !scoreMetric(metric.value);
-          $('[data-event-players] input', bounds).value = '1';
-          $('[data-event-latch]', bounds).checked = false;
-          for (const input of $$('[data-event-min],[data-event-max]', bounds)) {
-            input.value = '';
-            input.max = metric.value === 'utcHour' ? '23' : '1000000000000';
-          }
-        });
+        wireEventConditions($('#edit-condition', dialog));
       },
       preview: values => {
         submitted = null;
-        const end = eventDeadline(eventEnd(values.startsAt || playerEventNow(), values.duration, values.minutes));
+        const end = eventDeadline(eventEnd(values.startsAt || playerEventNow(), values.duration, values.minutes, values.endsAt));
         return `<p>${escapeHtml(values.duration === 'open' ? end : t('configuration.ends') + ' ' + end)}</p>`;
       },
       request: values => {
@@ -256,7 +336,8 @@
         const startsAt = values.when === 'later' ? values.startsAt : playerEventNow();
         const announceAt = values.when === 'later' ? values.announceAt : null;
         if (!submitted && announceAt != null && !validAnnouncement(announceAt, startsAt)) throw new Error(t('configuration.timed.announce_invalid'));
-        const endsAt = eventEnd(startsAt, duration, minutes);
+        const endsAt = eventEnd(startsAt, duration, minutes, values.endsAt);
+        if (!submitted && duration === 'until' && !validEventEnd(endsAt, startsAt)) throw new Error(t('configuration.timed.end_invalid'));
         const ids = audience === 'ids' ? playerEventIds(playerIds) : audience === 'all' ? [] : null;
         if (!ids) throw new Error(t('configuration.timed.id_hint'));
         const issue = conditionProblem(values.condition);
@@ -273,6 +354,44 @@
         return { path: '/api/admin/events', body: submitted };
       }
     };
+  }
+
+  function showNewPlayerEvent(root, wanted) {
+    const heading = root.closest?.('#main')?.querySelector(':scope > h1');
+    if (heading) {
+      const title = t('configuration.timed.create');
+      document.title = document.title.includes(heading.textContent.trim())
+        ? document.title.replace(heading.textContent.trim(), title) : title;
+      heading.textContent = title;
+    }
+    const unavailable = () => {
+      root.innerHTML = section(t('configuration.timed.create'), `<p role="alert">${escapeHtml(t('configuration.settings.unavailable'))}</p>`);
+      finish(root);
+    };
+    if (!canManagePlayerEvents() || !/^[1-9][0-9]*$/.test(wanted)) return unavailable();
+    const universeId = Number(wanted);
+    const shard = universeOf({ universeId });
+    return loadPanel(root, async () => {
+      const { universes } = await staffApi('/api/admin/places');
+      const universe = universes.find(item => !item.mergedInto && String(item.id) === wanted);
+      if (!universe) throw new Error(t('configuration.settings.unavailable'));
+      const { events } = await staffApi(`/api/admin/events?universeId=${universeId}`, { headers: shard });
+      if (events.some(event => Number(event.universeId) !== universeId)) throw new Error(t('configuration.settings.unavailable'));
+      let rules = [];
+      if (can('game:config')) {
+        try { rules = eligibleEventRules(universeId, await readSettings({ universeId })); }
+        catch (error) { notify({ tone: 'warn', text: error.message }); }
+      }
+      return { universe, events, rules };
+    }, ({ universe, events, rules }, seen) => {
+      const back = new URL(apiPrefix + '/seasons?universe=' + wanted + '&tab=events', location.href);
+      root.innerHTML = `<a class="event-return" href="${escapeHtml(back.pathname + back.search)}">← ${escapeHtml(t('configuration.timed.title'))}</a>`;
+      const mount = document.createElement('div');
+      mount.className = 'event-draft';
+      root.append(mount);
+      changeSomething({ mount, seen, seenOnShard: true, shard, command: true, ...playerEventEditor(universe, rules, events) })
+        .then(() => { if (mount.isConnected) visitStaffPage(back, 'replace'); });
+    }, shard);
   }
 
   function showPlayerEvents(target, universe) {
@@ -312,18 +431,10 @@
         ]
       }), {
         text: t('configuration.timed.help'),
-        action: actions(actButton('refresh-events', universeId, t('configuration.refresh')), actButton('new-event', universeId, t('configuration.timed.create')))
+        action: actions(actButton('refresh-events', universeId, t('configuration.refresh')), `<a class="button compact-button" href="${escapeHtml(apiPrefix)}/seasons?universe=${universeId}&amp;tab=new-event">${escapeHtml(t('configuration.timed.create'))}</a>`)
       });
       wireActions(target, {
         'refresh-events': reload,
-        'new-event': async () => {
-          let rules = [];
-          if (can('game:config')) {
-            try { rules = eligibleEventRules(universeId, await readSettings({ universeId })); }
-            catch (error) { notify({ tone: 'warn', text: error.message }); }
-          }
-          return changeSomething({ ...options, ...playerEventEditor(universe, rules, events) });
-        },
         'toggle-event': id => {
           const event = events.find(item => String(item.id) === id);
           if (!event || !cancellable(event)) return reload();

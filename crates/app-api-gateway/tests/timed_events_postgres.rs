@@ -271,6 +271,98 @@ async fn conditional_events_gate_feed_claims_and_rule_periods_but_keep_latched_r
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grouped_events_refresh_each_threshold_and_latch_only_the_complete_group() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let ada = sign_in(&db, "Ada", "player").await;
+    let ben = sign_in(&db, "Ben", "player").await;
+    let sql = db.client().await;
+    // Different players can meet the two goals. Neither alone satisfies "all".
+    for (user, economy) in [(ada.id, 100_i64), (ben.id, 0_i64)] {
+        sql.execute("INSERT INTO player_scores(user_id,economy_score,military_score,research_score,total_score)
+            VALUES($1,$2,0,0,$2) ON CONFLICT(user_id) DO UPDATE SET economy_score=$2,
+            military_score=0,research_score=0,total_score=$2",&[&user,&economy]).await.unwrap();
+    }
+    let goals = json!([{"metric":"economy","min":100},{"metric":"research","min":50}]);
+    let mut ids = Vec::new();
+    for (mode, initial) in [("all", false), ("any", true)] {
+        let group = json!({"mode":mode,"conditions":goals,"latch":mode=="all"});
+        let row = sql
+            .query_one(
+                "INSERT INTO timed_player_events
+            (universe_id,title,message,starts_at,ends_at,reward_dm,activation_condition)
+            VALUES(1,$1,'New milestone',now()-interval '1 minute',now()+interval '1 day',5,$2)
+            RETURNING id,condition_met",
+                &[&mode, &group],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, bool>(1), initial);
+        ids.push(row.get::<_, i32>(0));
+    }
+    let claim = |id| format!("/api/achievements/events/{id}/claim");
+    assert_eq!(
+        call(&app, "POST", &claim(ids[0]), &ada, Some(json!({})))
+            .await
+            .0,
+        409
+    );
+    for (economy, research, changes, all, any) in [
+        (0_i64, 50_i64, 0_i64, false, true),
+        (100, 50, 1, true, true),
+        (0, 0, 1, true, false),
+    ] {
+        sql.execute(
+            "UPDATE player_scores SET economy_score=$2,total_score=$2 WHERE user_id=$1",
+            &[&ada.id, &economy],
+        )
+        .await
+        .unwrap();
+        sql.execute(
+            "UPDATE player_scores SET research_score=$2,total_score=$2 WHERE user_id=$1",
+            &[&ben.id, &research],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            sql.query_one("SELECT refresh_event_conditions()", &[])
+                .await
+                .unwrap()
+                .get::<_, i64>(0),
+            changes
+        );
+        for (path, key) in [
+            ("/api/achievements/events", "events"),
+            ("/api/universe-feed", "announcements"),
+        ] {
+            let body = call(&app, "GET", path, &ada, None).await.1;
+            let rows = body["data"][key].as_array().unwrap();
+            for (mode, visible) in [("all", all), ("any", any)] {
+                let row = rows.iter().find(|r| r["title"] == mode);
+                assert_eq!(row.is_some(), visible, "{body}");
+                if let Some(event) = row {
+                    assert_eq!(event["condition"]["mode"], mode);
+                    assert_eq!(event["condition"]["conditions"], goals);
+                    assert_eq!(event["conditionMet"], true);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        call(&app, "POST", &claim(ids[0]), &ada, Some(json!({})))
+            .await
+            .1["data"]["credited"],
+        true
+    );
+    assert_eq!(
+        call(&app, "POST", &claim(ids[1]), &ada, Some(json!({})))
+            .await
+            .0,
+        409
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn event_previews_wait_for_publication_and_never_award_early() {
     let db = TestDatabase::create().await;
     let app = router(&db);

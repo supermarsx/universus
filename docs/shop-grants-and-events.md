@@ -16,11 +16,20 @@ Edit the avatar under the shop's cosmetics. Leave the cap empty for unlimited av
 
 ## Schedule and pause an event
 
-In Admin → Seasons → Events select the universe. Set the UTC start, audience and optional reward. Choose a duration of up to 30 days or leave the event open until staff pause or cancel it. Clear **Enable on schedule** to save an inactive event. Activate it when ready. Reward approvals apply when enabling an event. The schedule continues while disabled. Re-enabling preserves the original end and every previous claim. Cancellation is permanent. Use a new event for another run.
+In Admin → Seasons → Player events, select the universe and open the event creation page. Use the date and time pickers to schedule the start in UTC. Choose a duration, set a specific end date and time, or leave the event open until staff pause or cancel it. A fixed window can last up to 30 days. Choose the audience and optional reward. Clear **Enable on schedule** to save an inactive event. Activate it when ready. Reward approvals apply when enabling an event. The schedule continues while disabled. Re-enabling preserves the original end and every previous claim. Cancellation is permanent. Use a new event for another run.
 
 ### Activation conditions
 
-Choose one condition per event. Leave it empty to run continuously within the event window.
+Leave conditions empty to run continuously within the event window. Add up to eight conditions and choose whether **all** or **any** must match. The start and end always apply.
+
+For example, to double production on busy evenings, set the overall multiplier to 2× and enable only production. Choose **all** and add two conditions.
+
+1. Population of at least 100.
+2. UTC hour from 18 to 21.
+
+This runs from 18:00 to 22:00 UTC while the population is at least 100. To cover midnight, use **any** with two UTC hour conditions, such as a minimum of 22 and a maximum of 5 on separate rows.
+
+Each score condition counts its own matching players. Ten players meeting a research threshold and ten meeting a military threshold can be different groups. The option to stay active once reached applies to the combined result. Leave it off for recurring hours.
 
 - **Population** counts human accounts in this universe, excluding deleted accounts and bots.
 - **Points** counts players whose total, economy, research or military score is within the selected range. A player with no recorded score counts as zero. For example, set research to a minimum of 5,000 and the required players to 20.

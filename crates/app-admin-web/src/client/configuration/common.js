@@ -279,16 +279,18 @@
    *
    * Resolves to the answer of the API, or `null` if nothing was changed.
    */
-  function openEditor({ title, text = '', fields = [], values = {}, rows = null, isNew = false, request, command = false, seen = null, current = null, shard = {}, reasonCodes = null, reasonLength = null, wrong = (error) => error.code, confirm = t('configuration.save'), danger = false, wire = null, preview = () => '' }) {
+  function openEditor({ mount = null, title, text = '', fields = [], values = {}, rows = null, isNew = false, request, command = false, seen = null, current = null, shard = {}, reasonCodes = null, reasonLength = null, wrong = (error) => error.code, confirm = t('configuration.save'), danger = false, wire = null, preview = () => '' }) {
     return new Promise((resolve) => {
-      const dialog = document.createElement('dialog');
-      dialog.className = 'editor';
+      // A dedicated page uses the same revision, review and retry path as a modal.
+      const dialog = document.createElement(mount ? 'section' : 'dialog');
+      dialog.className = mount ? 'panel editor page-editor' : 'editor';
+      const closeEditor = () => mount ? dialog.dispatchEvent(new Event('close')) : dialog.close();
       dialog.setAttribute('aria-labelledby', 'editor-title');
       dialog.innerHTML = `<h2 id="editor-title" tabindex="-1">${escapeHtml(title)}</h2>${text ? `<p class="lead">${escapeHtml(text)}</p>` : ''}
         ${fields.length ? `<form class="stacked-form" method="post" novalidate data-edit>${fields.map((field) => fieldHtml(field, values[field.name], 'edit')).join('')}<p class="form-feedback" role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button><button type="submit">${escapeHtml(t('configuration.review'))}</button></div></form>` : ''}
         <form class="stacked-form" method="post" novalidate data-review hidden><div data-comparison></div>${reasonCodes ? fieldHtml({ name: 'reason', label: t('admin.field.reason'), type: 'choice', options: reasonCodes }, null, 'edit') : reasonField('edit-reason')}<p class="form-feedback" role="status"></p><div class="dialog-actions">${fields.length ? `<button type="button" class="secondary" data-back>${escapeHtml(t('configuration.back'))}</button>` : `<button type="button" class="secondary" data-close>${escapeHtml(t('shell.cancel'))}</button>`}<button type="submit"${danger ? ' class="danger"' : ''}>${escapeHtml(confirm)}</button></div></form>
         <div data-conflict hidden></div>`;
-      document.body.append(dialog);
+      (mount || document.body).append(dialog);
       const edit = $('[data-edit]', dialog);
       const review = $('[data-review]', dialog);
       const conflict = $('[data-conflict]', dialog);
@@ -320,7 +322,7 @@
       const showConflict = async () => {
         conflict.innerHTML = `<div class="callout" role="alert"><strong>${escapeHtml(t('configuration.conflict.title'))}</strong><p>${escapeHtml(t('configuration.conflict.text'))}</p></div><div data-now></div><p class="form-feedback" role="status"></p><div class="dialog-actions"><button type="button" class="secondary" data-reload-page>${escapeHtml(t('configuration.conflict.reload'))}</button>${current ? `<button type="button" data-mine>${escapeHtml(t('configuration.conflict.mine'))}</button>` : ''}</div>`;
         showStep(conflict);
-        $('[data-reload-page]', conflict).addEventListener('click', () => { dialog.close(); restartView(page.root); });
+        $('[data-reload-page]', conflict).addEventListener('click', () => { closeEditor(); restartView(page.root); });
         $('[data-reload-page]', conflict).focus();
         if (!current) return;
         const mine = $('[data-mine]', conflict);
@@ -346,7 +348,7 @@
           values = now;
           $('[data-back]', review)?.remove();
           if (compare()) { showStep(review); $('#edit-reason').focus(); }
-          else dialog.close();
+          else closeEditor();
         }, { once: true });
       };
 
@@ -392,13 +394,18 @@
             input.focus();
             return;
           }
-          dialog.close();
+          closeEditor();
         });
       });
       dialog.addEventListener('close', () => { dialog.remove(); resolve(result); }, { once: true });
       if (fields.length) showStep(edit); else { compare(); showStep(review); }
       wireRows(dialog, fields);
       wire?.(dialog);
+      if (mount) {
+        $('[data-close]', dialog)?.addEventListener('click', closeEditor);
+        $('#editor-title', dialog).focus();
+        return;
+      }
       openDialog(dialog);
       (fields.length ? $('input:not([disabled], [aria-disabled]), select:not([disabled]), textarea', edit) : $('#edit-reason'))?.focus();
     });

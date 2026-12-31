@@ -20,7 +20,26 @@
        <a href="/shop?tab=buy">${escapeHtml(t('commerce.tab.buy'))}</a></div>` : ''}</section>`;
   }
 
-  function eventRequirement({ metric, min, max, players, latch }) {
+  function eventRequirement(condition) {
+    const { mode, conditions, latch } = condition;
+    if (conditions !== undefined) {
+      if (!['all', 'any'].includes(mode) || !Array.isArray(conditions) || conditions.length < 2 || conditions.length > 8) return '';
+      const items = conditions.map(eventConditionText);
+      if (items.some(item => !item)) return '';
+      const label = t(mode === 'all' ? 'social.events.require_all' : 'social.events.require_any');
+      return `<div class="field-hint"><strong>${escapeHtml(label)}</strong>
+        <ul>${items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
+        ${latch ? escapeHtml(t('social.events.latch')) : ''}</div>`;
+    }
+    const leaf = eventConditionText(condition);
+    if (!leaf) return '';
+    const details = [t('social.events.condition'), leaf, latch && t('social.events.latch')].filter(Boolean);
+    return `<p class="field-hint">${escapeHtml(details.join(' · '))}</p>`;
+  }
+
+  function eventConditionText(condition) {
+    if (!condition || condition.conditions !== undefined) return '';
+    const { metric, min, max, players } = condition;
     const labels = {
       population: 'social.events.population', total: 'social.events.total', economy: 'social.events.economy',
       research: 'social.events.research', military: 'social.events.military', utcHour: 'social.events.hour'
@@ -28,12 +47,8 @@
     if (!Object.hasOwn(labels, metric)) return '';
     const value = n => metric === 'utcHour' ? String(n).padStart(2, '0') : formatNumber(n);
     const range = min == null ? '≤ ' + value(max) : max == null ? '≥ ' + value(min) : value(min) + ' – ' + value(max);
-    const details = [
-      t('social.events.condition'), t(labels[metric]) + ' ' + range,
-      ['total','economy','research','military'].includes(metric) && t('social.events.players') + ' ≥ ' + formatNumber(players ?? 1),
-      latch && t('social.events.latch')
-    ].filter(Boolean);
-    return `<p class="field-hint">${escapeHtml(details.join(' · '))}</p>`;
+    const points = ['total', 'economy', 'research', 'military'].includes(metric);
+    return t(labels[metric]) + ' ' + range + (points ? ' · ' + t('social.events.players') + ' ≥ ' + formatNumber(players ?? 1) : '');
   }
 
   function eventOverview(events, now, readOnly) {

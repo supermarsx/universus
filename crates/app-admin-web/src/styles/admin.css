@@ -128,6 +128,27 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .field-row > button { justify-self: end; min-height: 2.5rem; }
 .field-group > button { justify-self: start; }
 #edit-ruleOverrides[hidden] { display: none; }
+/* Standalone event editor. Keep the UTC clock beside its calendar. */
+.event-draft { max-width: 62rem; margin-block-start: var(--space-3); }
+.event-draft .stacked-form, .event-draft .field-group, .event-clause, .event-clause label { min-width: 0; }
+.event-draft .field:has(.event-clock) {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: .3rem .8rem; align-items: end;
+}
+.event-draft .event-clock { grid-column: 2; grid-row: 1 / span 2; }
+.event-draft .field:has(.event-clock) > :is(.field-error, .field-hint) { grid-column: 1 / -1; }
+.event-draft :is(input[type="time"], input[type="date"], .event-clause input, select) { width: 100%; min-width: 0; }
+.event-draft [data-clauses], .event-clause { display: grid; gap: .7rem; }
+.event-clause { border: 0; border-top: 1px solid var(--line); padding: .6rem 0 0; margin: 0; }
+.event-clause legend { padding-inline-end: .6rem; color: var(--muted); }
+.event-clause > button { justify-self: end; }
+.event-draft .stacked-form [data-event-latch] { width: auto; }
+.event-draft label:has([data-event-latch]) { display: flex; align-items: center; gap: .55rem; }
+.event-draft .comparison td { white-space: pre-line; }
+@media (max-width: 35rem) {
+  .event-draft .field:has(.event-clock) { grid-template-columns: minmax(0, 1fr); }
+  .event-draft .event-clock { grid-column: auto; grid-row: auto; }
+}
 #edit-ruleOverrides, .event-rules { min-inline-size: 0; }
 .event-rules, .event-rules label, [data-rule-list], [data-rule] { display: grid; gap: .55rem; overflow-wrap: anywhere; }
 [data-rule-picker] { max-block-size: min(16rem, 32vh); overflow: auto; overscroll-behavior: contain; }

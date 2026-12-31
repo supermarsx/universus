@@ -12,7 +12,7 @@ function setup(permissions = ['game:events', 'admin:manage'], events = [sample])
   const calls = [];
   const clock = { now: () => now * 1000 };
   const env = {
-    can: key => permissions.includes(key), clock, formatDuration: String, formatNumber: String,
+    apiPrefix: '/staff', can: key => permissions.includes(key), clock, formatDuration: String, formatNumber: String,
     t: key => key, escapeHtml: text => String(text).replaceAll('<', '&lt;'), FIELD_TYPES: {}, SEASON_TONES: {},
     section: (heading, table) => heading + table, actions: (...args) => args.join(' '), actButton: String, statusChip: String,
     dataTable: ({ rows, columns }) => rows.flatMap(row => columns.map(c => (c.html || c.value)(row))).join(' '),
@@ -166,4 +166,37 @@ test('event requirements accept zero and inclusive limits, reject inverted range
     {metric:'utcHour',max:-1}, {metric:'military',min:2,max:1}, {metric:'economy',min:1.2},
     {metric:'total',max:1000000000001}, {metric:'total',min:0,players:0}, {metric:'total',max:1,players:1000000001}
   ]) assert.throws(() => request(condition));
+});
+
+test('group conditions require 2–8 complete leaves and a single shared latch', () => {
+  const { playerEventEditor } = setup();
+  const leaf = { metric:'utcHour', min:13, max:17, latch:false };
+  const draft = { ...sample, audience:'all', duration:'until', endsAt:now + 30*86400 };
+  const save = extra => playerEventEditor(universe).request({ ...draft, ...extra }).body;
+  for (const mode of ['any','all']) {
+    const condition = { mode, conditions: [leaf, {metric:'military',players:2,min:100}], latch:true };
+    assert.deepEqual(save({ condition }).condition, condition);
+    assert.equal(save({ condition }).endsAt, draft.endsAt);
+    for (const group of [[leaf], Array(9).fill(leaf), [leaf,{...leaf,latch:true}], [leaf,condition], [leaf,null], [leaf,{}]]) {
+      assert.throws(() => save({ condition:{mode,conditions:group} }));
+    }
+  }
+  assert.throws(() => save({ condition:{mode:'other',conditions:[leaf,leaf]} }));
+  for (const endsAt of [now,now - 1,draft.endsAt+1,null]) assert.throws(() => save({ endsAt }));
+});
+
+test('direct event authoring never substitutes a stale, missing or merged universe', async () => {
+  const calls = [];
+  const env = {
+    FIELD_TYPES:{}, can:()=>true, staffAddress:()=>({ searchParams:new URLSearchParams('tab=new-event&universe=55') }),
+    registerView:(name, handler)=>{ if (name==='seasons') env.view=handler; }, t:String, escapeHtml:String,
+    finish(){}, section:String, universeOf:row=>row,
+    loadPanel:async (root,read,show)=>show(await read()),
+    staffApi:async path=>{ calls.push(path); return { universes:[{id:5},{id:55,mergedInto:5}] }; }
+  };
+  const show = new Function(...Object.keys(env), scripts[1] + scripts[2] + ';return showNewPlayerEvent')(...Object.values(env));
+  for (const missing of [null,'','0','-1']) await show({},missing);
+  assert.deepEqual(calls,[]);
+  await assert.rejects(env.view({}), /configuration.settings.unavailable/);
+  assert.deepEqual(calls,['/api/admin/places']);
 });

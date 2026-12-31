@@ -17,6 +17,7 @@ test('only recognized page parameters become segments, with no free text or API 
     ['/anticheat?list=rules', '/anticheat/rules'],
     ['/payments?order=4&universe=7&tab=orders', '/payments/7/orders/4'],
     ['/universes?tab=list', '/universes/list'],
+    ['/seasons?universe=3&tab=new-event', '/seasons/3/new-event'],
     ['/approvals?request=4&shard=west', '/approvals/4/west'],
     ['/anticheat-rules?tab=rules&universe=7', '/anticheat-rules/7/rules']
   ]) {

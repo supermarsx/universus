@@ -144,3 +144,22 @@ test('open-ended milestones use the real start, pause polling while hidden, and 
   assert.deepEqual(ui.sent,[['/api/achievements/events/8/claim',{}]]);
   ui.leave();
 });
+
+test('grouped events explain every condition and latch once without computing eligibility locally', () => {
+  for (const locale of ['en-US','de-DE','es-ES','it-IT','fr-FR','pt-PT']) {
+    const { render } = harness([], locale);
+    const labels = JSON.parse(read('locales/' + locale + '/social.json'));
+    for (const mode of ['any', 'all']) {
+      const conditions = [{ metric:'utcHour', min:2, max:8 }, { metric:'total', min:500, players:6 }];
+      const row = { ...event, condition: { mode, conditions, latch:true }, conditionMet:false };
+      const preview = render([row],99000,false);
+      assert.ok(preview.includes(labels['social.events.require_' + mode]));
+      assert.equal(preview.split(labels['social.events.latch']).length, 2);
+      assert.match(preview, /<li>[^<]+02 – 08<\/li><li>[^<]+≥ 500[^<]+≥ 6<\/li>/);
+      assert.equal(render([row],100000,false),'');
+      assert.match(render([{ ...row, conditionMet:true }],100000,false),/data-claim-event="8"/);
+      row.condition.latch = false;
+      assert.ok(!render([row],99000,false).includes(labels['social.events.latch']));
+    }
+  }
+});

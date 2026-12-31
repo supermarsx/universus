@@ -37,7 +37,7 @@ Keep a signed-in tab open on HTTPS. Alerts use the live game connection. Closing
 
 ## Temporary universe rules
 
-Open **Universes → Manage events** for the universe, choose **Player events** and expand **Temporary rules**. Choose a start and either a deadline or an open-ended run, then select up to 32 settings. See [activation conditions and overall speed](shop-grants-and-events.md#activation-conditions) for player thresholds, persistent milestones and recurring UTC hours. Choose the entire universe as the audience. Targeted events can offer rewards and messages only.
+Open **Universes → Manage events** for the universe, choose **Player events**, open the event creation page and expand **Temporary rules**. Choose a start and either a deadline or an open-ended run, then select up to 32 settings. See [activation conditions and overall speed](shop-grants-and-events.md#activation-conditions) for player thresholds, persistent milestones and recurring UTC hours. Choose the entire universe as the audience. Targeted events can offer rewards and messages only.
 
 For a foundry weekend, set production to 2× and construction time to 0.5×. These replace the usual values. A universe with 1.5× production will run at 2× during the event. A separate event may change fleet fuel use at the same time. Two enabled schedules cannot overlap on the same setting.
 
@@ -155,6 +155,8 @@ Badge and avatar permissions start enabled. Existing explicit opt-outs are prese
 **Configure bots.** Open a bot from Players to use its roster controls, edit its username or rename its colonies. Selecting a schedule preset rolls new hours. The dice button rolls hours independently. In Game settings, turn on Show bots on the leaderboard to count bots in ordinary standings. Universes inherit the server setting until you override it. The default is off. Season prizes and achievement rarity still exclude bots.
 
 ## How to
+
+**Find a player.** Open Players and type part of a username, paste an @name or enter an exact ID such as #123. Select a universe to narrow the results. Under More filters, choose a player or bot, account state and, with the right permissions, inactivity or an exact email address. Check the universe and ID before selecting accounts for a bulk action. Changing filters clears the selection.
 
 **Ban somebody.** Players, open the player, "Ban", with a time and a reason the player will read. All windows close within seconds; the planets are protected and stand still. The player can appeal once. "Lift ban" also needs a reason.
 

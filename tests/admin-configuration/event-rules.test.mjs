@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { withFonts } from '../browser-fonts.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { browser } from './driver.mjs';
@@ -110,4 +111,78 @@ test('overall multiplier and its four independent effect switches round-trip thr
   const values={...editor.values,duration:'open',audience:'all',ruleOverrides};
   for (const bad of ['2.3333','0.001','100.1']) assert.throws(()=>editor.request({...values,ruleOverrides:{...ruleOverrides,[prefix+'multiplier']:bad}}));
   assert.deepEqual(editor.request(values).body.ruleOverrides,ruleOverrides);
+});
+
+test('direct event page on mobile reviews UTC date and time, shared latch and approval before returning', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const tab = await b.tab();
+  const js = code => tab.js(code);
+  const css = withFonts(['tokens','base','components'].map(file => read('../app-web-frontend/src/styles/'+file+'.css')).join('\n') + read('src/styles/admin.css'));
+  await tab.size(375,810);
+  await js(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.title = 'Seasons · Admin';
+    document.body.className = 'admin';
+    document.body.innerHTML = '<main id="main"><h1>Seasons</h1><div id="content"><div data-view="seasons"></div></div></main>';
+    const $ = window.q = (s,r=document) => r.querySelector(s), $$ = (s,r=document) => [...r.querySelectorAll(s)];
+    const page = { root:$('[data-view]') }, apiPrefix='/staff', language='en-US', location={href:'https://example.test/staff/seasons'};
+    const texts = ${read('locales/en-US/configuration.json')}, t=k=>texts[k]||k, can=key=>['game:events','admin:manage'].includes(key);
+    const clock = {now:()=>${now}*1000}, crypto={randomUUID:()=>'sample-command'}, jsonBody=JSON.stringify;
+    const feedback=()=>{}, formatNumber=String, formatDuration=String, escapeHtml=String, reasonField=()=>'<input name="reason" id="edit-reason">',
+      fieldError=(node,error)=>node.setAttribute('aria-invalid',String(!!error)), fieldProblem=el=>el.validationMessage;
+    const loading=()=>{},finish=()=>{},validateForm=()=>true,submitForm=(_,title,fn)=>fn(),notify=message=>window.notice=message;
+    const visitStaffPage=(url,mode)=>window.done=[url.pathname+url.search,mode];
+    const registerView=(name,fn)=>{if(name==='seasons') window.start=fn;};
+    const staffAddress=()=>new URL('https://example.test/staff/seasons?universe=5&tab=new-event');
+    const staffApi=async (path,options)=>{
+      if(path==='/api/admin/revision') return {revision:'rev5'};
+      if(path==='/api/admin/places') return {universes:[{id:1,name:'First'},{id:5,name:'West'}]};
+      if(path==='/api/admin/events?universeId=5') return {events:[]};
+      window.saved={path, headers:options.headers,body:JSON.parse(options.body)};
+      return {waiting:true};
+    };
+    ${read('src/client/configuration/common.js')}
+    ${events}
+    ${read('src/client/configuration/seasons.js')}
+    await window.start(page.root);
+    window.set=(s,v)=>{$(s).value=v;$(s).dispatchEvent(new Event('change',{bubbles:true}))};
+    set('#edit-title','May'); set('#edit-audience','all'); set('#edit-message','Test'); set('#edit-when','later'); set('#edit-duration','until');
+    set('#edit-startsAt','2031-01-03'); set('#edit-endsAt','2031-01-04');
+    set('#edit-announceAt','2031-01-02');
+    set('[data-event-metric]','population'); set('[data-event-min]',10);
+  })()`);
+  assert.equal(await js('document.title'), 'New event · Admin');
+  assert.equal(await js('q("#editor-title").textContent'), 'New event · West #5');
+  assert.equal(await js('q("dialog")'),null);
+  assert.equal(await js('q(".event-return").getAttribute("href")'),'/staff/seasons?universe=5&tab=events');
+  assert.equal(await js('[...document.querySelectorAll("input[type=time]")].filter(el=>el.offsetWidth>0 && el.getBoundingClientRect().right<=innerWidth).length'),3);
+  await js('q("[data-edit]").requestSubmit()');
+  assert.equal(await js('q("#edit-startsAt").getAttribute("aria-invalid")'),'true');
+  await js(`set('#edit-startsAt + label input','19:45'), set('#edit-announceAt + label input','15:05'), set('#edit-endsAt + label input','06:00'), document.activeElement.blur()`);
+  await tab.click('[data-add-condition]');
+  assert.equal(await js('q("[data-clauses]").children.length'),2);
+  await js(`set('[data-event-mode]','any'), set('.event-clause:last-child [data-event-metric]','military'),
+    set('.event-clause:last-child [data-event-players] input',2), set('.event-clause:last-child [data-event-min]',4000)`);
+  await tab.click('[data-event-latch]');
+  await tab.click('[data-edit] button[type=submit]');
+  assert.match(await js('q("[data-comparison]").textContent'), /2031-01-03 19:45:00 UTC.*2031-01-04 06:00:00 UTC.*Any condition.*4000.*Keep active once reached/s);
+  await tab.click('[data-back]');
+  await tab.click('[data-add-condition]');
+  await tab.click('.event-clause:last-child [data-drop-condition]');
+  await tab.click('[data-edit] button[type=submit]');
+  await js('set("#edit-reason","Planned test event")');
+  await tab.click('[data-review] button[type=submit]');
+  await tab.until('!!window.done');
+  const saved = await js('window.saved');
+  assert.equal(saved.path,'/api/admin/events');
+  assert.deepEqual(saved.headers,{'X-Universus-Universe':'5','X-Universus-Seen-Revision':'rev5'});
+  assert.equal(saved.body.reason, 'Planned test event');
+  assert.equal(saved.body.commandId, 'sample-command');
+  assert.equal(saved.body.endsAt, Date.UTC(2031,0,4,6)/1000);
+  assert.equal(saved.body.announceAt, Date.UTC(2031,0,2,15,5)/1000);
+  assert.deepEqual(saved.body.condition, {mode:'any',conditions:[{metric:'population',min:10},{metric:'military',players:2,min:4000}],latch:true});
+  assert.equal(await js('notice.text'),'shell.grant_waiting');
+  assert.deepEqual(await js('done'),['/staff/seasons?universe=5&tab=events','replace']);
+  assert.deepEqual(tab.errors,[]);
 });

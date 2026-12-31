@@ -64,6 +64,9 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
       kind:'upcoming', id:'preview', title:'Frontier', message:'Build together', startsAt:1900000000, endsAt:null,
       condition:{metric:'economy',min:100,max:900,players:12,latch:true}, conditionMet:false
     },true);
+    rows[1].condition = { mode:'any', latch:true, conditions:[
+      { metric:'population', min:30 }, { metric:'military', max:350, players:2 }
+    ] };
     window.pinTest=announcementPins;
     window.launchSample=announcementCard({kind:'launch',id:'n',title:'Nova <img>',message:'Test <img>',endsAt:1900000000},true);
     watchAnnouncements();
@@ -75,6 +78,9 @@ test('feed updates both menus, keeps rules open and marks only IDs actually disp
   assert.deepEqual(await page.js(badge), ['2 unread','2 unread']);
   await page.js('show()');
   assert.equal(await page.js('document.querySelectorAll("img").length'), 0);
+  assert.match(await page.js(`document.querySelector('[data-entry="b"]').textContent`), /At least one of these conditions must be met.*≥ 30.*Military points ≤ 350.*Players required ≥ 2.*Remains active once reached/s);
+  assert.equal(await page.js(`document.querySelectorAll('[data-entry="b"] li').length`), 2);
+  assert.ok(await page.js('document.documentElement.scrollWidth <= innerWidth'));
   assert.match(await page.js('document.querySelector(".feed-copy").textContent'), /News <img>/);
   await page.click('[data-tab=rules]');
   await page.click('.feed-rules details details summary');

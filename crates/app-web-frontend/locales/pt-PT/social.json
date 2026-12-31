@@ -305,6 +305,8 @@
   "social.season_waiting": "Ainda não começou ou está a ser contada",
   "social.events.title": "Eventos",
   "social.events.no_end": "Sem data de fim",
+  "social.events.require_all": "Todas estas condições têm de ser cumpridas",
+  "social.events.require_any": "É necessário cumprir pelo menos uma destas condições",
   "social.events.condition": "Condição de ativação",
   "social.events.players": "Jogadores necessários",
   "social.events.latch": "Mantém-se ativo após atingir o objetivo",

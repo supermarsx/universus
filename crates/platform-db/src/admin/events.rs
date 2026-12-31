@@ -9,8 +9,35 @@ use serde_json::{json, Value};
 const OPEN_END: i64 = 253_402_300_799;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum EventCondition {
+    Single(EventLeaf),
+    Group {
+        mode: String,
+        conditions: Vec<EventLeaf>,
+        #[serde(default)]
+        latch: bool,
+    },
+}
+
+impl EventCondition {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Single(leaf) => leaf.valid(),
+            Self::Group {
+                mode, conditions, ..
+            } => {
+                matches!(mode.as_str(), "all" | "any")
+                    && (2..=8).contains(&conditions.len())
+                    && conditions.iter().all(|leaf| !leaf.latch && leaf.valid())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct EventCondition {
+pub struct EventLeaf {
     metric: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     min: Option<i64>,
@@ -22,7 +49,7 @@ pub struct EventCondition {
     latch: bool,
 }
 
-impl EventCondition {
+impl EventLeaf {
     fn valid(&self) -> bool {
         let limit = match self.metric.as_str() {
             "utcHour" if self.players.is_none() => 23,

@@ -300,6 +300,8 @@
   "social.season_waiting": "Noch nicht gestartet oder in Auswertung",
   "social.events.title": "Ereignisse",
   "social.events.no_end": "Ohne Enddatum",
+  "social.events.require_all": "Alle diese Bedingungen müssen erfüllt sein",
+  "social.events.require_any": "Mindestens eine dieser Bedingungen muss erfüllt sein",
   "social.events.condition": "Aktivierungsbedingung",
   "social.events.players": "Erforderliche Spielerzahl",
   "social.events.latch": "Bleibt nach Erreichen aktiv",
