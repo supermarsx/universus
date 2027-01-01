@@ -739,7 +739,28 @@ td .storage-line { min-width: 6.5rem; }
 .facility-level .building-tree:is(:hover, :focus-visible) {
   color: var(--sun); background: var(--hover); border-color: var(--sun);
 }
-.facility-level .level-chip { min-height: 1.5rem; padding-inline: .15rem; border: 0; color: var(--ice); font-variant-numeric: tabular-nums; }
+.order-head > .level-chip { margin-inline-start: auto; align-self: center; }
+:is(.order-head, .thing-facts, .depot-head) .level-chip {
+  min-height: 1.5rem;
+  padding: .125rem .4rem;
+  gap: .3rem;
+  border: 1px solid color-mix(in srgb, var(--ice) 22%, var(--line));
+  border-radius: .35rem;
+  background: color-mix(in srgb, var(--ice) 6%, var(--raised));
+  color: var(--text);
+  font-size: .75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.level-chip > b {
+  min-width: 2ch;
+  text-align: center;
+  color: var(--ice);
+  font-size: .875rem;
+  font-weight: 700;
+}
 .building-tools :is([data-build], [data-research], .building-actions > :first-child) {
   min-width: 0; white-space: normal; overflow-wrap: anywhere;
   padding: .375rem .5rem; font-size: .875rem; line-height: 1.2;

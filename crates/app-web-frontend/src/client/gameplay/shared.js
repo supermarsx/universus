@@ -115,7 +115,7 @@
     return route ? { href: route[0], label: t(route[1]) } : null;
   }
 
-  const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.level', { level: numeric(level) }))}</span>`;
+  const levelChip = (level) => `<span class="level-chip">${escapeHtml(t('gameplay.levels.level'))} <b>${escapeHtml(formatNumber(numeric(level)))}</b></span>`;
   /** The level of a building, for the header of a page. `nodes` are those of the tech tree. */
   const levelFact = (nodes, key) => nodes.has(key) && [`b-${key}`, buildingName(key), t('gameplay.level', { level: numeric(nodes.get(key).level) })];
   const ownedChip = (amount) => `<span class="level-chip">${escapeHtml(t('gameplay.owned', { amount: numeric(amount) }))}</span>`;

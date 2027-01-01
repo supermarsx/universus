@@ -67,6 +67,9 @@
     const table = $('#ranking-table', root);
     const history = $('#ranking-history', root);
     const jump = $('[data-own]', root);
+    let historySnapshot;
+    let historyRequest = 0;
+    let tableRequest = 0;
 
     function choose(changes) {
       Object.assign(state, changes);
@@ -87,8 +90,9 @@
 
     async function draw() {
       loading(table, t('gameplay.loading'));
+      const request = ++tableRequest;
       const { board: name, category, page: wantedPage } = state;
-      const isCurrent = () => name === state.board && category === state.category && wantedPage === state.page;
+      const isCurrent = () => request === tableRequest && table.isConnected;
       try {
         const board = await api(`/api/leaderboard/${name}?category=${category}&page=${id(wantedPage)}`);
         if (!isCurrent()) return;
@@ -130,17 +134,28 @@
     }
 
     async function drawHistory() {
+      const request = ++historyRequest;
       history.hidden = state.board === 'global';
-      if (history.hidden) return;
+      if (history.hidden) {
+        historySnapshot = null;
+        return;
+      }
       loading(history, t('gameplay.loading'));
       const { board, category } = state;
       try {
-        const { days } = await api(`/api/leaderboard/history?board=${board}`);
-        if (board !== state.board || category !== state.category) return;
+        // Every history row contains all four categories. Share the in-flight
+        // read and a short-lived result only within this board and page visit.
+        const now = performance.now();
+        if (historySnapshot?.board !== board || now >= historySnapshot.until) {
+          historySnapshot = { board, until: now + 30_000, result: api(`/api/leaderboard/history?board=${board}`) };
+        }
+        const { days } = await historySnapshot.result;
+        if (request !== historyRequest || !history.isConnected) return;
         rankHistory(history, days, category, board);
         finish(history);
       } catch (error) {
-        if (board !== state.board || category !== state.category) return;
+        if (request !== historyRequest || !history.isConnected) return;
+        historySnapshot = null;
         if (error.status !== 404) return failure(history, error, drawHistory);
         rankHistory(history, [], category, board);
         finish(history);
@@ -190,18 +205,25 @@
       })}</details>`;
     const plot = $('.score-plot', target);
     const readout = $('[data-readout]', target);
+    const cross = $('.cross', plot);
+    let hovered = -1;
     const show = (index) => {
+      if (hovered === index) return;
+      hovered = index;
       readout.textContent = text(points[index]);
-      $('.cross', plot).setAttribute('d', `M${x(index)} 0V${HEIGHT}M${x(index) - 5} ${y(points[index].score)}H${x(index) + 5}`);
+      cross.setAttribute('d', `M${x(index)} 0V${HEIGHT}M${x(index) - 5} ${y(points[index].score)}H${x(index) + 5}`);
     };
     plot.addEventListener('pointermove', (event) => {
       const box = plot.getBoundingClientRect();
+      if (!box.width) return;
       const share = (event.clientX - box.left) / box.width;
       show(Math.max(0, Math.min(points.length - 1, Math.round(share * (points.length - 1)))));
     });
     plot.addEventListener('pointerleave', () => {
+      if (hovered < 0) return;
+      hovered = -1;
       readout.textContent = text(points.at(-1));
-      $('.cross', plot).setAttribute('d', '');
+      cross.setAttribute('d', '');
     });
   }
 

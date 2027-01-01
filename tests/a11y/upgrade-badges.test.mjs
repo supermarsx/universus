@@ -153,6 +153,10 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
       for (const head of document.querySelectorAll('.building-tools')) {
         if (head.getBoundingClientRect().top < head.parentElement.querySelector('.order-pay').getBoundingClientRect().bottom) bad.push('actions above costs');
         const [tree, level] = [...head.parentElement.querySelectorAll('.order-head .facility-level > *')].map(element => element.getBoundingClientRect());
+        const chip = head.parentElement.querySelector('.facility-level .level-chip');
+        if (chip.textContent !== 'Level 11' || chip.querySelector('b').textContent !== '11' ||
+            chip.scrollWidth > chip.clientWidth || level.right > head.parentElement.getBoundingClientRect().right ||
+            Math.abs(level.height - 24) > 1 || getComputedStyle(chip).fontVariantNumeric !== 'tabular-nums') bad.push('level tag');
         if (Math.abs(tree.height - level.height) > 2 || tree.right > level.left || Math.abs(tree.y + tree.height / 2 - level.y - level.height / 2) > 1 || tree.bottom > head.parentElement.querySelector('.order-pay').getBoundingClientRect().top) bad.push('tree and level');
         const [build, output, demolish] = [...head.querySelectorAll('button')].map(button => button.getBoundingClientRect());
         if (Math.abs(build.left - head.getBoundingClientRect().left) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('footer controls');
@@ -265,7 +269,7 @@ test('the facility arrow navigates and the rest of the picture opens details', a
     document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css + read('src/styles/portrait_light.css'))};
     const texts = ${read('locales/en-US/gameplay.json')};
-    const t = key => texts[key] || key, numeric = Number, escapeHtml = String, language = 'en-US';
+    const t = key => texts[key] || key, numeric = Number, formatNumber = String, escapeHtml = String, language = 'en-US';
     const $ = (s, root = document) => root.querySelector(s), $$ = (s, root) => [...root.querySelectorAll(s)];
     const openDialog = dialog => dialog.showModal(), icon = () => '', tipText = () => '';
     ${read('src/client/gameplay/art.js').replace('@objects@', '123|shipyard:n')}
