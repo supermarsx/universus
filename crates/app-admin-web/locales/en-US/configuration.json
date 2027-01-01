@@ -217,6 +217,7 @@
   "configuration.settings.precise_queue_timing_hint": "Use the selected interval for queue checks. When off, checks target 250 ms. Order durations stay the same.",
   "configuration.settings.queue_interval_ms": "Queue interval (ms)",
   "configuration.settings.queue_interval_ms_hint": "Choose a preset or enter a whole number. Shorter intervals can increase database load. Each universe inherits the global settings unless overridden.",
+  "configuration.settings.queue_ms": "{ms} ms",
   "configuration.settings.queue_current": "Current target",
   "configuration.settings.queue_preview": "Preview",
   "configuration.settings.queue_rate": "About {rate} checks per second",

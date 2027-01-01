@@ -217,6 +217,7 @@
   "configuration.settings.precise_queue_timing_hint": "Usa el intervalo elegido para comprobar las colas. Si se desactiva, el intervalo previsto es de 250 ms. La duración de las órdenes no cambia.",
   "configuration.settings.queue_interval_ms": "Intervalo de comprobación de colas (ms)",
   "configuration.settings.queue_interval_ms_hint": "Elige un valor predefinido o escribe un número entero. Un intervalo menor puede aumentar la carga de la base de datos. Cada universo hereda los ajustes globales salvo que se modifiquen localmente.",
+  "configuration.settings.queue_ms": "{ms} ms",
   "configuration.settings.queue_current": "Objetivo actual",
   "configuration.settings.queue_preview": "Vista previa",
   "configuration.settings.queue_rate": "Unas {rate} comprobaciones por segundo",

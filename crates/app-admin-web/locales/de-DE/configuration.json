@@ -217,6 +217,7 @@
   "configuration.settings.precise_queue_timing_hint": "Verwendet das gewählte Prüfintervall. Im ausgeschalteten Zustand gilt ein Richtwert von 250 ms. Die Auftragsdauer bleibt gleich.",
   "configuration.settings.queue_interval_ms": "Prüfintervall für Warteschlangen (ms)",
   "configuration.settings.queue_interval_ms_hint": "Eine Vorgabe auswählen oder eine ganze Zahl eingeben. Kürzere Intervalle können die Datenbank stärker belasten. Jedes Universum übernimmt die globalen Einstellungen, sofern es keine eigenen Vorgaben hat.",
+  "configuration.settings.queue_ms": "{ms} ms",
   "configuration.settings.queue_current": "Aktueller Zielwert",
   "configuration.settings.queue_preview": "Vorschau",
   "configuration.settings.queue_rate": "Etwa {rate} Prüfungen pro Sekunde",

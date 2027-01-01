@@ -217,6 +217,7 @@
   "configuration.settings.precise_queue_timing_hint": "Usa o intervalo escolhido para verificar as filas. Quando desativada, a verificação é feita a cada 250 ms. A duração das ordens mantém-se.",
   "configuration.settings.queue_interval_ms": "Intervalo de verificação das filas (ms)",
   "configuration.settings.queue_interval_ms_hint": "Escolha uma predefinição ou introduza um número inteiro. Intervalos mais curtos podem aumentar a carga na base de dados. Cada universo herda as definições globais, salvo alterações locais.",
+  "configuration.settings.queue_ms": "{ms} ms",
   "configuration.settings.queue_current": "Objetivo atual",
   "configuration.settings.queue_preview": "Pré-visualização",
   "configuration.settings.queue_rate": "Cerca de {rate} verificações por segundo",

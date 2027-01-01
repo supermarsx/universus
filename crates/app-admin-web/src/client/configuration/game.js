@@ -242,7 +242,7 @@
     const rate = new Intl.NumberFormat(language).format(4 * Math.ceil(250 / actual));
     const label = t(preview ? 'configuration.settings.queue_preview' : 'configuration.settings.queue_current');
     const detail = enabled ? t('configuration.settings.queue_rate', {rate}) : t('configuration.settings.queue_paused', {ms});
-    return `<strong>${escapeHtml(label)} · ${actual} ms</strong> <span class="field-hint">${escapeHtml(detail)}</span>`;
+    return `<strong>${escapeHtml(label)} · ${escapeHtml(t('configuration.settings.queue_ms', {ms:actual}))}</strong> <span class="field-hint">${escapeHtml(detail)}</span>`;
   }
 
   function wireQueueTiming(dialog, key, toggle, interval) {
@@ -253,7 +253,7 @@
       // Keep the normal string-based settings validation, diff and PATCH payload.
       Object.assign(input, {type:'number', min:'10', max:'250', step:'1'});
       input.insertAdjacentHTML('afterend', `<div class="queue-presets" role="group" aria-label="${escapeHtml(interval.name)}">${presets.map(ms =>
-        `<button type="button" class="secondary compact-button" data-interval="${ms}">${ms} ms</button>`).join('')}</div>`);
+        `<button type="button" class="secondary compact-button" data-interval="${ms}">${escapeHtml(t('configuration.settings.queue_ms', {ms}))}</button>`).join('')}</div>`);
     }
     const field = input.closest('.field');
     field.insertAdjacentHTML('beforeend', `<div class="queue-timing">${queueTimingSummary(toggle, interval)}<div role="status" data-queue-preview></div></div>`);

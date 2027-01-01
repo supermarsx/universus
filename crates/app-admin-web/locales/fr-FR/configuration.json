@@ -217,6 +217,7 @@
   "configuration.settings.precise_queue_timing_hint": "Utilise l’intervalle choisi pour vérifier les files. Si cette option est désactivée, l’intervalle cible est de 250 ms. La durée des ordres reste inchangée.",
   "configuration.settings.queue_interval_ms": "Intervalle de vérification des files (ms)",
   "configuration.settings.queue_interval_ms_hint": "Choisissez une valeur prédéfinie ou saisissez un entier. Un intervalle court peut solliciter davantage la base de données. Chaque univers hérite des réglages globaux sauf en cas de réglage local.",
+  "configuration.settings.queue_ms": "{ms} ms",
   "configuration.settings.queue_current": "Cible actuelle",
   "configuration.settings.queue_preview": "Aperçu",
   "configuration.settings.queue_rate": "Environ {rate} vérifications par seconde",

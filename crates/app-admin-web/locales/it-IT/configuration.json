@@ -217,6 +217,7 @@
   "configuration.settings.precise_queue_timing_hint": "Usa l’intervallo scelto per controllare le code. Se disattivata, la frequenza prevista è di un controllo ogni 250 ms. La durata degli ordini resta invariata.",
   "configuration.settings.queue_interval_ms": "Intervallo di controllo delle code (ms)",
   "configuration.settings.queue_interval_ms_hint": "Scegli un valore predefinito o inserisci un numero intero. Intervalli brevi possono aumentare il carico sul database. Ogni universo eredita le impostazioni globali salvo modifiche locali.",
+  "configuration.settings.queue_ms": "{ms} ms",
   "configuration.settings.queue_current": "Obiettivo attuale",
   "configuration.settings.queue_preview": "Anteprima",
   "configuration.settings.queue_rate": "Circa {rate} controlli al secondo",
