@@ -13,8 +13,16 @@ export const SIZES = {
 
 /** The colours of every theme, from the site's own style sheet, and those for high contrast. */
 export async function themesOf(page, userId) {
-  const sheet = await page.js("fetch(document.querySelector('link[href*=\"site\"][rel=stylesheet]').href).then(r=>r.text())");
-  const themes = [...sheet.matchAll(/\.swatch-([\w-]+)\s*\{([^}]*)\}/g)].map(([, name, tokens]) => [name, tokens]);
+  // The signed-in play bundle owns the swatches. Read the loaded rules so
+  // personal CSS and branding cannot introduce extra palettes into this audit.
+  const themes = await page.js(`(() => {
+    const sheet = document.querySelector('link[rel="stylesheet"][href*="/play."]')?.sheet;
+    if (!sheet) throw Error('missing signed-in play stylesheet');
+    return [...sheet.cssRules].flatMap(rule => {
+      const match = /^\\.swatch-([\\w-]+)$/.exec(rule.selectorText);
+      return match ? [[match[1], rule.style.cssText]] : [];
+    });
+  })()`);
   if (themes.length < 6) throw Error(`only ${themes.length} themes found`);
   await sql(`INSERT INTO theme_preferences (user_id, high_contrast) VALUES (${userId}, TRUE) ON CONFLICT (user_id) DO UPDATE SET high_contrast = TRUE`);
   const own = await page.js("fetch('/look/page.css').then(r=>r.text())");
