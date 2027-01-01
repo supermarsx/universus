@@ -19,6 +19,11 @@ impl Database {
         self.watch_commits("universus_queue_changed")
     }
 
+    /// One warm subscription per fleet lane covers both mission and impact changes.
+    pub fn watch_flights(&self) -> watch::Receiver<bool> {
+        self.watch_commits("universus_flight_changed")
+    }
+
     /// Wake the journal reader. Event data and authorization stay in the
     /// existing cursor query. This signal only says to look for new rows.
     pub fn watch_live_journal(&self) -> watch::Receiver<bool> {

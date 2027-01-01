@@ -45,9 +45,11 @@ Set the global default or pin one universe to a value. Resetting that universe r
 
 ### Queue wakeups and live updates
 
-Each long-running scheduler with the orders job enabled keeps one extra PostgreSQL connection per shard. The realtime gateway also keeps one extra connection per shard. Allow for these sessions in the database connection budget. Use direct PostgreSQL connections or session pooling for `LISTEN`.
+Each long-running scheduler keeps one dedicated PostgreSQL connection per shard for orders and another for fleet and missile changes when those jobs are enabled. The realtime gateway also keeps one extra connection per shard. Allow for these sessions in the database connection budget. Use direct PostgreSQL connections or session pooling for `LISTEN`.
 
 The order worker reuses its scheduling buffers across claims. It reads deadlines against the database clock and can skip empty checks for up to one second. A committed queue change wakes it sooner. Active checks respect the timing settings above. Pending recovery work keeps regular checks running. If the listener disconnects, the worker falls back to timed checks and reconnects automatically.
+
+Fleets and interplanetary missiles share a worker wakeup. Launches, recalls, changed arrivals and retries trigger a fresh check. The worker groups changes within a 25 ms window and reconciles idle shards at least once per second while it holds a job. If the listener disconnects, checks resume every 250 ms. Database locks and mission ordering still decide which impact resolves first. Queue precision settings apply to construction, research and shipyards only.
 
 The realtime gateway batches wakeups for up to 50 ms and continues reading its journal on the configured timer. A notification carries no player data. The journal cursor and normal access checks still determine which changes reach each socket.
 

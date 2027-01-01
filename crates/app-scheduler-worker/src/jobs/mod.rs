@@ -33,6 +33,7 @@ use crate::shards;
 pub struct JobContext<'a> {
     pub database: &'a Database,
     pub queues: Option<&'a queues::QueueWorker>,
+    pub flights: Option<&'a tokio::sync::watch::Receiver<bool>>,
     pub shard_id: &'a str,
     /// Payload of the scheduled task, for its result.
     pub payload: &'a serde_json::Value,

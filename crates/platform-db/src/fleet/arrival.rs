@@ -74,6 +74,41 @@ fn checked_worker(worker_id: &str, limit: usize, lease_seconds: i64) -> DbResult
 }
 
 impl Database {
+    /// Delay to the first possible flight action on this shard. Each branch
+    /// reads in partial-index order. A leased phase cannot be claimed until
+    /// expiry, so it must not hide a different flight due before that lease.
+    /// Started attempts need lost-worker recovery even during maintenance.
+    ///
+    /// Deliberately leave same-place ordering and row locks to the claimers.
+    /// A blocked flight may wake the worker early, but never delays its peers.
+    pub async fn flight_deadline(&self) -> DbResult<Option<Duration>> {
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let row = client
+            .query_one(
+                "SELECT (EXTRACT(EPOCH FROM (LEAST(
+                    (SELECT COALESCE(retry_at, phase_due_at) FROM fleets
+                     WHERE status IN ('outbound', 'holding', 'returning')
+                       AND resolution_expires_at IS NULL
+                       AND NOT universe_is_held(universe_id)
+                     ORDER BY COALESCE(retry_at, phase_due_at), id LIMIT 1),
+                    (SELECT resolution_expires_at FROM fleets
+                     WHERE status IN ('outbound', 'holding', 'returning')
+                       AND resolution_expires_at IS NOT NULL
+                       AND (resolution_started_at IS NOT NULL OR NOT universe_is_held(universe_id))
+                     ORDER BY resolution_expires_at, phase_due_at, id LIMIT 1),
+                    (SELECT COALESCE(retry_at, arrives_at) FROM missile_attacks
+                     WHERE status = 'in_flight' AND NOT universe_is_held(universe_id)
+                     ORDER BY COALESCE(retry_at, arrives_at), id LIMIT 1)
+                 ) - clock_timestamp())) * 1000000)::BIGINT",
+                &[],
+            )
+            .await
+            .map_err(db_error_text)?;
+        Ok(row
+            .get::<_, Option<i64>>(0)
+            .map(|micros| Duration::from_micros(micros.max(0) as u64)))
+    }
+
     pub async fn claim_due_fleet_missions(
         &self,
         worker_id: &str,

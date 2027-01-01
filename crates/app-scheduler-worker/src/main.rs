@@ -28,6 +28,7 @@ const MOST_FLEETS_AT_ONCE: usize = 64;
 struct SchedulerProcessingConfig {
     database: Database,
     queues: Option<Arc<jobs::queues::QueueWorker>>,
+    flights: Option<tokio::sync::watch::Receiver<bool>>,
     /// The shard, as the directory calls it.
     shard_id: String,
     /// Of this process; no other one has it.
@@ -216,6 +217,8 @@ impl ShardWork {
         };
         let processing = SchedulerProcessingConfig {
             database: shard.database().clone(),
+            flights: (!self.run_once && jobs.iter().any(|job| job.task_type == jobs::FLEETS))
+                .then(|| shard.database().watch_flights()),
             queues: (!self.run_once && jobs.iter().any(|job| job.task_type == jobs::ORDERS))
                 .then(|| Arc::new(jobs::queues::QueueWorker::new(shard.database()))),
             shard_id: shard.shard_id().to_string(),
@@ -604,6 +607,7 @@ async fn run_task(processing: &SchedulerProcessingConfig, task: &ScheduledTaskRo
         let context = JobContext {
             database: &settings.database,
             queues: settings.queues.as_deref(),
+            flights: settings.flights.as_ref(),
             shard_id: &settings.shard_id,
             payload: &work.payload,
             worker_id: &settings.worker_id,
@@ -905,6 +909,7 @@ mod tests {
         let context = JobContext {
             database,
             queues: None,
+            flights: None,
             shard_id: "shard-1",
             payload,
             worker_id,
@@ -919,6 +924,7 @@ mod tests {
         SchedulerProcessingConfig {
             database: database.clone(),
             queues: None,
+            flights: None,
             shard_id: "shard-1".to_string(),
             worker_id: worker_id.to_string(),
             realtime_url: None,

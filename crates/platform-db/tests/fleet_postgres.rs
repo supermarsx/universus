@@ -1,3 +1,5 @@
+mod fleet_support;
+
 use std::collections::BTreeMap;
 
 use platform_db::{AccountCreateInput, FleetLaunchInput, FleetSourceKind, FleetWriteError};
@@ -193,6 +195,94 @@ async fn seed_due_transport(client: &Client, fixture: DueTransportFixture<'_>) -
         .await
         .expect("insert dispatch event");
     fleet_id
+}
+
+#[tokio::test]
+async fn flight_deadline_tracks_missiles_retries_and_abandoned_claims() {
+    let world = fleet_support::World::create().await;
+    let db = &world.database;
+    let client = &world.client;
+    let immediate = Some(std::time::Duration::ZERO);
+    assert_eq!(db.flight_deadline().await.unwrap(), None);
+    world
+        .stock(world.attacker.planet_id, "small_cargo = 2")
+        .await;
+    seed_due_transport(
+        client,
+        DueTransportFixture {
+            user_id: world.attacker.user_id,
+            universe_id: world.universe_id,
+            command_id: "deadline-transport",
+            origin_planet_id: world.attacker.planet_id,
+            target_planet_id: world.defender.planet_id,
+            target: world.defender.coordinates,
+            return_is_due: false,
+        },
+    )
+    .await;
+    assert_eq!(db.flight_deadline().await.unwrap(), immediate);
+    let started = std::time::Instant::now();
+    let check = |wait: Option<std::time::Duration>, expected: u64| {
+        let secs = wait.unwrap().as_secs();
+        assert!(
+            (expected.saturating_sub(started.elapsed().as_secs() + 1)..=expected).contains(&secs),
+            "expected {expected}s less elapsed time, got {secs}s"
+        );
+    };
+    client
+        .batch_execute("UPDATE fleets SET retry_at = now() + interval '90 seconds'")
+        .await
+        .unwrap();
+    check(db.flight_deadline().await.unwrap(), 90);
+    client
+        .batch_execute("UPDATE fleets SET retry_at = NULL")
+        .await
+        .unwrap();
+    assert_eq!(
+        db.claim_due_fleet_missions("deadline-worker", 1, 180)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    check(db.flight_deadline().await.unwrap(), 180);
+    // An in-flight missile can overtake a leased fleet and then be delayed
+    // past that same lease by a failed impact.
+    client
+        .batch_execute(
+            "INSERT INTO missile_attacks
+            (universe_id, attacker_id, defender_id, command_id, request_fingerprint,
+             origin_planet_id, origin_galaxy, origin_system, origin_position,
+             target_planet_id, target_galaxy, target_system, target_position,
+             missiles, duration_seconds, launched_at, arrives_at)
+         SELECT f.universe_id, f.user_id, p.user_id, 'deadline-missile', f.request_fingerprint,
+                f.origin_planet_id, f.origin_galaxy, f.origin_system, f.origin_position,
+                p.id, p.galaxy, p.system, p.position,
+                1, 60, now(), now() + interval '60 seconds'
+         FROM fleets f JOIN planets p ON p.id = f.target_planet_id",
+        )
+        .await
+        .unwrap();
+    check(db.flight_deadline().await.unwrap(), 60);
+    client
+        .batch_execute("UPDATE missile_attacks SET retry_at = now() + interval '240 seconds'")
+        .await
+        .unwrap();
+    check(db.flight_deadline().await.unwrap(), 180);
+    client
+        .batch_execute("UPDATE universes SET state='maintenance', maintenance_started_at=now()")
+        .await
+        .unwrap();
+    assert_eq!(db.flight_deadline().await.unwrap(), None);
+    // Lost attempts still require accounting when the universe is held.
+    client
+        .batch_execute(
+            "UPDATE fleets SET resolution_started_at=now()-interval '2 seconds',
+                          resolution_expires_at=now()-interval '1 second'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(db.flight_deadline().await.unwrap(), immediate);
 }
 
 /// Destructively validates migration replay, launch idempotency and locking,
