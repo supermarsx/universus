@@ -44,6 +44,55 @@ async fn ask(app: &Router, route: &str, token: Option<&str>, body: Body) -> (Sta
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn worker_wait_wakes_on_committed_schedule_changes_without_playing_a_turn() {
+    let yard = Yard::create().await;
+    let app = build_router_with(Some(yard.database.clone()));
+    assert_eq!(yard.database.bot_deadline().await.unwrap(), None);
+    yard.bots(1, None, 5).await;
+    assert_eq!(
+        yard.database.bot_deadline().await.unwrap(),
+        Some(std::time::Duration::ZERO)
+    );
+    yard.run("UPDATE bots SET state='paused'").await;
+    assert_eq!(yard.database.bot_deadline().await.unwrap(), None);
+    yard.run("UPDATE bots SET state='active', next_turn_at=now()+interval '1 hour'")
+        .await;
+    assert!(
+        yard.database
+            .bot_deadline()
+            .await
+            .unwrap()
+            .unwrap()
+            .as_secs()
+            > 3500
+    );
+    let request = |scope| {
+        Request::post("/api/admin/bots/process-all")
+            .header("authorization", format!("Bearer {}", service_token(scope)))
+            .header("x-universus-bot-wait", "1")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let denied = app.clone().oneshot(request("other.scope")).await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let mut waiting = tokio::spawn(app.oneshot(request("bot.process")));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(500), &mut waiting)
+            .await
+            .is_err()
+    );
+    yard.run("UPDATE bots SET next_turn_at=now()-interval '1 second'")
+        .await;
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(8), waiting)
+        .await
+        .expect("schedule change must wake the worker before the safety poll")
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    assert_eq!(yard.number("SELECT SUM(turns)::BIGINT FROM bots").await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_worker_lets_the_bots_play() {
     let yard = Yard::create().await;
     yard.bots(3, None, 5).await;

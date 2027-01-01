@@ -282,9 +282,7 @@ const MAY_PLAY: &str = "EXISTS (
 // on a moon or the attacker's strength. Vary response latency by fleet and
 // account (35..109 seconds). A completed wake consumes the whole wave.
 // Checking the recorded plan also covers a worker lost before finish().
-const INCOMING: &str = "
-    LEFT JOIN (
-        SELECT b.user_id, min(f.arrives_at) AS impact
+const VISIBLE_ATTACKS: &str = "
           FROM fleets f
           JOIN bots b ON b.user_id = f.target_owner_id
           JOIN planets p ON p.id = f.target_planet_id AND p.user_id = b.user_id
@@ -298,15 +296,58 @@ const INCOMING: &str = "
            AND f.status='outbound' AND f.target_kind='planet'
            AND f.mission_type IN ('attack','acs_attack','acs_join')
            AND f.arrives_at > now() AND b.user_id <> f.user_id
-           AND reaction.ready_at <= now()
            AND (b.last_turn_at IS NULL OR b.last_turn_at < reaction.ready_at)
            AND b.user_id IN (SELECT hostile_fleet_watchers(f.id))
            AND NOT EXISTS (SELECT 1 FROM bot_turns t WHERE t.user_id=b.user_id
-                           AND t.created_at >= f.departed_at AND t.state <> 'lost')
-         GROUP BY b.user_id
-    ) warning ON warning.user_id=bot.user_id";
+                           AND t.created_at >= f.departed_at AND t.state <> 'lost')";
+
+fn incoming() -> &'static str {
+    static JOIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "LEFT JOIN (SELECT b.user_id, min(f.arrives_at) AS impact {VISIBLE_ATTACKS}
+                    AND reaction.ready_at <= now() GROUP BY b.user_id
+         ) warning ON warning.user_id=bot.user_id"
+        )
+    });
+    &JOIN
+}
 
 impl Database {
+    /// Earliest regular turn, eligible defensive reaction or recovery of an
+    /// interrupted turn. The claim transaction still checks all permissions.
+    pub async fn bot_deadline(&self) -> DbResult<Option<std::time::Duration>> {
+        static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+            "SELECT (EXTRACT(EPOCH FROM (LEAST(
+               (SELECT bot.next_turn_at FROM bots bot
+                 JOIN users account ON account.id = bot.user_id
+                 JOIN universes universe ON universe.id = account.universe_id
+                WHERE bot.state IN ('active', 'removing')
+                  AND (bot.state = 'removing' OR ({MAY_PLAY}))
+                  AND NOT EXISTS (SELECT 1 FROM bot_turns t WHERE t.user_id=bot.user_id
+                       AND t.state='planned' AND t.created_at > now()-$1::bigint*interval '1 second')
+                ORDER BY bot.next_turn_at, bot.user_id LIMIT 1),
+               (SELECT min(reaction.ready_at) FROM (
+                    SELECT f.universe_id, reaction.ready_at {VISIBLE_ATTACKS}
+                     AND reaction.ready_at < f.arrives_at
+                ) reaction JOIN universes universe ON universe.id=reaction.universe_id
+                WHERE {MAY_PLAY}),
+               (SELECT min(t.created_at) + $1::bigint*interval '1 second'
+                  FROM bot_turns t WHERE t.state='planned'
+                   AND t.created_at > now()-$1::bigint*interval '1 second')
+             ) - clock_timestamp())) * 1000000)::bigint"
+        )
+        });
+        let client = self.pool.get().await.map_err(text)?;
+        let row = client
+            .query_one(SQL.as_str(), &[&JUDGE_AFTER_SECONDS])
+            .await
+            .map_err(text)?;
+        Ok(row
+            .get::<_, Option<i64>>(0)
+            .map(|micros| std::time::Duration::from_micros(micros.max(0) as u64)))
+    }
+
     /// The bot that has waited longest for its turn, or `None` if no turn is
     /// due. A bot that another worker holds is passed over.
     pub async fn claim_bot_turn(&self) -> DbResult<Option<BotTurn>> {
@@ -346,7 +387,7 @@ impl Database {
                      FROM bots AS bot
                      JOIN users AS account ON account.id = bot.user_id
                      JOIN universes AS universe ON universe.id = account.universe_id
-                     {INCOMING}
+                     {incoming}
                      WHERE (bot.next_turn_at <= now() OR warning.impact IS NOT NULL)
                        AND (bot.state = 'removing' OR (bot.state = 'active' AND {MAY_PLAY}))
                        AND NOT EXISTS (
@@ -355,7 +396,8 @@ impl Database {
                              AND open.created_at > now() - $1::BIGINT * INTERVAL '1 second')
                      ORDER BY warning.impact NULLS LAST, bot.next_turn_at, bot.user_id
                      LIMIT 1
-                     FOR NO KEY UPDATE OF bot SKIP LOCKED"
+                     FOR NO KEY UPDATE OF bot SKIP LOCKED",
+                    incoming = incoming()
                 ),
                 &[&JUDGE_AFTER_SECONDS],
             )
@@ -461,9 +503,10 @@ impl Database {
                     "SELECT COUNT(*) FROM bots AS bot
                      JOIN users AS account ON account.id = bot.user_id
                      JOIN universes AS universe ON universe.id = account.universe_id
-                     {INCOMING}
+                     {incoming}
                      WHERE (bot.next_turn_at <= now() OR warning.impact IS NOT NULL)
-                       AND (bot.state = 'removing' OR (bot.state = 'active' AND {MAY_PLAY}))"
+                       AND (bot.state = 'removing' OR (bot.state = 'active' AND {MAY_PLAY}))",
+                    incoming = incoming()
                 ),
                 &[],
             )

@@ -12,6 +12,7 @@ pub mod play;
 mod profile;
 mod shopping;
 mod society;
+mod wake;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -45,6 +46,7 @@ pub struct AppState {
     /// `None` if `DATABASE_URL` is not set. Then every answer is a 503.
     shards: Option<ShardRouter>,
     places: Arc<Semaphore>,
+    wake: Arc<wake::Wake>,
     sessions: platform_auth::GatewaySessionLookup,
     client: reqwest::Client,
     gateway: String,
@@ -58,6 +60,7 @@ impl AppState {
         Self {
             shards,
             places: Arc::new(Semaphore::new(TURNS_AT_ONCE)),
+            wake: Arc::default(),
             // The API gateway knows the sessions, also those of other shards.
             sessions: platform_auth::GatewaySessionLookup::new(client.clone(), &gateway),
             client,
@@ -181,6 +184,9 @@ async fn authorize(
     let admin = platform_auth::require_role(&user, platform_auth::UserRole::Admin).is_ok();
     let worker = admitted == Admitted::AdminsAndWorker
         && platform_auth::require_service_scope(&user, "bot.process").is_ok();
+    if request.headers().contains_key(wake::WAIT) && !worker {
+        return auth_failure(StatusCode::FORBIDDEN, "Forbidden");
+    }
     if !admin && !worker {
         if has_session {
             note_refusal(&state, authorization, route).await;
@@ -432,17 +438,27 @@ async fn overview(State(state): State<AppState>) -> Response {
 }
 
 /// The body means nothing. It is read so that its size is checked.
-async fn process_all(State(state): State<AppState>, _body: Bytes) -> Response {
+async fn process_all(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    _body: Bytes,
+) -> Response {
     let Some(shards) = &state.shards else {
         return unavailable("there is no database");
     };
+    if headers.contains_key(wake::WAIT) {
+        return state.wake.wait(shards).await;
+    }
+    let cleanup = state.wake.take_cleanup();
     let places = state.places.clone();
     let played = on_every_shard(shards, move |database| {
         let places = places.clone();
         async move {
             let played = play_due_bots(&database, &places, TURN_BUDGET).await?;
-            if let Err(cause) = database.delete_old_bot_turns().await {
-                tracing::error!(%cause, "old turns of bots were not deleted");
+            if cleanup {
+                if let Err(cause) = database.delete_old_bot_turns().await {
+                    tracing::error!(%cause, "old turns of bots were not deleted");
+                }
             }
             Ok(played)
         }
@@ -471,7 +487,11 @@ async fn process_all(State(state): State<AppState>, _body: Bytes) -> Response {
         unavailable_shards = ?played.unavailable_shards,
         "bots played"
     );
-    ok(played)
+    let mut response = ok(played);
+    response
+        .headers_mut()
+        .insert(wake::WAIT, axum::http::HeaderValue::from_static("1"));
+    response
 }
 
 #[cfg(test)]

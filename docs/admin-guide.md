@@ -45,7 +45,7 @@ Set the global default or pin one universe to a value. Resetting that universe r
 
 ### Queue wakeups and live updates
 
-Each long-running scheduler keeps one dedicated PostgreSQL connection per shard for orders and another for fleet and missile changes when those jobs are enabled. The realtime gateway also keeps one extra connection per shard. Allow for these sessions in the database connection budget. Use direct PostgreSQL connections or session pooling for `LISTEN`.
+Each long-running scheduler keeps one dedicated PostgreSQL connection per shard for orders and another for fleet and missile changes when those jobs are enabled. The realtime gateway and bot API each keep one extra connection per shard. Bot workers share the API listener over authenticated HTTP and periodically recheck deadlines even when no signal arrives. Allow for these sessions in the database connection budget. Use direct PostgreSQL connections or session pooling for `LISTEN`.
 
 The order worker reuses its scheduling buffers across claims. It reads deadlines against the database clock and can skip empty checks for up to one second. A committed queue change wakes it sooner. Active checks respect the timing settings above. Pending recovery work keeps regular checks running. If the listener disconnects, the worker falls back to timed checks and reconnects automatically.
 

@@ -24,6 +24,11 @@ impl Database {
         self.watch_commits("universus_flight_changed")
     }
 
+    /// One shared listener per bot API shard for schedule changes and threats.
+    pub fn watch_bots(&self) -> watch::Receiver<bool> {
+        self.watch_commits("universus_bot_changed")
+    }
+
     /// Wake the journal reader. Event data and authorization stay in the
     /// existing cursor query. This signal only says to look for new rows.
     pub fn watch_live_journal(&self) -> watch::Receiver<bool> {

@@ -1,7 +1,7 @@
 //! Bot processing worker.
 //!
-//! Periodically calls the bot API's `process-all` endpoint, which gives a turn
-//! to every bot that is due. While bots still wait it calls again at once.
+//! Calls the bot API's `process-all` endpoint on a schedule change or safety
+//! tick. While bots still wait and turns progress it calls again at once.
 //!
 //! Configuration via environment variables:
 //! - `BOT_WORKER_INTERVAL_MS` — interval between processing cycles in ms (default: 60000)
@@ -31,6 +31,7 @@ const SERVICE_NAME: &str = "app-bot-worker";
 const DEFAULT_INTERVAL_MS: u64 = 60_000;
 const DEFAULT_BOT_API_URL: &str = "http://localhost:4001";
 const PROCESS_ALL_PATH: &str = "/api/admin/bots/process-all";
+const WAIT: &str = "x-universus-bot-wait";
 
 /// Cumulative counters for monitoring.
 struct WorkerMetrics {
@@ -140,6 +141,44 @@ struct ProcessCallOutcome {
     processed_count: Option<u64>,
     remaining: u64,
     message: Option<String>,
+    supports_wait: bool,
+}
+
+impl ProcessCallOutcome {
+    fn wait_after(&self, interval_ms: u64, timeout_secs: u64) -> Option<Duration> {
+        if !self.supports_wait || interval_ms <= 1_000 || timeout_secs <= 15 {
+            return None;
+        }
+        // Competing workers can see the same due turn. Back off after
+        // an empty pass, including when another worker holds the bot.
+        Some(if self.processed_count.unwrap_or(0) == 0 {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_millis(250)
+        })
+    }
+}
+
+/// Only ask a supporting service to wait. Never store database credentials
+/// here. A failed wait falls back to the existing periodic safety tick.
+async fn wait_for_bots(client: &Client, endpoint: &Url, token: &str, cooldown: Duration) {
+    time::sleep(cooldown).await;
+    loop {
+        let result = client
+            .post(endpoint.clone())
+            .bearer_auth(token)
+            .header(WAIT, "1")
+            .send()
+            .await;
+        match result {
+            Ok(answer) if answer.status() == reqwest::StatusCode::OK => return,
+            Ok(answer) if answer.status() == reqwest::StatusCode::NO_CONTENT => {
+                // Bound reconnects even if an intermediary answers immediately.
+                time::sleep(Duration::from_millis(250)).await;
+            }
+            _ => std::future::pending::<()>().await,
+        }
+    }
 }
 
 async fn call_process_all_bots(
@@ -161,6 +200,10 @@ async fn call_process_all_bots(
         .map_err(|error| format!("request failed: {error}"))?;
 
     let status = response.status();
+    let supports_wait = response
+        .headers()
+        .get(WAIT)
+        .is_some_and(|value| value == "1");
     let payload = response.json::<Value>().await.ok();
     let message = payload.as_ref().and_then(|json| {
         json.get("message")
@@ -190,6 +233,7 @@ async fn call_process_all_bots(
     }
 
     Ok(ProcessCallOutcome {
+        supports_wait,
         processed_count: payload.as_ref().and_then(extract_processed_count),
         remaining: payload.as_ref().map_or(0, extract_remaining_count),
         message,
@@ -293,6 +337,8 @@ async fn main() {
     let stale_after =
         Duration::from_millis(interval_ms) * 2 + Duration::from_secs(http_timeout_secs * 2 + 60);
     let mut interval = time::interval(Duration::from_millis(interval_ms));
+    interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let mut watch_after = None;
 
     tracing::info!(
         service = SERVICE_NAME,
@@ -311,8 +357,21 @@ async fn main() {
             tokio::select! {
                 biased;
                 _ = stop.wait_for(|stopping| *stopping) => break,
-                _ = interval.tick() => {
-                    let cycle =metrics.snapshot().cycles_total + 1;
+                _ = async {
+                    if let Some(cooldown) = watch_after {
+                        tokio::select! {
+                            biased;
+                            _ = interval.tick() => {}
+                            _ = wait_for_bots(&client, &endpoint, &service_token, cooldown) => {
+                                interval.reset();
+                            }
+                        }
+                    } else {
+                        interval.tick().await;
+                    }
+                } => {
+                    watch_after = None;
+                    let cycle = metrics.snapshot().cycles_total + 1;
                     tracing::info!(
                         service = SERVICE_NAME,
                         cycle,
@@ -348,6 +407,8 @@ async fn main() {
                             // played nobody waits, or this would never rest.
                             if outcome.remaining > 0 && bots > 0 {
                                 interval.reset_immediately();
+                            } else {
+                                watch_after = outcome.wait_after(interval_ms, http_timeout_secs);
                             }
 
                             tracing::info!(
@@ -435,6 +496,27 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_requires_support_and_backs_off_on_locked_turns() {
+        let mut answer = ProcessCallOutcome {
+            processed_count: Some(0),
+            remaining: 1,
+            message: None,
+            supports_wait: false,
+        };
+        assert_eq!(answer.wait_after(60_000, 30), None);
+        answer.supports_wait = true;
+        assert_eq!(answer.wait_after(60_000, 15), None);
+        assert_eq!(answer.wait_after(500, 30), None);
+        assert_eq!(answer.wait_after(60_000, 30), Some(Duration::from_secs(2)));
+        answer.processed_count = Some(3);
+        answer.remaining = 0;
+        assert_eq!(
+            answer.wait_after(60_000, 30),
+            Some(Duration::from_millis(250))
+        );
+    }
 
     #[test]
     fn parse_interval_uses_default_for_invalid_values() {
