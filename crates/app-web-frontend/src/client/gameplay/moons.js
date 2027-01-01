@@ -16,12 +16,13 @@
       const moon = moons.find((item) => String(item.id) === (root.dataset.moon || wanted.get('moon'))) || moons.find((item) => String(item.planetId) === String(root.dataset.selectedPlanet)) || moons[0];
       root.dataset.moon = moon.id;
       const at = `/api/moons/${id(moon.id)}`;
-      const [buildings, builds, units, unitQueue, scans, planets, fleets, attacks] = await Promise.all([
+      const [buildings, builds, units, unitQueue, scans, planets, fleets, attacks, timing] = await Promise.all([
         api(`${at}/buildings`), api(`${at}/build-queue`), api(`${at}/units`), api(`${at}/unit-queue`), api(`${at}/phalanx/scans`).catch(hiddenFromStaff),
-        api('/api/planets'), api('/api/fleet'), incomingAttacks()
+        api('/api/planets'), api('/api/fleet'), incomingAttacks(), captureApi('/api/themes/current')
       ]);
-      const plan = await buildingPlan(builds);
+      const plan = buildingPlan(builds, timing);
       if (!current()) return;
+      setOrderTiming(timing);
       const demolishing = builds.some((order) => order.isDemolition);
       const parent = planets.find((item) => String(item.id) === String(moon.planetId));
       const phalanx = numeric(moon.buildings.sensorPhalanx);

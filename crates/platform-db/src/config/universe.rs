@@ -136,6 +136,7 @@ fn keys() -> Vec<&'static str> {
             "gameplay.daily_bonus_dm",
             "gameplay.daily_bonus_dates",
             "buildings.queue_forecasts",
+            "buildings.order_end_time",
             "buildings.compare_forecasts",
             "buildings.forecast_notice",
         ])

@@ -140,6 +140,7 @@
   "gameplay.required_level": "Niveau requis",
   "gameplay.level_gap": "Niveaux restants",
   "gameplay.requirement": "{name} niveau {level} (actuel\u00a0: {current})",
+  "gameplay.finish_time": "Heure de fin",
   "gameplay.duration": "Durée",
   "gameplay.cancel": "Annuler",
   "gameplay.cancel_named": "Annuler\u00a0: {name}",

@@ -1413,7 +1413,15 @@ async fn pay_and_start_building(
         let Some(order) = lock_order(transaction, key).await? else {
             return Ok(());
         };
-        if planet.on_vacation {
+        if planet.on_vacation || order.status != "waiting" {
+            return Ok(());
+        }
+        // A waiting shipyard does not own the facility. Under the same site
+        // lock used by unit admission, defer payment and activation until
+        // every accepted batch has drained, including after a cancellation.
+        if order.item == "shipyard"
+            && has_open_order(transaction, GameplayCompletionKind::Shipyard, site, None).await?
+        {
             return Ok(());
         }
         if !order.paid {
@@ -1505,10 +1513,13 @@ async fn start_next_units(
     site: Site,
     completed: Option<i32>,
 ) -> Result<(), GameplayWriteError> {
-    transaction
-        .execute(
+    // When the yard drains, wake a deferred upgrade in this transaction.
+    // This also covers cancellation and failure without waiting for a poll.
+    let wake = transaction
+        .query_one(
             &format!(
-                "UPDATE shipyard_queue q
+                "WITH promoted AS (
+                 UPDATE shipyard_queue q
                  SET status = 'queued', start_time = started.at,
                      end_time = started.at + (q.end_time - q.start_time),
                      next_unit_at = started.at
@@ -1525,14 +1536,24 @@ async fn start_next_units(
                    AND NOT EXISTS (
                          SELECT 1 FROM shipyard_queue
                          WHERE {here} AND status IN ('queued', 'processing')
-                       )",
+                       )
+                 RETURNING id)
+                 SELECT NOT EXISTS (SELECT FROM promoted)
+                    AND NOT EXISTS (SELECT FROM shipyard_queue
+                        WHERE {here} AND status IN ('queued', 'processing', 'waiting'))
+                    AND EXISTS (SELECT FROM construction_queue
+                        WHERE {here} AND status = 'waiting' AND building_type = 'shipyard')",
                 here = site.orders()
             ),
             &[&site.id(), &completed],
         )
         .await
-        .map(|_| ())
-        .map_err(map_write_db_error)
+        .map_err(map_write_db_error)?
+        .get::<_, bool>(0);
+    if wake {
+        start_next_building(transaction, site, None).await?;
+    }
+    Ok(())
 }
 
 /// Waiting orders whose active order ended outside this module. Planets and moons
@@ -1789,6 +1810,13 @@ pub(crate) async fn has_open_order(
     item: Option<&str>,
 ) -> Result<bool, GameplayWriteError> {
     let [item_column, ..] = kind.columns();
+    // Unit orders may use a yard until its upgrade actually starts.
+    // Other facility checks and every demolition keep their existing locks.
+    let active = if kind == GameplayCompletionKind::Building && item == Some("shipyard") {
+        " AND (q.status <> 'waiting' OR q.is_demolition)"
+    } else {
+        ""
+    };
     // A demolition occupies the site, even when it removes a different
     // building than the laboratory or shipyard the caller wants to use.
     let demolition = if kind == GameplayCompletionKind::Building {
@@ -1808,7 +1836,7 @@ pub(crate) async fn has_open_order(
                      SELECT 1 FROM {table} q
                      WHERE {here}
                        AND q.status IN ('queued', 'processing', 'waiting')
-                       AND ($2::TEXT IS NULL OR {item_column} = $2{demolition})
+                       AND ($2::TEXT IS NULL OR {item_column} = $2{demolition}){active}
                  ) AS open",
                 table = kind.table()
             ),

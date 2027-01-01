@@ -320,17 +320,25 @@
     try { [look, own] = await Promise.all([api('/api/themes/user/preferences'), api('/api/themes/user/custom-css')]); }
     catch (error) { return failure(root, error, () => loadAppearance(root)); }
     const text = (key, values) => escapeHtml(t(key, values));
+    const orderHint = () => look.orderEndTimeOverride == null
+      ? t('account.look.order_time_effective', { display: t(look.orderEndTime ? 'account.look.order_time.finish' : 'account.look.order_time.duration') })
+      : '';
     /** What is said below a choice. */
     const under = {
+      orderEndTime: () => `<p class="field-hint" id="look-order_time-text">${text('account.look.order_time_hint')} <span data-order-default aria-live="polite">${escapeHtml(orderHint())}</span></p>`,
       dmPrivacy: () => `<p class="field-hint" id="look-dm-text">${text('account.look.dm_hint')}</p>`,
       motion: () => `<p class="field-hint" id="look-motion-text">${text('account.look.motion_text')}</p>${motionHint()}`,
       daytime: () => `<p class="field-hint" id="look-daytime-text">${text('account.look.daytime_text')}</p>`,
       reviewMode: () => `<p class="field-hint" id="look-review-text">${text('account.look.review_hint')}</p>`,
       backdrop: () => `<p class="field-hint" id="look-backdrop-text" hidden>${text('account.look.backdrop_device')}</p>`
     };
-    const selected = (name) => name === 'daytime' ? daytime.choice() : look[name];
+    const selected = (name) => {
+      if (name === 'orderEndTime') return look.orderEndTimeOverride == null ? 'inherit' : look.orderEndTimeOverride ? 'finish' : 'duration';
+      return name === 'daytime' ? daytime.choice() : look[name];
+    };
     const choice = (name) => {
       const [key, values] = name === 'dmPrivacy' ? ['dm', ['everyone', 'alliance', 'nobody']]
+        : name === 'orderEndTime' ? ['order_time', ['inherit', 'duration', 'finish']]
         : name === 'reviewMode' ? ['review', ['normal', 'highlight', 'off']]
         : name === 'chatPosition' ? ['chat_side', ['right', 'left']] : LOOK_CHOICES[name];
       return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
@@ -342,6 +350,7 @@
       <section class="panel"><h2>${text('account.look.reading')}</h2>${switchRow({ label: t('account.look.contrast'), detail: t('account.look.contrast_text'), checked: look.highContrast, data: { flag: 'highContrast' } })}</section>
       <section class="panel stacked-form"><h2>${text('account.look.pictures')}</h2>${Object.keys(LOOK_CHOICES).map(choice).join('')}</section>
       <section id="building-forecasts" class="panel stacked-form"><h2>${text('account.look.building_forecasts')}</h2>
+        ${choice('orderEndTime')}
         ${switchRow({ label: t('account.look.queue_forecasts'), detail: t('account.look.queue_forecasts_text'), checked: look.queueForecasts !== false, data: { flag: 'queueForecasts' } })}
         ${switchRow({ label: t('account.look.compare_forecasts'), checked: look.compareForecasts !== false, data: { flag: 'compareForecasts' } })}
         <button type="button" class="secondary compact-button" data-reset-forecasts>${text('account.look.reset_forecasts')}</button></section>
@@ -376,7 +385,7 @@
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
       if (change.reviewMode) staffReview.apply(look.reviewMode);
-      if (!['reviewMode', 'dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
+      if (!['reviewMode', 'dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'orderEndTime', 'resetOrderEndTime', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
@@ -415,7 +424,13 @@
       try {
         // Lighting belongs to this browser. All other choices follow the account.
         if (name === 'daytime') daytime.choose(select.value);
-        else await saveLook({ [name]: select.value });
+        else if (name === 'orderEndTime') {
+          await saveLook(select.value === 'inherit' ? { resetOrderEndTime: true } : { orderEndTime: select.value === 'finish' });
+          answers.drop('/api/themes/current');
+          answers.drop('/api/themes/user/preferences');
+          select.value = selected(name);
+          $('[data-order-default]', root).textContent = orderHint();
+        } else await saveLook({ [name]: select.value });
         notify({ tone: 'good', id: 'account', text: t('account.saved') });
       } catch (error) {
         select.value = selected(name);

@@ -54,3 +54,36 @@ test('the next unit and cumulative end of the yard are separate countdowns', () 
   assert.equal(timing([{...batch, status:'paused'}]), '');
   assert.equal(timing([{...batch, delivered:109}]), '');
 });
+
+test('shipyard and moon totals use the original cumulative tail and bulk duration once', () => {
+  const shared = readFileSync(new URL('../../src/client/gameplay/shared.js', import.meta.url), 'utf8');
+  const bulk = readFileSync(new URL('../../src/client/gameplay/bulk.js', import.meta.url), 'utf8');
+  let now = 10000;
+  let enabled = false;
+  const { unitQueueUntil, unitTotals, bulkPlan } = new Function(
+    'serverNow', 'showOrderEndTime', 'shortMoment', 't', 'escapeHtml', 'icon', 'costList', 'formatDuration', 'numeric', 'unitBlock', 'STOCKS', 'tipText',
+    shared.slice(shared.indexOf('function orderFinishText'), shared.indexOf('function orderCard')) +
+    shared.slice(shared.indexOf('function unitQueueUntil'), shared.indexOf('function unitCard')) +
+    bulk.slice(0, bulk.indexOf('function bulkTable')) + 'return {unitQueueUntil, unitTotals, bulkPlan};'
+  )(() => now, () => enabled, seconds => String(seconds * 1000),
+    String, String, String, () => '', String, Number, () => '', ['metal'], () => '');
+  const until = unitQueueUntil([{ completesInSeconds: 30 }, { completesInSeconds: 75 }]);
+  assert.equal(until, 85000);
+  assert.equal(unitQueueUntil([{ finishesInSeconds: 35 }]), 45000);
+  assert.equal(unitQueueUntil([]), 0);
+  const plan = bulkPlan([
+    { option: { shipType: 'rocketLauncher', metal: 1, buildTimeSeconds: 15 }, quantity: 3 },
+    { option: { shipType: 'lightLaser', metal: 1, buildTimeSeconds: 20 }, quantity: 2 }
+  ], { metal: 100 }, 2);
+  const render = () => unitTotals(plan.total, plan.seconds, null, until);
+  assert.match(render(), /gameplay.total_duration/);
+  assert.doesNotMatch(render(), /gameplay.finish_time/);
+  enabled = true;
+  assert.doesNotMatch(unitTotals(plan.total, plan.seconds, null, unitQueueUntil([{status:'paused', completesInSeconds:20}])), /gameplay.finish_time/);
+  now += 5000;
+  assert.match(render(), /aria-description="gameplay.total_duration · 85"/);
+  assert.doesNotMatch(render(), />gameplay.total_duration</);
+  assert.match(render(), /data-finish-seconds="85" data-finish-until="85000">170000</);
+  now = 90000;
+  assert.match(render(), />175000</);
+});

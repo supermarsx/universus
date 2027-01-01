@@ -65,7 +65,7 @@
 
   /** About one order: `{ title, symbol, cost, seconds, planet }`, as text in the key. */
   registerTip('order', (key) => {
-    const { title, symbol, cost, seconds, planet, scenarios } = JSON.parse(key);
+    const { title, symbol, cost, seconds, planet, scenarios, until = 0 } = JSON.parse(key);
     if (scenarios) {
       const now = serverNow();
       const rows = [];
@@ -95,7 +95,7 @@
     if (paid?.seconds) rows.push([t('tooltips.enough'), inTime(paid.seconds), 'total']);
     if (seconds) {
       rows.push([t('gameplay.duration'), formatDuration(seconds), paid?.seconds ? '' : 'total']);
-      if (paid?.seconds === 0) rows.push([t('tooltips.done_at'), shortMoment(serverNow() / 1000 + numeric(seconds))]);
+      if (until !== null) rows.push([t('tooltips.done_at'), orderFinishText(seconds, until)]);
     }
     return { icon: symbol, title, rows, note: paid?.why ? noWaitText(paid) : paid?.seconds ? t('forecast.current_rate') : '' };
   });

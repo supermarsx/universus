@@ -45,12 +45,13 @@
     try {
       const { planet, planets } = await chosenPlanet(root);
       const yard = `/api/shipyard/${id(planet.id)}`;
-      const [buildings, options, queue, flights, tree, reports, builds] = await Promise.all([
+      const [buildings, options, queue, flights, tree, reports, builds, timing] = await Promise.all([
         api(`/api/planets/${id(planet.id)}/buildings`), api(`${yard}/build-options?locked=true`), api(`${yard}/queue`), api('/api/missiles'),
         api(`/api/research/tech-tree?planetId=${id(planet.id)}`), api('/api/missiles/reports?limit=5').catch(hiddenFromStaff),
-        api(`/api/planets/${id(planet.id)}/build-queue`)
+        api(`/api/planets/${id(planet.id)}/build-queue`), captureApi('/api/themes/current')
       ]);
       if (!current()) return;
+      setOrderTiming(timing);
       const level = numeric(buildings.find((item) => ruleKey(item.buildingType) === 'missile_silo')?.currentLevel);
       const held = Object.fromEntries(MISSILES.map((key) => [key, 0]));
       presentUnits(planet.missiles).forEach(([key, count]) => { held[key] = count; });

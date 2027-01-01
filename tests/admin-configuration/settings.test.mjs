@@ -149,3 +149,26 @@ test('scanner policy shows the active mode and keeps every check editable exactl
     assert.deepEqual(seen, rows);
   }
 });
+
+test('order times use descriptive choices for global defaults and universe overrides in each locale', async () => {
+  for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
+    const texts = JSON.parse(read(`locales/${language}/configuration.json`));
+    const env = {
+      FIELD_TYPES: {}, registerView() {}, texts, language, t:key => texts[key], universeOf:scope => scope,
+      can:key => ['game:config', 'game:config:economy'].includes(key),
+      staffApi: async (_, { headers }) => ({ settings: [{
+        key:'buildings.order_end_time', category:'buildings', editable:true, dataType:'boolean',
+        value:'false', defaultValue:'false', minValue:null, maxValue:null, inherited:!!headers.universeId, ...headers
+      }] })
+    };
+    const game = new Function(...Object.keys(env), source + '\nreturn {readSettings,settingField,settingSummary,mayChangeSetting};')(...Object.values(env));
+    for (const scope of [{}, {universeId:3}]) {
+      const { settings:[setting] } = await game.readSettings(scope);
+      assert.ok(setting.name && setting.description && game.mayChangeSetting(setting));
+      const field = game.settingField(setting);
+      assert.deepEqual(field.options, [['false',texts['configuration.settings.order_duration']],['true',texts['configuration.settings.order_finish']]]);
+      assert.ok(field.options.every(([,label]) => label));
+      for (const [value,label] of field.options) assert.equal(game.settingSummary({...setting,value}), label);
+    }
+  }
+});

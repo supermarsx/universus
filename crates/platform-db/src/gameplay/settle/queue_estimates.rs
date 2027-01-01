@@ -1,8 +1,7 @@
 //! Forward simulation of the scheduler's pay-at-start building queue.
 //! A single read-only snapshot keeps resources, paid flags and timers consistent.
 use super::super::{
-    buildings::{OPEN_MOON_ORDERS, OPEN_ORDERS},
-    queue::map_queue_row,
+    buildings::{building_times, OPEN_MOON_ORDERS, OPEN_ORDERS},
     site::Site,
     types::{parse_optional_id, GameplayQueueRow},
 };
@@ -66,8 +65,16 @@ impl Projection {
     }
 
     fn advance(&mut self, building: Building, level: i32, seconds: i64) -> DbResult<()> {
+        self.produce(seconds)?;
+        self.planet = self
+            .planet
+            .map(|snapshot| snapshot.with_level(building, level));
+        Ok(())
+    }
+
+    fn produce(&mut self, seconds: i64) -> DbResult<()> {
         if let Some(mut snapshot) = self.planet {
-            // Start the interval after the purchase. Preserve fractional units
+            // Advance stock without applying a level change while the yard is busy. Preserve fractional units
             // and let the normal settlement split it at fuel and bonus expiry.
             snapshot.metal = self.stock.metal;
             snapshot.crystal = self.stock.crystal;
@@ -97,8 +104,7 @@ impl Projection {
                 crystal: result.crystal.units,
                 deuterium: result.deuterium.units,
             };
-            // Completion changes rates and capacity only for later intervals.
-            self.planet = Some(result.settled.with_level(building, level));
+            self.planet = Some(result.settled);
         }
         Ok(())
     }
@@ -269,13 +275,9 @@ impl Database {
             elapsed: 0,
             dropped: BTreeSet::new(),
         };
-        let mut previous = 0;
         let mut paused = paused;
         let mut queue = Vec::with_capacity(rows.len());
-        for row in rows {
-            let order = map_queue_row(&row);
-            let seconds = order.finishes_in_seconds.saturating_sub(previous).max(0);
-            previous = order.finishes_in_seconds;
+        for (row, (order, seconds, yard)) in rows.iter().zip(building_times(&rows)) {
             paused |= order.status == "paused";
             let cost = EstimatedStock {
                 metal: row.get("metal_cost"),
@@ -285,6 +287,10 @@ impl Database {
             let estimate = if paused {
                 None
             } else {
+                if yard > projection.elapsed {
+                    projection.produce(yard - projection.elapsed)?;
+                    projection.elapsed = yard;
+                }
                 // A running order includes wall-clock closures. Waiting
                 // orders already store their original active duration.
                 let active_seconds = if matches!(site, Site::Planet(_)) && order.status == "queued"

@@ -413,3 +413,42 @@ test('handover requires confirmation and fresh proof, then reflects withdrawals'
   assert.match(panel.innerHTML, /account.handover.withdrawn/);
   assert.doesNotMatch(panel.innerHTML, /data-handover=/);
 });
+
+test('order time selection distinguishes explicit duration from inheritance and rolls back a refusal', async () => {
+  const root = {}, requests = [], dropped = [], tones = [];
+  const element = { elements: { css: {} }, addEventListener() {} };
+  const input = { dataset: { choice: 'orderEndTime' }, addEventListener(_, fn) { this.change = fn; } };
+  const look = { themes: [], orderEndTime: true, orderEndTimeOverride: null };
+  let fail = false;
+  const { loadAppearance } = make(['look'], 'loadAppearance', {
+    daytime: { choice: () => 'auto' }, answers: { drop: path => dropped.push(path) },
+    api: async (path, request) => {
+      if (!request) return path.endsWith('preferences') ? look : { removed: [], customCss: '' };
+      assert.equal(path, '/api/themes/user/preferences');
+      assert.equal(request.method, 'PUT');
+      requests.push(request.body);
+      if (fail) throw new Error('offline');
+      return { ...look, orderEndTimeOverride: request.body.orderEndTime ?? null, orderEndTime: request.body.orderEndTime ?? true };
+    },
+    window: { matchMedia: () => element }, $: () => element, $$: selector => selector === '[data-choice]' ? [input] : [],
+    asksMotion: () => false, loading() {}, finish() {}, switchRow: () => '', FORM_FEEDBACK: '', onSubmit() {},
+    t: (key, vars) => vars?.display || key, notify: ({ tone }) => tones.push(tone)
+  });
+  await loadAppearance(root);
+  assert.match(root.innerHTML, /id="look-order_time"[^>]+aria-describedby="look-order_time-text"><option value="inherit" selected/);
+  assert.match(root.innerHTML, /data-order-default aria-live="polite">account.look.order_time.finish/);
+  for (const value of ['duration', 'finish', 'inherit']) {
+    input.value = value;
+    await input.change();
+    await input.change();
+  }
+  assert.deepEqual(requests, [{ orderEndTime: false }, { orderEndTime: true }, { resetOrderEndTime: true }]);
+  assert.equal(dropped.filter(path => path === '/api/themes/current').length, 3);
+  assert.equal(element.textContent, 'account.look.order_time.finish');
+  fail = true;
+  input.value = 'duration';
+  await input.change();
+  assert.equal(input.value, 'inherit');
+  assert.equal(input.disabled, false);
+  assert.deepEqual(tones, ['good', 'good', 'good', 'danger']);
+});

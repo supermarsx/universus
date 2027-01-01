@@ -69,12 +69,15 @@ test('empty, invalid and oversized orders remain blocked on every forecast and s
 test('queued domes on either site, vacation, shipyard work and queue limits block both controls', () => {
   const { unitLimits, tick, button, most } = controls();
   const dome = { shipType: 'smallShieldDome', maxPerPlanet: 1 };
+  assert.equal(unitLimits(ship, 0, { builds: [{ buildingType: 'shipyard', status: 'waiting' }] }).reason, '');
   for (const limits of [
     unitLimits(dome, 1),
     unitLimits(dome, 0, { queue: [{ shipType: dome.shipType, count: 1, delivered: 0 }] }),
     unitLimits({ shipType: dome.shipType, maxPerMoon: 1 }, 0, { queue: [{ itemType: 'small_shield_dome', quantity: 1 }] }),
     unitLimits({ ...ship, available: false }, 0), unitLimits({ ...ship, onVacation: true }, 0),
     unitLimits(ship, 0, { builds: [{ itemType: 'shipyard' }] }),
+    ...['queued', 'processing', 'paused'].map(status => unitLimits(ship, 0, { builds: [{ buildingType: 'shipyard', status }] })),
+    unitLimits(ship, 0, { builds: [{ itemType: 'shipyard', isDemolition: true, status: 'waiting' }] }),
     unitLimits(ship, 0, { builds: [{ isDemolition: true }] }),
     unitLimits(ship, 0, { queue: [{ status: 'waiting' }] }),
     unitLimits({ ...ship, maxWaitingOrders: 0 }, 0, { queue: [{ status: 'queued' }] })

@@ -149,7 +149,7 @@ async fn current_theme_handler(
     } else {
         String::new()
     };
-    Ok(success(json!({
+    let mut response = json!({
         "style": look.style,
         "themeInherited": look.theme_inherited,
         "themeMode": look.theme_mode,
@@ -178,15 +178,22 @@ async fn current_theme_handler(
         "chatDockHeight": look.chat_dock_height,
         "chatPosition": chat.position,
         "chatUnread": chat.unread,
-        "queueForecasts": look.queue_forecasts,
-        "compareForecasts": look.compare_forecasts,
         "showShopNotice": look.show_shop_notice,
         "showSiloNotice": look.show_silo_notice,
         "showForecastNotice": look.show_forecast_notice,
         "chatAutoScroll": chat.auto_scroll,
         "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "customCss": css,
-    })))
+    });
+    add_order_display(&mut response, &look);
+    Ok(success(response))
+}
+
+fn add_order_display(response: &mut Value, look: &PlayerLook) {
+    response["queueForecasts"] = json!(look.queue_forecasts);
+    response["compareForecasts"] = json!(look.compare_forecasts);
+    response["orderEndTime"] = json!(look.order_end_time);
+    response["orderEndTimeOverride"] = json!(look.order_end_time_override);
 }
 
 async fn preferences(
@@ -206,7 +213,7 @@ async fn preferences(
             "owned": true,
         })
     }));
-    Ok(success(json!({
+    let mut response = json!({
         "themeKey": look.theme,
         "chatDock": look.chat_dock,
         "chatDockWidth": look.chat_dock_width,
@@ -234,8 +241,6 @@ async fn preferences(
         "floatingChat": chat.enabled,
         "chatPosition": chat.position,
         "chatUnread": chat.unread,
-        "queueForecasts": look.queue_forecasts,
-        "compareForecasts": look.compare_forecasts,
         "showShopNotice": look.show_shop_notice,
         "showSiloNotice": look.show_silo_notice,
         "showForecastNotice": look.show_forecast_notice,
@@ -249,7 +254,9 @@ async fn preferences(
         "staffBadgePlaces": look.staff_badge_places,
         "eligibleStaffBadge": look.eligible_staff_badge,
         "themes": themes,
-    })))
+    });
+    add_order_display(&mut response, &look);
+    Ok(success(response))
 }
 
 async fn get_preferences_handler(
@@ -307,6 +314,9 @@ struct UpdateThemePreferencesRequest {
     review_mode: Option<String>,
     staff_badge_places: Option<Vec<String>>,
     queue_forecasts: Option<bool>,
+    order_end_time: Option<bool>,
+    #[serde(default)]
+    reset_order_end_time: bool,
     compare_forecasts: Option<bool>,
     #[serde(default)]
     reset_building_forecasts: bool,
@@ -357,6 +367,8 @@ async fn update_preferences_handler(
                 review_mode: input.review_mode,
                 staff_badge_places: input.staff_badge_places,
                 queue_forecasts: input.queue_forecasts,
+                order_end_time: input.order_end_time,
+                reset_order_end_time: input.reset_order_end_time,
                 compare_forecasts: input.compare_forecasts,
                 reset_building_forecasts: input.reset_building_forecasts,
                 show_shop_notice: input.show_shop_notice,

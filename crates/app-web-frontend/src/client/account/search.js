@@ -40,6 +40,7 @@
     look('daytime', '#look-daytime', 'account.look.daytime.day', 'account.look.daytime.night');
     look('header', '#look-header');
     look('backdrop', '#look-backdrop');
+    look('order_time', '#look-order_time', 'account.look.order_time.duration', 'account.look.order_time.finish', 'account.look.order_time_hint');
     look('queue_forecasts', '[data-flag="queueForecasts"]', 'account.look.building_forecasts');
     look('compare_forecasts', '[data-flag="compareForecasts"]', 'account.look.building_forecasts');
     look('notices', '#dismissed-notices', 'account.look.reset_notices');

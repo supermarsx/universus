@@ -94,7 +94,7 @@ test('the affordability countdown sits directly below costs and stays compact at
     const rect = selector => document.querySelector(selector).getBoundingClientRect();
     const cost = rect('.order-prices'), mark = rect('.order-prices ~ .order-wait .wait-mark');
     return [Math.abs(rect('.wait-caption').left - cost.left) < 1 && mark.left > rect('.wait-caption').right, Math.abs(mark.top - cost.bottom - 6) < 1,
-      mark.height < 30, mark.right <= innerWidth, rect('.order-line').top > mark.bottom];
+      mark.height < 30, mark.right <= innerWidth, rect('.order-wait ~ .order-line').top > mark.bottom];
   })()`);
   assert.deepEqual(result, [true, true, true, true, true]);
   assert.ok(await page.js("clearMark(),document.querySelector('.order-wait').offsetWidth === 0"));
@@ -420,8 +420,10 @@ test('bulk rows reserve shared stock, block overspending and preserve priority',
     const STOCKS = ['metal','crystal','deuterium'], serverNow = () => 1, meta = () => false, whenLeft = () => {};
     const outlookFor = s => s, stockAt = (s,k) => s[k], shell = {refresh(){}}, notify = () => {};
     const sendOnce = async (_, body) => window.sent = body, withButtonLock = (_, task) => task();
-    const options = new Map(['small_cargo','light_fighter'].map(key => [key, {shipType:key,metal:10,buildTimeSeconds:2,maxWaitingOrders:1}]));
-    const context = {queue:[]};
+    setOrderTiming({ok:true,value:{orderEndTime:true}});
+    const options = new Map(['small_cargo','light_fighter'].map(key => [key, {shipType:key,metal:10,buildTimeSeconds:2,maxWaitingOrders:2}]));
+    const context = {queue:[{shipType:'cruiser',status:'queued',count:1,delivered:0,completesInSeconds:60}]};
+    window.expectedFinish = shortMoment(80.001);
     document.body.innerHTML = bulkTable([...options.keys()], options, new Map(), context, 'Ships');
     wireBulk(document, options, new Map(), context, {metal:100,crystal:0,deuterium:0,planet:9}, () => {});
   })()`);
@@ -433,10 +435,11 @@ test('bulk rows reserve shared stock, block overspending and preserve priority',
     const blocked = submit.disabled;
     b.querySelector('[data-most]').click();
     b.querySelector('[data-first]').click();
+    const finish = document.querySelector('[data-total] [data-finish-seconds]');
     submit.click();
-    return [max,blocked,window.sent];
+    return [max,blocked,window.sent,finish.dataset.finishSeconds,finish.dataset.finishUntil,finish.textContent === window.expectedFinish];
   })()`);
-  assert.deepEqual(result, ['9',true,{planetId:9,items:[{shipType:'light_fighter',quantity:9},{shipType:'small_cargo',quantity:1}]}]);
+  assert.deepEqual(result, ['9',true,{planetId:9,items:[{shipType:'light_fighter',quantity:9},{shipType:'small_cargo',quantity:1}]},'20','60001',true]);
   for (const width of [320,390,768,1024]) {
     await page.size(width, 740, width < 500);
     assert.ok(await page.js('document.documentElement.scrollWidth <= innerWidth'));

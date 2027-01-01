@@ -42,6 +42,14 @@ pub(super) const OPEN_ORDERS: &str = "
                     END) OVER (PARTITION BY q.planet_id
                                ORDER BY q.status = 'waiting', q.ordered_at NULLS FIRST, q.id))::BIGINT
              AS finishes_in_seconds,
+           CASE WHEN q.status = 'waiting' AND q.building_type = 'shipyard' THEN (
+               SELECT CEIL(SUM(CASE WHEN u.status = 'waiting'
+                    THEN EXTRACT(EPOCH FROM u.end_time - u.start_time)
+                    ELSE GREATEST(0, EXTRACT(EPOCH FROM
+                         u.end_time - COALESCE(u.paused_at, now()::TIMESTAMP))) END))::BIGINT
+               FROM shipyard_queue u WHERE u.location_type = 'planet' AND u.planet_id = q.planet_id
+                 AND u.status IN ('queued', 'processing', 'waiting')
+           ) END AS yard_seconds,
            CASE WHEN q.paused_at IS NULL THEN q.status ELSE 'paused' END AS status
     FROM construction_queue q
     JOIN planets p ON p.id = q.planet_id
@@ -61,12 +69,45 @@ pub(super) const OPEN_MOON_ORDERS: &str = "
                                   q.end_time - COALESCE(q.paused_at, now()::TIMESTAMP)))
                     END) OVER (ORDER BY q.status = 'waiting', q.ordered_at NULLS FIRST, q.id))::BIGINT
              AS finishes_in_seconds,
+           CASE WHEN q.status = 'waiting' AND q.building_type = 'shipyard' THEN (
+               SELECT CEIL(SUM(CASE WHEN u.status = 'waiting'
+                    THEN EXTRACT(EPOCH FROM u.end_time - u.start_time)
+                    ELSE GREATEST(0, EXTRACT(EPOCH FROM
+                         u.end_time - COALESCE(u.paused_at, now()::TIMESTAMP))) END))::BIGINT
+               FROM shipyard_queue u WHERE u.location_type = 'moon' AND u.moon_id = q.moon_id
+                 AND u.status IN ('queued', 'processing', 'waiting')
+           ) END AS yard_seconds,
            CASE WHEN q.paused_at IS NULL THEN q.status ELSE 'paused' END AS status
     FROM construction_queue q
     JOIN moons m ON m.id = q.moon_id AND m.destroyed_at IS NULL
     WHERE m.user_id = $1 AND m.id = $2 AND q.location_type = 'moon'
       AND q.status IN ('queued', 'processing', 'waiting')
     ORDER BY q.status = 'waiting', q.ordered_at NULLS FIRST, q.id";
+
+/// Only the part of yard work that outlasts preceding construction delays
+/// the upgrade. Carry that delay forward once, separately from build duration.
+pub(super) fn building_times(
+    rows: &[tokio_postgres::Row],
+) -> impl Iterator<Item = (GameplayQueueRow, i64, i64)> + '_ {
+    let mut previous = 0;
+    let mut finish = 0i64;
+    let mut site = None;
+    rows.iter().map(move |row| {
+        let mut order = map_queue_row(row);
+        let id = row.get::<_, &str>("planet_id");
+        if site != Some(id) {
+            previous = 0;
+            finish = 0;
+            site = Some(id);
+        }
+        let duration = order.finishes_in_seconds.saturating_sub(previous).max(0);
+        previous = order.finishes_in_seconds;
+        let yard = row.get::<_, Option<i64>>("yard_seconds").unwrap_or(0);
+        finish = finish.max(yard).saturating_add(duration);
+        order.finishes_in_seconds = finish;
+        (order, duration, yard)
+    })
+}
 
 impl Database {
     pub async fn gameplay_construction_queue_for_user(
@@ -81,7 +122,7 @@ impl Database {
             .query(OPEN_ORDERS, &[&user_id, &None::<i32>])
             .await
             .map_err(|error| error.to_string())?;
-        Ok(rows.iter().map(map_queue_row).collect())
+        Ok(building_times(&rows).map(|(order, _, _)| order).collect())
     }
 
     /// Open building orders of one moon of the player.
@@ -95,8 +136,12 @@ impl Database {
         else {
             return Ok(Vec::new());
         };
-        self.query_moon_queue(OPEN_MOON_ORDERS, user_id, moon_id)
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let rows = client
+            .query(OPEN_MOON_ORDERS, &[&user_id, &moon_id])
             .await
+            .map_err(|e| e.to_string())?;
+        Ok(building_times(&rows).map(|(order, _, _)| order).collect())
     }
 
     pub async fn gameplay_enqueue_building(
@@ -277,10 +322,9 @@ impl Database {
                     .await
             }
         };
-        let queued = queued
-            .map_err(map_write_db_error)?
-            .iter()
-            .map(map_queue_row)
+        let rows = queued.map_err(map_write_db_error)?;
+        let queued = building_times(&rows)
+            .map(|(order, _, _)| order)
             .find(|order| order.id == id)
             // It was next in the queue and could not be paid.
             .ok_or(GameplayWriteError::InsufficientResources)?;

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 const source = readFileSync(new URL('../../src/client/gameplay/buildings.js', import.meta.url), 'utf8');
 const env = {
-  language: 'en-US', numeric: Number, escapeHtml: String, icon: String, buildingName: String, ruleKey: String,
+  showOrderEndTime: () => false, language: 'en-US', numeric: Number, escapeHtml: String, icon: String, buildingName: String, ruleKey: String,
   t: (key, values) => values ? 'Level ' + values.level : key,
   formatNumber: value => value.toLocaleString('en-US'),
   signed: value => '+' + value.toLocaleString('en-US'),

@@ -2195,6 +2195,72 @@ async fn a_cancel_and_a_completion_that_wait_for_the_planet_agree() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_shipyard_yields_to_units_until_the_last_batch_finishes() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Shipwright").await;
+    let mine = player
+        .build(&database, "metal_mine", 1, 1000)
+        .await
+        .unwrap();
+    let yard = player.build(&database, "shipyard", 1, 1000).await.unwrap();
+    assert_eq!(yard.status, "waiting");
+    let units = player
+        .order(&database, Unit::RocketLauncher, 1, 1000)
+        .await
+        .unwrap();
+    player
+        .order(&database, Unit::SmallCargo, 1, 1000)
+        .await
+        .unwrap();
+    database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Building,
+            &player.user,
+            None,
+            &mine.id,
+        )
+        .await
+        .unwrap();
+    let queue = database
+        .planet_build_queue_with_estimates(&player.user, &player.planet)
+        .await
+        .unwrap()
+        .unwrap();
+    let estimate = queue[0].estimate.as_ref().unwrap();
+    assert!((1970..=2000).contains(&estimate.starts_in_seconds.unwrap()));
+    assert_eq!(
+        estimate.finishes_in_seconds,
+        Some(queue[0].order.finishes_in_seconds)
+    );
+    assert_eq!(
+        queue[0].order.finishes_in_seconds - estimate.starts_in_seconds.unwrap(),
+        1000
+    );
+    let inspect =
+        "SELECT status || ':' || paid::text FROM construction_queue WHERE building_type='shipyard'";
+    assert_eq!(text(&client, inspect).await, "waiting:false");
+    database
+        .gameplay_cancel_order(
+            GameplayCompletionKind::Shipyard,
+            &player.user,
+            None,
+            &units.id,
+        )
+        .await
+        .unwrap();
+    assert_eq!(text(&client, inspect).await, "waiting:false");
+    pass_time(&client, "shipyard_queue", 1001.0).await;
+    database.process_due_gameplay_queues(10).await.unwrap();
+    assert_eq!(text(&client, inspect).await, "queued:true");
+    assert!(matches!(
+        player.order(&database, Unit::SmallCargo, 1, 1000).await,
+        Err(GameplayWriteError::Conflict(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_facility_in_use_cannot_be_upgraded() {
     let db = TestDatabase::create().await;
     let client = db.client().await;

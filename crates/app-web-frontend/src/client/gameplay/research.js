@@ -125,16 +125,19 @@
     const current = beginOrders(root);
     try {
       const { planet, planets } = await chosenPlanet(root);
-      const [levels, queue, tree, costs] = await Promise.all([
-        api('/api/research'), api('/api/research/queue'), api('/api/research/tech-tree'), api('/api/research/costs')
+      const [levels, queue, tree, costs, timing] = await Promise.all([
+        api('/api/research'), api('/api/research/queue'), api('/api/research/tech-tree'), api('/api/research/costs'), captureApi('/api/themes/current')
       ]);
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
       const running = queue.find(isRunning);
       const labId = costs.find(cost => cost.planetId)?.planetId;
       const labOrders = labId && !queue.length ? await api(`/api/planets/${id(labId)}/build-queue`) : [];
       if (!current()) return;
+      setOrderTiming(timing);
       const demolishing = labOrders.some(order => order.isDemolition);
       const upgrading = labOrders.some(order => ruleKey(order.buildingType ?? order.itemType) === 'research_lab');
+      const pending = queue.length ? queue : upgrading ? labOrders : [];
+      const until = demolishing || pending.some(row => row.status === 'paused') ? null : unitQueueUntil(pending);
       const blocked = queue.length ? t('tooltips.research_busy') : demolishing ? t('gameplay.buildings.demolition_busy') : upgrading ? t('refusals.laboratory_upgrading') : '';
       pageHead.fill({
         place: planets.find(item => String(item.id) === String(running?.planetId ?? labId)) || planet,
@@ -170,7 +173,7 @@
         const payer = planets.find((item) => String(item.id) === String(quote.planetId)) || planet;
         const cost = priceOf(quote);
         return orderCard({
-          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, badge, tree: treeButton, cost, targetLevel: quote.nextLevel, stock: stockOf(payer), seconds: quote.timeSeconds,
+          symbol: `t-${key}`, title: techName(key), about: aboutTech(key), key, level, badge, tree: treeButton, cost, targetLevel: quote.nextLevel, stock: stockOf(payer), seconds: quote.timeSeconds, until,
           body: info + (payer.id === planet.id ? '' : `<p class="order-reason">${icon('info')}<span dir="auto">${escapeHtml(t('gameplay.research.paid_by', { name: payer.name }))}</span></p>`),
           action: `<button type="button" data-research="${escapeHtml(tech.techId)}"${blocked ? ' data-queue-busy data-order-label="' + escapeHtml(queue.length ? t('forecast.lab_busy') : blocked) + '"' + refusal(blocked) : ''} aria-label="${escapeHtml(t('gameplay.research_named', { name: techName(key), level: numeric(quote.nextLevel) }))}">${escapeHtml(t('gameplay.research_level', { level: numeric(quote.nextLevel) }))}</button>`
         });

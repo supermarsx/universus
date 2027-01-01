@@ -25,7 +25,7 @@ function scripts(given = {}) {
     t, texts, language: 'en-US', escapeHtml, icon: (name) => `<i ${escapeHtml(name)}></i>`, numeric: (value) => Number(value) || 0,
     formatNumber: (value) => String(Math.floor(value)), formatCompact: (value) => (value >= 1000 ? `${Math.floor(value / 1000)}K` : String(value)), formatDuration: (seconds) => `${Math.round(seconds)}s`,
     sum: (values) => Object.values(values).reduce((total, value) => total + value, 0),
-    signed: (value) => (value < 0 ? `−${-value}` : `+${value}`), serverNow: () => 0, shortMoment: (unix) => `@${Math.round(unix)}`, place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`,
+    signed: (value) => (value < 0 ? `−${-value}` : `+${value}`), serverNow: () => 0, orderFinishText: (seconds, until) => '@' + (until / 1000 + seconds), shortMoment: (unix) => `@${Math.round(unix)}`, place: (at) => `[${at.galaxy}:${at.system}:${at.position}]`,
     buildingName: (key) => t(`gameplay.building.${key}`), resourceName: (name) => name, amountsText: JSON.stringify, listFormat: new Intl.ListFormat('en-US'),
     art: { html: () => '' },
     RESOURCE_LABELS: { metal: () => 'Metal', crystal: () => 'Crystal', deuterium: () => 'Deuterium', energy: () => 'Energy', darkMatter: () => 'Dark Matter' }, ...given

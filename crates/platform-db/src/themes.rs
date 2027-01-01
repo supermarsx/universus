@@ -130,6 +130,8 @@ pub struct PlayerLook {
     pub eligible_staff_role: Option<String>,
     pub eligible_staff_badge: Option<String>,
     pub queue_forecasts: bool,
+    pub order_end_time: bool,
+    pub order_end_time_override: Option<bool>,
     pub compare_forecasts: bool,
     pub show_shop_notice: bool,
     pub show_silo_notice: bool,
@@ -177,6 +179,8 @@ pub struct LookChange {
     pub review_mode: Option<String>,
     pub staff_badge_places: Option<Vec<String>>,
     pub queue_forecasts: Option<bool>,
+    pub order_end_time: Option<bool>,
+    pub reset_order_end_time: bool,
     pub compare_forecasts: Option<bool>,
     pub reset_building_forecasts: bool,
     pub show_shop_notice: Option<bool>,
@@ -225,6 +229,8 @@ fn read(row: Option<Row>) -> PlayerLook {
             eligible_staff_role: None,
             eligible_staff_badge: None,
             queue_forecasts: true,
+            order_end_time: false,
+            order_end_time_override: None,
             compare_forecasts: true,
             show_shop_notice: true,
             show_silo_notice: true,
@@ -318,6 +324,8 @@ fn read(row: Option<Row>) -> PlayerLook {
         eligible_staff_role: row.get("eligible_role"),
         eligible_staff_badge: row.get("eligible_badge"),
         queue_forecasts: row.get("queue_forecasts"),
+        order_end_time: row.get("order_end_time"),
+        order_end_time_override: row.get("order_end_time_override"),
         compare_forecasts: row.get("compare_forecasts"),
         show_shop_notice: row.get("show_shop_notice"),
         show_silo_notice: row.get("show_silo_notice"),
@@ -419,6 +427,11 @@ impl Database {
                              THEN COALESCE(look.review_mode, 'normal') END AS review_mode,
                         eligible_staff_role(users.id) AS eligible_role,
                         eligible_staff_badge(users.id) AS eligible_badge,
+                        look.order_end_time AS order_end_time_override,
+                        COALESCE(look.order_end_time,
+                            (scope.game_settings ->> 'buildings.order_end_time') = 'true',
+                            (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.order_end_time'),
+                            FALSE) AS order_end_time,
                         COALESCE(look.queue_forecasts,
                             (scope.game_settings ->> 'buildings.queue_forecasts') = 'true',
                             (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.queue_forecasts'),
@@ -632,7 +645,7 @@ impl Database {
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
                      queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
-                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup, sidebar_mode, sidebar_items)
+                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup, sidebar_mode, sidebar_items, order_end_time)
                  VALUES ($1, COALESCE($2::TEXT, (SELECT NULLIF(current_value, '') FROM config_parameters
                          WHERE parameter_key = 'branding.theme' AND retired_at IS NULL), 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
@@ -649,8 +662,10 @@ impl Database {
                          COALESCE($27::TEXT[], ARRAY['global','trade','help','alliance']),
                          COALESCE($28::TEXT, 'role'), COALESCE($29::TEXT, 'normal'), $30::BOOLEAN,
                          COALESCE($32::TEXT, 'fixed'),
-                         COALESCE($33::JSONB, jsonb_build_object('hidden','[]'::jsonb,'order','[]'::jsonb)))
+                         COALESCE($33::JSONB, jsonb_build_object('hidden','[]'::jsonb,'order','[]'::jsonb)),
+                         CASE WHEN NOT $35::BOOLEAN THEN $34::BOOLEAN END)
                  ON CONFLICT (user_id) DO UPDATE SET
+                    order_end_time = CASE WHEN NOT $35 THEN COALESCE($34, theme_preferences.order_end_time) END,
                     sidebar_items = COALESCE($33, theme_preferences.sidebar_items),
                     sidebar_mode = COALESCE($32, theme_preferences.sidebar_mode),
                     notification_popup = CASE WHEN $31::BOOLEAN THEN EXCLUDED.notification_popup
@@ -719,6 +734,8 @@ impl Database {
                     &change.notification_popup.is_some(),
                     &change.sidebar_mode,
                     &change.sidebar_items,
+                    &change.order_end_time,
+                    &change.reset_order_end_time,
                 ],
             )
             .await?;

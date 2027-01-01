@@ -184,6 +184,64 @@ async fn dismissing_and_restoring_notices_only_changes_that_players_hidden_hints
 }
 
 #[tokio::test]
+async fn order_end_time_inherits_until_explicitly_chosen_and_resets_independently() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let player = sign_in(&db, "Timekeeper", "player").await;
+    let other = sign_in(&db, "Observer", "player").await;
+    let defaults = get(&app, &player, CURRENT).await;
+    assert_eq!(defaults["orderEndTime"], false);
+    assert_eq!(defaults.get("orderEndTimeOverride"), Some(&json!(null)));
+    let key = "buildings.order_end_time";
+    db.database()
+        .set_setting(key, "true", player.id, None)
+        .await
+        .unwrap();
+    assert_eq!(get(&app, &player, CHOICE).await["orderEndTime"], true);
+    let (status, chosen) = put(&app, &player, CHOICE, json!({"orderEndTime":false})).await;
+    assert_eq!(status, 200);
+    assert_eq!(chosen["orderEndTime"], false);
+    assert_eq!(chosen["orderEndTimeOverride"], false);
+    assert_eq!(get(&app, &other, CURRENT).await["orderEndTime"], true);
+    let (_, unrelated) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"resetBuildingForecasts":true}),
+    )
+    .await;
+    assert_eq!(unrelated["orderEndTimeOverride"], false);
+    let sql = db.client().await;
+    sql.execute(
+        "UPDATE universes SET game_settings=game_settings || jsonb_build_object($1::text,'false') WHERE id=1",
+        &[&key],
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &other, CURRENT).await["orderEndTime"], false);
+    let (_, changed) = put(
+        &app,
+        &player,
+        CHOICE,
+        json!({"orderEndTime":true,"queueForecasts":false}),
+    )
+    .await;
+    assert_eq!(changed["orderEndTimeOverride"], true);
+    assert_eq!(get(&app, &player, CURRENT).await["orderEndTime"], true);
+    let (_, reset) = put(&app, &player, CHOICE, json!({"resetOrderEndTime":true})).await;
+    assert_eq!(reset.get("orderEndTimeOverride"), Some(&json!(null)));
+    assert_eq!(reset["orderEndTime"], false);
+    assert_eq!(reset["queueForecasts"], false);
+    sql.execute(
+        "UPDATE universes SET game_settings=game_settings-$1::text WHERE id=1",
+        &[&key],
+    )
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &player, CURRENT).await["orderEndTime"], true);
+}
+
+#[tokio::test]
 async fn building_forecasts_inherit_independently_until_chosen() {
     let db = TestDatabase::create().await;
     let app = router(&db);
@@ -457,9 +515,7 @@ async fn a_theme_is_free_or_owned() {
                            "galaxy":"g","messages":"m","alliance":"a","chat":"c","leaderboard":"l",
         "defences":"d","missiles":"i","moons":"u","reports":"p","simulator":"t","notifications":"n",
         "marketplace":"k","achievements":"h","players":"y","shop":"w","matrix-shop":"x","vacation":"v"});
-    assert_eq!(
-        look,
-        json!({"style": "ember", "themeMode": "dark", "highContrast": true, "motion": "reduced", "motionAsked": true,
+    let mut expected = json!({"style": "ember", "themeMode": "dark", "highContrast": true, "motion": "reduced", "motionAsked": true,
                "reduceMotion": true, "pageHeader": "large", "backdrop": "auto", "customCss": "",
                "chatAllowed":true,"floatingChat":true,"chatPosition":"right","chatDock":null,"chatDockWidth":0,"chatDockHeight":0,"chatUnread":true,
                "queueForecasts":true,"compareForecasts":true,"showForecastNotice":true,"showSiloNotice":true,"showShopNotice":true,
@@ -468,8 +524,10 @@ async fn a_theme_is_free_or_owned() {
                "sidebarItems":{"hidden":[],"order":[]},
                "notificationPopup":true,"notificationPopupAllowed":true,"notificationPopupInherited":true,
                "keyboardDefaults":shortcuts,"keyboardKeys":shortcuts,
-               "chatAutoScroll":true,"chatAutoScrollAllowed":true})
-    );
+               "chatAutoScroll":true,"chatAutoScrollAllowed":true});
+    expected["orderEndTime"] = json!(false);
+    expected["orderEndTimeOverride"] = Value::Null;
+    assert_eq!(look, expected);
     // UIX-027: "as my device" is an answer, too, and nobody asks again.
     let (_, answer) = put(&app, &player, CHOICE, json!({"motion": "auto"})).await;
     assert_eq!(

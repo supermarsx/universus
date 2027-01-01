@@ -495,6 +495,13 @@
   function drawForecasts(root = document) {
     $$('[data-wait]', root).forEach(drawWait);
     $$('[data-storage]', root).forEach(drawStorage);
+    if (showOrderEndTime()) {
+      $$('[data-finish-seconds]', root).forEach(node => {
+        const { finishSeconds, finishUntil } = node.dataset;
+        const text = orderFinishText(finishSeconds, finishUntil);
+        if (node.textContent !== text) node.textContent = text;
+      });
+    }
   }
   function startForecasts() {
     window.setInterval(() => { if (document.visibilityState === 'visible') drawForecasts(); }, 1000);

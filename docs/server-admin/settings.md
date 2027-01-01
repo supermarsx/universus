@@ -39,6 +39,14 @@ Open **Game settings → Security / scanner protection** for probe, client, unus
 
 **Game settings → AI assistants** separates guide questions from optional staff opinions. Configure provider connections on the host. Select model identifiers and lower timeouts or budgets in Admin. HelpBot returns published guide passages and staff remain responsible for reviewing suspected cheating. Computer players use a separate strategy engine.
 
+## Order times
+
+In **Game settings**, search for **Default order times** (`buildings.order_end_time`). Leave it on **Duration** to show the time required for the proposed order alone. **Finish time including queue** uses the server clock and displays the projected date and time in the player's locale. A paused queue has no reliable finish time, so cards show duration.
+
+Set a default for the server and override it for individual universes. In **Settings → Appearance → Order times**, players can choose either display or return to **Universe default**. This changes presentation only. Resource forecasts and active order countdowns keep their own behavior.
+
+A waiting shipyard upgrade does not block unit orders. It waits for the site's accepted unit batches to finish or be cancelled before charging for the upgrade. Once the upgrade starts, that yard cannot take unit orders until the upgrade finishes or is cancelled.
+
 ## Galaxy shape
 
 In **Game settings → Gameplay → Galaxy shape**, choose the server default or edit a universe to override it. Reset the universe value to inherit future server changes. The default is **Flocculent spiral** for every galaxy. A fixed shape uses the selected type throughout that universe. The shape only changes the map. System numbers, distances and flight times stay the same.

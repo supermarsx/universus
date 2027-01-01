@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = file => readFileSync(new URL('../../' + file, import.meta.url), 'utf8');
-const source = ['buildings', 'tips'].map(name => read('src/client/gameplay/' + name + '.js')).join('\n');
+const sharedTiming = read('src/client/gameplay/shared.js').split('  let orderEndTime')[1].split('  /** One thing')[0];
+const source = 'let orderEndTime' + sharedTiming + ['buildings', 'tips'].map(name => read('src/client/gameplay/' + name + '.js')).join('\n');
 const messages = Object.assign({}, ...['gameplay', 'forecast', 'tooltips', 'shell'].map(name => JSON.parse(read('locales/en-US/' + name + '.json'))));
 const queue = [{ status: 'queued', finishesInSeconds: 30 }, { status: 'waiting', finishesInSeconds: 55 }];
 const item = {
@@ -33,31 +34,46 @@ function harness(preferences = {}, bindings = {}) {
     shortMoment: epoch => '@' + epoch, amountsText: value => String(value.metal),
     escapeHtml: String, icon: String, tipText: () => '', meta: () => false, ...bindings
   };
-  const methods = new Function(...Object.keys(given), source + '\nreturn { buildingPlan, buildingEstimates, forecastMode, wireForecastNotice, buildingEffectBadges, buildingFigures };')(...Object.values(given));
-  return { ...methods, tips, advance: () => { now += 9000; } };
+  const methods = new Function(...Object.keys(given), source + '\nreturn { setOrderTiming, buildingPlan, buildingEstimates, forecastMode, wireForecastNotice, buildingEffectBadges, buildingFigures };')(...Object.values(given));
+  const timing = { ok: true, value: preferences };
+  methods.setOrderTiming(timing);
+  return { ...methods, buildingPlan: queue => methods.buildingPlan(queue, timing), tips, advance: () => { now += 9000; } };
 }
 
-test('default uses final cumulative queue ETA and compares the independent next level, price, output and power', async () => {
+test('default shows duration and compares the independent next level, price, output and power', async () => {
   const { buildingPlan, buildingEstimates, tips, advance } = harness();
   const plan = await buildingPlan(queue);
   const result = buildingEstimates(item, 'metal_mine', energy, plan);
-  assert.match(result.time, /data-ends="215000">115s/);
+  assert.match(result.time, />60s</);
+  assert.doesNotMatch(result.time, /data-ends|data-finish-seconds/);
   assert.equal(result.outlook, energy.afterQueue);
   const values = () => tips.order(result.hint).rows.map(row => row[1]);
   assert.deepEqual(values(), ['Level 5', '300', '55s', '60s', '@215', '90 → 98', '-10 → -26', 'Level 3', '70', '15s', '@115', '31 → 40', '8 → 1']);
   advance();
   assert.equal(values()[2], '46s');
   assert.equal(values()[4], '@215');
-  assert.match(buildingEstimates(item, 'lunar_base', null, plan).time, /data-ends="215000"/);
+  assert.match(buildingEstimates(item, 'lunar_base', null, plan).time, />60s</);
 });
 
 test('player can show only the next standalone level and no queue countdown', async () => {
   const { buildingPlan, buildingEstimates, tips } = harness({ queueForecasts: false, compareForecasts: false });
   const result = buildingEstimates(item, 'metal_mine', energy, await buildingPlan(queue));
   assert.doesNotMatch(result.time, /data-ends/);
-  assert.match(result.time, />15s</);
+  assert.match(result.time, />60s</);
   assert.deepEqual(tips.order(result.hint).rows.map(row => row[1]), ['Level 3', '70', '15s', '@115', '31 → 40', '8 → 1']);
   assert.equal(item.quote.metal, 300);
+});
+
+test('finish time uses the cumulative queue once and keeps the actual order independent of the output comparison', () => {
+  for (const queueForecasts of [true, false]) {
+    const { buildingPlan, buildingEstimates, advance } = harness({ orderEndTime: true, queueForecasts });
+    const plan = buildingPlan(queue);
+    for (const key of ['metal_mine', 'lunar_base']) {
+      const result = buildingEstimates(item, key, energy, plan);
+      assert.match(result.time, /data-finish-seconds="60" data-finish-until="155000">@215</);
+      advance();
+    }
+  }
 });
 
 test('empty, paused or demolition queues have no speculative completion time', async () => {
@@ -132,7 +148,7 @@ test('silo reminder keeps its link and separate preference, without writes in st
       formatNumber: String, sum: noop, queuePanel: noop, unitQueueItem: noop, emptyState: noop,
       wantedTab: noop, tabStrip: noop, tabPanel: noop, keepTab: noop, bulkTable: noop, wireBulk: noop,
       $: noop, $$: () => [], wireUnitForms: noop, wireCancel: noop, drawForecasts: noop,
-      beginOrders: () => () => true, orderBoard: (node, _, html) => { node.innerHTML = html; },
+      setOrderTiming: noop, beginOrders: () => () => true, orderBoard: (node, _, html) => { node.innerHTML = html; },
       startCountdowns: noop, soon: noop, reloadView: noop, finishOrders: noop, showWanted: noop,
       failure: (_, err) => { throw err; }
     };

@@ -139,6 +139,7 @@
   "gameplay.required_level": "Erforderliche Stufe",
   "gameplay.level_gap": "Fehlende Stufen",
   "gameplay.requirement": "{name} Stufe {level} (jetzt {current})",
+  "gameplay.finish_time": "Fertig um",
   "gameplay.duration": "Dauer",
   "gameplay.cancel": "Abbrechen",
   "gameplay.cancel_named": "{name} abbrechen",

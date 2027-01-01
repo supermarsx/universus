@@ -13,16 +13,17 @@
       const { planet } = await chosenPlanet(root);
       const at = `/api/planets/${id(planet.id)}`;
       const readOnly = meta('staff-view');
-      const [catalog, queue, tree, about, settings, vacation] = await Promise.all([
+      const [catalog, queue, tree, about, settings, vacation, timing] = await Promise.all([
         api(`${at}/buildings`), api(`${at}/build-queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`), captureApi(`${at}/energy`),
-        !readOnly && captureApi(`${at}/production-settings`), !readOnly && captureApi('/api/account/vacation')
+        !readOnly && captureApi(`${at}/production-settings`), !readOnly && captureApi('/api/account/vacation'), captureApi('/api/themes/current')
       ]);
       const visible = builtOutputs(planet);
       const output = settings.ok && visible.length ? { visible, values: settings.value, paused: !vacation.ok || vacation.value.active } : null;
       // The page is of use without it, too.
       const energy = about.ok ? about.value : null;
-      const plan = await buildingPlan(queue);
+      const plan = buildingPlan(queue, timing);
       if (!current()) return;
+      setOrderTiming(timing);
       const running = queue.find(isRunning);
       const demolishing = queue.some((order) => order.isDemolition);
       pageHead.fill({
@@ -149,10 +150,9 @@
 
   // The server already includes every preceding order in each finish time.
   // Never sum the waits, and never forecast a prohibited order during demolition.
-  async function buildingPlan(queue) {
+  function buildingPlan(queue, preferences) {
     if (!queue.length || queue.some(row => row.isDemolition || row.status === 'paused')) return null;
     const until = serverNow() + Math.max(...queue.map(row => numeric(row.finishesInSeconds)), 0) * 1000;
-    const preferences = await captureApi('/api/themes/current');
     const look = preferences.ok ? preferences.value : {};
     return { until, queued: look.queueForecasts !== false, compare: look.compareForecasts !== false, showNotice: look.showForecastNotice !== false };
   }
@@ -243,9 +243,10 @@
     const selected = scenario(plan.queued);
     const scenarios = plan.compare ? [selected, scenario(!plan.queued)] : [selected];
     const hint = orderTip({ title: buildingName(key), symbol: `b-${key}`, scenarios });
-    const remaining = selected.seconds + Math.max(0, Math.ceil((selected.until - serverNow()) / 1000));
-    const ends = selected.until ? ` data-ends="${selected.until + selected.seconds * 1000}"` : '';
-    const time = `<span class="order-time">${icon('clock')}<button type="button" class="tip-word" aria-description="${escapeHtml(selected.label)}"${hint}${ends}>${escapeHtml(formatDuration(remaining))}</button></span>`;
+    // The clock describes the actual order, even when comparing unqueued output.
+    const value = showOrderEndTime() ? orderFinishMarkup(item.quote.timeSeconds, plan.until)
+      : escapeHtml(formatDuration(item.quote.timeSeconds));
+    const time = `<span class="order-time">${icon('clock')}<button type="button" class="tip-word" aria-description="${escapeHtml(selected.label)}"${hint}>${value}</button></span>`;
     return { outlook: plan.queued ? queued ?? energy : current, figures: selected.figures, hint, time };
   }
 
@@ -336,7 +337,7 @@
     const stats = buildingEffectBadges(figures, comparison?.hint);
     const cost = priceOf(item.quote);
     return orderCard({
-      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, tree, action, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats + improvementBadge(item, key, comparison ? plan : null), body: levels
+      symbol: `b-${key}`, title: name, about: aboutBuilding(key), key, level: item.currentLevel, badge, tree, action, cost, stock, targetLevel: item.nextLevel, seconds: item.quote.timeSeconds, until: demolishing || (!plan && queueSize) ? null : plan?.until ?? 0, mark: energyLines(key, comparison?.outlook ?? energy), forecastTime: comparison?.time, forecasts: stats + improvementBadge(item, key, comparison ? plan : null), body: levels
     });
   }
 

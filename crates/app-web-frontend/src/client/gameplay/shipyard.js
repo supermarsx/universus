@@ -202,10 +202,11 @@
       const [options, queue, tree, builds, preferences, merchant] = await Promise.all([
         api(`${at}/build-options?locked=true`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`),
         api(`/api/planets/${id(planet.id)}/build-queue`),
-        view.note && !root.dataset.siloDismissed && captureApi('/api/themes/current'),
+        captureApi('/api/themes/current'),
         scrapStock.length && !meta('staff-view') && captureApi(`/api/planets/${id(planet.id)}/scrap`)
       ]);
       if (!current()) return;
+      setOrderTiming(preferences);
       const stock = stockOf(planet);
       const byKey = new Map(options.map((option) => [ruleKey(option.shipType), option]));
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
@@ -225,7 +226,7 @@
       const orders = queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), unitOrders: queue, items: queue.map(unitQueueItem) });
       orderBoard(root, planet.id, `
         ${view.inventory ? `<div class="play-top defence-board">${view.inventory(held, byKey)}${orders}</div>` : orders}
-        ${preferences && preferences.value?.showSiloNotice !== false ? view.note() : ''}
+        ${view.note && !root.dataset.siloDismissed && preferences.value?.showSiloNotice !== false ? view.note() : ''}
         ${tabStrip(view.title(), tabs, chosen)}
         ${tabPanel('units', chosen, `        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0, { queue, builds })).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
         ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`)}

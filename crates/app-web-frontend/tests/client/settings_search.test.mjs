@@ -27,6 +27,10 @@ for (const language of readdirSync(new URL('../../locales/', import.meta.url)).f
     assert.equal(settingsMatches(rows, t('account.look.badge_style'))[0].selector, '#look-badge-style');
     for (const style of ['role', 'group', 'staff']) t('account.look.badge_style.' + style);
     t('account.look.badge_preview');
+    for (const key of ['order_time', 'order_time.duration', 'order_time.finish']) {
+      assert.ok(settingsMatches(rows, t('account.look.' + key)).some(row => row.selector === '#look-order_time'));
+    }
+    for (const key of ['order_time_hint', 'order_time.inherit', 'order_time_effective']) t('account.look.' + key);
     const words = t('account.language.title').normalize('NFD').replace(/\p{M}/gu, '').toUpperCase();
     assert.equal(settingsMatches(rows, words)[0].selector, '#language');
     assert.equal(settingsMatches(rows, t('account.look.daytime.night')).some(row => row.key === 'daytime'), true);

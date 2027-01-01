@@ -51,6 +51,7 @@
       wireUnitQuantity(row, input, units);
       return { row, option, units, input };
     });
+    const until = unitQueueUntil(context.queue);
     const waiting = context.queue.filter(order => order.status === 'waiting').length;
     const slots = Math.max(0, (rows[0].option.maxWaitingOrders ?? 0) - waiting + (context.queue.length ? 0 : 1));
     const show = (node, html) => {
@@ -58,6 +59,7 @@
       node.dataset.last = html;
       node.innerHTML = html;
     };
+    let reviewKey;
     function update() {
       const outlook = outlookFor(stock) ?? outlookOf(stock.place, {});
       const now = serverNow();
@@ -75,8 +77,15 @@
         const cost = Object.fromEntries(STOCKS.map(key => [key, numeric(option[key]) * (count || 1)]));
         show($('[data-line]', row), why ? escapeHtml(why) : `${count ? '' : '<small>1 ×</small>'}${costList(cost, remaining)}${escapeHtml(formatDuration(option.buildTimeSeconds * (count || 1)))}`);
       }
-      show($('[data-total]', form), `${escapeHtml(t('social.bulk.slots', { used: plan.items.length, free: slots }))}
-        ${plan.items.length ? unitTotals(plan.total, plan.seconds, present) : ''}${plan.reason ? `<strong>${escapeHtml(plan.reason)}</strong>` : ''}`);
+      // The clock updates the finish label independently. Avoid replacing
+      // the polite summary every second when only that timestamp changes.
+      const key = JSON.stringify([plan.items.length, plan.total, plan.seconds, plan.reason,
+        STOCKS.map(name => Math.max(0, plan.total[name] - present[name])), showOrderEndTime()]);
+      if (key !== reviewKey) {
+        reviewKey = key;
+        show($('[data-total]', form), `${escapeHtml(t('social.bulk.slots', { used: plan.items.length, free: slots }))}
+          ${plan.items.length ? unitTotals(plan.total, plan.seconds, present, until) : ''}${plan.reason ? `<strong>${escapeHtml(plan.reason)}</strong>` : ''}`);
+      }
       submit.disabled = Boolean(plan.reason || !plan.items.length || meta('staff-view'));
       return plan.items;
     }
