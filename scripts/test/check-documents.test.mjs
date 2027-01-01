@@ -40,6 +40,7 @@ test('what exists passes', () => {
       [
         'See [one](a.md#one-two-three), [two](a.md#again-1), [web](https://example.com/x).',
         'Run `scripts/run.sh`, `crates/app-one/tests/it.rs::it_works` or `cargo test -p app-one`.',
+        'Use `cargo clean --profile dev`, `CARGO_PROFILE_DEV_DEBUG=2` and `CARGO_PROFILE_TEST_DEBUG=2`.',
         'Steps are in `database/sql/steps/*.sql`; set `WEB_PORT`. Crate `app-one`.',
         '`POST /api/planets/:id/build`, `/game-api/api/health`, `/api/planets/*`, `/api/planets/7/build?x=1`',
         '```sh',
@@ -60,6 +61,7 @@ test('each kind of mistake is found, with its line', () => {
     ['`database/sql/steps/*.txt`', /there is no database/],
     ['`rust-core-engine`', /no service rust-core-engine/],
     ['`docker compose logs -f postgres`', /no service postgres/],
+    ['`docker compose --profile dev up`', /no profile dev/],
     ['`docker compose --profile gone up`', /no profile gone/],
     ['`docker-compose up -d`', /without a hyphen/],
     ['`cargo test -p app-two`', /no crate app-two/],

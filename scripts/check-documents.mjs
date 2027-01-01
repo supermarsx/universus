@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** They look like settings. */
+const CARGO_SETTINGS = new Set(['CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG']);
 const SQL_WORDS = new Set(['CURRENT_USER', 'SESSION_USER', 'CURRENT_TIMESTAMP']);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -157,8 +158,11 @@ export function judge(file, text, known) {
       const name = command[2].split(/\s+/).find((word) => /^[a-z]/.test(word));
       if (name && !known.services.has(name)) say(line, `Compose has no service ${name}`);
     }
-    for (const [, name] of code.matchAll(/--profile[ =]([\w-]+)/g)) {
-      if (!known.profiles.has(name)) say(line, `Compose has no profile ${name}`);
+    for (const part of code.split(/[\n;&|]/)) {
+      if (/\bcargo\s/.test(part)) continue;
+      for (const [, name] of part.matchAll(/--profile[ =]([\w-]+)/g)) {
+        if (!known.profiles.has(name)) say(line, `Compose has no profile ${name}`);
+      }
     }
     if (/^\s*(npm|pnpm|yarn)\s/.test(code)) say(line, 'nothing here is built with npm');
     // Cargo.
@@ -178,7 +182,7 @@ export function judge(file, text, known) {
     for (const [name] of code.matchAll(
       /(?<![\w$%{<-])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![\w*(<]|\.md\b)/g,
     )) {
-      if (!known.settings.has(name) && !SQL_WORDS.has(name)) say(line, `nothing reads the setting ${name}`);
+      if (!known.settings.has(name) && !SQL_WORDS.has(name) && !CARGO_SETTINGS.has(name)) say(line, `nothing reads the setting ${name}`);
     }
     // Routes.
     for (const [name] of code.matchAll(/(?<![\w.}>-])(?:\/game-api)?\/api\/[\w/:{}<>*.-]+/g)) {
