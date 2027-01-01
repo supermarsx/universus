@@ -5,7 +5,7 @@ import { withFonts } from '../browser-fonts.mjs';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = file => readFileSync(new URL('../../crates/app-web-frontend/' + file, import.meta.url), 'utf8');
-const css = withFonts(['tokens','base','components','social'].map(style => read('src/styles/' + style + '.css')).join('\n'));
+const css = withFonts(['tokens','base','components','shell','social'].map(style => read('src/styles/' + style + '.css')).join('\n'));
 const components = read('src/client/components.js');
 const tabs = components.slice(components.indexOf('  function wireTabs'), components.indexOf('  /** Opens a `<dialog>'));
 const words = Object.assign({}, ...['social', 'gameplay'].map(file => JSON.parse(read('locales/en-US/' + file + '.json'))));
@@ -59,6 +59,11 @@ test('market offers align on desktop, reflow on mobile and retain trade and auct
   assert.equal(await p.js("document.querySelectorAll('.offer-table [data-accept]').length"), 1);
   assert.ok(await p.js(`[...document.querySelectorAll('.offer-table thead th')].every((head,i)=>
     [...document.querySelectorAll('.offer-table tbody tr')].every(row=>row.children[i].getBoundingClientRect().left===head.getBoundingClientRect().left))`));
+  assert.ok(await p.js(`(() => {
+    const plan = document.querySelector('.offer-table [data-trade-plan]');
+    return plan.nextElementSibling.matches('[data-accept]') && !plan.textContent.trim()
+      && plan.getAttribute('aria-label').includes('Simulator') && !!plan.querySelector('svg');
+  })()`));
   for (const width of [768, 390, 320]) {
     await p.size(width, 810);
     assert.ok(await p.js(`document.documentElement.scrollWidth <= innerWidth &&

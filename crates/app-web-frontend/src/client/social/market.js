@@ -14,7 +14,7 @@
     const offers = listings.map(listing => {
       const own = String(listing.seller.userId) === String(me.id);
       const action = own ? `<span class="status-chip">${escapeHtml(t('social.market.yours'))}</span>`
-        : `<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${headers[5]}</button>${tradePlannerButton(listing)}`;
+        : `<span class="trade-actions">${tradePlannerButton(listing)}<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${headers[5]}</button></span>`;
       return `<tr data-listing="${escapeHtml(listing.id)}">
         <th scope="row">${playerLink(listing.seller.userId, listing.seller.username)}${listing.place ? `<small>${galaxyLink(listing.place)}</small>` : ''}</th>
         <td data-label="${headers[1]}">${amountOf(listing.offered)}</td>
@@ -197,7 +197,8 @@
   /** What the buyer gives, gets and pays for the way, before anything leaves. */
   function tradePlannerButton(listing) {
     if (!listing.place || !TRADE_GOODS.includes(listing.wanted.resource)) return '';
-    return `<button type="button" class="link-button compact-button" data-trade-plan="${escapeHtml(listing.id)}" aria-haspopup="dialog">${icon('nav-simulator')}${escapeHtml(t('page.simulator'))}</button>`;
+    const label = t('page.simulator') + ' · ' + place(listing.place);
+    return `<button type="button" class="tool" data-trade-plan="${escapeHtml(listing.id)}" aria-haspopup="dialog" aria-label="${escapeHtml(label)}"${tipText(label)}>${icon('nav-simulator')}</button>`;
   }
 
   // Reuse the flight simulator without leaving the offer or placing an order.
@@ -221,13 +222,14 @@
   function openAccept(listing, planets, planet, keys, root, initialShips = null) {
     formDialog({
       title: t('social.market.accept_title'), submit: t('social.market.accept'),
-      fields: `<p><bdi>${escapeHtml(listing.seller.username)}</bdi> ${listing.place ? place(listing.place) : ''}</p><p>${tradeLine({ offered: listing.wanted, wanted: listing.offered })}</p><p>${escapeHtml(t('social.market.accept_text', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}</p>${planetChoice('accept-from', planets, planet)}<fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('accept', planet)}${tradePlannerButton(listing)}</fieldset><div data-quote aria-live="polite"></div>`,
+      fields: `<p><bdi>${escapeHtml(listing.seller.username)}</bdi> ${listing.place ? place(listing.place) : ''}</p><p>${tradeLine({ offered: listing.wanted, wanted: listing.offered })}</p><p>${escapeHtml(t('social.market.accept_text', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}</p>${planetChoice('accept-from', planets, planet)}<fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('accept', planet)}</fieldset><div data-quote aria-live="polite"></div>`,
       opened: (form) => {
         function fill(from, ships) {
           form.elements.from.value = from.id;
           for (const key of ['small_cargo','large_cargo']) form.elements[key].value = ships[key] || '';
           form.elements.from.dispatchEvent(new Event('change', { bubbles: true }));
         }
+        $('.dialog-actions [type="submit"]', form)?.insertAdjacentHTML('beforebegin', tradePlannerButton(listing));
         $('[data-trade-plan]', form)?.addEventListener('click', () => {
           const from = planets.find(item => String(item.id) === form.elements.from.value);
           if (from) tradePlanner(listing, planets, from, shipsFrom(form.elements), fill);
