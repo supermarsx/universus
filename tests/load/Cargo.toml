@@ -24,3 +24,5 @@ tokio-tungstenite = "0.20"
 # The players must not be what is slow.
 [profile.dev]
 opt-level = 1
+debug = 0
+incremental = false

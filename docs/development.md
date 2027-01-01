@@ -37,6 +37,16 @@ More in [Architecture](architecture.md) and [Crates](../specification/spec-rust-
 
 ## Making a change
 
+### Keeping builds small
+
+Development and test builds keep assertions and overflow checks. They omit debug symbols and incremental state by default. To debug a specific run, set `CARGO_PROFILE_DEV_DEBUG=2` or `CARGO_PROFILE_TEST_DEBUG=2` in that shell. Release settings are unchanged.
+
+Use the main checkout's `target` directory for local builds from trusted worktrees and the load workspace. Set `CARGO_TARGET_DIR` to its absolute path in the development shell. Cargo serializes competing builds. Copy a long-running executable to a temporary directory before running another build on Windows. Keep saved games, logs, patches and reports outside the build directory.
+
+Run `cargo metadata --no-deps --format-version 1` to check `target_directory`. To reclaim generated debug files, stop builds and running test programs, verify the directory and run `cargo clean --profile dev`. Keep release packaging and untrusted checkouts isolated.
+
+### Workflow
+
 See the [contribution guide](../contributing.md), [code of conduct](../code_of_conduct.md) and [support options](../support.md). Use the [issue forms](https://github.com/supermarsx/universus/issues/new/choose) for public bugs and suggestions.
 
 You need Rust through [rustup](https://rustup.rs/), which installs the version that `rust-toolchain.toml` names, Node 24 for the scripts of the pages, and Docker for tests with a database.

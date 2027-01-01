@@ -15,6 +15,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 axum = "0.6"
 
+# The workspace links many service and integration test binaries. Keep
+# assertions and overflow checks without duplicating symbols and codegen caches.
+[profile.dev]
+debug = 0
+incremental = false
+
 # The renderer computes every pixel in software. Unoptimised, its tests take
 # many minutes; checks for overflow and debug assertions stay on.
 [profile.dev.package.game-planet-visuals]

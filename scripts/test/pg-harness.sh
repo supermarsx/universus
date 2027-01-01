@@ -17,7 +17,11 @@ cargo build --quiet --locked -p platform-testkit --bin pg-harness
 directory=$(mktemp -d)
 trap 'rm -rf "$directory"' EXIT
 trap 'exit 130' HUP INT TERM
-runner=${CARGO_TARGET_DIR:-target}/debug/pg-harness
+target=$(cargo metadata --locked --no-deps --format-version 1 | node -p '
+    const path = require("node:path")
+    const metadata = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+    metadata.target_directory.split(path.sep).join(path.posix.sep)')
+runner=$target/debug/pg-harness
 if [ -f "$runner.exe" ]; then
     cp "$runner.exe" "$directory/pg-harness.exe"
 else

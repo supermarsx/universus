@@ -29,7 +29,8 @@ try {
 
     # Run a copy: Windows cannot relink a program that is running, and the
     # command below may rebuild this one.
-    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    $target = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+    if ($LASTEXITCODE -ne 0 -or !$target) { throw 'Could not locate the Cargo build directory' }
     $name = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'pg-harness.exe' } else { 'pg-harness' }
     New-Item -ItemType Directory -Path $directory | Out-Null
     Copy-Item (Join-Path $target "debug/$name") $directory
