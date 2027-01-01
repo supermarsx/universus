@@ -29,7 +29,7 @@ test('a live arrival and a read from another tab update the open notification li
     ${account}
     const failure=(_,e)=>{throw e;};
     const rows = window.rows = [{id:1,title:'Arrival',type:'fleet_arrived',createdAt:100}];
-    const id=encodeURIComponent, shell={refresh(){}}, withButtonLock=(b,fn)=>fn();
+    const id=encodeURIComponent, shell={refreshUnread(){}}, withButtonLock=(b,fn)=>fn();
     window.requests=[];
     window.writes=[];
     const confirmAction = async opts => {window.dialog=opts;return window.sure};
@@ -125,7 +125,7 @@ test('nonmodal bell dropdown stays anchored, marks one or all, and closes on nav
     const keyboardNavigation={notificationPopup:()=>window.enabled};
     const realtime = {on: f => {window.push = f; return () => {window.push = null;};}};
     const texts={}, t=String, shortOf=String, escapeHtml=String, icon=()=>'', id=String;
-    const shell={refresh(){window.reads++}}, withButtonLock=(b,fn)=>fn();
+    const shell={refreshUnread(){window.reads++}}, withButtonLock=(b,fn)=>fn();
     const rows = window.rows = Array.from({length:6},(_,id)=>({id,title:'Arrival '+id,type:'fleet_arrived',createdAt:100}));
     const api=async path=>{
       if(path.endsWith('/unread-count'))return {unreadCount: rows.filter(r=>!r.isRead).length};

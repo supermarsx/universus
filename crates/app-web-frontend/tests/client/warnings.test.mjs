@@ -149,6 +149,7 @@ test('an attack is announced at once and once, whatever the preferences say', as
     window: { clearTimeout() {}, setTimeout: (task) => { scope.done = task(); }, location: { pathname: '/shop' } },
     // The page is looked at, which is when a browser alert would not be shown.
     document: { visibilityState: 'visible' },
+    signedOutHandlers: new Set(),
     realtime: { on: (handler) => { hear = handler; } },
     playTone() {}
   };

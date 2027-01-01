@@ -101,7 +101,36 @@
     let bar;
     let snapshot = null;
     let refreshing = null;
-    let unreadRevision = 0;
+    // One active read and one pending refresh per badge. An event received
+    // during a request needs a later snapshot, even after an unsuccessful read.
+    function badgeReads(read) {
+      let running;
+      let again = false;
+      let closed = false;
+      signedOutHandlers.add(() => { closed = true; });
+      return () => {
+        if (closed) return Promise.resolve({ ok: false });
+        if (running) { again = true; return running; }
+        running = (async () => {
+          try {
+            let answer;
+            do {
+              again = false;
+              answer = await read(() => !closed);
+            } while (again && !closed);
+            return closed ? { ok: false } : answer;
+          } finally {
+            running = null;
+          }
+        })();
+        return running;
+      };
+    }
+    const refreshUnread = badgeReads(async current => {
+      const answer = await captureApi('/api/notifications/unread-count', { fresh: true });
+      if (answer.ok && current()) drawUnread(numeric(answer.value?.count ?? answer.value?.unreadCount ?? answer.value));
+      return answer;
+    });
     let popover;
     let updatingList = false;
     let shownGlobe, shownChoices;
@@ -217,10 +246,7 @@
     async function load() {
       // Amounts count on from now, so an old answer would be wrong here.
       const now = { fresh: true };
-      const unreadTurn = ++unreadRevision;
-      captureApi('/api/notifications/unread-count', now).then((answer) => {
-        if (answer.ok && unreadTurn === unreadRevision) drawUnread(numeric(answer.value?.count ?? answer.value?.unreadCount ?? answer.value));
-      });
+      refreshUnread();
       try {
         const planets = await api('/api/planets', now);
         // The initial selection emits a synchronous colony event. Wait until
@@ -257,11 +283,9 @@
       }
     }
 
-    let messageRevision = 0;
-    async function messageCounts() {
-      const turn = ++messageRevision;
+    const messageCounts = badgeReads(async current => {
       const answer = await captureApi('/api/messages/unread-count', { fresh: true });
-      if (answer.ok && turn === messageRevision) {
+      if (answer.ok && current()) {
         const count = numeric(answer.value.unreadCount);
         for (const link of $$('a.nav-link[href="/messages"]')) {
           let badge = $('.nav-unread', link);
@@ -280,7 +304,7 @@
         }
       }
       return answer;
-    }
+    });
 
     function drawUnread(count) {
       const link = $('#alerts-link');
@@ -380,23 +404,28 @@
     function watchShellNews(syncMail) {
       let timer = 0;
       let mail = false;
+      let unread = false;
       let dirty = false;
       let waiting = false;
       let stopped = false;
       const flush = async () => {
         timer = 0;
         if (mail) { mail = false; syncMail(); }
+        // A read receipt changes the bell alone. A full snapshot also
+        // refreshes the bell, so a mixed batch needs no separate request.
+        if (unread && !dirty) { unread = false; refreshUnread(); }
         if (waiting || !dirty) return;
         if (refreshing) {
           waiting = true;
           try { await refreshing; } finally { waiting = false; }
         }
         if (stopped) return;
-        dirty = false;
+        dirty = unread = false;
         refresh();
       };
       const unsubscribe = realtime.on(event => {
-        dirty = true;
+        if (event.type !== 'resync' && event.data?.eventType === 'notification.read') unread = true;
+        else dirty = true;
         if (event.type === 'resync' || event.data?.eventType?.startsWith('message.')) mail = true;
         if (!timer) timer = window.setTimeout(flush, 150);
       });
@@ -479,6 +508,6 @@
       stock: ['energy', 'darkMatter'].includes(name) ? null : stockNow(name)
     }));
 
-    return { start, refresh, setAvatar, setCombatStyle, messageCounts };
+    return { start, refresh, refreshUnread, setAvatar, setCombatStyle, messageCounts };
   })();
 

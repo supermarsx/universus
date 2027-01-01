@@ -451,7 +451,7 @@
               break;
             default: return;
           }
-          shell.refresh();
+          shell.refreshUnread();
           if (!stopped && document.activeElement === document.body) status.focus({ preventScroll: true });
           load('reload');
         } catch (error) {
@@ -468,7 +468,7 @@
             await Promise.all(ids.slice(start, start + 6).map((notice) => send(`/api/notifications/${id(notice)}/read`)));
           }
         } catch (error) { tellRefusal(error, 'notices'); }
-        shell.refresh();
+        shell.refreshUnread();
         load('reload');
       });
       // Opening what a notice is about is reading it. The request outlives the page.
@@ -504,7 +504,7 @@
     query.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.isComposing) filter();
     });
-    wireDeeds(root, '[data-read-all]', async () => { await send('/api/notifications/read-all'); shell.refresh(); return t('social.notices.all_read'); }, () => load('reload'));
+    wireDeeds(root, '[data-read-all]', async () => { await send('/api/notifications/read-all'); shell.refreshUnread(); return t('social.notices.all_read'); }, () => load('reload'));
     const choices = $('#notice-choices', root);
     browserPreference($('#browser-notifications', root), allowed => {
       choices.dataset.browserAllowed = String(allowed);
@@ -637,9 +637,18 @@
       const status = $('[role="status"]', panel);
       const all = $('[data-preview-read-all]', panel);
       const close = $('[data-close]', panel);
-      let revision = 0, last;
+      let revision = 0, last, pending;
       async function refresh() {
         const mine = ++revision;
+        if (pending) {
+          await pending;
+          if (!panel.isConnected || mine !== revision) return;
+        }
+        pending = readPreview(mine);
+        await pending;
+        if (mine === revision) pending = null;
+      }
+      async function readPreview(mine) {
         try {
           const page = await api('/api/notifications?paged=true&limit=5', { fresh: true });
           if (revision !== mine || !panel.isConnected) return;
@@ -709,7 +718,7 @@
           try {
             if (button === all) await send('/api/notifications/read-all');
             else await send(`/api/notifications/${id(button?.dataset.read || link.dataset.visit)}/read`);
-            shell.refresh();
+            shell.refreshUnread();
             $('[data-view="notifications"]')?._refreshNotices?.();
             if (panel.isConnected) await refresh();
           } catch (error) {
@@ -728,6 +737,7 @@
   const noticeAlerts = (() => {
     let last = null;
     let timer = 0;
+    let reading = false, pending = false, stopped = false;
     const newest = async () => { const answer = await captureApi('/api/notifications?limit=20&unreadOnly=true', { fresh: true }); return answer.ok ? answer.value : null; };
     const load = async () => {
       const answer = await captureApi('/api/notifications/preferences', { fresh: true });
@@ -746,7 +756,7 @@
     };
     async function tell() {
       const [list, wanted] = await Promise.all([newest(), load()]);
-      if (!list) return;
+      if (stopped || !list) return;
       // By time: a universe that moves to another database gets numbers from another range there.
       const from = last;
       last = { at: Math.max(from?.at ?? 0, ...list.map((notice) => unixOf(notice.createdAt))), told: new Set([...from?.told ?? [], ...list.map((notice) => notice.id)].slice(-100)) };
@@ -760,10 +770,27 @@
     }
     return {
       start() {
-        realtime.on((event) => {
-          if (event.data?.eventType !== 'notification.created') return;
+        // A continuous stream must not postpone attack warnings indefinitely.
+        const flush = async () => {
+          timer = 0;
+          if (reading || stopped) return;
+          reading = true;
+          try {
+            do {
+              pending = false;
+              await tell();
+            } while (pending && !timer && !stopped);
+          } finally { reading = false; }
+        };
+        const unsubscribe = realtime.on(event => {
+          if (stopped || event.data?.eventType !== 'notification.created') return;
+          pending = true;
+          if (!timer) timer = window.setTimeout(flush, 500);
+        });
+        signedOutHandlers.add(() => {
+          stopped = true;
           window.clearTimeout(timer);
-          timer = window.setTimeout(tell, 500);
+          unsubscribe();
         });
       }
     };

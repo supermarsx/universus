@@ -62,6 +62,29 @@
     } catch (error) { failure(panel, error, () => messagePrivacy(panel)); }
   }
 
+  // Keep the open conversation responsive while batching the inbox and
+  // its unread counters. Do not retain messages or refresh a departed view.
+  function inboxNews(root, draw) {
+    let timer, pending = false, busy = false, stopped = false;
+    whenLeft(root, () => { stopped = true; clearTimeout(timer); });
+    async function flush() {
+      timer = null;
+      if (busy || stopped || !root.isConnected) return;
+      busy = true;
+      try {
+        do {
+          pending = false;
+          await draw();
+        } while (pending && !timer && !stopped && root.isConnected);
+      } finally { busy = false; }
+    }
+    return () => {
+      if (stopped) return;
+      pending = true;
+      if (!timer) timer = setTimeout(flush, 150);
+    };
+  }
+
   async function loadMessages(root) {
     const wanted = query();
     const state = { box: 'inbox', kind: MESSAGE_KINDS.includes(wanted.get('kind')) ? wanted.get('kind') : '' };
@@ -288,12 +311,13 @@
       shell.refresh();
       return t('social.messages.all_read');
     }, draw);
+    const refreshInbox = inboxNews(root, draw);
     follow(root, ['message'], (payload, type) => {
       if (detail.dataset.open && detail.dataset.open === String(payload?.messageId)) {
         if (type === 'message.retracted') closeDetail();
         if (type === 'message.edited') open(detail.dataset.open, true);
       }
-      draw();
+      refreshInbox();
     });
     if (chosen === 'blocked') drawBlocks();
     await draw();
