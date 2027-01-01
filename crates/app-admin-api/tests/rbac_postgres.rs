@@ -955,9 +955,77 @@ async fn player_pages_keep_personal_sort_private_and_use_an_id_tie_breaker() {
     let boss = site.staff("Boss", "superadmin").await;
     let player = site.sign_in(a).await;
     let route = format!("GET /api/admin/users/{a}");
+    // Give each pipelined list a distinct signature, including an empty fleet
+    // slot between the building and the case. Keep a second player's rows nearby.
+    site.sql
+        .batch_execute(&format!(
+            "INSERT INTO planets (user_id, universe_id, name, galaxy, system, position)
+             VALUES ({a}, 1, 'Talos', 1, 1, 1), ({b}, 1, 'Elsewhere', 1, 1, 2);
+             INSERT INTO moons (planet_id, user_id, universe_id, name, diameter, total_fields)
+             SELECT id, user_id, universe_id, 'Luna', 5000, 1 FROM planets WHERE user_id = {a};
+             INSERT INTO account_suspensions (user_id, reason, suspended_by, is_active)
+             VALUES ({a}, 'Past suspension', {moderator}, FALSE);
+             INSERT INTO user_blocks (user_id, block_type, reason)
+             VALUES ({a}, 'warning', 'First warning'), ({a}, 'warning', 'Second warning'),
+                    ({b}, 'warning', 'Other account');
+             INSERT INTO chat_restrictions (user_id, restriction_type, reason, restricted_by)
+             VALUES ({a}, 'mute', 'Chat timeout', {moderator});
+             INSERT INTO construction_queue (planet_id, building_type, level, status, end_time,
+                                             metal_cost, crystal_cost, deuterium_cost)
+             SELECT id, 'metal_mine', 2, 'queued', now() + interval '1 hour', 0, 0, 0
+             FROM planets WHERE user_id = {a};
+             INSERT INTO moderation_cases (universe_id, subject_kind, subject_id, accused_id)
+             VALUES (1, 'player_name', {a}, {a});",
+            moderator = staff.id
+        ))
+        .await
+        .unwrap();
+    let (status, body) = site.call(&route, &staff, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let detail = &body["data"];
+    assert_eq!(detail["id"], a);
+    assert_eq!(detail["planets"].as_array().unwrap().len(), 1);
+    let home = &detail["planets"][0];
+    assert_eq!(home["name"], "Talos");
+    assert!(home.get("user_id").is_none() && home.get("visual_seed").is_none());
+    assert_eq!(detail["moons"][0]["name"], "Luna");
+    assert_eq!(detail["moons"][0]["planet_id"], home["id"]);
+    assert_eq!(detail["bans"][0]["reason"], "Past suspension");
+    assert_eq!(detail["warningList"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["warningList"][0]["reason"], "Second warning");
+    assert_eq!(detail["warningList"][1]["reason"], "First warning");
+    assert_eq!(detail["mutes"][0]["reason"], "Chat timeout");
+    assert_eq!(detail["orders"][0]["item"], "metal_mine");
+    assert_eq!(detail["orders"][0]["planetId"], home["id"]);
+    assert_eq!(detail["fleets"], json!([]));
+    assert_eq!(detail["cases"][0]["subjectKind"], "player_name");
+    for key in [
+        "personal",
+        "darkMatterLedger",
+        "online",
+        "lastSeenAtUnix",
+        "inactivity",
+    ] {
+        assert!(detail[key].is_null(), "{key}");
+    }
+    assert!(!detail.to_string().contains("@example.test"));
     for expected in [true, false] {
         let (status, body) = site.call(&route, &boss, None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["personal"]["email"], "Ada@example.test");
+        assert!(body["data"]["darkMatterLedger"].is_array());
+        for key in [
+            "planets",
+            "moons",
+            "bans",
+            "warningList",
+            "mutes",
+            "orders",
+            "fleets",
+            "cases",
+        ] {
+            assert_eq!(body["data"][key], detail[key], "{key}");
+        }
         assert_eq!(body["data"]["online"], expected, "{body}");
         assert!(body["data"]["lastSeenAtUnix"].is_number());
         if !expected {

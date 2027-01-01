@@ -378,8 +378,10 @@ impl Database {
             .await?
             .map(|row| summary(&row))
             .ok_or(StaffError::NotFound)?;
-        let mut lists = Vec::new();
-        for sql in [
+        // Authorization precedes every detail read. Pipeline these independent
+        // lists on the same connection, preserving the audit transaction.
+        use crate::cached::Cached;
+        let queries = [
             "SELECT to_jsonb(planets) - ARRAY['user_id', 'visual_seed'] AS entry
              FROM planets WHERE user_id = $1 ORDER BY created_at, id",
             "SELECT (to_jsonb(moons) - 'user_id') || jsonb_build_object(
@@ -450,14 +452,16 @@ impl Database {
                 'decision', decision,
                 'openedAtUnix', EXTRACT(EPOCH FROM opened_at)::BIGINT) AS entry
              FROM moderation_cases WHERE accused_id = $1 ORDER BY opened_at DESC, id DESC",
-        ] {
-            let rows = transaction.query(sql, &[&user_id]).await?;
-            lists.push(
-                rows.iter()
+        ];
+        let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&user_id];
+        let [planets, moons, bans, warnings, mutes, orders, fleets, cases] = transaction
+            .query_together(queries.map(|sql| (sql, params)))
+            .await?
+            .map(|rows| {
+                rows.into_iter()
                     .map(|row| row.get::<_, Value>("entry"))
-                    .collect::<Vec<_>>(),
-            );
-        }
+                    .collect::<Vec<_>>()
+            });
         let account = transaction
             .query_one(
                 "SELECT COALESCE(dark_matter, 0) AS dark_matter, email, COALESCE(email_verified,FALSE) AS email_verified, is_bot, password_change_required, season_owner_id IS NULL AS primary_account,
@@ -553,22 +557,20 @@ impl Database {
         )
         .await?;
         transaction.commit().await?;
-        let mut lists = lists.into_iter();
-        let mut next = || lists.next().unwrap_or_default();
         Ok(PlayerDetail {
             summary,
             dark_matter: account.get("dark_matter"),
             fleets_in_flight: account.get("fleets"),
             roles: account.get("roles"),
             shown_badges: account.get("shown_badges"),
-            planets: next(),
-            moons: next(),
-            bans: next(),
-            warnings: next(),
-            mutes: next(),
-            orders: next(),
-            fleets: next(),
-            cases: next(),
+            planets,
+            moons,
+            bans,
+            warnings,
+            mutes,
+            orders,
+            fleets,
+            cases,
             research,
             personal,
             ledger,
