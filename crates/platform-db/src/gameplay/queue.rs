@@ -265,17 +265,7 @@ impl Database {
         let limit = limit_per_queue.clamp(1, MAX_PROCESS_BATCH);
         let mut result = GameplayProcessResult::default();
 
-        {
-            let client = self.pool.get().await.map_err(|error| error.to_string())?;
-            quarantine_stale_processing(&client).await?;
-        }
         self.process_queue_batch(limit, None, &mut result).await?;
-        let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
-        let client: &mut Client = &mut client;
-        start_stranded_orders(client, limit).await?;
-        for kind in GameplayCompletionKind::ALL {
-            pay_owed_refunds(client, kind, limit).await?;
-        }
         Ok(result)
     }
 
@@ -338,16 +328,48 @@ impl Database {
                 )
             })
         });
+        // A regular idle tick used to issue three UPDATEs and run recovery
+        // joins even on empty queues. Probe the partial indexes alongside the
+        // due reads. Never reuse a negative result on another tick.
+        const RECOVERY: &str = "
+            SELECT EXISTS (SELECT FROM construction_queue WHERE status='processing')
+                OR EXISTS (SELECT FROM research_queue WHERE status='processing')
+                OR EXISTS (SELECT FROM shipyard_queue WHERE status='processing') AS legacy,
+                   EXISTS (SELECT FROM construction_queue WHERE status='waiting' AND paused_at IS NULL)
+                OR EXISTS (SELECT FROM shipyard_queue WHERE status='waiting' AND paused_at IS NULL) AS waiting,
+                   EXISTS (SELECT FROM construction_queue WHERE refund_state='owed')
+                OR EXISTS (SELECT FROM research_queue WHERE refund_state='owed')
+                OR EXISTS (SELECT FROM shipyard_queue WHERE refund_state='owed') AS owed";
+        let mut waiting = false;
+        let mut owed = false;
         let initial = {
             let client = self.pool.get().await.map_err(|error| error.to_string())?;
             let n = limit as i64;
             let handled = Vec::<i32>::new();
             let args: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&n, &handled, &universes];
-            client
-                .query_together(DUE.each_ref().map(|sql| (sql.as_str(), args)))
-                .await
-                .map_err(|error| describe_db_error(&error))?
+            let queries = DUE.each_ref().map(|sql| (sql.as_str(), args));
+            if universes.is_some() {
+                client
+                    .query_together(queries)
+                    .await
+                    .map_err(|error| describe_db_error(&error))?
+            } else {
+                let [build, research, units, flags] = client
+                    .query_together([queries[0], queries[1], queries[2], (RECOVERY, &[])])
+                    .await
+                    .map_err(|error| describe_db_error(&error))?;
+                let row = &flags[0];
+                if row.get("legacy") {
+                    quarantine_stale_processing(&client).await?;
+                }
+                waiting = row.get("waiting");
+                owed = row.get("owed");
+                [build, research, units]
+            }
         };
+        // Settlement can unblock a waiting order or create a refund. Keep
+        // same-pass recovery even if the earlier probe saw neither.
+        let settled = initial.iter().any(|rows| !rows.is_empty());
         for ((kind, sql), rows) in GameplayCompletionKind::ALL
             .into_iter()
             .zip(DUE.iter())
@@ -356,6 +378,17 @@ impl Database {
             if !rows.is_empty() {
                 self.process_queue(kind, limit, result, sql, rows, universes)
                     .await?;
+            }
+        }
+        if universes.is_none() && (settled || waiting || owed) {
+            let mut client = self.pool.get().await.map_err(|error| error.to_string())?;
+            if settled || waiting {
+                start_stranded_orders(&mut client, limit).await?;
+            }
+            if settled || owed {
+                for kind in GameplayCompletionKind::ALL {
+                    pay_owed_refunds(&mut client, kind, limit).await?;
+                }
             }
         }
         Ok(())

@@ -3,6 +3,7 @@
 mod queue_estimates;
 pub use queue_estimates::*;
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use game_economy::{Building, Unit, UnitClass};
@@ -498,10 +499,57 @@ impl ResourceAccrualSnapshot {
     }
 }
 
+/// Only valid for one accrual. Rate changes and timed bonuses never alter
+/// buildings, sliders, temperatures, technology or stationed units. Compute
+/// their contributions once, at the same points in validation as before.
+#[derive(Default)]
+struct FacilityCache {
+    output: OnceCell<FacilityOutput>,
+    capacities: OnceCell<[i64; 3]>,
+}
+
+struct FacilityOutput {
+    mines: [f64; 3],
+    solar: f64,
+    fusion: f64,
+    fuel: f64,
+    demand: f64,
+}
+
 impl ResourceAccrualSnapshot {
+    fn facility_output(self) -> FacilityOutput {
+        let [_, _, _, solar, fusion, satellites] = self.percentages.factors();
+        // Speed is the last factor in each mine formula. Apply it separately
+        // per interval, before the sliders, without regrouping the products.
+        FacilityOutput {
+            mines: [
+                game_economy::metal_production(self.metal_mine, 1),
+                game_economy::crystal_production(self.crystal_mine, 1),
+                game_economy::deuterium_production(
+                    self.deuterium_synthesizer,
+                    self.max_temperature,
+                    1,
+                ),
+            ],
+            solar: (game_economy::solar_plant_energy(self.solar_plant) * solar
+                + game_economy::solar_satellite_energy_in_range(
+                    self.solar_satellites,
+                    self.min_temperature,
+                    self.max_temperature,
+                ) * satellites)
+                .max(0.0),
+            fusion: game_economy::fusion_reactor_energy(
+                self.fusion_reactor,
+                self.energy_technology,
+            ) * fusion,
+            fuel: game_economy::fusion_reactor_deuterium_consumption(self.fusion_reactor) * fusion,
+            demand: self.mine_demand().into_iter().sum(),
+        }
+    }
+
     /// Move the stock to the end of the interval.
-    fn settle(&mut self) -> Result<(), String> {
-        let settled = calculate_resource_materialization(*self)?;
+    fn settle(&mut self, facilities: &FacilityCache) -> Result<(), String> {
+        let settled = materialize_interval(*self, facilities)?;
         (self.metal, self.metal_remainder) = (settled.metal.units, settled.metal.remainder);
         (self.crystal, self.crystal_remainder) = (settled.crystal.units, settled.crystal.remainder);
         (self.deuterium, self.deuterium_remainder) =
@@ -527,6 +575,7 @@ fn accrue(
     history: &ProductionHistory,
 ) -> Result<ResourceMaterialization, String> {
     let elapsed = snapshot.elapsed_seconds;
+    let facilities = FacilityCache::default();
     // Going back in time leaves the values from before the first change.
     for change in history.changes.iter().rev() {
         snapshot.set_rate(change.rate, change.before);
@@ -552,7 +601,7 @@ fn accrue(
         if end > start {
             snapshot.elapsed_seconds = end - start;
             snapshot.bonuses = sums.factors();
-            snapshot.settle()?;
+            snapshot.settle(&facilities)?;
             start = end;
         }
         match step {
@@ -564,15 +613,22 @@ fn accrue(
     if elapsed > start {
         snapshot.elapsed_seconds = elapsed - start;
         snapshot.bonuses = sums.factors();
-        snapshot.settle()?;
+        snapshot.settle(&facilities)?;
     }
     snapshot.elapsed_seconds = 0.0;
     snapshot.bonuses = current_production_bonuses(&history.bonuses);
-    calculate_resource_materialization(snapshot)
+    materialize_interval(snapshot, &facilities)
 }
 
 pub(super) fn calculate_resource_materialization(
     snapshot: ResourceAccrualSnapshot,
+) -> Result<ResourceMaterialization, String> {
+    materialize_interval(snapshot, &FacilityCache::default())
+}
+
+fn materialize_interval(
+    snapshot: ResourceAccrualSnapshot,
+    facilities: &FacilityCache,
 ) -> Result<ResourceMaterialization, String> {
     if !snapshot.elapsed_seconds.is_finite() || snapshot.elapsed_seconds < 0.0 {
         return Err("resource accrual elapsed time cannot be negative".to_string());
@@ -611,35 +667,23 @@ pub(super) fn calculate_resource_materialization(
         "base crystal income",
         BASE_CRYSTAL_PER_HOUR * base_multiplier,
     )?;
-    let [metal, crystal, deuterium, solar, fusion, satellites] = snapshot.percentages.factors();
+    let [metal, crystal, deuterium, ..] = snapshot.percentages.factors();
+    let output = facilities.output.get_or_init(|| snapshot.facility_output());
+    let [metal_mine, crystal_mine, synthesizer] = output.mines;
+    let speed = f64::from(snapshot.universe_speed);
     let mining =
         1.0 + (snapshot.active_excavators() * game_economy::EXCAVATOR_BONUS_PERCENT) as f64 / 100.0;
     let metal_rate = finite_nonnegative(
         "metal production",
-        game_economy::metal_production(snapshot.metal_mine, snapshot.universe_speed)
-            * metal
-            * mining
-            * production
-            * settings.metal
-            * bonuses.metal,
+        metal_mine * speed * metal * mining * production * settings.metal * bonuses.metal,
     )?;
     let crystal_rate = finite_nonnegative(
         "crystal production",
-        game_economy::crystal_production(snapshot.crystal_mine, snapshot.universe_speed)
-            * crystal
-            * mining
-            * production
-            * settings.crystal
-            * bonuses.crystal,
+        crystal_mine * speed * crystal * mining * production * settings.crystal * bonuses.crystal,
     )?;
     let deuterium_rate = finite_nonnegative(
         "deuterium production",
-        game_economy::deuterium_production(
-            snapshot.deuterium_synthesizer,
-            snapshot.max_temperature,
-            snapshot.universe_speed,
-        )
-        .max(0.0)
+        (synthesizer * speed).max(0.0)
             * deuterium
             * mining
             * production
@@ -647,31 +691,10 @@ pub(super) fn calculate_resource_materialization(
             * bonuses.deuterium,
     )?;
 
-    let solar_energy = finite_nonnegative(
-        "solar energy",
-        (game_economy::solar_plant_energy(snapshot.solar_plant) * solar
-            + game_economy::solar_satellite_energy_in_range(
-                snapshot.solar_satellites,
-                snapshot.min_temperature,
-                snapshot.max_temperature,
-            ) * satellites)
-            .max(0.0)
-            * bonuses.energy,
-    )?;
-    let fusion_energy = finite_nonnegative(
-        "fusion energy",
-        game_economy::fusion_reactor_energy(snapshot.fusion_reactor, snapshot.energy_technology)
-            * fusion
-            * bonuses.energy,
-    )?;
-    let fusion_fuel_rate = finite_nonnegative(
-        "fusion deuterium consumption",
-        game_economy::fusion_reactor_deuterium_consumption(snapshot.fusion_reactor) * fusion,
-    )?;
-    let energy_demand = finite_nonnegative(
-        "mine energy demand",
-        snapshot.mine_demand().into_iter().sum(),
-    )?;
+    let solar_energy = finite_nonnegative("solar energy", output.solar * bonuses.energy)?;
+    let fusion_energy = finite_nonnegative("fusion energy", output.fusion * bonuses.energy)?;
+    let fusion_fuel_rate = finite_nonnegative("fusion deuterium consumption", output.fuel)?;
+    let energy_demand = finite_nonnegative("mine energy demand", output.demand)?;
     let solar_factor = production_factor(solar_energy, energy_demand);
     let fusion_factor = production_factor(solar_energy + fusion_energy, energy_demand);
 
@@ -701,9 +724,15 @@ pub(super) fn calculate_resource_materialization(
     let fusion_hours = stocked_hours + empty_share * empty_hours;
     let solar_only_hours = (elapsed_hours - fusion_hours).max(0.0);
 
-    let metal_storage = game_economy::storage_capacity(snapshot.metal_storage);
-    let crystal_storage = game_economy::storage_capacity(snapshot.crystal_storage);
-    let deuterium_storage = game_economy::storage_capacity(snapshot.deuterium_tank);
+    let [metal_storage, crystal_storage, deuterium_storage] =
+        *facilities.capacities.get_or_init(|| {
+            [
+                snapshot.metal_storage,
+                snapshot.crystal_storage,
+                snapshot.deuterium_tank,
+            ]
+            .map(game_economy::storage_capacity)
+        });
 
     let weighted_production_hours = fusion_factor * fusion_hours + solar_factor * solar_only_hours;
     let metal = apply_capped_delta(
@@ -1834,6 +1863,64 @@ pub(super) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cached_facilities_match_fresh_intervals_across_speed_and_energy_changes() {
+        let snapshot = ResourceAccrualSnapshot {
+            elapsed_seconds: 5432.5,
+            universe_speed: 7,
+            metal_mine: 13,
+            crystal_mine: 11,
+            deuterium_synthesizer: 1,
+            metal_storage: 0,
+            solar_plant: 3,
+            solar_satellites: 2,
+            fusion_reactor: 7,
+            energy_technology: 5,
+            excavators: 6,
+            deuterium: 5,
+            deuterium_remainder: 0.125,
+            metal_remainder: 0.625,
+            ..accrual_snapshot()
+        };
+        let history = ProductionHistory {
+            changes: vec![RateChange {
+                rate: ProductionRate::UniverseSpeed,
+                at_seconds: 1700.0,
+                before: 3.0,
+                after: 7.0,
+            }],
+            bonuses: vec![TimedBonus {
+                effect: ModifierEffect::Energy,
+                bonus_percent: 50.0,
+                from_seconds: 500.0,
+                to_seconds: 3200.0,
+                active: false,
+            }],
+        };
+        let mut fresh = snapshot;
+        for (elapsed, speed, energy) in [
+            (500.0, 3, 1.0),
+            (1200.0, 3, 1.5),
+            (1500.0, 7, 1.5),
+            (2232.5, 7, 1.0),
+        ] {
+            fresh.elapsed_seconds = elapsed;
+            fresh.universe_speed = speed;
+            fresh.bonuses.energy = energy;
+            let interval = calculate_resource_materialization(fresh).unwrap();
+            assert_eq!(
+                interval.full_per_hour.metal,
+                game_economy::metal_production(fresh.metal_mine, speed) * 1.06
+            );
+            fresh = interval.settled;
+        }
+        // Include the zero-time projection, not just displayed integer stocks.
+        assert_eq!(
+            accrue(snapshot, &history).unwrap(),
+            calculate_resource_materialization(fresh).unwrap()
+        );
     }
 
     #[test]
