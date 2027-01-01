@@ -29,14 +29,26 @@ test('market offers align on desktop, reflow on mobile and retain trade and auct
       reloadView=noop, query=()=>new URLSearchParams(), playerPaths={select:noop}, crossfade=fn=>fn(), jsonBody=JSON.stringify,
       failure=(_,e)=>{throw e}, confirmAction=()=>true, withButtonLock=(_,fn)=>fn();
     const listings=[1,2].map(n=>({id:n, seller:{userId:n,username:n===1?'Mira':'LongPlayerNameWithoutSpaces12345'},
-      place:{},offered:{resource:'crystal',amount:1234567890},wanted:{resource:'metal',amount:23456},priceMilli:1020,expiresAt:2000000000}));
+      place:{galaxy:2,system:146,position:8},offered:{resource:'crystal',amount:1234567890},wanted:{resource:'metal',amount:23456},priceMilli:1020,expiresAt:2000000000}));
     window.auction={enabled:true,bid:100,close:2000000000};
     const api=async path=>path.endsWith('/me') ? {id:1}:path.includes('my-history') ? {transactions:[]}:path.includes('my-listings') ? {listings:[]}:{listings,total:2};
     const captureApi=async path=>({ok:true,value:window.auction}),send=async (path,body)=>{window.sent={path,body};window.auction.leading=true};
     ${tabs}
     ${read('src/client/social/shared.js')}
     ${read('src/client/social/market.js')}
-    formDialog=opts=>{window.trade=opts.fields};
+    const openDialog=dialog=>dialog.showModal();
+    const flightPlanner=(root,origin,planets,trade)=>{
+      window.plan=[origin.id,trade.place,trade.wanted,trade.ships];
+      root.innerHTML='<button type="button" id="use-plan">Use</button>';
+      $('#use-plan',root).onclick=()=>trade.use(origin,{large_cargo:4});
+    };
+    wireQuote=(form,target,order,ask)=>{window.quote=[ask,order()]};
+    formDialog=opts=>{
+      window.trade=opts.fields;
+      const form=document.createElement('form');
+      form.innerHTML=opts.fields;
+      opts.opened(form);
+    };
     document.body.innerHTML='<main></main>';
     window.redraw=()=>loadMarketplace($('main'));
     await window.redraw();
@@ -53,6 +65,11 @@ test('market offers align on desktop, reflow on mobile and retain trade and auct
       [...document.querySelectorAll('.offer-table td,.offer-table tbody th')].every(cell=>cell.scrollWidth<=cell.clientWidth+1)`), 'No overflow at '+width);
     assert.equal(await p.js(`getComputedStyle(document.querySelector('.offer-table td[data-label]'),'::before').content`),'"You get"');
   }
+  await p.click('[data-trade-plan="2"]');
+  assert.deepEqual(await p.js('window.plan'),[9,{galaxy:2,system:146,position:8},{resource:'metal',amount:23456},{}]);
+  await p.click('#use-plan');
+  assert.deepEqual(await p.js('window.quote'),['/api/marketplace/listings/2/quote',{planetId:9,ships:{small_cargo:0,large_cargo:4}}]);
+  assert.equal(await p.js('!!window.sent'),false);
   await p.click('[data-accept="2"]');
   assert.match(await p.js('window.trade'), /accept-from/);
   await p.click('#tab-auction');

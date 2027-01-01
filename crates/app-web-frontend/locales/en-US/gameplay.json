@@ -1,4 +1,12 @@
 {
+  "gameplay.simulator.use_trade": "Use ships for this trade",
+  "gameplay.galaxy.addresses": "Address book",
+  "gameplay.galaxy.save_address": "Save coordinates",
+  "gameplay.galaxy.note": "Notes",
+  "gameplay.galaxy.address_hint": "Saved in this browser for this player and universe. Save the coordinates again to refresh the snapshot.",
+  "gameplay.galaxy.address_empty": "No saved coordinates match. Select a position in the system map to save it.",
+  "gameplay.galaxy.address_error": "Could not access the address book. Check browser storage.",
+  "gameplay.galaxy.address_saved": "Coordinates saved.",
   "gameplay.simulator.flight_about": "Compare travel times, fuel and cargo space for stationed ships. Each speed is checked against current flight rules. No fleet is sent.",
   "gameplay.simulator.compare": "Compare speeds",
   "gameplay.simulator.route": "Flight comparison",

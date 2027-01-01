@@ -40,6 +40,7 @@
         [`cookie:${prefix}universus_daytime`, ['preference', 'shell.cookie.daytime']]
       ]),
       ['sessionStorage:universus.staff-view-tab', ['required', 'shell.cookie.staff']],
+      ['localStorage:universus.addresses', ['preference', 'gameplay.galaxy.addresses']],
       ['localStorage:universus.device-security', ['preference', 'account.device.title']],
       ['localStorage:universus.last-input', ['required', 'account.device.logout']],
       ['sessionStorage:universus.shop-return', ['required', 'page.shop']],
@@ -86,7 +87,7 @@
       snapshot = scanBrowserNames();
       onScan(snapshot);
       for (const item of snapshot.found) {
-        [item.type, item.purpose] = known.get(`${item.source}:${item.name}`) || ['other', 'shell.cookie.unknown'];
+        [item.type, item.purpose] = known.get(`${item.source}:${item.name.replace(/^universus\.addresses\.\d+\.\d+$/, 'universus.addresses')}`) || ['other', 'shell.cookie.unknown'];
       }
       render();
     }

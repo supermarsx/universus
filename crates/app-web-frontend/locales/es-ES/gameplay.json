@@ -1,4 +1,12 @@
 {
+  "gameplay.simulator.use_trade": "Usar naves en este intercambio",
+  "gameplay.galaxy.addresses": "Libreta de direcciones",
+  "gameplay.galaxy.save_address": "Guardar coordenadas",
+  "gameplay.galaxy.note": "Notas",
+  "gameplay.galaxy.address_hint": "Se guarda en este navegador para este jugador y universo. Vuelve a guardar las coordenadas para actualizar los datos.",
+  "gameplay.galaxy.address_empty": "No hay coincidencias. Selecciona una posición en el mapa del sistema para guardarla.",
+  "gameplay.galaxy.address_error": "No se puede acceder a la libreta. Comprueba el almacenamiento del navegador.",
+  "gameplay.galaxy.address_saved": "Coordenadas guardadas.",
   "gameplay.simulator.flight_about": "Compara tiempos de vuelo, combustible y espacio de carga de las naves estacionadas. Se aplican las reglas actuales a cada velocidad. No se envía ninguna flota.",
   "gameplay.simulator.compare": "Comparar velocidades",
   "gameplay.simulator.route": "Comparación de vuelos",

@@ -1,4 +1,12 @@
 {
+  "gameplay.simulator.use_trade": "Schiffe für diesen Handel übernehmen",
+  "gameplay.galaxy.addresses": "Adressbuch",
+  "gameplay.galaxy.save_address": "Koordinaten speichern",
+  "gameplay.galaxy.note": "Notizen",
+  "gameplay.galaxy.address_hint": "In diesem Browser für diesen Spieler und dieses Universum gespeichert. Speichere die Koordinaten erneut, um die Daten zu aktualisieren.",
+  "gameplay.galaxy.address_empty": "Keine passenden Einträge. Wähle eine Position auf der Systemkarte aus, um sie zu speichern.",
+  "gameplay.galaxy.address_error": "Kein Zugriff auf das Adressbuch. Prüfe den Browserspeicher.",
+  "gameplay.galaxy.address_saved": "Koordinaten gespeichert.",
   "gameplay.simulator.flight_about": "Vergleiche Flugzeiten, Treibstoff und Laderaum für stationierte Schiffe. Für jede Geschwindigkeit gelten die aktuellen Flugregeln. Es startet keine Flotte.",
   "gameplay.simulator.compare": "Geschwindigkeiten vergleichen",
   "gameplay.simulator.route": "Flugvergleich",

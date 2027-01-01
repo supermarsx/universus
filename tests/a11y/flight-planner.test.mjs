@@ -37,6 +37,13 @@ test('compare flights previews only, honors missions and stock, and handles part
     ${read('src/client/gameplay/simulator_flight.js')}
     const planets=[{name:'Home',id:1,galaxy:2,system:32,position:1,ships:{small_cargo:5,solar_satellite:250}},
       {name:'Iona',id:2,galaxy:3,system:40,position:4,ships:{large_cargo:70,salvager:1}}];
+    const amountOf = v=>String(v.amount), openDialog = dialog=>dialog.showModal();
+    ${read('src/client/social/market.js').slice(read('src/client/social/market.js').indexOf('  function tradePlanner('),read('src/client/social/market.js').indexOf('  function openAccept('))}
+    window.previewTrade=()=>{
+      document.body.replaceChildren();
+      tradePlanner({place:{galaxy:5,system:8,position:9},seller:{username:'X'},wanted:{resource:'crystal',amount:750}},
+        planets,planets[0],{small_cargo:2},(from,ships)=>window.copied=[from.id,ships]);
+    };
     flightPlanner(document.body,planets[0],planets);
     window.change=(name,value)=>{const field=q('[name="'+name+'"]');field.value=value;
       field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}))};
@@ -70,5 +77,20 @@ test('compare flights previews only, honors missions and stock, and handles part
   assert.equal(await js('calls[6].body.originPlanetId'),'2');
   assert.equal(await js('calls[6].body.cargo.metal'),0);
   assert.equal(await js('calls.every(call=>call.path==="/api/fleet/preview"&&!call.body.commandId)'),true);
+  await js('previewTrade()');
+  assert.equal(await js("q('#compare-small_cargo').value"),'2');
+  await js("change('origin',2)");
+  assert.equal(await js("q('#compare-salvager')"),null);
+  await tab.click('[data-compare-all]');
+  await submit();
+  await js('reply()');
+  assert.deepEqual(await js('calls.at(-1).body'),{
+    sourceKind:'planet',originPlanetId:'2',mission:'transport',targetKind:'planet',
+    targetGalaxy:5,targetSystem:8,targetPosition:9,ships:[{shipType:'largeCargo',count:70}],
+    cargo:{metal:0,crystal:750,deuterium:0},holdSeconds:0,speedPercent:100
+  });
+  await tab.click('#compare-flight > button.secondary');
+  assert.deepEqual(await js('copied'),[2,{large_cargo:70}]);
+  assert.ok(await js('calls.every(call=>call.path==="/api/fleet/preview")'));
   assert.deepEqual(tab.errors,[]);
 });

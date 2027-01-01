@@ -113,7 +113,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn storage_is_limited_to_the_inventory_and_device_security() {
+    fn storage_is_limited_to_inventory_device_security_and_saved_addresses() {
         for contract in ["dataset.pending", "escapeHtml", "safeAssetPath"] {
             assert!(
                 CLIENT_JS.contains(contract),
@@ -124,6 +124,12 @@ mod tests {
         // values, writes data or clears the player's storage.
         let inventory = include_str!("cookie_settings.js");
         let device = include_str!("account/device.js");
+        let addresses = include_str!("gameplay/addresses.js");
+        assert!(CLIENT_JS.contains(addresses));
+        assert!(!PUBLIC_JS.contains(addresses));
+        assert!(inventory.contains("universus.addresses"));
+        assert!(addresses.contains("'universus.addresses.' + universeId + '.' + userId"));
+        assert_eq!(addresses.matches("localStorage").count(), 3);
         assert!(CLIENT_JS.contains(device));
         assert!(!PUBLIC_JS.contains(device));
         for key in ["universus.device-security", "universus.last-input"] {
@@ -134,12 +140,13 @@ mod tests {
             assert!(!bundle
                 .replace(inventory, "")
                 .replace(device, "")
+                .replace(addresses, "")
                 .contains("localStorage"));
         }
         for forbidden in ["getItem", "setItem", "removeItem", ".clear(", "storage["] {
             assert!(!inventory.contains(forbidden), "{forbidden}");
         }
-        assert_eq!(inventory.matches("localStorage").count(), 4);
+        assert_eq!(inventory.matches("localStorage").count(), 5);
         let accesses: Vec<_> = inventory
             .lines()
             .map(str::trim)

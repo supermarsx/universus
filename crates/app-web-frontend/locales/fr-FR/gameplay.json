@@ -1,4 +1,12 @@
 {
+  "gameplay.simulator.use_trade": "Utiliser ces vaisseaux pour cet échange",
+  "gameplay.galaxy.addresses": "Carnet d’adresses",
+  "gameplay.galaxy.save_address": "Enregistrer les coordonnées",
+  "gameplay.galaxy.note": "Notes",
+  "gameplay.galaxy.address_hint": "Enregistré dans ce navigateur pour ce joueur et cet univers. Enregistrez à nouveau les coordonnées pour actualiser les données.",
+  "gameplay.galaxy.address_empty": "Aucun résultat. Sélectionnez une position sur la carte du système pour l’enregistrer.",
+  "gameplay.galaxy.address_error": "Impossible d’accéder au carnet. Vérifiez le stockage du navigateur.",
+  "gameplay.galaxy.address_saved": "Coordonnées enregistrées.",
   "gameplay.simulator.flight_about": "Comparez les temps de vol, le carburant et la capacité de fret des vaisseaux stationnés. Les règles actuelles s’appliquent à chaque vitesse. Aucune flotte ne part.",
   "gameplay.simulator.compare": "Comparer les vitesses",
   "gameplay.simulator.route": "Comparaison des vols",

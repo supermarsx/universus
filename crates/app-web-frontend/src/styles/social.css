@@ -484,6 +484,11 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 .offer-table :is(th, td):last-child { text-align: end; }
 .offer-table :is(button, .status-chip, .amount, .queue-time) { white-space: normal; max-width: 100%; }
 .offer-table .amount { font-weight: 600; }
+.offer-table [data-trade-plan] { display: flex; margin-inline-start: auto; gap: .25rem; font-size: .8125rem; }
+.trade-planner { width: min(60rem, 96vw); }
+.trade-planner .dialog-heading { position: sticky; inset-block-start: 0; background: var(--surface); z-index: 1; }
+.trade-planner .panel { padding-inline: .5rem; }
+.trade-planner .panel > button { margin: .4rem .5rem 0 0; }
 .offer-table small { display: block; font-weight: 400; }
 .offer-table small a { color: var(--muted); }
 .offer-table tbody tr:is(:hover, :focus-within) { background: color-mix(in srgb, var(--sun) 5%, transparent); }

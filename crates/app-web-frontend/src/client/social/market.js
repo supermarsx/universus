@@ -14,7 +14,7 @@
     const offers = listings.map(listing => {
       const own = String(listing.seller.userId) === String(me.id);
       const action = own ? `<span class="status-chip">${escapeHtml(t('social.market.yours'))}</span>`
-        : `<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${headers[5]}</button>`;
+        : `<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${headers[5]}</button>${tradePlannerButton(listing)}`;
       return `<tr data-listing="${escapeHtml(listing.id)}">
         <th scope="row">${playerLink(listing.seller.userId, listing.seller.username)}${listing.place ? `<small>${galaxyLink(listing.place)}</small>` : ''}</th>
         <td data-label="${headers[1]}">${amountOf(listing.offered)}</td>
@@ -139,6 +139,11 @@
         filters[event.target.name] = event.target.value; filters.page = 1; reload();
       });
       $$('[data-page]', root).forEach((button) => button.addEventListener('click', () => { filters.page = numeric(button.dataset.page); reload(); }));
+      $$('[data-trade-plan]', root).forEach(button => button.addEventListener('click', () => {
+        const listing = found.listings.find(item => String(item.id) === button.dataset.tradePlan);
+        tradePlanner(listing, planets, planet, {}, (from, ships) =>
+          openAccept(listing, planets, from, filters.acceptKeys, root, ships));
+      }));
       $$('[data-accept]', root).forEach((button) => button.addEventListener('click', () => openAccept(found.listings.find((listing) => String(listing.id) === button.dataset.accept), planets, planet, filters.acceptKeys, root)));
       wireDeeds(root, '[data-withdraw]', async (button) => {
         const sure = await confirmAction({ title: t('social.market.withdraw_title'), text: t('social.market.withdraw_text'), confirm: t('social.market.withdraw'), danger: true });
@@ -190,18 +195,60 @@
   }
 
   /** What the buyer gives, gets and pays for the way, before anything leaves. */
-  function openAccept(listing, planets, planet, keys, root) {
+  function tradePlannerButton(listing) {
+    if (!listing.place || !TRADE_GOODS.includes(listing.wanted.resource)) return '';
+    return `<button type="button" class="link-button compact-button" data-trade-plan="${escapeHtml(listing.id)}" aria-haspopup="dialog">${icon('nav-simulator')}${escapeHtml(t('page.simulator'))}</button>`;
+  }
+
+  // Reuse the flight simulator without leaving the offer or placing an order.
+  function tradePlanner(listing, planets, planet, ships, apply) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'wide-dialog trade-planner';
+    dialog.setAttribute('aria-labelledby', 'trade-plan-title');
+    dialog.innerHTML = `<div class="dialog-heading"><h2 id="trade-plan-title">${escapeHtml(t('page.simulator'))} · ${place(listing.place)}</h2>
+      <button type="button" class="tool" data-close aria-label="${escapeHtml(t('shell.close'))}">${icon('close')}</button></div>
+      <p>${escapeHtml(t('social.market.you_give'))} ${amountOf(listing.wanted)} · <bdi>${escapeHtml(listing.seller.username)}</bdi></p>
+      <div data-planner></div>`;
+    flightPlanner($('[data-planner]', dialog), planet, planets, {
+      place: listing.place, wanted: listing.wanted, ships,
+      use(from, selected) { dialog.close(); apply(from, selected); }
+    });
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    openDialog(dialog);
+  }
+
+  function openAccept(listing, planets, planet, keys, root, initialShips = null) {
     formDialog({
       title: t('social.market.accept_title'), submit: t('social.market.accept'),
-      fields: `<p><bdi>${escapeHtml(listing.seller.username)}</bdi> ${listing.place ? place(listing.place) : ''}</p><p>${tradeLine({ offered: listing.wanted, wanted: listing.offered })}</p><p>${escapeHtml(t('social.market.accept_text', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}</p>${planetChoice('accept-from', planets, planet)}<fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('accept', planet)}</fieldset><div data-quote aria-live="polite"></div>`,
-      opened: (form) => wireQuote(form, $('[data-quote]', form), () => {
-        const ships = shipsFrom(form.elements);
-        return ships.small_cargo + ships.large_cargo ? { planetId: numeric(form.elements.from.value), ships } : null;
-      }, `/api/marketplace/listings/${id(listing.id)}/quote`, (quote) => planFacts([
-        ['m-transport', t('social.market.pay_arrives'), escapeHtml(shortMoment(quote.paymentDelivery.arrivesAt))],
-        ['clock', t('social.market.goods_arrive'), escapeHtml(shortMoment(quote.goodsDelivery.arrivesAt))],
-        ['deuterium', t('social.market.fuel'), amountOf({ resource: 'deuterium', amount: quote.paymentDelivery.fuel })]
-      ])),
+      fields: `<p><bdi>${escapeHtml(listing.seller.username)}</bdi> ${listing.place ? place(listing.place) : ''}</p><p>${tradeLine({ offered: listing.wanted, wanted: listing.offered })}</p><p>${escapeHtml(t('social.market.accept_text', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}</p>${planetChoice('accept-from', planets, planet)}<fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('accept', planet)}${tradePlannerButton(listing)}</fieldset><div data-quote aria-live="polite"></div>`,
+      opened: (form) => {
+        function fill(from, ships) {
+          form.elements.from.value = from.id;
+          for (const key of ['small_cargo','large_cargo']) form.elements[key].value = ships[key] || '';
+          form.elements.from.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        $('[data-trade-plan]', form)?.addEventListener('click', () => {
+          const from = planets.find(item => String(item.id) === form.elements.from.value);
+          if (from) tradePlanner(listing, planets, from, shipsFrom(form.elements), fill);
+        });
+        form.elements.from.addEventListener('change', () => {
+          const from = planets.find(item => String(item.id) === form.elements.from.value);
+          if (!from) return;
+          for (const key of ['small_cargo','large_cargo']) {
+            $('#accept-' + key + '-hint', form).textContent = t('social.market.ships_here', { count: held(from, key) });
+          }
+        });
+        if (initialShips) fill(planet, initialShips);
+        wireQuote(form, $('[data-quote]', form), () => {
+          const ships = shipsFrom(form.elements);
+          return ships.small_cargo + ships.large_cargo ? { planetId: numeric(form.elements.from.value), ships } : null;
+        }, `/api/marketplace/listings/${id(listing.id)}/quote`, (quote) => planFacts([
+          ['m-transport', t('social.market.pay_arrives'), escapeHtml(shortMoment(quote.paymentDelivery.arrivesAt))],
+          ['clock', t('social.market.goods_arrive'), escapeHtml(shortMoment(quote.goodsDelivery.arrivesAt))],
+          ['deuterium', t('social.market.fuel'), amountOf({ resource: 'deuterium', amount: quote.paymentDelivery.fuel })]
+        ]));
+      },
       task: async (fields) => {
         const ships = shipsFrom(fields);
         if (!(ships.small_cargo + ships.large_cargo)) throw new Error(t('social.market.no_ships'));

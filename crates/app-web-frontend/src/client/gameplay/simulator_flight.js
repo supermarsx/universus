@@ -1,5 +1,5 @@
 // --- Compare travel at three speeds, without constructing a launch command. ---
-  function flightPlanner(root, planet, planets) {
+  function flightPlanner(root, planet, planets, trade = null) {
     const speeds = [50,80,100];
     const missions = ['transport','deploy','attack','espionage','harvest','colonize','destroy'];
     const cargoKeys = ['metal','crystal','deuterium'];
@@ -44,7 +44,7 @@
     function drawShips() {
       const current = origin();
       available = Object.fromEntries(presentUnits(current.ships).filter(([key])=>FLYING.includes(key)));
-      const keys = FLYING.filter(key=>available[key]);
+      const keys = FLYING.filter(key=>available[key] && (!trade || ['small_cargo','large_cargo'].includes(key)));
       $('[data-compare-ships]',form).innerHTML = keys.length ? keys.map(key=>`<li>${simulatorImage(key)}
           <label for="compare-${key}">${escapeHtml(unitName(key))}<small>${escapeHtml(t('gameplay.fleet.available',{amount:available[key]}))}</small></label>
           <input type="number" min="0" max="${available[key]}" step="1" inputmode="numeric" placeholder="0" id="compare-${key}" data-compare-unit="${key}"></li>`).join('')
@@ -55,6 +55,15 @@
       fields.galaxy.value = current.galaxy;
       fields.system.value = current.system;
       fields.position.value = '';
+      if (trade) {
+        for (const key of ['galaxy','system','position']) {
+          fields[key].value = trade.place[key];
+          fields[key].readOnly = true;
+        }
+        for (const key of cargoKeys) fields[key].readOnly = true;
+        fields[trade.wanted.resource].value = trade.wanted.amount;
+        if (current === planet) for (const input of units()) input.value = trade.ships[input.dataset.compareUnit] || '';
+      }
       invalidate();
     }
     function drawKinds() {
@@ -62,7 +71,7 @@
       const kinds = MISSIONS[mission].kinds;
       fields.kind.innerHTML = kinds.map(kind=>option(kind,placeKind(kind),kind===fields.kind.value)).join('');
       fields.kind.disabled = kinds.length===1;
-      fields.own.disabled = !['transport','deploy'].includes(mission) || planets.length<2;
+      fields.own.disabled = Boolean(trade) || !['transport','deploy'].includes(mission) || planets.length<2;
       if (fields.own.disabled) fields.own.value = '';
       invalidate();
     }
@@ -83,6 +92,10 @@
     $('[data-compare-none]',form).addEventListener('click',()=>quantities(false));
     form.addEventListener('input',invalidate);
     form.addEventListener('change',invalidate);
+    if (trade) {
+      fields.mission.value = 'transport';
+      fields.mission.disabled = true;
+    }
     drawShips();
     drawKinds();
 
@@ -99,11 +112,26 @@
         ${fact('free_cargo',t('gameplay.of',{amount:trip.freeCargo,total:trip.cargoCapacity}))}
         ${fact('distance',formatNumber(trip.distance))}</dl></section>`;
     }
+    const selectedShips = () => Object.fromEntries(units().filter(input=>Number(input.value)>0)
+      .map(input=>[input.dataset.compareUnit,Number(input.value)]));
+    if (trade) {
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'secondary';
+      use.textContent = t('gameplay.simulator.use_trade');
+      use.addEventListener('click', () => {
+        if (!form.reportValidity()) return;
+        const ships = selectedShips();
+        if (!Object.keys(ships).length) return feedback(form, t('social.market.no_ships'), true);
+        trade.use(origin(), ships);
+      });
+      form.append(use);
+    }
     form.addEventListener('submit',event=>{
       event.preventDefault();
       if (!form.reportValidity()) return;
       const mission = fields.mission.value;
-      const selected = Object.fromEntries(units().filter(input=>Number(input.value)>0).map(input=>[input.dataset.compareUnit,Number(input.value)]));
+      const selected = selectedShips();
       const problem = missingShips(mission,selected,available);
       if (problem) return feedback(form,problem,true);
       const request = {
