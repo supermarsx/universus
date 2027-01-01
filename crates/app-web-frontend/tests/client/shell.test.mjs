@@ -6,8 +6,61 @@ const source = readFileSync(new URL('../../src/client/shell.js', import.meta.url
 const noop = () => {};
 const projection = { energy: { net: 8, supply: 10 } };
 
+test('unchanged shell updates keep focused colony choices, but names, energy and pictures stay live', () => {
+  const first = { id: 1, name: 'Talos', icon: 'day' }, other = { id: 2, name: 'Mira' };
+  const colony = { current: first, list: [first, other] };
+  const nodes = new Map();
+  const node = selector => {
+    if (!nodes.has(selector)) nodes.set(selector, {});
+    return nodes.get(selector);
+  };
+  const draw = new Function('$', 'colony', 'document', 'globe', 'worldTip', 'energyMark', 'escapeHtml', 'coordinates',
+    source.slice(source.indexOf('    let popover;'), source.indexOf('    /** What there is of a resource')) + '\nreturn drawColonies;')(
+    node, colony, {}, p => p.icon, () => '', p => p.warn || '', String, p => String(p.id));
+  const choices = node('[data-colonies]');
+  const portrait = node('.colony-button [data-globe]');
+  let draws = 0, pictures = 0;
+  Object.defineProperty(choices, 'innerHTML', { set(html) { this.html = html; draws++; } });
+  Object.defineProperty(portrait, 'outerHTML', { set() { pictures++; } });
+  draw();
+  draw();
+  assert.deepEqual([draws, pictures], [1, 1]);
+  other.name = 'Atlas';
+  other.warn = 'shortage';
+  draw();
+  assert.match(choices.html, /Atlas.*shortage/);
+  assert.deepEqual([draws, pictures], [2, 1]);
+  first.icon = 'night';
+  draw();
+  assert.deepEqual([draws, pictures], [3, 2]);
+});
+
+test('navigation warms only the requested system, colony and leaderboard filters', () => {
+  const read = part => readFileSync(new URL('../../src/client/' + part, import.meta.url), 'utf8');
+  const shared = read('gameplay/shared.js'), visits = read('visits.js');
+  const list = [{id:1, galaxy:1, system:2},{id:4, galaxy:2, system:8}];
+  const needs = new Function('colony', 'id', 'numeric', [
+    shared.slice(shared.indexOf('  const parsePlace'), shared.indexOf('  const placeKey')),
+    read('social/leaderboard.js').split('\n').find(line => line.includes('const SCORE_KINDS')),
+    visits.slice(visits.indexOf('    function needsOf'), visits.indexOf('    function drawShell')),
+    'return needsOf;'
+  ].join('\n'))({ current: list[0], list }, String, Number);
+  const paths = (path, ...keys) => needs({ url: new URL(path, 'https://example.test'), entry: { needs: keys } });
+  const system = '/api/galaxy/{galaxy}/{system}';
+  assert.deepEqual(paths('/galaxy?at=2:146:8', system), ['/api/galaxy/2/146']);
+  assert.deepEqual(paths('/galaxy?galaxy=3&system=24', system), ['/api/galaxy/3/24']);
+  assert.deepEqual(paths('/galaxy', system), ['/api/galaxy/1/2']);
+  assert.deepEqual(paths('/buildings?planet=4', '/api/planets/{planet}/energy'), ['/api/planets/4/energy']);
+  const board = ['/api/leaderboard/players?category=total&page=1','/api/leaderboard/history?board=players'];
+  assert.deepEqual(paths('/leaderboard?board=alliances&category=research&page=3', ...board),
+    ['/api/leaderboard/alliances?category=research&page=3','/api/leaderboard/history?board=alliances']);
+  assert.deepEqual(paths('/leaderboard?board=global', ...board), ['/api/leaderboard/global?category=total&page=1']);
+  assert.deepEqual(paths('/leaderboard?board=../auth&category=no&page=1%26next=1', ...board), board);
+});
+
 async function refresh(planet, avatar, combatStyles, beforeIdentity, mail, visualStyles) {
   const calls = [];
+  const timers = [];
   let resource;
   const node = {
     dataset: {}, addEventListener: noop, setAttribute: noop,
@@ -17,10 +70,11 @@ async function refresh(planet, avatar, combatStyles, beforeIdentity, mail, visua
   const globals = {
     $: (selector, root) => selector === '.nav-unread' ? root.badge : selector.includes('[data-view="messages"]') ? null :
       selector === 'button[aria-controls="account-menu"]' ? profile : node,
-    $$: selector => selector.includes('/messages') && mail ? mail.links : [], window: { location: { search: '' }, setInterval: noop },
+    $$: selector => selector.includes('/messages') && mail ? mail.links : [],
+    window: { location: { search: '' }, setInterval: noop, setTimeout: fn => timers.push(fn) },
     document: { createElement: () => ({ append(label) { this.label = label; } }), documentElement: { dataset: {} }, addEventListener: noop, dispatchEvent: noop }, CustomEvent: class {},
     registerTip: (_, tip) => { resource = tip; }, resourceCard: (_, data) => data,
-    realtime: { on: callback => mail?.events.push(callback), onState: noop, start: noop }, meta: noop, logOut: noop,
+    realtime: { on: callback => { mail?.events.push(callback); return noop; }, onState: noop, start: noop }, meta: noop, logOut: noop,
     wirePopover: noop, signedOutHandlers: new Set(), t: String, numeric: Number,
     formatCompact: String, formatNumber: String, escapeHtml: String, STOCKS: [],
     shopArt: code => 'picture:' + code, icon: String,
@@ -41,7 +95,7 @@ async function refresh(planet, avatar, combatStyles, beforeIdentity, mail, visua
   shell.start();
   beforeIdentity?.(shell);
   await shell.refresh();
-  return { calls: calls.sort(), ...resource('darkMatter'), node: profile, shell, styles: globals.document.documentElement.dataset };
+  return { calls: calls.sort(), timers, ...resource('darkMatter'), node: profile, shell, styles: globals.document.documentElement.dataset };
 }
 
 test('the bar reads every stock, including a zero balance, without settling colonies again', async () => {
@@ -89,10 +143,15 @@ test('older gateways still supply production and the account balance separately'
 test('unread mail reaches both menus on boot, live delivery, and reading the inbox', async () => {
   const links = [0, 1].map(() => ({ append(badge) { this.badge = badge; } }));
   const mail = { links, count: 4, events: [] };
-  const { shell } = await refresh({id: 8}, null, null, null, mail);
+  const { shell, timers, calls } = await refresh({id: 8}, null, null, null, mail);
   assert.deepEqual(links.map(link => link.badge.textContent), ['4', '4']);
   mail.count = 140;
-  await Promise.all(mail.events.map(callback => callback({data:{eventType:'message.sent'}})));
+  for (const eventType of ['message.sent', 'message.edited']) {
+    mail.events.forEach(callback => callback({data:{eventType}}));
+  }
+  assert.equal(timers.length, 1);
+  await timers.shift()();
+  assert.equal(calls.filter(path => path === '/api/messages/unread-count').length, 2);
   assert.deepEqual(links.map(link => link.badge.textContent), ['99+', '99+']);
   mail.count = 0;
   await shell.messageCounts();

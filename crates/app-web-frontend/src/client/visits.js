@@ -446,9 +446,30 @@
     const canStay = () => isOn && !languageChanged && sameSession() && siteVersion === meta('site-version') && !$('.universe-shut');
 
     /** The first questions of a page, for the colony in use. */
-    function needsOf(entry) {
-      const planet = colony.current;
+    function needsOf({ entry, url }) {
+      const params = url.searchParams;
+      const planet = (params.has('planet') && colony.list.find(item => String(item.id) === params.get('planet'))) || colony.current;
       const values = planet ? { planet: id(planet.id), galaxy: numeric(planet.galaxy), system: numeric(planet.system) } : {};
+      // The requested board can differ from the route defaults. Never
+      // speculate on arbitrary URLs or pass user input through as a path.
+      if (url.pathname === '/galaxy' && entry.needs.includes('/api/galaxy/{galaxy}/{system}')) {
+        const target = parsePlace(params.get('at'));
+        const galaxy = target?.galaxy || Number(params.get('galaxy'));
+        const system = target?.system || Number(params.get('system'));
+        if ([galaxy, system].every(n => Number.isSafeInteger(n) && n > 0)) Object.assign(values, { galaxy, system });
+      }
+      if (url.pathname === '/leaderboard') {
+        const board = ['players', 'alliances', 'global'].includes(params.get('board')) ? params.get('board') : 'players';
+        const category = SCORE_KINDS.includes(params.get('category')) ? params.get('category') : 'total';
+        const page = params.get('page') || '1';
+        return entry.needs.filter(path => board !== 'global' || path !== '/api/leaderboard/history?board=players').map(path => {
+          if (path === '/api/leaderboard/history?board=players') return '/api/leaderboard/history?board=' + board;
+          if (path === '/api/leaderboard/players?category=total&page=1' && /^[1-9]\d{0,8}$/.test(page)) {
+            return `/api/leaderboard/${board}?category=${category}&page=${page}`;
+          }
+          return path;
+        });
+      }
       return entry.needs.map((path) => path.replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all)).filter((path) => !path.includes('{'));
     }
 
@@ -497,7 +518,7 @@
       shown = hereNow();
       const planet = url.searchParams.get('planet');
       if (planet) colony.set(planet);
-      answers.ahead(needsOf(entry));
+      answers.ahead(needsOf({ entry, url }));
       if (!looks.has(entry.skin)) await looks.want(entry.skin);
       if (mine !== round || signedOut) return;
       let drawn;
@@ -574,7 +595,7 @@
       const found = canStay() && pageOf(link.href);
       if (meta('staff-view') || !found || navigator.connection?.saveData || found.url.pathname === playerPaths.expand().pathname) return;
       pageHead.preload(found.entry.head);
-      const wanted = needsOf(found.entry).filter((path) => !answers.has(path));
+      const wanted = needsOf(found).filter((path) => !answers.has(path));
       const now = performance.now();
       aheadTimes = aheadTimes.filter((time) => now - time < 60000);
       if (!wanted.length || aheadTimes.length >= AHEAD_PER_MINUTE) return;

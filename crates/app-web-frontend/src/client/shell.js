@@ -101,17 +101,31 @@
     let bar;
     let snapshot = null;
     let refreshing = null;
+    let unreadRevision = 0;
     let popover;
+    let updatingList = false;
+    let shownGlobe, shownChoices;
 
     function drawColonies() {
       const switcher = $('#colony-switcher');
       const planet = colony.current;
-      $('[data-name]', switcher).textContent = planet ? planet.name : t('shell.colony.none');
-      $('[data-coordinates]', switcher).textContent = planet ? coordinates(planet) : '';
-      $('.colony-button [data-globe]', switcher).outerHTML = globe(planet);
+      const name = $('[data-name]', switcher);
+      const label = planet ? planet.name : t('shell.colony.none');
+      if (name.textContent !== label) name.textContent = label;
+      const location = $('[data-coordinates]', switcher);
+      const at = planet ? coordinates(planet) : '';
+      if (location.textContent !== at) location.textContent = at;
+      const portrait = globe(planet);
+      if (shownGlobe !== portrait) {
+        $('.colony-button [data-globe]', switcher).outerHTML = portrait;
+        shownGlobe = portrait;
+      }
       const choices = $('[data-colonies]', switcher);
+      const html = colony.list.map((item) => `<li><button type="button" class="colony-choice" data-colony="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}${worldTip(item)}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${coordinates(item)}</small>${energyMark(item)}</span></button></li>`).join('');
+      if (shownChoices === html) return;
       const focused = document.activeElement?.dataset?.colony;
-      choices.innerHTML = colony.list.map((item) => `<li><button type="button" class="colony-choice" data-colony="${escapeHtml(item.id)}"${item === planet ? ' aria-current="true"' : ''}${worldTip(item)}>${globe(item)}<span class="colony-text"><strong dir="auto">${escapeHtml(item.name)}</strong><small>${coordinates(item)}</small>${energyMark(item)}</span></button></li>`).join('');
+      choices.innerHTML = html;
+      shownChoices = html;
       if (focused) $$('[data-colony]', choices).find((button) => button.dataset.colony === focused)?.focus();
     }
 
@@ -185,12 +199,16 @@
     async function load() {
       // Amounts count on from now, so an old answer would be wrong here.
       const now = { fresh: true };
+      const unreadTurn = ++unreadRevision;
       captureApi('/api/notifications/unread-count', now).then((answer) => {
-        if (answer.ok) drawUnread(numeric(answer.value?.count ?? answer.value?.unreadCount ?? answer.value));
+        if (answer.ok && unreadTurn === unreadRevision) drawUnread(numeric(answer.value?.count ?? answer.value?.unreadCount ?? answer.value));
       });
       try {
         const planets = await api('/api/planets', now);
-        colony.update(planets);
+        // The initial selection emits a synchronous colony event. Wait until
+        // the energy outlooks are ready before drawing the selector once.
+        updatingList = true;
+        try { colony.update(planets); } finally { updatingList = false; }
         learnColonies(planets);
         drawColonies();
         const planet = colony.current;
@@ -338,6 +356,39 @@
       });
     }
 
+    // Coalesce only snapshot reads. Chat, alerts and other realtime listeners
+    // still receive every event immediately. A continuous stream cannot keep
+    // pushing the timer back, and a read started before the news cannot cover it.
+    function watchShellNews(syncMail) {
+      let timer = 0;
+      let mail = false;
+      let dirty = false;
+      let waiting = false;
+      let stopped = false;
+      const flush = async () => {
+        timer = 0;
+        if (mail) { mail = false; syncMail(); }
+        if (waiting || !dirty) return;
+        if (refreshing) {
+          waiting = true;
+          try { await refreshing; } finally { waiting = false; }
+        }
+        if (stopped) return;
+        dirty = false;
+        refresh();
+      };
+      const unsubscribe = realtime.on(event => {
+        dirty = true;
+        if (event.type === 'resync' || event.data?.eventType?.startsWith('message.')) mail = true;
+        if (!timer) timer = window.setTimeout(flush, 150);
+      });
+      signedOutHandlers.add(() => {
+        stopped = true;
+        window.clearTimeout(timer);
+        unsubscribe();
+      });
+    }
+
     function start() {
       bar = $('#resource-bar');
       $$('[data-popover]').forEach((button) => wirePopover(button));
@@ -378,19 +429,23 @@
       document.addEventListener('change', (event) => {
         if (event.target.matches('select[name="planetId"]')) colony.set(event.target.value);
       });
-      document.addEventListener('universus:colony', () => { drawColonies(); refresh(); });
+      $('#colony-switcher').addEventListener('error', event => {
+        if (event.target.matches?.('img')) shownGlobe = shownChoices = undefined;
+      }, true);
+      document.addEventListener('universus:colony', () => {
+        if (updatingList) return;
+        drawColonies();
+        refresh();
+      });
       realtime.onState(drawLink);
       $('#link-state').addEventListener('click', realtime.retryNow);
-      realtime.on(refresh);
       if (typeof watchAnnouncements === 'function' && !meta('staff-view')) watchAnnouncements();
       const hasMail = !meta('staff-view') && $$('a.nav-link[href="/messages"]').length;
       const syncMail = () => {
         if (hasMail && !$('#content [data-view="messages"]')) messageCounts();
       };
       syncMail();
-      realtime.on(event => {
-        if (event.type === 'resync' || event.data?.eventType?.startsWith('message.')) syncMail();
-      });
+      watchShellNews(syncMail);
       window.setInterval(drawResources, 1000);
       refreshTimer = window.setInterval(() => {
         if (document.visibilityState === 'visible') { refresh(); syncMail(); }

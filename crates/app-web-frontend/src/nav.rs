@@ -6,7 +6,7 @@
 
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::extract::{ConnectInfo, Extension, FromRequestParts, OriginalUri};
 use axum::http::request::Parts;
@@ -52,20 +52,23 @@ const RESOURCES: [(&str, &str); 5] = [
 ];
 
 /// Pages that belong in the navigation, in display order.
-fn nav_entries() -> Vec<&'static RouteEntry> {
-    let mut entries: Vec<&RouteEntry> = Vec::new();
-    for entry in pages::routes() {
-        // The .html duplicates and second addresses of a page are left out.
-        if entry.access == AccessLevel::Authenticated
-            && !entry.path.ends_with(".html")
-            && !entry.path.starts_with("/alliance/")
-            && (!entry.path.starts_with("/account/") || entry.path == "/account/settings")
-            && !entries.iter().any(|known| known.title == entry.title)
-        {
-            entries.push(entry);
+fn nav_entries() -> &'static [RouteEntry] {
+    static ENTRIES: LazyLock<Vec<RouteEntry>> = LazyLock::new(|| {
+        let mut entries: Vec<RouteEntry> = Vec::new();
+        for entry in pages::routes() {
+            // The .html duplicates and second addresses of a page are left out.
+            if entry.access == AccessLevel::Authenticated
+                && !entry.path.ends_with(".html")
+                && !entry.path.starts_with("/alliance/")
+                && (!entry.path.starts_with("/account/") || entry.path == "/account/settings")
+                && !entries.iter().any(|known| known.title == entry.title)
+            {
+                entries.push(*entry);
+            }
         }
-    }
-    entries
+        entries
+    });
+    &ENTRIES
 }
 
 fn is_current(entry: &RouteEntry, path: &str) -> bool {
@@ -84,7 +87,7 @@ fn is_current(entry: &RouteEntry, path: &str) -> bool {
 /// The link that is marked while a page is shown.
 pub(crate) fn current_link(path: &str) -> &'static str {
     nav_entries()
-        .into_iter()
+        .iter()
         .find(|entry| is_current(entry, path))
         .map_or("", |entry| entry.path)
 }
@@ -143,7 +146,7 @@ pub(crate) async fn navigation_handler(
     uri: OriginalUri,
 ) -> Json<Vec<NavigationItem>> {
     let items = nav_entries()
-        .into_iter()
+        .iter()
         .map(|entry| NavigationItem {
             active: uri.path() == entry.path,
             path: entry.path.to_string(),
@@ -300,8 +303,7 @@ impl Shell<'_> {
     pub(crate) fn render(&self) -> String {
         let locale = self.locale;
         let is_player_page = self.admin_links.is_none();
-        let rail = self.nav_html(true);
-        let menu = self.nav_html(false);
+        let (rail, menu, tabs) = self.nav_html();
         let resources = if is_player_page {
             self.resources_html()
         } else {
@@ -338,7 +340,7 @@ impl Shell<'_> {
             .render(after)
             .replace("@icon-close", &icon("close"))
             .replace("@icon-menu", &icon("menu"))
-            .replace("@tabs", &self.tab_bar_html())
+            .replace("@tabs", &tabs)
             .replace("@nav", &menu)
             .replace("@sidebar", self.sidebar)
             .replace(
@@ -383,74 +385,63 @@ impl Shell<'_> {
         .render()
     }
 
-    /// With `fold`, sections that are seldom needed are closed, so that the
-    /// rail fits a laptop screen without scrolling.
-    fn nav_html(&self, fold: bool) -> String {
+    /// Render each link once per request for the rail, menu and mobile tabs.
+    /// Only the route list is static. Localized labels and active state stay local.
+    fn nav_html(&self) -> (String, String, String) {
         if let Some(links) = &self.admin_links {
             let items: String = links
                 .iter()
                 .map(|(path, title)| nav_link(path, title, "dot", path == self.path))
                 .collect();
-            return format!(r#"<ul class="nav-group">{items}</ul>"#);
+            let menu = format!(r#"<ul class="nav-group">{items}</ul>"#);
+            return (menu.clone(), menu, String::new());
         }
-        let entries = nav_entries();
-        // One folded section is open: that of the page, or else the messages.
-        let here = entries
-            .iter()
-            .find(|entry| is_current(entry, self.path))
+        let mut tabs = String::new();
+        let mut selected = None;
+        let mut groups = [const { String::new() }; SECTIONS.len()];
+        for entry in nav_entries() {
+            let active = is_current(entry, self.path);
+            if active && selected.is_none() {
+                selected = Some(entry);
+            }
+            let title = if entry.path == "/players" {
+                self.locale.text("shell.my_profile")
+            } else {
+                self.locale.page_title(entry.path)
+            };
+            let link = nav_link(entry.path, title, nav_icon(entry.path), active);
+            if let Some(index) = SECTIONS
+                .iter()
+                .position(|(section, _)| entry.nav_section == Some(*section))
+            {
+                groups[index].push_str(&link);
+            }
+            if TAB_BAR.contains(&entry.path) {
+                tabs.push_str(&link);
+            }
+        }
+        let here = selected
             .and_then(|entry| entry.nav_section)
             .filter(|section| *section != "game")
             .unwrap_or("social");
-        SECTIONS
-            .iter()
-            .map(|(section, heading)| {
-                let items: String = entries
-                    .iter()
-                    .filter(|entry| entry.nav_section == Some(section))
-                    .map(|entry| {
-                        nav_link(
-                            entry.path,
-                            if entry.path == "/players" {
-                                self.locale.text("shell.my_profile")
-                            } else {
-                                self.locale.page_title(entry.path)
-                            },
-                            nav_icon(entry.path),
-                            is_current(entry, self.path),
-                        )
-                    })
-                    .collect();
-                let heading = escape(self.locale.text(heading));
-                if !fold || *section == "game" {
-                    return format!(
-                        r#"<p class="nav-heading">{heading}</p><ul class="nav-group">{items}</ul>"#
-                    );
-                }
-                let open = if *section == here { " open" } else { "" };
-                format!(
-                    r#"<details class="nav-fold"{open}><summary class="nav-heading">{heading}{icon}</summary><ul class="nav-group">{items}</ul></details>"#,
-                    icon = icon("chevron")
-                )
-            })
-            .collect()
-    }
-
-    fn tab_bar_html(&self) -> String {
-        if self.admin_links.is_some() {
-            return String::new();
+        let mut rail = String::new();
+        let mut menu = String::new();
+        let chevron = icon("chevron");
+        for ((section, heading), items) in SECTIONS.into_iter().zip(groups) {
+            let heading = escape(self.locale.text(heading));
+            let list = format!(r#"<ul class="nav-group">{items}</ul>"#);
+            let expanded = format!(r#"<p class="nav-heading">{heading}</p>{list}"#);
+            menu.push_str(&expanded);
+            if section == "game" {
+                rail.push_str(&expanded);
+            } else {
+                let open = if section == here { " open" } else { "" };
+                rail.push_str(&format!(
+                    r#"<details class="nav-fold"{open}><summary class="nav-heading">{heading}{chevron}</summary>{list}</details>"#
+                ));
+            }
         }
-        nav_entries()
-            .into_iter()
-            .filter(|entry| TAB_BAR.contains(&entry.path))
-            .map(|entry| {
-                nav_link(
-                    entry.path,
-                    self.locale.page_title(entry.path),
-                    nav_icon(entry.path),
-                    is_current(entry, self.path),
-                )
-            })
-            .collect()
+        (rail, menu, tabs)
     }
 
     fn resources_html(&self) -> String {
@@ -743,7 +734,7 @@ mod tests {
     fn a_second_address_marks_its_page_as_current() {
         let current = |path: &str| {
             nav_entries()
-                .into_iter()
+                .iter()
                 .filter(|entry| is_current(entry, path))
                 .map(|entry| entry.path)
                 .collect::<Vec<_>>()
@@ -775,6 +766,12 @@ mod tests {
             script: "site.js",
         }
         .render();
+        assert_eq!(
+            html.matches(r#"href="/overview" class="nav-link active" aria-current="page""#)
+                .count(),
+            3,
+            "rail, menu and mobile tabs must agree"
+        );
         assert!(html.contains("&lt;i&gt;@body{{shell.menu}}"));
         assert!(html.contains("<p>@username</p>"));
         assert!(!html.contains("<i>"));
