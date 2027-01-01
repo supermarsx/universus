@@ -399,7 +399,7 @@ async fn side_by_side(world: &World, kill_after: Option<Duration>) {
 }
 
 /// Everything that a player can own, lose or be told, without the numbers and
-/// times that depend on when a row was written.
+/// times that depend on when a row was written or random colony attributes.
 async fn outcome(world: &World) -> Vec<String> {
     let mut lines = Vec::new();
     for (name, sql) in [
@@ -456,10 +456,26 @@ async fn outcome(world: &World) -> Vec<String> {
         ),
     ] {
         let rows = world.client.query(sql, &[]).await.unwrap();
-        lines.extend(
-            rows.iter()
-                .map(|row| format!("{name} {}", row.get::<_, serde_json::Value>(0))),
-        );
+        let mut planet_names = BTreeSet::new();
+        for row in rows {
+            let mut value: serde_json::Value = row.get(0);
+            if name == "planet" {
+                let owner = value["user_id"].as_i64().unwrap();
+                let label = value["name"].as_str().unwrap().trim();
+                assert!((3..=30).contains(&label.chars().count()), "{label:?}");
+                assert!(
+                    planet_names.insert((owner, label.to_ascii_lowercase())),
+                    "player {owner} has duplicate planet name {label:?}"
+                );
+                // Only these initially vacant slots can be colonized. Each
+                // replay draws fresh names on arrival, after the world copy.
+                // Keep comparing the names of all pre-existing planets.
+                if FREE_PLACES.iter().any(|&slot| value["position"] == slot) {
+                    value["name"] = "New colony".into();
+                }
+            }
+            lines.push(format!("{name} {value}"));
+        }
     }
     lines
 }
