@@ -32,6 +32,7 @@ use crate::shards;
 #[derive(Clone, Copy)]
 pub struct JobContext<'a> {
     pub database: &'a Database,
+    pub queues: Option<&'a queues::QueueWorker>,
     pub shard_id: &'a str,
     /// Payload of the scheduled task, for its result.
     pub payload: &'a serde_json::Value,

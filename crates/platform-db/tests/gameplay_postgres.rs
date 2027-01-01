@@ -1142,6 +1142,109 @@ async fn pass_time(client: &Client, table: &str, seconds: f64) {
 }
 
 #[tokio::test]
+async fn gameplay_queue_deadline_tracks_each_kind_and_deferred_retries() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "Deadline").await;
+    let other = rich_player(&db, &client, "DeadlineTwo").await;
+    assert_eq!(database.gameplay_queue_deadline().await.unwrap(), None);
+    let start = std::time::Instant::now();
+    player.build(&database, "metal_mine", 1, 40).await.unwrap();
+    other.build(&database, "metal_mine", 1, 80).await.unwrap();
+    player
+        .order(&database, Unit::RocketLauncher, 2, 240)
+        .await
+        .unwrap();
+    database
+        .gameplay_enqueue_research(&player.building("energy_technology", 1, 160))
+        .await
+        .unwrap();
+    let check = |delay: Option<std::time::Duration>, expected| {
+        let seconds = delay.unwrap().as_secs() as i64;
+        assert!(
+            left_of(expected, start.elapsed()).contains(&seconds),
+            "expected {expected}s less elapsed time, got {seconds}s"
+        );
+    };
+    check(database.gameplay_queue_deadline().await.unwrap(), 40);
+    // A retry can let a later order of the same kind finish first.
+    client
+        .execute(
+            "UPDATE construction_queue SET next_attempt_at=now()+interval '200 seconds'
+                    WHERE planet_id=$1",
+            &[&player.planet_id],
+        )
+        .await
+        .unwrap();
+    check(database.gameplay_queue_deadline().await.unwrap(), 80);
+    client
+        .execute(
+            "UPDATE construction_queue SET paused_at=now() WHERE planet_id=$1",
+            &[&other.planet_id],
+        )
+        .await
+        .unwrap();
+    // Only the first unit is due at 120s. The whole batch takes 240s.
+    check(database.gameplay_queue_deadline().await.unwrap(), 120);
+    client
+        .batch_execute("UPDATE shipyard_queue SET paused_at=now()")
+        .await
+        .unwrap();
+    check(database.gameplay_queue_deadline().await.unwrap(), 160);
+    client
+        .batch_execute("UPDATE research_queue SET paused_at=now()")
+        .await
+        .unwrap();
+    check(database.gameplay_queue_deadline().await.unwrap(), 200);
+    client
+        .batch_execute("UPDATE universes SET state='maintenance', maintenance_started_at=now()")
+        .await
+        .unwrap();
+    assert_eq!(database.gameplay_queue_deadline().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn gameplay_queue_deadline_keeps_regular_checks_for_recovery_and_overdue_orders() {
+    let db = TestDatabase::create().await;
+    let client = db.client().await;
+    let database = db.database();
+    let player = rich_player(&db, &client, "RecoveryClock").await;
+    set_setting(&client, "buildings.max_queue_size", "3").await;
+    player.build(&database, "metal_mine", 1, 600).await.unwrap();
+    player.build(&database, "metal_mine", 2, 600).await.unwrap();
+    let immediate = Some(std::time::Duration::ZERO);
+    assert_eq!(database.gameplay_queue_deadline().await.unwrap(), immediate);
+    client
+        .batch_execute("UPDATE construction_queue SET paused_at=now() WHERE status='waiting'")
+        .await
+        .unwrap();
+    assert!(
+        database
+            .gameplay_queue_deadline()
+            .await
+            .unwrap()
+            .unwrap()
+            .as_secs()
+            > 0
+    );
+    for update in [
+        "UPDATE construction_queue SET start_time=now()-interval '2 seconds',
+         end_time=now()-interval '1 second' WHERE status='queued'",
+        "UPDATE construction_queue SET status='processing',processing_started_at=now() WHERE status='queued'",
+        "UPDATE construction_queue SET status='failed',refund_state='owed' WHERE status='processing'",
+    ] {
+        client.batch_execute(update).await.unwrap();
+        assert_eq!(database.gameplay_queue_deadline().await.unwrap(), immediate);
+    }
+    client
+        .batch_execute("UPDATE construction_queue SET refund_state='paid' WHERE status='failed'")
+        .await
+        .unwrap();
+    assert_eq!(database.gameplay_queue_deadline().await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn precise_checks_are_opt_in_scoped_and_settle_each_order_once() {
     let db = TestDatabase::create().await;
     let client = db.client().await;

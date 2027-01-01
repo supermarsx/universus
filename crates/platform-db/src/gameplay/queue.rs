@@ -21,7 +21,7 @@
 //! completion and cancellation exclude each other.
 
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use futures_util::stream::{self, StreamExt};
 use tokio_postgres::error::SqlState;
@@ -73,6 +73,17 @@ const SHIPYARD_SOURCE: &str = "shipyard_queue q
 const RESEARCH_SOURCE: &str = "research_queue q
      LEFT JOIN moons m ON FALSE
      JOIN planets p ON p.id = q.planet_id";
+
+/// Shared by the deadline probe and the regular worker pass.
+const RECOVERY: &str = "
+    SELECT EXISTS (SELECT FROM construction_queue WHERE status='processing')
+        OR EXISTS (SELECT FROM research_queue WHERE status='processing')
+        OR EXISTS (SELECT FROM shipyard_queue WHERE status='processing') AS legacy,
+           EXISTS (SELECT FROM construction_queue WHERE status='waiting' AND paused_at IS NULL)
+        OR EXISTS (SELECT FROM shipyard_queue WHERE status='waiting' AND paused_at IS NULL) AS waiting,
+           EXISTS (SELECT FROM construction_queue WHERE refund_state='owed')
+        OR EXISTS (SELECT FROM research_queue WHERE refund_state='owed')
+        OR EXISTS (SELECT FROM shipyard_queue WHERE refund_state='owed') AS owed";
 
 /// The columns of a source that [`OrderKey::from_row`] reads.
 const ORDER_KEY: &str = "q.id, p.id AS planet_id, m.id AS moon_id,
@@ -269,6 +280,49 @@ impl Database {
         Ok(result)
     }
 
+    /// Delay until the next eligible order across this shard, using the
+    /// database clock. Overdue work and pending regular-pass housekeeping
+    /// keep the worker polling, even if there is no timed order to settle.
+    pub async fn gameplay_queue_deadline(&self) -> DbResult<Option<Duration>> {
+        static DEADLINE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            let queues = GameplayCompletionKind::ALL.map(|kind| {
+                let source = kind.source();
+                let due = kind.due_at();
+                // Use the same partial (due, id) indexes as settlement. Only
+                // when the first row is deferred can another row overtake it,
+                // and then only rows due before that retry need checking.
+                let eligible = "q.status = 'queued' AND q.paused_at IS NULL
+                                AND NOT universe_is_held(p.universe_id)";
+                format!(
+                    "(SELECT CASE WHEN head.retry > head.due THEN LEAST(head.retry, (
+                         SELECT MIN(GREATEST({due}, q.next_attempt_at))
+                         FROM {source} WHERE {eligible} AND {due} < head.retry
+                     )) ELSE head.due::TIMESTAMPTZ END AS deadline
+                     FROM (
+                         SELECT {due} AS due, q.next_attempt_at AS retry
+                         FROM {source} WHERE {eligible}
+                         ORDER BY {due}, q.id LIMIT 1
+                     ) AS head)"
+                )
+            });
+            format!(
+                "SELECT CASE WHEN legacy OR waiting OR owed THEN 0::BIGINT ELSE (
+                     SELECT (EXTRACT(EPOCH FROM (MIN(deadline) - clock_timestamp())) * 1000000)::BIGINT
+                     FROM ({}) AS deadlines
+                 ) END FROM ({RECOVERY}) AS recovery",
+                queues.join(" UNION ALL ")
+            )
+        });
+        let client = self.pool.get().await.map_err(|error| error.to_string())?;
+        let row = client
+            .query_one(DEADLINE.as_str(), &[])
+            .await
+            .map_err(|error| describe_db_error(&error))?;
+        Ok(row
+            .get::<_, Option<i64>>(0)
+            .map(|micros| Duration::from_micros(micros.max(0) as u64)))
+    }
+
     /// One policy snapshot per game-loop job. Missing settings keep the
     /// standard cadence, including during a rolling upgrade.
     pub async fn precise_queue_intervals(&self) -> DbResult<Vec<(i64, u64)>> {
@@ -346,15 +400,6 @@ impl Database {
         // A regular idle tick used to issue three UPDATEs and run recovery
         // joins even on empty queues. Probe the partial indexes alongside the
         // due reads. Never reuse a negative result on another tick.
-        const RECOVERY: &str = "
-            SELECT EXISTS (SELECT FROM construction_queue WHERE status='processing')
-                OR EXISTS (SELECT FROM research_queue WHERE status='processing')
-                OR EXISTS (SELECT FROM shipyard_queue WHERE status='processing') AS legacy,
-                   EXISTS (SELECT FROM construction_queue WHERE status='waiting' AND paused_at IS NULL)
-                OR EXISTS (SELECT FROM shipyard_queue WHERE status='waiting' AND paused_at IS NULL) AS waiting,
-                   EXISTS (SELECT FROM construction_queue WHERE refund_state='owed')
-                OR EXISTS (SELECT FROM research_queue WHERE refund_state='owed')
-                OR EXISTS (SELECT FROM shipyard_queue WHERE refund_state='owed') AS owed";
         let mut waiting = false;
         let mut owed = false;
         let initial = {

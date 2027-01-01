@@ -39,9 +39,17 @@ Keep a signed-in tab open on HTTPS. Alerts use the live game connection. Closing
 
 ## Queue timing
 
-In **Settings → Gameplay**, **High-precision queue checks** (`gameplay.precise_queue_timing`) is off by default. The standard interval is 250 ms. When enabled, choose 10–250 ms (`gameplay.queue_interval_ms`, default 25 ms) for building, research and shipyard checks. Each universe can inherit or override either setting independently. A 10 ms interval targets 100 checks per second, compared with 4 at 250 ms. Each full pass restarts the shorter checks. For example, 100 ms schedules two additional checks in each 250 ms window for about 12 checks per second including the full passes. Check database load before enabling it broadly. These intervals are targets, so load can delay processing. Order durations and costs are unchanged.
+In **Settings → Gameplay**, **High-precision queue checks** (`gameplay.precise_queue_timing`) is off by default. The standard interval is 250 ms. When enabled, choose 10–250 ms (`gameplay.queue_interval_ms`, default 25 ms) for building, research and shipyard checks. Each universe can inherit or override either setting independently. A 10 ms interval targets 100 checks per second, compared with 4 at 250 ms. During active polling each full pass restarts the shorter checks. For example, 100 ms schedules two additional checks in each 250 ms window for about 12 checks per second including the full passes. Check database load before enabling it broadly. These intervals are targets, so load can delay processing. Order durations and costs are unchanged.
 
-Set the global default or pin one universe to either value. Resetting that universe restores inheritance. Temporary events cannot change this setting.
+Set the global default or pin one universe to a value. Resetting that universe restores inheritance. Temporary events cannot change these settings.
+
+### Queue wakeups and live updates
+
+Each long-running scheduler with the orders job enabled keeps one extra PostgreSQL connection per shard. The realtime gateway also keeps one extra connection per shard. Allow for these sessions in the database connection budget. Use direct PostgreSQL connections or session pooling for `LISTEN`.
+
+The order worker reuses its scheduling buffers across claims. It reads deadlines against the database clock and can skip empty checks for up to one second. A committed queue change wakes it sooner. Active checks respect the timing settings above. Pending recovery work keeps regular checks running. If the listener disconnects, the worker falls back to timed checks and reconnects automatically.
+
+The realtime gateway batches wakeups for up to 50 ms and continues reading its journal on the configured timer. A notification carries no player data. The journal cursor and normal access checks still determine which changes reach each socket.
 
 ## Temporary universe rules
 

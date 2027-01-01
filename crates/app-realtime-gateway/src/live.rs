@@ -66,6 +66,7 @@ pub(crate) async fn read_journal(
     queue_capacity: usize,
 ) {
     let database = shard.database();
+    let mut changes = database.watch_live_journal();
     let mut cursor = None::<LiveCursor>;
     let mut failing = false;
     loop {
@@ -104,7 +105,21 @@ pub(crate) async fn read_journal(
                 }
             }
         }
-        tokio::time::sleep(interval).await;
+        // A notification arriving during a cursor read remains pending.
+        // On overload batch at most one read per 50 ms, respecting shorter
+        // test intervals. Fall back to the existing timer on listener loss.
+        if failing || changes.has_changed().is_err() {
+            tokio::time::sleep(interval).await;
+        } else {
+            let since = Instant::now();
+            tokio::select! {
+                _ = tokio::time::sleep(interval) => {},
+                _ = changes.changed() => {
+                    tokio::time::sleep_until(since + interval.min(Duration::from_millis(50))).await;
+                    changes.borrow_and_update();
+                }
+            }
+        }
     }
 }
 
