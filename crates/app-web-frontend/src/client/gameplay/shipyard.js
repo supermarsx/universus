@@ -49,9 +49,14 @@
     </section>`;
   }
 
-  function cargoSummary(key, stats) {
-    if (!['small_cargo', 'large_cargo'].includes(key) || stats.cargo == null) return '';
-    return `<div class="cargo-capacity"><dt>${statLabel('cargo', 'spec.cargo')}</dt><dd>${statNumber(stats.cargo)}</dd></div>`;
+  function unitSummary(key, stats) {
+    const cargo = key === 'small_cargo' || key === 'large_cargo';
+    return combatFields.map(([field, name]) => {
+      if (cargo && field === 'attack') {
+        return `<div class="cargo-capacity"><dt>${statLabel('cargo', 'spec.cargo')}</dt><dd>${stats.cargo == null ? '—' : statNumber(stats.cargo)}</dd></div>`;
+      }
+      return `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(stats[field])}</dd></div>`;
+    }).join('');
   }
 
   function unitProduction(key, planet, count, quantity = 1) {
@@ -250,8 +255,7 @@
         const output = unitProduction(card.dataset.card, option.crawlerProgression ? option : planet, count);
         const data = { option, options, held: view.held, output };
         unitDetails.set(card, data);
-        $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
-          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${cargoSummary(card.dataset.card, option.stats)}${option.crawlerProgression ? '' : output}</dl>`);
+        $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${unitSummary(card.dataset.card, option.stats)}${option.crawlerProgression ? '' : output}</dl>`);
         if (option.crawlerProgression?.length && output) {
           const payment = $('.order-pay', card);
           if (payment) payment.insertAdjacentHTML('beforeend', output);

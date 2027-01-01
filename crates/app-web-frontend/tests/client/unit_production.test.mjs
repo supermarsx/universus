@@ -8,15 +8,20 @@ const render = new Function('icon','t','escapeHtml','formatNumber','tipText',
   source.slice(source.indexOf('function unitProduction'), source.indexOf('async function loadUnits')) + '\nreturn unitProduction;'
 )(String,String,String,String,() => '');
 
-test('cargo ship cards show the per-ship capacity supplied for Details', () => {
-  const cargo = new Function('statLabel', 'statNumber',
-    source.slice(source.indexOf('function cargoSummary'), source.indexOf('function unitProduction')) + 'return cargoSummary;'
+test('cargo capacity replaces attack in the three card stats only for cargo ships', () => {
+  const details = readFileSync(new URL('../../src/client/gameplay/details.js', import.meta.url), 'utf8');
+  const summary = new Function('statLabel', 'statNumber',
+    details.slice(details.indexOf('const combatFields'), details.indexOf('const statIcons')) +
+    source.slice(source.indexOf('function unitSummary'), source.indexOf('function unitProduction')) + 'return unitSummary;'
   )((field, key) => key, value => value.toLocaleString('en-US'));
+  const stats = { cargo: 37500, attack: 5, shield: 10, structure: 12000 };
   for (const key of ['small_cargo', 'large_cargo']) {
-    assert.match(cargo(key, {cargo: 37500}), /<dt>spec.cargo<\/dt><dd>37,500<\/dd>/);
-    assert.equal(cargo(key, {}), '');
+    const html = summary(key, stats);
+    assert.deepEqual(html.match(/spec\.\w+/g), ['spec.cargo', 'spec.shield', 'spec.integrity']);
+    assert.match(html, /<dd>37,500<\/dd>/);
+    assert.doesNotMatch(summary(key, {...stats, cargo: null}), /spec.attack/);
   }
-  assert.equal(cargo('light_fighter', {cargo: 50}), '');
+  assert.deepEqual(summary('light_fighter', stats).match(/spec\.\w+/g), ['spec.attack', 'spec.shield', 'spec.integrity']);
 });
 
 test('planet-specific output is shown only for the corresponding unit', () => {
