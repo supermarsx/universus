@@ -132,18 +132,28 @@
     /** What there is of a resource now, and how full its storage is. */
     const stockNow = (name) => ({ ...storageState(snapshot.outlook, name), rate: numeric(snapshot.projection.productionPerHour?.[name]) });
 
-    function drawResources() {
+    // Only storage changes with the clock. Rates, energy and Dark Matter
+    // come from the server and change when we receive a new snapshot.
+    function drawResources(fresh = false) {
       if (!snapshot) return;
       STOCKS.forEach((name) => {
         const cell = $(`[data-resource="${name}"]`, bar);
-        const stock = stockNow(name);
-        const { rate, isFull, isNear } = stock;
-        write(cell, Math.floor(stock.amount), isFull ? t('shell.resource.full') : t('shell.resource.rate', { rate: `${rate < 0 ? '−' : '+'}${formatCompact(Math.abs(rate))}` }));
+        const stock = storageState(snapshot.outlook, name);
+        const { isFull, isNear } = stock;
+        let note = null;
+        if (fresh || cell.classList.contains('is-full') !== isFull) {
+          const rate = numeric(snapshot.projection.productionPerHour?.[name]);
+          note = isFull ? t('shell.resource.full') : t('shell.resource.rate', { rate: `${rate < 0 ? '−' : '+'}${formatCompact(Math.abs(rate))}` });
+        }
+        write(cell, Math.floor(stock.amount), note);
         cell.classList.toggle('is-full', isFull);
         cell.classList.toggle('is-near', isNear);
-        $('progress', cell).value = Math.min(100, stock.percent);
+        const progress = $('progress', cell);
+        const percent = Math.min(100, stock.percent);
+        if (progress.value !== percent) progress.value = percent;
         drawStore($('[data-store]', cell), stock);
       });
+      if (!fresh) return;
       const energy = snapshot.projection.energy || {};
       const energyCell = $('[data-resource="energy"]', bar);
       const short = shortageOf(snapshot.projection);
@@ -156,7 +166,8 @@
 
     /** What missing energy costs, as a link to the ways out. It has the tooltip then, in place of the button. */
     function drawShortage(cell, short) {
-      $('.resource-more', cell).hidden = Boolean(short);
+      const more = $('.resource-more', cell);
+      if (more.hidden !== Boolean(short)) more.hidden = Boolean(short);
       const note = $('[data-rate]', cell);
       const words = short ? t('forecast.short.bar', { percent: 100 - short.percent }) : '';
       if ((note.dataset.short || '') === words) return;
@@ -178,16 +189,23 @@
       node.innerHTML = html;
     }
 
+    const shownAmounts = new WeakMap();
     function write(cell, amount, note) {
       const strong = $('[data-amount]', cell);
-      if (strong.dataset.shown !== String(amount)) {
-        strong.dataset.shown = String(amount);
+      if (shownAmounts.get(strong) !== amount) {
         // Ten digits and more do not fit; the tooltip of the cell has them all.
         strong.classList.toggle('is-long', Math.abs(amount) >= 1e9);
-        strong.innerHTML = `<span class="full-amount">${formatNumber(amount)}</span><span class="short-amount">${formatCompact(amount)}</span>`;
+        if (!strong.firstElementChild) strong.innerHTML = '<span class="full-amount"></span><span class="short-amount"></span>';
+        const full = formatNumber(amount);
+        const compact = formatCompact(amount);
+        if (strong.firstElementChild.textContent !== full) strong.firstElementChild.textContent = full;
+        if (strong.lastElementChild.textContent !== compact) strong.lastElementChild.textContent = compact;
+        shownAmounts.set(strong, amount);
       }
-      const small = $('[data-rate]', cell);
-      if (note !== null && small.textContent !== note) small.textContent = note;
+      if (note !== null) {
+        const small = $('[data-rate]', cell);
+        if (small.textContent !== note) small.textContent = note;
+      }
     }
 
     /** Asks for the current state. Calls that overlap share one answer. */
@@ -221,7 +239,7 @@
           ]);
           if (!planet.resources) { learnColony(planet, projection); drawColonies(); }
           snapshot = { planet, projection, outlook: outlooks.get(String(planet.id)), darkMatter };
-          drawResources();
+          drawResources(true);
           drawForecasts();
         }
         bar.classList.remove('is-stale');

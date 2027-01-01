@@ -64,6 +64,7 @@ async function refresh(planet, avatar, combatStyles, beforeIdentity, mail, visua
   let resource;
   const node = {
     dataset: {}, addEventListener: noop, setAttribute: noop,
+    firstElementChild: {}, lastElementChild: {},
     classList: { toggle: noop, remove: noop, contains: () => false, add: assert.fail }
   };
   const profile = {};
