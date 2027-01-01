@@ -62,3 +62,42 @@ test('phone resources collapse in place, footer moves once and returns on deskto
   assert.ok(await p.until("$('.player-bottom > .site-footer') === footer"));
   assert.equal(await p.js("document.querySelectorAll('.site-footer').length"), 1);
 });
+
+test('phone sky stays dark when the compositor treats luminance masks as alpha', async t => {
+  const b = await browser();
+  t.after(() => b.close());
+  const p = await b.tab();
+  await p.device({ 'prefers-color-scheme': 'light' });
+  await p.size(390, 844, true);
+  await p.js(`(() => {
+    document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)} +
+      'html::before, body::before, body::after { mask-mode: alpha !important; }';
+    document.documentElement.dataset.motion = 'full';
+    document.body.className = 'app';
+    document.body.style.minHeight = '2400px';
+  })()`);
+  for (const [width, height] of [[390,844],[844,390]]) {
+    await p.size(width,height,true);
+    await p.js('scrollTo(0,420)');
+    await p.js('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+    const { data } = await p.cdp('Page.captureScreenshot', { format: 'png' });
+    const [mean, spread] = await p.js(`(async () => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob('${data}'), c=>c.charCodeAt(0))], {type:'image/png'}));
+      const ctx = new OffscreenCanvas(image.width,image.height).getContext('2d');
+      ctx.drawImage(image,0,0);
+      const pixels = ctx.getImageData(0,0,image.width,image.height).data;
+      let total = 0, min = 255, max = 0;
+      for (let i=0; i<pixels.length; i+=4) {
+        const y = (pixels[i]+pixels[i+1]+pixels[i+2])/3;
+        total += y;
+        min = Math.min(min,y);
+        max = Math.max(max,y);
+      }
+      return [total*4/pixels.length,max-min];
+    })()`);
+    t.diagnostic(`Sky at ${width}px, average brightness ${mean.toFixed(1)}/255`);
+    assert.ok(mean < 65, `sky at ${width}px has average brightness ${mean}/255`);
+    assert.ok(spread > 40, `stars should still be visible at ${width}px`);
+  }
+});

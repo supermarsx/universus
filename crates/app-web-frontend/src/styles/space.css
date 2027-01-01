@@ -72,10 +72,28 @@ body.app main .page-head[data-head="quiet"] h1:dir(rtl) { background: linear-gra
   @media (min-width: 125rem), (min-width: 62rem) and (min-resolution: 1.5dppx) {
     body.app::after { mask-image: url(static:space-stars-2880.webp), url(static:space-stars-warm-2880.webp); }
   }
-  @media (max-width: 47.9rem) and (orientation: portrait) {
-    html:has(> body.app)::before { mask-image: url(static:space-veil-960.webp); }
-    body.app::before { mask-image: url(static:space-nebula-960.webp); }
-    body.app::after { mask-image: url(static:space-stars-960.webp), url(static:space-stars-warm-960.webp); }
+  /* Some mobile compositors read the opaque greyscale masks as alpha.
+     Draw the maps directly on phones. Screen leaves black pixels clear,
+     even when the image has not loaded or a layer is moving. */
+  @media (max-width: 48rem), (max-height: 32rem) and (orientation: landscape), (pointer: coarse) {
+    html:has(> body.app)::before, body.app::before, body.app::after {
+      mask-image: none;
+      background: black 50% 0 / cover no-repeat;
+      mix-blend-mode: screen;
+    }
+    /* Keep diffuse light behind the stars faint, particularly in landscape. */
+    html:has(> body.app)::before {
+      background-image: url(static:space-veil-960.webp);
+      opacity: calc(.14 * var(--space) * var(--space-strength, 1));
+    }
+    body.app::before {
+      background-image: url(static:space-nebula-960.webp);
+      opacity: calc(.2 * var(--space) * var(--space-strength, 1));
+    }
+    body.app::after {
+      background-image: url(static:space-stars-960.webp), url(static:space-stars-warm-960.webp);
+      background-blend-mode: screen;
+    }
   }
 }
 
