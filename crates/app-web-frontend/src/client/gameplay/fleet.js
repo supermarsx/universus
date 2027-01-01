@@ -211,7 +211,7 @@
     const key = node => {
       if (node.nodeType !== 1) return node.nodeName;
       const { fleet, joint, ship, pick, recall, together, details, jointInvite, jointJoin, jointDecline } = node.dataset;
-      const identity = node.id || fleet || joint || ship || pick || recall || together || details || jointInvite || jointJoin || jointDecline;
+      const identity = node.id || node.dataset.stationed || fleet || joint || ship || pick || recall || together || details || jointInvite || jointJoin || jointDecline;
       return [node.tagName, node.classList[0], identity, Object.keys(node.dataset).find(key => ['details', 'recall', 'together', 'jointInvite', 'jointJoin', 'jointDecline'].includes(key)), node.matches('[data-player-events]'),
         node.matches('.ship-tile') ? $('input', node).dataset.ship : '',
         node.matches('.panel') ? $('h2', node)?.textContent : ''].join(':');
@@ -312,6 +312,7 @@
       const targets = places.map((item) => `<option value="${placeKey(item)}|${item.kind}" dir="auto">${escapeHtml(item.name)} ${place(item)}${item.kind === 'moon' ? ` · ${escapeHtml(placeKind('moon'))}` : ''}</option>`).join('');
       const number = (name, label, value, extra = '') => `<div class="field"><label for="fleet-${name}">${escapeHtml(label)}</label><input id="fleet-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${escapeHtml(value)}" ${extra}></div>`;
       root.innerHTML = `
+        <div id="fleet-stationed"></div>
         <div id="fleet-movements">${movementPanels(movements)}</div>
         <form method="post" id="fleet-form" class="fleet-layout" novalidate>
           <div class="fleet-steps">
@@ -452,6 +453,39 @@
       state.timer = window.setTimeout(drawPlan, 250);
     };
 
+    // Keep launch controls independent of the optional shipyard stats read.
+    // A moon and its planet share research and the same in-flight request.
+    const specs = new Map();
+    function drawStationed(from, present) {
+      const panel = $('#fleet-stationed', root);
+      const render = options => {
+        if (!root.isConnected || root._fleet !== state || origin() !== from) return;
+        const byKey = new Map(options.map(option => [ruleKey(option.shipType), option]));
+        patchFlightBoard(panel, defenceInventory(present, byKey, from));
+        for (const button of $$('[data-thing]', panel)) {
+          const option = byKey.get(button.dataset.thing.slice(2));
+          if (option?.stats) unitDetails.set(button.closest('li'), { option, options, held: body => body.ships });
+        }
+      };
+      if (!present.size) return render([]);
+      const key = from.planetId;
+      let entry = specs.get(key);
+      if (!entry || (!entry.pending && performance.now() >= entry.expires)) {
+        entry = { options: entry?.options || [] };
+        specs.set(key, entry);
+        entry.pending = api(`/api/shipyard/${id(key)}/build-options?locked=true`).then(options => {
+          entry.options = options;
+          entry.expires = performance.now() + 30000;
+          entry.pending = null;
+          const latest = entry.latest;
+          entry.latest = null;
+          latest?.(options);
+        }).catch(() => specs.delete(key));
+      }
+      render(entry.options);
+      if (entry.pending) entry.latest = render;
+    }
+
     /** The ships of the chosen place. Entered numbers stay. */
     state.drawCounts = () => {
       const from = origin();
@@ -460,6 +494,7 @@
       if (state.suggests) Object.entries(shipsToStart(missionOf(), Object.fromEntries(present))).forEach(([key, count]) => typed.set(key, count));
       const grid = $('#ship-grid', form);
       fleetHeading(from, state.fleets);
+      drawStationed(from, present);
       const shown = FLYING.filter((key) => present.has(key));
       patchFlightBoard(grid, shown.map((key) => `<li class="ship-tile"><span class="order-icon">${icon(`u-${key}`)}</span><label for="ship-${key}">${escapeHtml(unitName(key))}</label><button type="button" class="link-button" data-all="${key}" aria-label="${escapeHtml(t('gameplay.fleet.all_named', { name: unitName(key), amount: present.get(key) }))}">${escapeHtml(t('gameplay.fleet.available', { amount: present.get(key) }))}</button><input id="ship-${key}" data-ship="${key}" type="number" inputmode="numeric" min="0" max="${present.get(key)}" step="1" placeholder="0" value="${escapeHtml(typed.get(key) ?? '')}"></li>`).join(''));
       $('#no-ships', form).hidden = shown.length > 0;

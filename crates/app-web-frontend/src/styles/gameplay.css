@@ -946,6 +946,8 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .defence-inventory strong, .defence-inventory dd { font-variant-numeric: tabular-nums; color: var(--ice); }
 .defence-inventory .unit-summary { margin: 0; padding-bottom: 0; border-bottom: 0; grid-template-columns: 1fr; }
 .defence-inventory .unit-summary > div { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+#fleet-stationed .unit-summary { grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); column-gap: 1.4rem; }
+#fleet-stationed .panel-heading { flex-wrap: wrap; overflow-wrap: anywhere; }
 .defence-inventory .unit-summary dd { margin: 0; }
 .unit-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4rem; border-block: 1px solid var(--line); padding-block: .45rem; }
 .unit-summary dt { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }

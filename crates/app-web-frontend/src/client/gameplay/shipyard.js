@@ -15,32 +15,37 @@
       ${meta('staff-view') ? '' : `<button type="button" class="link-button" data-dismiss="always">${escapeHtml(t('forecast.build.always'))}</button>`}</div></aside>`
   });
 
-  function defenceInventory(held, options) {
-    const keys = DEFENCES.filter(key => held.get(key) > 0);
+  function defenceInventory(held, options, from) {
+    const types = from ? [...FLYING, 'solar_satellite', 'excavator'] : DEFENCES;
+    const keys = types.filter(key => held.get(key) > 0);
     const count = keys.reduce((n, key) => n + held.get(key), 0);
-    const metrics = keys.length ? [...combatFields, ['hull', 'spec.hp']] : [];
+    const metrics = keys.length && options.size ? [...combatFields, ['hull', 'spec.hp']] : [];
+    if (from && metrics.length) metrics.push(['cargo', 'spec.cargo']);
     const amount = value => Number.isFinite(value) ? statNumber(value) : '–';
     const rows = keys.map(key => {
       const quantity = held.get(key);
       const option = options.get(key);
-      const breakdown = metrics.map(([field, label]) => {
+      const breakdown = metrics.filter(([field]) => field !== 'cargo' || FLYING.includes(key)).map(([field, label]) => {
         const base = option?.baseStats?.[field];
         const current = option?.stats?.[field];
         return [t('gameplay.' + label), `${amount(base)} → ${amount(current)} × ${formatNumber(quantity)} = ${amount(current * quantity)}`];
       });
-      const tip = tipCard({ title: unitName(key), portrait: key, rows: breakdown,
+      const tip = !breakdown.length ? '' : tipCard({ title: unitName(key), portrait: key, rows: breakdown,
         text: t('gameplay.spec.base') + ' → ' + t('gameplay.spec.current') + ' × ' + t('gameplay.spec.owned') });
-      return `<li><button type="button" class="thing-link" data-thing="u-${key}" aria-haspopup="dialog"${tip}>${queuePortrait({ shipType: key })}<span>${escapeHtml(unitName(key))}</span><strong>${formatNumber(quantity)}</strong></button></li>`;
+      return `<li data-stationed="${key}"><button type="button" class="thing-link" data-thing="u-${key}" aria-haspopup="dialog"${tip}>${queuePortrait({ shipType: key })}<span>${escapeHtml(unitName(key))}</span><strong>${formatNumber(quantity)}</strong></button></li>`;
     });
     const totals = metrics.map(([field, name]) => {
-      const parts = keys.map(key => held.get(key) * options.get(key)?.stats?.[field]);
+      const contributors = field === 'cargo' ? keys.filter(key => FLYING.includes(key)) : keys;
+      const parts = contributors.map(key => held.get(key) * options.get(key)?.stats?.[field]);
       const total = parts.reduce((n, value) => n + value, 0);
-      const tip = tipCard({ title: t('gameplay.' + name), rows: keys.map((key, index) => [unitName(key), amount(parts[index])]) });
+      const tip = tipCard({ title: t('gameplay.' + name), rows: contributors.map((key, index) => [unitName(key), amount(parts[index])]) });
       return `<div tabindex="0"${tip}><dt>${statLabel(field, name)}</dt><dd>${amount(total)}</dd></div>`;
     });
+    const title = from ? t('gameplay.overview.stationed') : t('gameplay.shipyard.installed');
+    const location = from ? ` · <bdi>${escapeHtml(from.name)}</bdi> ${escapeHtml(place(from))}` : '';
     return `<section class="panel defence-inventory">
-      <div class="panel-heading"><h2>${escapeHtml(t('gameplay.shipyard.installed'))}</h2><span class="count-badge">${formatNumber(count)}</span></div>
-      ${keys.length ? `<ul>${rows.join('')}</ul><dl class="unit-summary">${totals.join('')}</dl>` : emptyState(t('gameplay.shipyard.no_defences'))}
+      <div class="panel-heading"><h2>${escapeHtml(title)}${location}</h2><span class="count-badge">${formatNumber(count)}</span></div>
+      ${keys.length ? `<ul>${rows.join('')}</ul><dl class="unit-summary">${totals.join('')}</dl>` : emptyState(from ? t('gameplay.fleet.no_ships') : t('gameplay.shipyard.no_defences'))}
     </section>`;
   }
 
