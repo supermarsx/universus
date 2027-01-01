@@ -30,6 +30,21 @@
       ['heavy_laser', 'heavy_idle'], ['ion_cannon', 'ion_idle'], ['plasma_turret', 'plasma_idle']
     ]);
 
+    // Positions use the same 3:2 crop as the ship portraits.
+    function shipOverlay(key) {
+      let parts;
+      if (key === 'recycler') {
+        parts = `<path d="M-4 -1 1 -2 4 0 2 2 -3 1Z M-1 0 1 1 2 0Z" fill-rule="evenodd"/>
+          <path d="M-3 -2 2 -2 3 1 -1 2 -2 0Z"/>
+          <path d="M-3 -1 3 -1 3 0 0 0 0 2 -2 1Z"/>
+          <path d="M-2 -2 2 -1 1 1 -1 2Z"/>
+          <path d="M-1 -3 1 -3 1 2 -1 3Z"/>`;
+      } else if (key === 'bomber') {
+        parts = '<g><path d="M-1 -12 0 0 1 -12 0 -7Z"/><path d="M-1 -4 -2 -2 -1 3 0 4 1 3 2 -2 1 -4Z"/><path d="M-1.6 1H1.6"/></g>'.repeat(3);
+      } else return '';
+      return `<svg class="ship-particles" aria-hidden="true" focusable="false" viewBox="0 0 128 85" preserveAspectRatio="xMidYMid slice">${parts}</svg>`;
+    }
+
     function groundOf(key, place) {
       if (key === 'space_dock') return 'ground_orbit';
       if (ON_MOONS.includes(key) || place?.isMoon) return 'ground_moon';
@@ -110,7 +125,7 @@
         const emission = idle || key === 'small_shield_dome' || key === 'large_shield_dome'
           ? '<span aria-hidden="true" class="emission"></span>' : '';
         const timing = paired ? ` data-portrait-light="${light === 'night' ? 'night' : 'day'}"` : '';
-        return `<span class="art" data-art="${key}"${timing}${catalogue ? ' data-catalogue' : ''}>${image(paired ? variant(key, light) : key, size, lazy)}${emission}${catalogue ? '<span class="wait-ways" data-storage-way hidden></span>' : ''}${destination ? `<a class="facility-link" href="${escapeHtml(destination.href)}" aria-label="${escapeHtml(destination.label)}" title="${escapeHtml(destination.label)}"><span aria-hidden="true">&#8599;</span></a>` : ''}${idle && forms.has(idle) ? `<span class="rest-frame">${image(idle, size, lazy)}</span>` : ''}</span>`;
+        return `<span class="art" data-art="${key}"${timing}${catalogue ? ' data-catalogue' : ''}>${image(paired ? variant(key, light) : key, size, lazy)}${emission}${shipOverlay(key)}${catalogue ? '<span class="wait-ways" data-storage-way hidden></span>' : ''}${destination ? `<a class="facility-link" href="${escapeHtml(destination.href)}" aria-label="${escapeHtml(destination.label)}" title="${escapeHtml(destination.label)}"><span aria-hidden="true">&#8599;</span></a>` : ''}${idle && forms.has(idle) ? `<span class="rest-frame">${image(idle, size, lazy)}</span>` : ''}</span>`;
       }
       const name = form === 's' ? `${key}-${stageOf(level)}-${light}` : `${key}-${light}`;
       return `<span class="art art-ground">${image(`${groundOf(key, place)}-${light}`, size, lazy)}${image(name, size, lazy)}</span>`;

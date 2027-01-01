@@ -127,8 +127,8 @@
   --discharge:
     radial-gradient(ellipse var(--flash, 4% 5%) at var(--muzzle), var(--hot) 9%, var(--flare) 30%, transparent),
     radial-gradient(ellipse 8% 1.1% at var(--muzzle), var(--hot), transparent),
-    linear-gradient(to var(--corner, top left), transparent calc(50% - 2.4px),
-      var(--flare) calc(50% - .8px), var(--hot) 50%, var(--flare) calc(50% + .8px), transparent calc(50% + 2.4px))
+    linear-gradient(to var(--corner, top left), transparent calc(50% - var(--beam-width, 2.4px)),
+      var(--flare) calc(50% - var(--beam-core, .8px)), var(--hot) 50%, var(--flare) calc(50% + var(--beam-core, .8px)), transparent calc(50% + var(--beam-width, 2.4px)))
       var(--left) var(--top) / calc(var(--run) * 1%) calc(var(--rise) * 1%) no-repeat;
   background: var(--discharge), var(--hull-shade, none), var(--catalogue-sky, none);
   animation: var(--volley) var(--interval) linear var(--offset) infinite;
@@ -149,17 +149,48 @@
   --munition: var(--fx-arc-6); --volley: deck-salvo; --interval: 8.2s; --offset: -6.9s;
 }
 .art[data-art="battlecruiser"] {
-  --gun-x: 3.2; --gun-y: 57; --step-x: 1.1; --step-y: 9.5; --height: 1.6;
-  --munition: var(--fx-fire-2); --volley: wing-burst; --interval: 6.7s; --offset: -2.2s;
+  --gun-x: 3.2; --gun-y: 57; --step-x: 12.5; --step-y: -5.2; --height: 1.6; --step-height: 5.2;
+  --munition: var(--fx-fire-2); --volley: deck-salvo; --interval: 6.7s; --offset: -2.2s;
+}
+/* The paired rails fire together from three stations along the forks. */
+:root[data-motion="full"] .art[data-art="battlecruiser"]::after {
+  --lower: calc(var(--my) + 9.5);
+  --discharge:
+    radial-gradient(ellipse 4% 5% at var(--muzzle), var(--hot), var(--flare) 30%, transparent),
+    radial-gradient(ellipse 4% 5% at calc(var(--mx) * 1%) calc(var(--lower) * 1%), var(--hot), var(--flare) 30%, transparent),
+    var(--rail) var(--left) var(--top) / calc(var(--run) * 1%) calc(var(--rise) * 1%) no-repeat,
+    var(--rail) var(--left) calc(100% * var(--lower) / (100 - var(--rise))) / calc(var(--run) * 1%) calc(var(--rise) * 1%) no-repeat;
+  --rail: linear-gradient(to top left, transparent calc(50% - 2.8px), var(--flare) calc(50% - 1px),
+    var(--hot) 50%, var(--flare) calc(50% + 1px), transparent calc(50% + 2.8px));
 }
 .art[data-art="destroyer"] {
-  --gun-x: 4.5; --gun-y: 49; --height: 1.5; --flash: 9% 12%;
-  --munition: var(--fx-arc-3); --volley: spinal-cannon; --interval: 8.8s; --offset: -1.5s;
+  --gun-x: 4.5; --gun-y: 49; --height: 1.5; --flash: 12% 16%;
+  --munition: var(--fx-arc-3); --volley: destroyer-discharge; --interval: 8.8s; --offset: -1.5s;
 }
 .art[data-art="battleship"] {
+  --flash: 7% 9%; --beam-width: 4.6px; --beam-core: 1.7px;
   --gun-x: 16; --gun-y: 44.3; --step-x: 15; --step-y: -13.2;
   --height: 3.9; --step-height: 8; --up: 1; --corner: bottom left;
   --munition: var(--fx-fire-8); --volley: deck-salvo; --interval: 9.3s; --offset: -.4s;
+}
+/* The main bore is almost at the edge. Light the barrel and armour
+   behind it while the white core blooms beyond the frame. */
+:root[data-motion="full"] .art[data-art="destroyer"]::after {
+  --discharge:
+    radial-gradient(ellipse 9% 2.8% at 0% 50%, var(--hot) 48%, var(--flare) 63%, transparent),
+    radial-gradient(ellipse 10% 1.5% at var(--muzzle), var(--hot) 35%, transparent),
+    radial-gradient(ellipse 1.2% 20% at var(--muzzle), var(--hot), transparent),
+    radial-gradient(ellipse var(--flash) at var(--muzzle), var(--hot) 18%, var(--flare) 41%, transparent),
+    radial-gradient(ellipse 31% 9% at 2% 48%, var(--flare), transparent),
+    radial-gradient(ellipse 28% 34% at 5% 49%, color-mix(in srgb, var(--flare) 48%, transparent), transparent);
+}
+@keyframes destroyer-discharge {
+  0%, 19%, 48%, 100% { --shot-power: 0; }
+  29% { --shot-power: .12; }
+  33% { --shot-power: .48; }
+  33.6%, 35% { --shot-power: 1; }
+  38% { --shot-power: .78; }
+  42% { --shot-power: .19; }
 }
 /* Perspective offsets the aft turret from the line of the two forward guns. */
 :root[data-motion="full"] .art[data-art="battleship"]::after {
@@ -206,27 +237,76 @@
   37% { --shot-power: .83; --shot-reach: 1; }
   39% { --shot-power: .25; --shot-reach: 1; }
 }
+/* Scrap enters from the left and recedes between the two collection arms.
+   Only the small fragments move. No per-frame work on the ship image. */
+.art > .ship-particles { display: none; }
+:root[data-motion="full"] .art[data-effects-ready] > .ship-particles {
+  display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+  overflow: hidden; pointer-events: none;
+}
+.art[data-art="recycler"] > .ship-particles > path {
+  fill: color-mix(in srgb, var(--fx-arc-9) 42%, black); stroke: var(--fx-core-1); stroke-width: .35;
+  stroke-dasharray: 6 3 2 2;
+  animation: salvage-intake 5.8s linear infinite;
+  --entry: 66px; --spin: 265deg; --size: .85;
+}
+.art[data-art="recycler"] > .ship-particles > path:nth-child(2) {
+  fill: color-mix(in srgb, var(--fx-fire-11) 55%, black); --entry: 43px; --spin: -145deg; --size: .7; animation-delay: -1.3s;
+}
+.art[data-art="recycler"] > .ship-particles > path:nth-child(3) {
+  --entry: 71px; --spin: -320deg; --size: 1.1; animation-delay: -3.4s;
+}
+.art[data-art="recycler"] > .ship-particles > path:nth-child(4) {
+  --entry: 52px; --size: .55; animation-delay: -4.7s;
+}
+.art[data-art="recycler"] > .ship-particles > path:nth-child(5) {
+  --entry: 57px; --spin: -220deg; --size: .6; animation-delay: -2.1s;
+}
+@keyframes salvage-intake {
+  0% { transform: translate(-4px, var(--entry)) rotate(0deg) scale(var(--size)); opacity: 0; }
+  20%, 55% { opacity: .7; }
+  65% { transform: translate(17px, calc(26px + var(--entry) * .43)) rotate(calc(var(--spin) * .55)) scale(calc(var(--size) * .85)); opacity: .95; }
+  93% { opacity: .45; }
+  100% { transform: translate(40px, 42px) rotate(var(--spin)) scale(.27); opacity: 0; }
+}
+
+/* Three staggered drops with dark casings, burning fuses and hot exhaust. */
 .art[data-art="bomber"] {
-  --munition: var(--fx-fire-8); --volley: bomb-release; --interval: 8.6s; --offset: -1.3s;
+  --munition: var(--fx-fire-2); --volley: bomb-release; --interval: 8.6s; --offset: -1.3s;
+  --fuse: var(--fleet-beam, var(--munition));
 }
 :root[data-motion="full"] .art[data-art="bomber"]::after {
-  --fall: calc(var(--shot-reach) * var(--shot-reach));
-  --round: var(--hot) 20%, var(--flare) 46%, transparent;
-  --trail: color-mix(in srgb, var(--flare) 44%, transparent);
-  --discharge:
-    radial-gradient(ellipse 3% 1.6% at 44% 65%, var(--flare), transparent),
-    radial-gradient(ellipse 1.2% 2.8% at calc(42% - 12% * var(--shot-reach)) calc(64% + 47% * var(--fall)), var(--round)),
-    radial-gradient(ellipse 1.1% 2.5% at calc(44% - 9% * var(--shot-reach)) calc(63% + 40% * var(--fall)), var(--round)),
-    radial-gradient(ellipse 1% 2.2% at calc(46% - 7% * var(--shot-reach)) calc(63% + 32% * var(--fall)), var(--round)),
-    radial-gradient(ellipse .7% 6% at calc(43% - 12% * var(--shot-reach)) calc(61% + 47% * var(--fall)), var(--trail), transparent),
-    radial-gradient(ellipse .6% 5% at calc(45% - 9% * var(--shot-reach)) calc(60% + 40% * var(--fall)), var(--trail), transparent),
-    radial-gradient(ellipse .5% 4% at calc(47% - 7% * var(--shot-reach)) calc(60% + 32% * var(--fall)), var(--trail), transparent);
+  --discharge: radial-gradient(ellipse 4% 1.4% at 44% 64%, var(--hot), transparent),
+    radial-gradient(ellipse 11% 6% at 44% 64%, var(--flare), transparent);
+}
+.art[data-art="bomber"] > .ship-particles > g {
+  --rack: 53px; --drop: 35px; --tilt: 23deg;
+  animation: falling-charge var(--interval) linear var(--offset) infinite;
+}
+.art[data-art="bomber"] > .ship-particles > g:nth-child(2) {
+  --rack: 57px; --drop: 47px; --tilt: 14deg; animation-delay: calc(var(--offset) + .21s);
+}
+.art[data-art="bomber"] > .ship-particles > g:nth-child(3) {
+  --rack: 61px; --drop: 58px; --tilt: 5deg; animation-delay: calc(var(--offset) + .42s);
+}
+.art[data-art="bomber"] .ship-particles path:first-child {
+  fill: var(--fuse); filter: drop-shadow(0 0 1.2px var(--fuse));
+}
+.art[data-art="bomber"] .ship-particles path:nth-child(2) {
+  fill: var(--fx-laser-shadow); stroke: var(--fuse); stroke-width: .45;
+}
+.art[data-art="bomber"] .ship-particles path:last-child {
+  stroke: white; stroke-width: .8; filter: drop-shadow(0 0 1px var(--fuse));
+}
+@keyframes falling-charge {
+  0%, 22% { opacity: 0; transform: translate(var(--rack), 53px) rotate(var(--tilt)) scale(.45); }
+  25% { opacity: 1; transform: translate(calc(var(--rack) - 2px), 59px) rotate(var(--tilt)) scale(.77); animation-timing-function: ease-in; }
+  39%, 100% { opacity: 1; transform: translate(var(--drop), 105px) rotate(var(--tilt)) scale(1.25); }
 }
 @keyframes bomb-release {
-  0%, 22% { --shot-power: 0; --shot-reach: 0; }
-  26% { --shot-power: .88; }
-  34% { --shot-power: .73; }
-  39%, 100% { --shot-power: 0; --shot-reach: 1; }
+  0%, 21%, 34%, 100% { --shot-power: 0; }
+  23% { --shot-power: .87; }
+  28% { --shot-power: .52; }
 }
 
 /* Narrow louvres and arrays reflect a moving band of light. */
