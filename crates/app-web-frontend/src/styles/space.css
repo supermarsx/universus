@@ -7,7 +7,8 @@
    its sheet makes the space weaker or takes it away. */
 :root { --space: 1; --sky: radial-gradient(120vmax 90vmax at 82% -10%, color-mix(in srgb, var(--line) 40%, transparent), transparent 70%) fixed; --ground: color-mix(in srgb, var(--void) 100%, transparent); }
 body.app > * { isolation: isolate; }
-body.app { background: var(--sky), var(--void); }
+/* Keep a solid canvas even when the browser drops the sky image. */
+body.app { background: var(--sky), var(--void); background-color: var(--void, #0b0e1c); }
 
 /* Text that stands on space itself has a soft dark ground of its own. Cards and
    everything else with a colour are solid. `looks.mjs` finds text without. */
@@ -62,6 +63,9 @@ body.app main .page-head[data-head="quiet"] h1:dir(rtl) { background: linear-gra
     opacity: calc(1 * var(--space) * var(--space-strength, 1));
     background: linear-gradient(to top right, var(--text) 55%, var(--sun-bright));
     mask-image: url(static:space-stars-1920.webp), url(static:space-stars-warm-1920.webp);
+    /* Explicit for both images. An opaque luminance map interpreted as
+       alpha paints the entire viewport in the star colour. */
+    mask-mode: luminance, luminance;
     mask-composite: add;
   }
   /* Clouds are soft and may be stretched on a wide window, stars may not. */

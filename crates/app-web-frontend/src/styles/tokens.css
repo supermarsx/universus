@@ -128,9 +128,9 @@
   font-size: 100%;
 }
 
-/* Guides are read for long, so they follow the device: paper by day. The
+/* Wide guides follow the device. Phones keep the game palette. The
    test `the_light_guides_can_be_read` checks the contrast. */
-@media screen and (prefers-color-scheme: light) {
+@media screen and (min-width: 48rem) and (prefers-color-scheme: light) {
   body:has(.guide) {
     color-scheme: light;
     --void: #f6f4f1;

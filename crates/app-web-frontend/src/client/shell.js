@@ -436,12 +436,48 @@
       });
     }
 
+    // Move the existing controls so the live clock, forms and listeners stay intact.
+    function mobileDeck() {
+      if (!window.matchMedia) return;
+      const menu = $('#menu-dialog');
+      const bottom = $('.player-bottom');
+      if (!menu || !bottom) return;
+      const footer = $('.site-footer', bottom);
+      const phone = window.matchMedia('screen and (max-width: 47.9rem)');
+      let compact = false;
+      function onScroll() {
+        const next = phone.matches && window.scrollY > (compact ? 8 : 64);
+        if (next === compact) return;
+        compact = next;
+        // Reserve the released space in flow so shrinking the sticky bar
+        // cannot move the reading position or toggle it back on short pages.
+        const deck = bar.parentElement;
+        const height = deck.getBoundingClientRect().height;
+        bar.classList.toggle('is-compact', compact);
+        if (compact) deck.style.setProperty('margin-block-end', Math.max(0, height - deck.getBoundingClientRect().height) + 'px');
+        else deck.style.removeProperty('margin-block-end');
+      }
+      function layout() {
+        if (phone.matches) {
+          if (footer) menu.querySelector('.dialog-heading').after(footer);
+          window.addEventListener('scroll', onScroll, { passive: true });
+        } else {
+          if (footer && menu.contains(footer)) bottom.prepend(footer);
+          window.removeEventListener('scroll', onScroll);
+        }
+        onScroll();
+      }
+      phone.addEventListener('change', layout);
+      layout();
+    }
+
     function start() {
       bar = $('#resource-bar');
       $$('[data-popover]').forEach((button) => wirePopover(button));
       $('#menu-button')?.addEventListener('click', () => openDialog($('#menu-dialog')));
       $('#logout-button')?.addEventListener('click', logOut);
       if (!bar) return;
+      mobileDeck();
       watchPlayerInput();
       // answers.read shares the preloaded or in-flight identity with the
       // current page. This is intentionally outside resource refresh().
