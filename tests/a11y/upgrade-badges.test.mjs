@@ -127,7 +127,10 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
     registerTip('wait', () => ({ title: 'Enough in 2h 16m' }));
     ${shared.split('\n').find(line => line.includes('const levelChip ='))}
     ${buildings.slice(buildings.indexOf('  function catalogueInfo'), buildings.indexOf('  function wireCatalogueTrees'))}
+    ${shared.slice(shared.indexOf('  function queueBreakdown'), shared.indexOf('  function orderCard'))}
+    const showOrderEndTime = () => false;
     const scene = (title, key, cost) => orderCard({
+      seconds: 12300, until: serverNow() + 180000,
       title, symbol: 'b-' + key, cost, stock: { metal: 0, crystal: Infinity, deuterium: Infinity },
       portrait: '<span class="art"><img src="' + pictures[key] + '" alt=""></span>',
       mark: '<li class="resource-energy energy-mark"><button type="button" class="tip-word" data-tip="Energy">' + icon('energy') + '<span>82</span></button></li>',
@@ -161,14 +164,17 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
         const [build, output, demolish] = [...head.querySelectorAll('button')].map(button => button.getBoundingClientRect());
         if (Math.abs(build.left - head.getBoundingClientRect().left) > 1 || demolish.right > head.getBoundingClientRect().right + 1 || output.left < build.right - 1) bad.push('footer controls');
       }
-      const boxes = '.cost li, .wait-mark, .order-time, .forecast-badge';
+      const boxes = '.cost li, .wait-mark, .order-time, .order-breakdown, .forecast-badge';
       for (const pay of document.querySelectorAll('.order-pay')) {
         const bounds = pay.getBoundingClientRect();
         let prior;
         for (const badge of pay.querySelectorAll(boxes)) {
           const box = badge.getBoundingClientRect();
           if (box.left < bounds.left - 1 || box.right > bounds.right + 1 || badge.scrollWidth > badge.clientWidth + 1) bad.push('overflow ' + badge.className);
-          if (Math.abs(box.height - 28.8) > 1 || getComputedStyle(badge).borderTopWidth === '0px') bad.push(badge.className + ' height ' + box.height);
+          if (badge.matches('.order-breakdown')) {
+            if (!badge.textContent.includes('Queue wait') || !badge.textContent.includes('Total incl. queue') ||
+                badge.querySelectorAll('strong').length !== 2 || box.height > 42) bad.push('queue timing');
+          } else if (Math.abs(box.height - 28.8) > 1 || getComputedStyle(badge).borderTopWidth === '0px') bad.push(badge.className + ' height ' + box.height);
           if (prior) {
             const gap = Math.abs(prior.top - box.top) < 1 ? box.left - prior.right : box.top - prior.bottom;
             if (Math.abs(gap - 6) > 1) bad.push(badge.className + ' gap ' + gap);
@@ -383,7 +389,7 @@ test('unit quantity buttons preview without submitting, respect limits and use l
   })()`);
   assert.deepEqual(result, [true,'+1','5','−1','+5','25','−5','+25','100','+11','111','true','100','8','−3','+2',0]);
   assert.deepEqual(await page.js(`[...document.querySelectorAll('.unit-totals > *')].map(e=>e.textContent.trim())`),
-    ['Total cost','220','Total duration','clock330']);
+    ['Total cost','220','Batch time','clock330']);
   await page.js("document.querySelectorAll('.unit-form')[1].querySelector('[data-unit-step=\"1\"]').click()");
   assert.equal(await page.js("document.querySelectorAll('.unit-totals .order-time')[1].textContent"), 'clock45');
   assert.deepEqual(await page.js(`(() => {

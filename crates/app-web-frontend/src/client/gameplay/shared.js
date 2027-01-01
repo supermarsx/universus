@@ -102,6 +102,16 @@
     return `<span data-finish-seconds="${numeric(seconds)}" data-finish-until="${numeric(until)}">${escapeHtml(orderFinishText(seconds, until))}</span>`;
   }
 
+  // The tail is an absolute instant. Only the wait shrinks before submission.
+  function queueBreakdown(seconds, until) {
+    const wait = Math.ceil((until - serverNow()) / 1000);
+    if (!(wait > 0)) return '';
+    return `<span class="order-breakdown" aria-live="off" data-queue-tail="${until}" data-work="${numeric(seconds)}">
+      <span>${escapeHtml(t('gameplay.queue_delay'))} <strong>${escapeHtml(formatDuration(wait))}</strong></span>
+      <span>${escapeHtml(t('gameplay.with_queue'))} <strong>${escapeHtml(formatDuration(wait + numeric(seconds)))}</strong></span>
+    </span>`;
+  }
+
   /** One thing that can be ordered: a building, technology or unit. `units` as in `priceLine`. */
   function orderCard({ symbol, title, about, badge = '', cost = null, stock = null, units = null, seconds = 0, until = 0, targetLevel = 0, body = '', mark = '', forecasts = '', forecastTime = '', action = '', tree = '', locked = false, key = '', level = 0, place = stock?.place ?? null, thing = symbol, portrait = '' }) {
     const panoramic = /^[btu]-/.test(thing);
@@ -109,13 +119,15 @@
     const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic, destination: thing.startsWith('b-') && numeric(level) > 0 ? facilityDestination(key, place) : null }) : '');
     const caption = key => `<span class="order-caption">${escapeHtml(t('gameplay.' + key))}</span>`;
     const endTime = cost && seconds && panoramic && until !== null && showOrderEndTime();
-    const timingLabel = endTime ? 'finish_time' : 'duration';
+    const timingLabel = endTime ? (units ? 'first_finish' : 'finish_time')
+      : units ? 'per_unit_time' : thing.startsWith('b-') ? 'build_time' : thing.startsWith('t-') ? 'research_time' : 'duration';
+    const breakdown = cost && seconds && until > 0 && !units ? queueBreakdown(seconds, until) : '';
     const duration = cost && (forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.' + timingLabel))}</span>${endTime ? orderFinishMarkup(seconds, until) : escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), until, planet: stock?.planet ?? null }))}</span>` : ''));
     const waiting = cost && stock && !locked ? priceLine(cost, stock, units, key) : '';
     const payment = cost ? `<div class="order-pay"${targetLevel ? ` data-target-level="${numeric(targetLevel)}" data-duration="${numeric(seconds)}"` : ''}>
       <div class="order-prices">${caption('levels.cost')}${costList(cost, stock, mark)}</div>
       ${waiting}
-      ${duration || forecasts ? `<div class="order-line${forecasts ? ' with-forecasts' : ''}">${duration ? caption(timingLabel) + duration : ''}${forecasts ? `<div class="order-effects">${caption('effects')}<div class="effect-values">${forecasts}</div></div>` : ''}</div>` : ''}
+      ${duration || forecasts ? `<div class="order-line${forecasts ? ' with-forecasts' : ''}">${duration ? caption(timingLabel) + duration + breakdown : ''}${forecasts ? `<div class="order-effects">${caption('effects')}<div class="effect-values">${forecasts}</div></div>` : ''}</div>` : ''}
     </div>` : '';
     return `<li class="order-card${portrait ? ' shop-card' : ''}${locked ? ' is-locked' : ''}${picture ? (panoramic ? ' has-art facility' : ' has-art') : ''}"${key ? ` data-card="${escapeHtml(key)}" data-level="${numeric(level)}"` : ''}${place?.planetType ? ` data-planet-type="${escapeHtml(place.planetType)}"` : ''}${place?.isMoon ? ' data-moon="true"' : ''}>${picture || `<span class="order-icon">${icon(symbol)}</span>`}<div class="order-head"><h3>${thingLink(thing, title)}</h3>${tree ? `<div class="facility-level">${tree}${badge}</div>` : badge}</div>${about ? `<p class="order-about">${escapeHtml(about)}</p>` : ''}${body}${payment}${action ? `<div class="order-action${tree ? ' building-tools' : ''}">${cost && stock && !locked ? '<p class="sr-only" data-shortfall></p>' : ''}${action}</div>` : ''}</li>`;
   }
@@ -534,6 +546,7 @@
       <span class="order-caption">${escapeHtml(t(finish ? 'gameplay.finish_time' : 'gameplay.total_duration'))}</span>
       ${finish ? `<span class="order-time" aria-live="off" tabindex="0" aria-description="${escapeHtml(tip)}"${tipText(tip)}>${icon('clock')}${orderFinishMarkup(seconds, until)}</span>`
         : `<span class="order-time">${icon('clock')}${escapeHtml(duration)}</span>`}
+      ${until > 0 ? queueBreakdown(seconds, until) : ''}
     </div>`;
   }
 

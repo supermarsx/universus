@@ -220,6 +220,11 @@ button.thing-link:hover { color: var(--sun-bright); text-decoration: underline; 
 }
 .order-pay .order-wait .wait-mark { text-decoration: none; }
 .order-wait.is-stuck .wait-caption, .order-wait:has(.wait-mark[hidden]) .wait-caption { display: none; }
+.order-breakdown {
+  display: flex; flex-wrap: wrap; flex: 1 1 100%; grid-column: 1 / -1;
+  gap: .15rem 1rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums;
+}
+.order-breakdown strong { color: var(--text); font-weight: 550; }
 .order-time { --badge-tone: var(--ice); position: relative; }
 .order-time .icon { flex: none; width: 1rem; height: 1rem; }
 .order-time .tip-word, .cost .energy-mark .tip-word {

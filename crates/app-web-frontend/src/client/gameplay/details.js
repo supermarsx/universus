@@ -48,6 +48,7 @@
       ${price.outerHTML}
       <p class="summary-wait" hidden></p>
       <p>${escapeHtml(t('gameplay.duration'))} <strong>${escapeHtml(formatDuration(numeric(pay.dataset.duration)))}</strong></p>
+      ${$('[data-queue-tail]', pay)?.outerHTML || ''}
       ${effects || energy ? `<h3>${escapeHtml(t('gameplay.upgraded'))}${mode ? ' · ' + escapeHtml(mode) : ''}</h3>
         ${effects}${energy ? `<p class="energy-impact">${escapeHtml(energy)}</p>` : ''}` : ''}
     </section>`;

@@ -74,8 +74,9 @@
         const price = Object.fromEntries(Object.entries(estimate.cost).filter(([, amount]) => numeric(amount) > 0));
         rows.push([estimate.label, t('gameplay.level', { level: estimate.level }), 'total']);
         rows.push([t('gameplay.levels.cost'), amountsText(price)]);
-        if (estimate.until) rows.push([t('gameplay.buildings.queue'), formatDuration(delay)]);
-        rows.push([t('gameplay.duration'), formatDuration(estimate.seconds)]);
+        if (estimate.until) rows.push([t('gameplay.queue_delay'), formatDuration(delay)]);
+        rows.push([t('gameplay.build_time'), formatDuration(estimate.seconds)]);
+        if (delay) rows.push([t('gameplay.with_queue'), formatDuration(delay + estimate.seconds), 'total']);
         rows.push([t('tooltips.done_at'), shortMoment(now / 1000 + delay + estimate.seconds)]);
         for (const [resource, , before, after, deficit, detail] of estimate.figures) {
           const label = resource === 'energy' ? RESOURCE_LABELS.energy() : t('forecast.build.hour', { name: RESOURCE_LABELS[resource]() });
@@ -94,7 +95,10 @@
     if (numeric(cost.energy) > 0) rows.push([RESOURCE_LABELS.energy(), formatNumber(cost.energy)]);
     if (paid?.seconds) rows.push([t('tooltips.enough'), inTime(paid.seconds), 'total']);
     if (seconds) {
-      rows.push([t('gameplay.duration'), formatDuration(seconds), paid?.seconds ? '' : 'total']);
+      const delay = until ? Math.max(0, Math.ceil((until - serverNow()) / 1000)) : 0;
+      if (delay) rows.push([t('gameplay.queue_delay'), formatDuration(delay)]);
+      rows.push([t(symbol.startsWith('u-') ? 'gameplay.per_unit_time' : 'gameplay.duration'), formatDuration(seconds), paid?.seconds || delay ? '' : 'total']);
+      if (delay) rows.push([t('gameplay.with_queue'), formatDuration(delay + seconds), 'total']);
       if (until !== null) rows.push([t('tooltips.done_at'), orderFinishText(seconds, until)]);
     }
     return { icon: symbol, title, rows, note: paid?.why ? noWaitText(paid) : paid?.seconds ? t('forecast.current_rate') : '' };

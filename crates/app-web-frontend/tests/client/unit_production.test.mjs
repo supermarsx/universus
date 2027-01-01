@@ -77,6 +77,9 @@ test('shipyard and moon totals use the original cumulative tail and bulk duratio
   ], { metal: 100 }, 2);
   const render = () => unitTotals(plan.total, plan.seconds, null, until);
   assert.match(render(), /gameplay.total_duration/);
+  assert.match(render(), /gameplay.queue_delay <strong>75</);
+  assert.match(render(), /gameplay.with_queue <strong>160</);
+  assert.doesNotMatch(unitTotals(plan.total, plan.seconds, null, 0), /data-queue-tail/);
   assert.doesNotMatch(render(), /gameplay.finish_time/);
   enabled = true;
   assert.doesNotMatch(unitTotals(plan.total, plan.seconds, null, unitQueueUntil([{status:'paused', completesInSeconds:20}])), /gameplay.finish_time/);
@@ -84,6 +87,8 @@ test('shipyard and moon totals use the original cumulative tail and bulk duratio
   assert.match(render(), /aria-description="gameplay.total_duration · 85"/);
   assert.doesNotMatch(render(), />gameplay.total_duration</);
   assert.match(render(), /data-finish-seconds="85" data-finish-until="85000">170000</);
+  assert.match(render(), /gameplay.with_queue <strong>155</);
   now = 90000;
+  assert.doesNotMatch(render(), /data-queue-tail/);
   assert.match(render(), />175000</);
 });

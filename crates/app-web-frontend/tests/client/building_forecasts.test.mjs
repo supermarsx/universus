@@ -48,10 +48,12 @@ test('default shows duration and compares the independent next level, price, out
   assert.doesNotMatch(result.time, /data-ends|data-finish-seconds/);
   assert.equal(result.outlook, energy.afterQueue);
   const values = () => tips.order(result.hint).rows.map(row => row[1]);
-  assert.deepEqual(values(), ['Level 5', '300', '55s', '60s', '@215', '90 → 98', '-10 → -26', 'Level 3', '70', '15s', '@115', '31 → 40', '8 → 1']);
+  assert.deepEqual(values(), ['Level 5', '300', '55s', '60s', '115s', '@215', '90 → 98', '-10 → -26', 'Level 3', '70', '15s', '@115', '31 → 40', '8 → 1']);
   advance();
   assert.equal(values()[2], '46s');
-  assert.equal(values()[4], '@215');
+  assert.equal(values()[3], '60s');
+  assert.equal(values()[4], '106s');
+  assert.equal(values()[5], '@215');
   assert.match(buildingEstimates(item, 'lunar_base', null, plan).time, />60s</);
 });
 
