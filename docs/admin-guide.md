@@ -8,7 +8,9 @@ Open **Security / scanner protection** in server settings. Review the counts for
 
 Start with **Monitor only** when adding a comma-separated list of scanner identifiers. Use specific names of 5–64 characters. A matching browser string alone cannot establish that a player is automating gameplay. Check normal signups, mobile browsers and your monitoring service before enforcing a new rule.
 
-When enforcement is active, matching requests receive a 404. By default three matches from the same public address in 90 seconds trigger a ten-minute block. If the web process sees only a private proxy address, matching requests are still rejected but that address is never quarantined. Review the trusted proxy settings if repeated matches never produce a block. Changing scanner rules clears temporary blocks when the web process picks up the new settings, normally within 30 seconds.
+**Sensitive file probes** checks nested paths for exposed repositories, credentials and diagnostic files. It defaults on. **Automated login and signup** is off by default. It checks common scripting and headless browser identifiers only on sign-in and signup submissions. It contributes to the scanner agent count. These checks cover the player web process. Keep gateway rate limits in place for clients connecting directly to the API.
+
+During enforcement, path and agent matches receive HTTP 429 with a retry delay. Malformed requests receive HTTP 400 and count toward the same temporary block threshold. By default three matches from the same public address in 90 seconds trigger a ten-minute block. If the web process sees only a private proxy address, matching requests are still rejected but that address is never quarantined. Review the trusted proxy settings if repeated matches never produce a block. Changing scanner rules clears temporary blocks when the web process picks up the new settings, normally within 30 seconds.
 
 ## Weekly play hours
 
@@ -37,7 +39,7 @@ Keep a signed-in tab open on HTTPS. Alerts use the live game connection. Closing
 
 ## Queue timing
 
-In **Settings → Gameplay**, **High-precision queue checks** (`gameplay.precise_queue_timing`) targets 25 ms between gameplay queue checks. The default is off, with a 250 ms target. Check database load before enabling it broadly. These intervals are targets, so load can delay processing. Order durations and costs are unchanged.
+In **Settings → Gameplay**, **High-precision queue checks** (`gameplay.precise_queue_timing`) is off by default. The standard interval is 250 ms. When enabled, choose 10–250 ms (`gameplay.queue_interval_ms`, default 25 ms) for building, research and shipyard checks. Each universe can inherit or override either setting independently. A 10 ms interval targets 100 checks per second, compared with 4 at 250 ms. Each full pass restarts the shorter checks. For example, 100 ms schedules two additional checks in each 250 ms window for about 12 checks per second including the full passes. Check database load before enabling it broadly. These intervals are targets, so load can delay processing. Order durations and costs are unchanged.
 
 Set the global default or pin one universe to either value. Resetting that universe restores inheritance. Temporary events cannot change this setting.
 

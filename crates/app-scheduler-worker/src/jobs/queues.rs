@@ -10,7 +10,7 @@ use super::{Job, JobContext, JobFuture, ProcessedTask};
 
 const QUEUE_LIMIT_PER_KIND: usize = 100;
 const MOST_COMPLETIONS_TOLD: usize = 3 * QUEUE_LIMIT_PER_KIND;
-const PRECISE_PAUSE: Duration = Duration::from_millis(25);
+const MIN_INTERVAL_MS: u64 = 10;
 
 pub const JOB: Job = Job {
     task_type: "scheduler.game_loop",
@@ -19,26 +19,78 @@ pub const JOB: Job = Job {
     run: Some(run),
 };
 
-/// Anchor the intermediate slots to the last full pass. If a query runs
-/// long, skip missed slots rather than issuing a burst of catch-up queries.
-fn next_check(
-    last_full: Instant,
-    now: Instant,
-    until: Option<Instant>,
-    precise: bool,
-) -> Option<Instant> {
-    let end = until?;
-    let regular = last_full + JobContext::PAUSE;
-    let at = if now >= regular {
-        now
-    } else if precise {
-        let elapsed = now.duration_since(last_full);
-        let slot = (elapsed.as_millis() / PRECISE_PAUSE.as_millis()) as u32 + 1;
-        (last_full + PRECISE_PAUSE * slot).min(regular)
-    } else {
-        regular
-    };
-    (at < end).then_some(at)
+/// Intermediate checks are anchored to the last full pass, not to the
+/// duration of each query. A full pass covers every universe and starts a
+/// new 250 ms window, including for intervals that do not divide it evenly.
+struct QueueClock {
+    full: Instant,
+    worlds: Vec<WorldCheck>,
+}
+
+struct WorldCheck {
+    id: i64,
+    interval: Duration,
+    next: Instant,
+}
+
+impl QueueClock {
+    fn new(last_full: Instant, intervals: Vec<(i64, u64)>) -> Self {
+        let worlds = intervals
+            .into_iter()
+            .filter_map(|(id, ms)| {
+                let interval = Duration::from_millis(ms.max(MIN_INTERVAL_MS));
+                if interval >= JobContext::PAUSE {
+                    return None;
+                }
+                Some(WorldCheck {
+                    id,
+                    interval,
+                    next: last_full + interval,
+                })
+            })
+            .collect();
+        Self {
+            full: last_full + JobContext::PAUSE,
+            worlds,
+        }
+    }
+
+    fn completed_full(&mut self, now: Instant) {
+        self.full = now + JobContext::PAUSE;
+        for world in &mut self.worlds {
+            world.next = now + world.interval;
+        }
+    }
+
+    fn next_check(&mut self, now: Instant, end: Instant) -> Option<Instant> {
+        if now >= end {
+            return None;
+        }
+        if now >= self.full {
+            return Some(now);
+        }
+        let mut at = self.full;
+        for world in &mut self.worlds {
+            // Skip every slot crossed during the previous query in one step.
+            // Elapsed time is bounded by the current full-pass window.
+            if world.next <= now {
+                let elapsed = now.duration_since(world.next);
+                let slots = elapsed.as_millis() / world.interval.as_millis() + 1;
+                world.next += world.interval * slots as u32;
+            }
+            at = at.min(world.next);
+        }
+        (at < end).then_some(at)
+    }
+
+    /// Include deadlines crossed during sleep in one ordered query. A late
+    /// wakeup at the full deadline always takes the regular pass instead.
+    fn due(&self, now: Instant, ids: &mut Vec<i64>) {
+        ids.clear();
+        if now < self.full {
+            ids.extend(self.worlds.iter().filter(|w| w.next <= now).map(|w| w.id));
+        }
+    }
 }
 
 /// Always run the full shard pass first. Only a job with time to look
@@ -52,32 +104,36 @@ fn run(context: JobContext<'_>) -> JobFuture<'_> {
             .await
             .map_err(failure)?;
         result.completions.truncate(MOST_COMPLETIONS_TOLD);
-        let mut last_full = Instant::now();
-        if !is_stopping() && next_check(last_full, last_full, context.look_until, true).is_some() {
-            let ids = db.precise_queue_universes().await.map_err(failure)?;
-            let precise = !ids.is_empty();
+        let last_full = Instant::now();
+        if let Some(end) = context.look_until.filter(|&end| {
+            !is_stopping() && last_full + Duration::from_millis(MIN_INTERVAL_MS) < end
+        }) {
+            let intervals = db.precise_queue_intervals().await.map_err(failure)?;
+            let mut ids = Vec::with_capacity(intervals.len());
+            let mut clock = QueueClock::new(last_full, intervals);
             while !is_stopping() {
-                let Some(at) = next_check(last_full, Instant::now(), context.look_until, precise)
-                else {
+                let Some(at) = clock.next_check(Instant::now(), end) else {
                     break;
                 };
                 sleep_until(at).await;
                 let now = Instant::now();
-                if is_stopping() || context.look_until.is_none_or(|end| now >= end) {
+                if is_stopping() || now >= end {
                     break;
                 }
-                // A late wakeup must never let a targeted pass displace a full one.
-                let pass = if precise && now < last_full + JobContext::PAUSE {
-                    db.process_precise_gameplay_queues(QUEUE_LIMIT_PER_KIND, &ids)
-                        .await
-                        .map_err(failure)?
-                } else {
+                clock.due(now, &mut ids);
+                let pass = if now >= clock.full {
                     let pass = db
                         .process_due_gameplay_queues(QUEUE_LIMIT_PER_KIND)
                         .await
                         .map_err(failure)?;
-                    last_full = Instant::now();
+                    clock.completed_full(Instant::now());
                     pass
+                } else if !ids.is_empty() {
+                    db.process_precise_gameplay_queues(QUEUE_LIMIT_PER_KIND, &ids)
+                        .await
+                        .map_err(failure)?
+                } else {
+                    continue;
                 };
                 result.buildings += pass.buildings;
                 result.research += pass.research;
@@ -150,25 +206,29 @@ mod tests {
     fn intermediate_slots_leave_the_normal_cadence_unchanged() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let end = Some(at(501));
-        for precise in [false, true] {
+        for intervals in [vec![], vec![(1, 250)], vec![(2, 25)]] {
+            let enabled = intervals == [(2, 25)];
+            let mut clock = QueueClock::new(start, intervals);
             let mut now = start;
-            let mut full = start;
             let mut normal = Vec::new();
             let mut targeted = Vec::new();
-            while let Some(next) = next_check(full, now, end, precise) {
+            let mut ids = Vec::new();
+            while let Some(next) = clock.next_check(now, at(501)) {
                 assert!(next > now);
                 now = next;
-                if precise && now < full + JobContext::PAUSE {
-                    targeted.push(now);
-                } else {
-                    full = now;
+                clock.due(now, &mut ids);
+                if now >= clock.full {
+                    assert!(ids.is_empty());
                     normal.push(now);
+                    clock.completed_full(now);
+                } else {
+                    assert_eq!(ids, [2]);
+                    targeted.push(now);
                 }
             }
             assert_eq!(normal, [at(250), at(500)]);
             let expected: Vec<_> = (1..20)
-                .filter(|n| precise && n % 10 != 0)
+                .filter(|n| enabled && n % 10 != 0)
                 .map(|n| at(n * 25))
                 .collect();
             assert_eq!(targeted, expected);
@@ -176,16 +236,46 @@ mod tests {
     }
 
     #[test]
-    fn skip_missed_slots_and_never_schedule_at_or_beyond_the_deadline() {
+    fn different_intervals_share_one_batch_only_when_due() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let end = Some(at(500));
-        assert_eq!(next_check(start, start, None, true), None);
-        assert_eq!(next_check(start, start, Some(at(25)), true), None);
-        assert_eq!(next_check(start, start, Some(at(250)), false), None);
-        assert_eq!(next_check(start, at(84), end, true), Some(at(100)));
-        assert_eq!(next_check(start, at(225), end, true), Some(at(250)));
-        assert_eq!(next_check(start, at(275), end, true), Some(at(275)));
-        assert_eq!(next_check(start, at(501), end, true), None);
+        let mut clock = QueueClock::new(start, vec![(3, 10), (4, 25), (7, 50), (9, 25), (11, 250)]);
+        let mut ids = Vec::new();
+        let mut now = start;
+        for (ms, expected) in [
+            (10, vec![3]),
+            (20, vec![3]),
+            (25, vec![4, 9]),
+            (30, vec![3]),
+            (40, vec![3]),
+            (50, vec![3, 4, 7, 9]),
+        ] {
+            assert_eq!(clock.next_check(now, at(500)), Some(at(ms)));
+            now = at(ms);
+            clock.due(now, &mut ids);
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[test]
+    fn slow_queries_skip_slots_and_late_wakes_coalesce_without_bursts() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut clock = QueueClock::new(start, vec![(1, 25), (2, 37), (3, 0)]);
+        let mut ids = Vec::new();
+        assert_eq!(clock.next_check(start, at(10)), None);
+        assert_eq!(clock.next_check(start, at(500)), Some(at(10)));
+        clock.due(at(38), &mut ids);
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(clock.next_check(at(84), at(500)), Some(at(90)));
+        clock.due(at(90), &mut ids);
+        assert_eq!(ids, [3]);
+        assert_eq!(clock.next_check(at(240), at(500)), Some(at(250)));
+        clock.due(at(251), &mut ids);
+        assert!(ids.is_empty());
+        assert_eq!(clock.next_check(at(275), at(500)), Some(at(275)));
+        assert_eq!(clock.next_check(at(501), at(500)), None);
+        clock.completed_full(at(275));
+        assert_eq!(clock.next_check(at(275), at(500)), Some(at(285)));
     }
 }

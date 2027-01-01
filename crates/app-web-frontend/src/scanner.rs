@@ -11,7 +11,7 @@ use platform_observability::metrics::Counter;
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
 
@@ -29,25 +29,36 @@ fn country_mode() -> bool {
     std::env::var("UNIVERSUS_TRUST_COUNTRY_PROXY").as_deref() == Ok("true")
 }
 
-fn unusual(req: &Request<Body>) -> bool {
-    let path = req.uri().path().to_ascii_lowercase();
+// Decode only the path and only for screening. Leave the router's URI intact.
+// Ordinary paths stay borrowed. Bound work before decoding untrusted input.
+fn screen_path(raw: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if raw.len() > 2048 {
+        return Cow::Borrowed(raw);
+    }
+    let decoded = percent_encoding::percent_decode_str(raw).decode_utf8_lossy();
+    if decoded.contains('%') && decoded != raw {
+        return Cow::Owned(
+            percent_encoding::percent_decode_str(&decoded)
+                .decode_utf8_lossy()
+                .into_owned(),
+        );
+    }
+    decoded
+}
+
+fn unusual(req: &Request<Body>, path: &str) -> bool {
+    let raw = req.uri().path();
     !matches!(
         req.method().as_str(),
         "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
-    ) || path.len() > 2048
+    ) || raw.len() > 2048
+        || path
+            .bytes()
+            .any(|b| b.is_ascii_control() || matches!(b, b'\\' | b'<' | b'>'))
+        || (raw.contains('%')
+            && (path.contains('%') || raw.matches('/').count() != path.matches('/').count()))
         || path.split('/').any(|p| matches!(p, "." | ".."))
-        || [
-            "%00",
-            "%0a",
-            "%0d",
-            "%5c",
-            "%2f",
-            "%2e%2e",
-            "%252e%252e",
-            "%3cscript",
-        ]
-        .iter()
-        .any(|s| path.contains(s))
         || req
             .uri()
             .query()
@@ -65,6 +76,8 @@ struct Rules {
     enabled: bool,
     observe: bool,
     paths: bool,
+    files: bool,
+    auth_bots: bool,
     agents: bool,
     anonymous: bool,
     unusual: bool,
@@ -104,6 +117,8 @@ impl Rules {
             deny: list("geo_deny"),
             enabled: get("enabled") != Some("false"),
             observe: get("observe") == Some("true"),
+            files: get("files") != Some("false"),
+            auth_bots: get("auth_bots") == Some("true"),
             paths: get("paths") != Some("false"),
             agents: get("agents") != Some("false"),
             anonymous: get("anonymous") == Some("true"),
@@ -125,9 +140,36 @@ impl Rules {
         self.deny.iter().any(|s| s == country)
             || (!self.allow.is_empty() && !self.allow.iter().any(|s| s == country))
     }
-    fn reason(&self, path: &str, agent: &str) -> Option<&'static str> {
+    fn reason(&self, path: &str, agent: &str, auth_post: bool) -> Option<&'static str> {
+        let path = std::borrow::Cow::<'_, str>::from(path);
+        let path = if path.bytes().any(|b| b.is_ascii_uppercase()) {
+            std::borrow::Cow::Owned(path.to_ascii_lowercase())
+        } else {
+            path
+        };
+        if self.files
+            && path.split('/').any(|s| {
+                matches!(
+                    s,
+                    ".git"
+                        | ".svn"
+                        | ".hg"
+                        | ".aws"
+                        | ".ssh"
+                        | ".env"
+                        | "id_rsa"
+                        | "id_ed25519"
+                        | "wp-config.php"
+                        | "phpinfo.php"
+                        | "server-status"
+                        | "server-info"
+                        | "web.config"
+                ) || s.starts_with(".env.")
+            })
+        {
+            return Some("path");
+        }
         if self.paths {
-            let path = path.to_ascii_lowercase();
             // The URI path excludes query strings. Match whole segments, never a player's name in a query.
             if path.split('/').filter(|s| !s.is_empty()).take(1).any(|s| {
                 matches!(
@@ -155,12 +197,30 @@ impl Rules {
         }
         if self.anonymous
             && agent.is_empty()
-            && matches!(path, "/register" | "/game-api/api/auth/register")
+            && matches!(path.as_ref(), "/register" | "/game-api/api/auth/register")
         {
             return Some("anonymous");
         }
-        if self.agents {
+        if self.agents || (self.auth_bots && auth_post) {
             let lower = agent.to_ascii_lowercase();
+            if self.auth_bots
+                && auth_post
+                && [
+                    "headlesschrome/",
+                    "python-requests/",
+                    "python-httpx/",
+                    "go-http-client/",
+                    "scrapy/",
+                    "phantomjs/",
+                ]
+                .iter()
+                .any(|needle| lower.contains(needle))
+            {
+                return Some("agent");
+            }
+            if !self.agents {
+                return None;
+            }
             if [
                 "sqlmap",
                 "nikto/",
@@ -170,6 +230,10 @@ impl Rules {
                 "acunetix",
                 "sadminscan",
                 "zgrab/",
+                "gobuster/",
+                "feroxbuster/",
+                "dirbuster",
+                "nmap scripting engine",
             ]
             .iter()
             .any(|needle| lower.contains(needle))
@@ -193,13 +257,16 @@ struct Window {
     cleanup: Instant,
 }
 impl Window {
-    fn inspect(&mut self, now: Instant, client: Option<IpAddr>, path: &str, agent: &str) -> bool {
-        if !self.rules.enabled
-            || matches!(
-                path,
-                "/health" | "/ready" | "/status" | "/game-api/api/status"
-            )
-        {
+    fn inspect(
+        &mut self,
+        now: Instant,
+        client: Option<IpAddr>,
+        path: &str,
+        agent: &str,
+        auth_post: bool,
+        malformed: bool,
+    ) -> bool {
+        if !self.rules.enabled {
             return false;
         }
         if self.cleanup <= now {
@@ -213,7 +280,12 @@ impl Window {
             EVENTS.add(&["denied"], 1);
             return true;
         }
-        let Some(reason) = self.rules.reason(path, agent) else {
+        let reason = if malformed && self.rules.unusual {
+            Some("unusual")
+        } else {
+            self.rules.reason(path, agent, auth_post)
+        };
+        let Some(reason) = reason else {
             return false;
         };
         EVENTS.add(&[reason], 1);
@@ -252,7 +324,7 @@ impl Window {
 
 pub(super) struct Guard {
     state: Arc<AppState>,
-    window: Mutex<Window>,
+    window: RwLock<Window>,
     countries: bool,
 }
 impl Guard {
@@ -263,7 +335,7 @@ impl Guard {
         let guard = Arc::new(Self {
             countries: country_mode(),
             state,
-            window: Mutex::new(Window {
+            window: RwLock::new(Window {
                 rules: Rules::read(&serde_json::Value::Null),
                 clients: HashMap::new(),
                 cleanup: Instant::now(),
@@ -307,7 +379,7 @@ impl Guard {
                                     return;
                                 };
                                 let mut window =
-                                    guard.window.lock().unwrap_or_else(|e| e.into_inner());
+                                    guard.window.write().unwrap_or_else(|e| e.into_inner());
                                 let rules = Rules::read(data);
                                 if rules != window.rules {
                                     window.rules = rules;
@@ -324,6 +396,13 @@ impl Guard {
     }
 }
 
+fn health_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/health" | "/ready" | "/status" | "/game-api/api/status"
+    )
+}
+
 pub(super) async fn check(guard: Arc<Guard>, req: Request<Body>, next: Next<Body>) -> Response {
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().copied();
     let client = crate::session::client_address(&guard.state, peer.as_ref(), req.headers()).await;
@@ -338,10 +417,7 @@ pub(super) async fn check(guard: Arc<Guard>, req: Request<Body>, next: Next<Body
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     let path = req.uri().path();
-    if matches!(
-        path,
-        "/health" | "/ready" | "/status" | "/game-api/api/status"
-    ) {
+    if health_route(path) {
         return next.run(req).await;
     }
     let country = if guard.countries {
@@ -359,9 +435,30 @@ pub(super) async fn check(guard: Arc<Guard>, req: Request<Body>, next: Next<Body
     } else {
         None
     };
-    let suspicious = unusual(&req);
-    {
-        let mut window = guard.window.lock().unwrap_or_else(|e| e.into_inner());
+    let path = screen_path(path);
+    let suspicious = unusual(&req, &path);
+    let auth_post = req.method() == "POST"
+        && matches!(
+            path.trim_end_matches('/'),
+            "/game-api/api/auth/login" | "/game-api/api/auth/register"
+        );
+    // Normal traffic only needs a shared read. Recheck any match under
+    // exclusive access before updating counters or starting a quarantine.
+    let clear = {
+        let window = guard.window.read().unwrap_or_else(|e| e.into_inner());
+        let rules = &window.rules;
+        !rules.enabled
+            || (!address.is_some_and(|ip| {
+                window
+                    .clients
+                    .get(&ip)
+                    .is_some_and(|entry| entry.blocked && entry.until > Instant::now())
+            }) && !(suspicious && rules.unusual)
+                && !country.as_ref().is_some_and(|code| rules.excluded(code))
+                && rules.reason(&path, agent, auth_post).is_none())
+    };
+    if !clear {
+        let mut window = guard.window.write().unwrap_or_else(|e| e.into_inner());
         if window.rules.enabled {
             if country
                 .as_ref()
@@ -374,17 +471,12 @@ pub(super) async fn check(guard: Arc<Guard>, req: Request<Body>, next: Next<Body
                         .into_response();
                 }
             }
-            if window.rules.unusual && suspicious {
-                EVENTS.add(&["unusual"], 1);
-                if !window.rules.observe {
-                    EVENTS.add(&["denied"], 1);
-                    return (StatusCode::BAD_REQUEST, [("cache-control", "no-store")])
-                        .into_response();
-                }
-            }
         }
         let now = Instant::now();
-        if window.inspect(now, address, path, agent) {
+        if window.inspect(now, address, &path, agent, auth_post, suspicious) {
+            if suspicious && window.rules.unusual {
+                return (StatusCode::BAD_REQUEST, [("cache-control", "no-store")]).into_response();
+            }
             let wait = address
                 .and_then(|ip| window.clients.get(&ip))
                 .filter(|entry| entry.blocked)
@@ -413,12 +505,78 @@ mod tests {
             &serde_json::json!({"security.scanner_geo_allow":"PT, de","security.scanner_geo_deny":"DE"}),
         );
         assert!(rules.excluded("DE") && rules.excluded("XX") && !rules.excluded("PT"));
-        assert_eq!(rules.reason("/admin/", "Browser"), Some("path"));
-        assert_eq!(rules.reason("/player/42", "Browser"), None);
+        assert_eq!(rules.reason("/admin/", "Browser", false), Some("path"));
+        assert_eq!(rules.reason("/player/42", "Browser", false), None);
         let request = |path: &str| Request::builder().uri(path).body(Body::empty()).unwrap();
-        assert!(!unusual(&request("/galaxy/1/2/3")));
-        assert!(unusual(&request("/bad/%00")));
+        assert!(!unusual(&request("/galaxy/1/2/3"), "/galaxy/1/2/3"));
+        assert!(unusual(&request("/bad/%00"), &screen_path("/bad/%00")));
     }
+    #[test]
+    fn path_checks_ignore_query_and_distinguish_files_from_similar_names() {
+        let rules = Rules::read(&serde_json::Value::Null);
+        for raw in [
+            "/private/%2eENV.local",
+            "/backup/.git/config",
+            "/%2561dmin",
+            "/debug/phpinfo.php",
+        ] {
+            assert_eq!(rules.reason(&screen_path(raw), "", false), Some("path"));
+        }
+        let req = Request::get("/player/administrator42?name=.env")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(rules.reason(req.uri().path(), "", false), None);
+        let off = Rules::read(&serde_json::json!({"security.scanner_files":"false"}));
+        assert_eq!(off.reason("/backup/.git/config", "", false), None);
+        for raw in [
+            "/foo/%252e./other",
+            "/foo/%2500",
+            "/foo/%2Ftest",
+            "/foo/%5Ctest",
+        ] {
+            let req = Request::get(raw).body(Body::empty()).unwrap();
+            assert!(unusual(&req, &screen_path(raw)));
+        }
+    }
+
+    #[test]
+    fn sign_in_bot_screening_is_independent_and_opt_in() {
+        let path = "/game-api/api/auth/login";
+        let agent = "HeadlessChrome/124";
+        assert_eq!(
+            Rules::read(&serde_json::Value::Null).reason(path, agent, true),
+            None
+        );
+        let rules = Rules::read(
+            &serde_json::json!({"security.scanner_auth_bots":"true","security.scanner_agents":"false"}),
+        );
+        assert_eq!(rules.reason(path, agent, true), Some("agent"));
+        assert_eq!(rules.reason(path, agent, false), None);
+        assert_eq!(rules.reason(path, "Mozilla/5.0", true), None);
+    }
+
+    #[test]
+    fn malformed_requests_share_the_threshold_but_monitor_never_blocks() {
+        let now = Instant::now();
+        let ip = Some("192.0.2.1".parse().unwrap());
+        let mut w = Window {
+            rules: Rules::read(&serde_json::json!({"security.scanner_observe":"true"})),
+            clients: HashMap::new(),
+            cleanup: now,
+        };
+        for _ in 0..5 {
+            assert!(!w.inspect(now, ip, "/bad", "", false, true));
+        }
+        assert!(w.clients.is_empty());
+        w.rules.observe = false;
+        for _ in 0..2 {
+            assert!(w.inspect(now, ip, "/bad", "", false, true));
+        }
+        assert!(!w.inspect(now, ip, "/login", "", false, false));
+        assert!(w.inspect(now, ip, "/admin", "", false, false));
+        assert!(w.inspect(now, ip, "/login", "", false, false));
+    }
+
     #[test]
     fn only_repeated_signals_quarantine_and_expire_without_extension() {
         let now = Instant::now();
@@ -428,15 +586,37 @@ mod tests {
             clients: HashMap::new(),
             cleanup: now,
         };
-        assert!(!w.inspect(now, ip, "/login", "Mozilla/5.0"));
-        assert!(w.inspect(now, ip, "/sadmin/", ""));
-        assert!(w.inspect(now, ip, "/", "Nikto/2"));
-        assert!(!w.inspect(now, ip, "/", ""));
-        assert!(w.inspect(now, ip, "/.env", ""));
-        assert!(!w.inspect(now, ip, "/health", ""));
-        assert!(w.inspect(now + Duration::from_secs(599), ip, "/login", ""));
-        assert!(!w.inspect(now + Duration::from_secs(600), ip, "/login", ""));
+        assert!(!w.inspect(now, ip, "/login", "Mozilla/5.0", false, false));
+        assert!(w.inspect(now, ip, "/sadmin/", "", false, false));
+        assert!(w.inspect(now, ip, "/", "Nikto/2", false, false));
+        assert!(!w.inspect(now, ip, "/", "", false, false));
+        assert!(w.inspect(now, ip, "/.env", "", false, false));
+        assert!(health_route("/health"));
+        assert!(!health_route("/%68ealth"));
+        assert!(w.inspect(
+            now + Duration::from_secs(599),
+            ip,
+            "/login",
+            "",
+            false,
+            false
+        ));
+        assert!(!w.inspect(
+            now + Duration::from_secs(600),
+            ip,
+            "/login",
+            "",
+            false,
+            false
+        ));
         w.rules.observe = true;
-        assert!(!w.inspect(now + Duration::from_secs(601), ip, "/sadmin", ""));
+        assert!(!w.inspect(
+            now + Duration::from_secs(601),
+            ip,
+            "/sadmin",
+            "",
+            false,
+            false
+        ));
     }
 }

@@ -662,6 +662,7 @@ dependencies = [
  "game-economy",
  "game-guide",
  "hyper 0.14.32",
+ "percent-encoding",
  "platform-auth",
  "platform-observability",
  "platform-testkit",

@@ -271,19 +271,33 @@ impl Database {
 
     /// One policy snapshot per game-loop job. Missing settings keep the
     /// standard cadence, including during a rolling upgrade.
-    pub async fn precise_queue_universes(&self) -> DbResult<Vec<i64>> {
+    pub async fn precise_queue_intervals(&self) -> DbResult<Vec<(i64, u64)>> {
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
             .query(
-                "SELECT u.id::BIGINT FROM universes u CROSS JOIN config_parameters c
+                "SELECT u.id::BIGINT, COALESCE(u.game_settings->>i.parameter_key, i.current_value)
+                 FROM universes u CROSS JOIN config_parameters c
+                 LEFT JOIN config_parameters i ON i.parameter_key = 'gameplay.queue_interval_ms'
+                   AND i.retired_at IS NULL
                  WHERE c.parameter_key = 'gameplay.precise_queue_timing'
                    AND c.retired_at IS NULL
-                   AND COALESCE(u.game_settings->>c.parameter_key, c.current_value) = 'true'",
+                   AND COALESCE(u.game_settings->>c.parameter_key, c.current_value) = 'true'
+                 ORDER BY u.id",
                 &[],
             )
             .await
             .map_err(|error| describe_db_error(&error))?;
-        Ok(rows.iter().map(|row| row.get(0)).collect())
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let ms = row
+                    .get::<_, Option<&str>>(1)
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .filter(|ms| (10..=250).contains(ms))
+                    .unwrap_or(25);
+                (row.get(0), ms)
+            })
+            .collect())
     }
 
     /// The extra checks only settle due orders. Recovery, refunds and

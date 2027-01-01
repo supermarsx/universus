@@ -1155,18 +1155,26 @@ async fn precise_checks_are_opt_in_scoped_and_settle_each_order_once() {
         .await
         .unwrap()
         .get(0);
-    assert!(database.precise_queue_universes().await.unwrap().is_empty());
+    assert!(database.precise_queue_intervals().await.unwrap().is_empty());
     client.batch_execute("UPDATE config_parameters SET current_value='true' WHERE parameter_key='gameplay.precise_queue_timing'").await.unwrap();
     assert!(database
-        .precise_queue_universes()
+        .precise_queue_intervals()
         .await
         .unwrap()
-        .contains(&world));
+        .contains(&(world, 25)));
+    client.batch_execute("UPDATE config_parameters SET current_value='50' WHERE parameter_key='gameplay.queue_interval_ms'").await.unwrap();
+    assert!(database
+        .precise_queue_intervals()
+        .await
+        .unwrap()
+        .contains(&(world, 50)));
     client.batch_execute("UPDATE universes SET game_settings = game_settings || jsonb_build_object('gameplay.precise_queue_timing', false)").await.unwrap();
-    assert!(database.precise_queue_universes().await.unwrap().is_empty());
+    assert!(database.precise_queue_intervals().await.unwrap().is_empty());
     client.batch_execute("UPDATE config_parameters SET current_value='false' WHERE parameter_key='gameplay.precise_queue_timing';
-                          UPDATE universes SET game_settings = game_settings || jsonb_build_object('gameplay.precise_queue_timing', 'true')").await.unwrap();
-    let enabled = database.precise_queue_universes().await.unwrap();
+                          UPDATE universes SET game_settings = game_settings || jsonb_build_object('gameplay.precise_queue_timing', 'true', 'gameplay.queue_interval_ms', 17)").await.unwrap();
+    let intervals = database.precise_queue_intervals().await.unwrap();
+    assert!(intervals.contains(&(world, 17)));
+    let enabled: Vec<_> = intervals.into_iter().map(|(id, _)| id).collect();
     assert!(enabled.contains(&world));
     database
         .gameplay_enqueue_building(&building_input(&player.user, &player.planet))

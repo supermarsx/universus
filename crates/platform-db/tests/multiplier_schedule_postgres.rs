@@ -266,22 +266,23 @@ async fn a_score_increase_never_boosts_production_earned_before_the_crossing() {
     assert_eq!(metal(&yard, &player).await, 60);
 }
 
+async fn scoped(yard: &Yard, key: &str) -> platform_db::SettingRow {
+    yard.database
+        .universe_settings(1)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.key == key)
+        .unwrap()
+}
+
 // Queue polling is an operational switch. Neither a speed multiplier nor a
 // temporary event should alter the interval selected by the administrator.
 #[tokio::test]
 async fn precise_queue_timing_inherits_until_pinned_and_rejects_non_booleans() {
     const KEY: &str = "gameplay.precise_queue_timing";
-    async fn scoped(yard: &Yard) -> platform_db::SettingRow {
-        yard.database
-            .universe_settings(1)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|row| row.key == KEY)
-            .unwrap()
-    }
     let yard = Yard::create().await;
-    let initial = scoped(&yard).await;
+    let initial = scoped(&yard, KEY).await;
     assert_eq!(initial.value.as_deref(), Some("false"));
     assert_eq!(initial.default_value.as_deref(), Some("false"));
     assert_eq!(initial.data_type, "boolean");
@@ -299,9 +300,9 @@ async fn precise_queue_timing_inherits_until_pinned_and_rejects_non_booleans() {
     })
     .await
     .unwrap();
-    assert_eq!(scoped(&yard).await.value.as_deref(), Some("true"));
+    assert_eq!(scoped(&yard, KEY).await.value.as_deref(), Some("true"));
     yard.change(local("false")).await.unwrap();
-    let pinned = scoped(&yard).await;
+    let pinned = scoped(&yard, KEY).await;
     assert!(pinned.is_modified);
     assert_eq!(pinned.value.as_deref(), Some("false"));
     assert_eq!(pinned.default_value.as_deref(), Some("true"));
@@ -311,7 +312,51 @@ async fn precise_queue_timing_inherits_until_pinned_and_rejects_non_booleans() {
     })
     .await
     .unwrap();
-    let reset = scoped(&yard).await;
+    let reset = scoped(&yard, KEY).await;
     assert_eq!(reset.value.as_deref(), Some("true"));
+    assert!(!reset.is_modified);
+}
+
+#[tokio::test]
+async fn queue_interval_ms_validates_both_scopes_and_inherits_until_pinned() {
+    const KEY: &str = "gameplay.queue_interval_ms";
+    let yard = Yard::create().await;
+    let initial = scoped(&yard, KEY).await;
+    assert_eq!(initial.value.as_deref(), Some("25"));
+    assert_eq!(initial.default_value.as_deref(), Some("25"));
+    assert_eq!(initial.data_type, "number");
+    assert!(
+        initial.is_integer && initial.is_editable && !initial.is_public && !initial.is_modified
+    );
+    assert!(!platform_db::event_eligible(KEY));
+    let global = |value: &str| StaffChange::SetSetting {
+        key: KEY.into(),
+        value: value.into(),
+    };
+    let local = |value: &str| StaffChange::SetUniverseSetting {
+        universe_id: 1,
+        key: KEY.into(),
+        value: value.into(),
+    };
+    for bad in ["9", "250.1", "25.5", "251", "true"] {
+        assert!(yard.change(global(bad)).await.is_err());
+        assert!(yard.change(local(bad)).await.is_err());
+    }
+    yard.change(global("10")).await.unwrap();
+    assert_eq!(scoped(&yard, KEY).await.value.as_deref(), Some("10"));
+    yard.change(local("250")).await.unwrap();
+    yard.change(global("50")).await.unwrap();
+    let pinned = scoped(&yard, KEY).await;
+    assert!(pinned.is_modified);
+    assert_eq!(pinned.value.as_deref(), Some("250"));
+    assert_eq!(pinned.default_value.as_deref(), Some("50"));
+    yard.change(StaffChange::ResetUniverseSetting {
+        universe_id: 1,
+        key: KEY.into(),
+    })
+    .await
+    .unwrap();
+    let reset = scoped(&yard, KEY).await;
+    assert_eq!(reset.value.as_deref(), Some("50"));
     assert!(!reset.is_modified);
 }
