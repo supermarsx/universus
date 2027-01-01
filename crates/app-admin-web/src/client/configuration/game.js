@@ -48,7 +48,9 @@
     if (setting?.key === 'gameplay.multiplier_schedule') return multiplierSummary(value);
     if (setting?.key === 'navigation.keyboard_keys') return keyboardSummary(value);
     if (setting?.key === 'notifications.default_preset' && texts['configuration.preset.' + value]) return t('configuration.preset.' + value);
-    if (setting?.key === 'buildings.order_end_time') return t(value === 'true' ? 'configuration.settings.order_finish' : 'configuration.settings.order_duration');
+    if (setting?.key === 'buildings.order_end_time') return t(value === 'both' ? 'configuration.settings.order_both'
+      : value === 'total' ? 'configuration.settings.order_total'
+      : value === 'true' ? 'configuration.settings.order_finish' : 'configuration.settings.order_duration');
     if (setting?.dataType === 'boolean') return t(value === 'true' ? 'configuration.on' : 'configuration.off');
     if (value === '') return t('configuration.none');
     if (setting?.key === 'content.blocks') return contentDescription(value);
@@ -120,7 +122,7 @@
     if (setting.key === 'notifications.default_preset') return { ...base, type: 'choice', hint,
       options: ['standard', 'balanced', 'essentials', 'everything', 'quiet'].map(value => [value, settingValue(setting, value)]) };
     if (setting.key === 'buildings.order_end_time') return { ...base, type: 'choice', hint,
-      options: ['false', 'true'].map(value => [value, settingValue(setting, value)]) };
+      options: ['false', 'total', 'both', 'true'].map(value => [value, settingValue(setting, value)]) };
     if (setting.dataType === 'boolean') return { ...base, type: 'choice', hint, options: [['true', t('configuration.on')], ['false', t('configuration.off')]] };
     if (isLegalDocument(setting)) {
       return { ...base, type: 'area', max: 50000, rows: 16, optional: true, hint };

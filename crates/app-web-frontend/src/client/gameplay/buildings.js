@@ -246,6 +246,7 @@
     const hint = orderTip({ title: buildingName(key), symbol: `b-${key}`, scenarios });
     // The clock describes the actual order, even when comparing unqueued output.
     const value = showOrderEndTime() ? orderFinishMarkup(item.quote.timeSeconds, plan.until)
+      : plan.until > 0 && orderDurationMode === 'total' ? totalTimeMarkup(item.quote.timeSeconds, plan.until)
       : escapeHtml(formatDuration(item.quote.timeSeconds));
     const time = `<span class="order-time">${icon('clock')}<button type="button" class="tip-word" aria-description="${escapeHtml(selected.label)}"${hint}>${value}</button></span>`;
     return { outlook: plan.queued ? queued ?? energy : current, figures: selected.figures, hint, time };

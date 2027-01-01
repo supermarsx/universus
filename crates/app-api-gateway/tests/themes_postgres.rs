@@ -208,9 +208,49 @@ async fn order_end_time_inherits_until_explicitly_chosen_and_resets_independentl
     let player = sign_in(&db, "Timekeeper", "player").await;
     let other = sign_in(&db, "Observer", "player").await;
     let defaults = get(&app, &player, CURRENT).await;
+    assert_eq!(defaults["orderTimeDisplay"], "duration");
     assert_eq!(defaults["orderEndTime"], false);
     assert_eq!(defaults.get("orderEndTimeOverride"), Some(&json!(null)));
     let key = "buildings.order_end_time";
+    db.database()
+        .set_setting(key, "both", player.id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(&app, &player, CURRENT).await["orderTimeDisplay"],
+        "both"
+    );
+    let (status, chosen) = put(&app, &player, CHOICE, json!({"orderDurationMode":"total"})).await;
+    assert_eq!(status, 200);
+    assert_eq!(chosen["orderTimeDisplay"], "total");
+    assert_eq!(chosen["orderEndTimeOverride"], false);
+    assert_eq!(
+        put(
+            &app,
+            &player,
+            CHOICE,
+            json!({"orderDurationMode":"invalid"})
+        )
+        .await
+        .0,
+        400
+    );
+    let sql = db.client().await;
+    sql.execute("UPDATE universes SET game_settings=game_settings || jsonb_build_object($1::text,'total') WHERE id=1", &[&key]).await.unwrap();
+    assert_eq!(
+        get(&app, &other, CURRENT).await["orderTimeDisplay"],
+        "total"
+    );
+    let (_, changed) = put(&app, &player, CHOICE, json!({"orderDurationMode":"both"})).await;
+    assert_eq!(changed["orderTimeDisplay"], "both");
+    let (_, reset) = put(&app, &player, CHOICE, json!({"resetOrderEndTime":true})).await;
+    assert_eq!(reset["orderTimeDisplay"], "total");
+    sql.execute(
+        "UPDATE universes SET game_settings=game_settings-$1::text WHERE id=1",
+        &[&key],
+    )
+    .await
+    .unwrap();
     db.database()
         .set_setting(key, "true", player.id, None)
         .await
@@ -543,6 +583,7 @@ async fn a_theme_is_free_or_owned() {
                "notificationPopup":true,"notificationPopupAllowed":true,"notificationPopupInherited":true,
                "keyboardDefaults":shortcuts,"keyboardKeys":shortcuts,
                "chatAutoScroll":true,"chatAutoScrollAllowed":true});
+    expected["orderTimeDisplay"] = json!("duration");
     expected["orderEndTime"] = json!(false);
     expected["orderEndTimeOverride"] = Value::Null;
     assert_eq!(look, expected);

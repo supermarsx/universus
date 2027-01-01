@@ -62,7 +62,7 @@ test('shipyard and moon totals use the original cumulative tail and bulk duratio
   let enabled = false;
   const { unitQueueUntil, unitTotals, bulkPlan } = new Function(
     'serverNow', 'showOrderEndTime', 'shortMoment', 't', 'escapeHtml', 'icon', 'costList', 'formatDuration', 'numeric', 'unitBlock', 'STOCKS', 'tipText',
-    shared.slice(shared.indexOf('function orderFinishText'), shared.indexOf('function orderCard')) +
+    `const orderDurationMode = 'both';` + shared.slice(shared.indexOf('function orderFinishText'), shared.indexOf('function orderCard')) +
     shared.slice(shared.indexOf('function unitQueueUntil'), shared.indexOf('function unitCard')) +
     bulk.slice(0, bulk.indexOf('function bulkTable')) + 'return {unitQueueUntil, unitTotals, bulkPlan};'
   )(() => now, () => enabled, seconds => String(seconds * 1000),

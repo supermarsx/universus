@@ -593,6 +593,7 @@ impl BalanceValues {
 /// What a setting accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SettingRule {
+    order_timing: bool,
     fair_exceptions: bool,
     data_type: String,
     chat_filter: bool,
@@ -693,6 +694,7 @@ impl SettingRule {
         };
         Ok(Self {
             data_type: row.get("data_type"),
+            order_timing: row.get::<_, &str>("parameter_key") == "buildings.order_end_time",
             fair_exceptions: row.get::<_, &str>("parameter_key") == "fair_play.exceptions",
             chat_filter: matches!(
                 row.get::<_, &str>("parameter_key"),
@@ -742,6 +744,10 @@ impl SettingRule {
                 "true" | "1" => Ok("true".to_string()),
                 "false" | "0" => Ok("false".to_string()),
                 _ => Err("must be true or false".to_string()),
+            },
+            "string" if self.order_timing => match value.trim() {
+                mode @ ("true" | "false" | "both" | "total") => Ok(mode.to_string()),
+                _ => Err("choose a supported order time display".into()),
             },
             "string" if self.fair_exceptions => {
                 if value.trim().is_empty() {
@@ -1482,6 +1488,7 @@ mod tests {
     fn number(is_integer: bool, min: Option<i64>, max: Option<i64>) -> SettingRule {
         SettingRule {
             data_type: "number".to_string(),
+            order_timing: false,
             fair_exceptions: false,
             chat_filter: false,
             paid_boosts: false,

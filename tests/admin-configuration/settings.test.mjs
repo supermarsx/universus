@@ -157,7 +157,7 @@ test('order times use descriptive choices for global defaults and universe overr
       FIELD_TYPES: {}, registerView() {}, texts, language, t:key => texts[key], universeOf:scope => scope,
       can:key => ['game:config', 'game:config:economy'].includes(key),
       staffApi: async (_, { headers }) => ({ settings: [{
-        key:'buildings.order_end_time', category:'buildings', editable:true, dataType:'boolean',
+        key:'buildings.order_end_time', category:'buildings', editable:true, dataType:'string',
         value:'false', defaultValue:'false', minValue:null, maxValue:null, inherited:!!headers.universeId, ...headers
       }] })
     };
@@ -166,7 +166,7 @@ test('order times use descriptive choices for global defaults and universe overr
       const { settings:[setting] } = await game.readSettings(scope);
       assert.ok(setting.name && setting.description && game.mayChangeSetting(setting));
       const field = game.settingField(setting);
-      assert.deepEqual(field.options, [['false',texts['configuration.settings.order_duration']],['true',texts['configuration.settings.order_finish']]]);
+      assert.deepEqual(field.options, [['false',texts['configuration.settings.order_duration']],['total',texts['configuration.settings.order_total']],['both',texts['configuration.settings.order_both']],['true',texts['configuration.settings.order_finish']]]);
       assert.ok(field.options.every(([,label]) => label));
       for (const [value,label] of field.options) assert.equal(game.settingSummary({...setting,value}), label);
     }

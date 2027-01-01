@@ -128,7 +128,7 @@ test('real cost, energy, availability, upgrade and remaining time badges share a
     ${shared.split('\n').find(line => line.includes('const levelChip ='))}
     ${buildings.slice(buildings.indexOf('  function catalogueInfo'), buildings.indexOf('  function wireCatalogueTrees'))}
     ${shared.slice(shared.indexOf('  function queueBreakdown'), shared.indexOf('  function orderCard'))}
-    const showOrderEndTime = () => false;
+    const showOrderEndTime = () => false, orderDurationMode = 'both';
     const scene = (title, key, cost) => orderCard({
       seconds: 12300, until: serverNow() + 180000,
       title, symbol: 'b-' + key, cost, stock: { metal: 0, crystal: Infinity, deuterium: Infinity },

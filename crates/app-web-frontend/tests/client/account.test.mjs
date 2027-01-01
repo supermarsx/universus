@@ -428,7 +428,7 @@ test('order time selection distinguishes explicit duration from inheritance and 
       assert.equal(request.method, 'PUT');
       requests.push(request.body);
       if (fail) throw new Error('offline');
-      return { ...look, orderEndTimeOverride: request.body.orderEndTime ?? null, orderEndTime: request.body.orderEndTime ?? true };
+      return { ...look, orderTimeDisplay: request.body.orderDurationMode, orderEndTimeOverride: request.body.orderDurationMode ? false : request.body.orderEndTime ?? null, orderEndTime: request.body.orderEndTime ?? true };
     },
     window: { matchMedia: () => element }, $: () => element, $$: selector => selector === '[data-choice]' ? [input] : [],
     asksMotion: () => false, loading() {}, finish() {}, switchRow: () => '', FORM_FEEDBACK: '', onSubmit() {},
@@ -437,18 +437,18 @@ test('order time selection distinguishes explicit duration from inheritance and 
   await loadAppearance(root);
   assert.match(root.innerHTML, /id="look-order_time"[^>]+aria-describedby="look-order_time-text"><option value="inherit" selected/);
   assert.match(root.innerHTML, /data-order-default aria-live="polite">account.look.order_time.finish/);
-  for (const value of ['duration', 'finish', 'inherit']) {
+  for (const value of ['duration', 'both', 'total', 'finish', 'inherit']) {
     input.value = value;
     await input.change();
     await input.change();
   }
-  assert.deepEqual(requests, [{ orderEndTime: false }, { orderEndTime: true }, { resetOrderEndTime: true }]);
-  assert.equal(dropped.filter(path => path === '/api/themes/current').length, 3);
+  assert.deepEqual(requests, [{ orderEndTime: false }, { orderDurationMode: 'both' }, { orderDurationMode: 'total' }, { orderEndTime: true }, { resetOrderEndTime: true }]);
+  assert.equal(dropped.filter(path => path === '/api/themes/current').length, 5);
   assert.equal(element.textContent, 'account.look.order_time.finish');
   fail = true;
   input.value = 'duration';
   await input.change();
   assert.equal(input.value, 'inherit');
   assert.equal(input.disabled, false);
-  assert.deepEqual(tones, ['good', 'good', 'good', 'danger']);
+  assert.deepEqual(tones, ['good', 'good', 'good', 'good', 'good', 'danger']);
 });

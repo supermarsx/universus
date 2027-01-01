@@ -506,6 +506,10 @@
   function drawForecasts(root = document) {
     $$('[data-wait]', root).forEach(drawWait);
     $$('[data-storage]', root).forEach(drawStorage);
+    $$('[data-including-queue]', root).forEach(node => {
+      const wait = Math.max(0, Math.ceil((numeric(node.dataset.includingQueue) - serverNow()) / 1000));
+      setText(node, formatDuration(wait + numeric(node.dataset.work)));
+    });
     $$('[data-queue-tail]', root).forEach(node => {
       const wait = Math.max(0, Math.ceil((numeric(node.dataset.queueTail) - serverNow()) / 1000));
       if (!wait) { node.hidden = true; return; }

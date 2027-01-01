@@ -193,6 +193,7 @@ async fn current_theme_handler(
 fn add_order_display(response: &mut Value, look: &PlayerLook) {
     response["queueForecasts"] = json!(look.queue_forecasts);
     response["compareForecasts"] = json!(look.compare_forecasts);
+    response["orderTimeDisplay"] = json!(look.order_time_display);
     response["orderEndTime"] = json!(look.order_end_time);
     response["orderEndTimeOverride"] = json!(look.order_end_time_override);
 }
@@ -316,6 +317,7 @@ struct UpdateThemePreferencesRequest {
     review_mode: Option<String>,
     staff_badge_places: Option<Vec<String>>,
     queue_forecasts: Option<bool>,
+    order_duration_mode: Option<String>,
     order_end_time: Option<bool>,
     #[serde(default)]
     reset_order_end_time: bool,
@@ -370,6 +372,7 @@ async fn update_preferences_handler(
                 review_mode: input.review_mode,
                 staff_badge_places: input.staff_badge_places,
                 queue_forecasts: input.queue_forecasts,
+                order_duration_mode: input.order_duration_mode,
                 order_end_time: input.order_end_time,
                 reset_order_end_time: input.reset_order_end_time,
                 compare_forecasts: input.compare_forecasts,

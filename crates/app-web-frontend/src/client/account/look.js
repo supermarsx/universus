@@ -320,8 +320,9 @@
     try { [look, own] = await Promise.all([api('/api/themes/user/preferences'), api('/api/themes/user/custom-css')]); }
     catch (error) { return failure(root, error, () => loadAppearance(root)); }
     const text = (key, values) => escapeHtml(t(key, values));
+    const orderDisplay = () => look.orderTimeDisplay || (look.orderEndTime ? 'finish' : 'duration');
     const orderHint = () => look.orderEndTimeOverride == null
-      ? t('account.look.order_time_effective', { display: t(look.orderEndTime ? 'account.look.order_time.finish' : 'account.look.order_time.duration') })
+      ? t('account.look.order_time_effective', { display: t('account.look.order_time.' + orderDisplay()) })
       : '';
     /** What is said below a choice. */
     const under = {
@@ -333,12 +334,12 @@
       backdrop: () => `<p class="field-hint" id="look-backdrop-text" hidden>${text('account.look.backdrop_device')}</p>`
     };
     const selected = (name) => {
-      if (name === 'orderEndTime') return look.orderEndTimeOverride == null ? 'inherit' : look.orderEndTimeOverride ? 'finish' : 'duration';
+      if (name === 'orderEndTime') return look.orderEndTimeOverride == null ? 'inherit' : orderDisplay();
       return name === 'daytime' ? daytime.choice() : look[name];
     };
     const choice = (name) => {
       const [key, values] = name === 'dmPrivacy' ? ['dm', ['everyone', 'alliance', 'nobody']]
-        : name === 'orderEndTime' ? ['order_time', ['inherit', 'duration', 'finish']]
+        : name === 'orderEndTime' ? ['order_time', ['inherit', 'duration', 'total', 'both', 'finish']]
         : name === 'reviewMode' ? ['review', ['normal', 'highlight', 'off']]
         : name === 'chatPosition' ? ['chat_side', ['right', 'left']] : LOOK_CHOICES[name];
       return `<div class="field"><label for="look-${key}">${text(`account.look.${key}`)}</label><select id="look-${key}" data-choice="${name}"${under[name] ? ` aria-describedby="look-${key}-text"` : ''}>${values.map((value) => `<option value="${value}"${value === selected(name) ? ' selected' : ''}>${text(`account.look.${key}.${value}`)}</option>`).join('')}</select>${under[name]?.() ?? ''}</div>`;
@@ -386,7 +387,7 @@
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
       if (change.reviewMode) staffReview.apply(look.reviewMode);
-      if (!['reviewMode', 'dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'orderEndTime', 'resetOrderEndTime', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'confirmQueuePayment', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
+      if (!['reviewMode', 'dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'orderEndTime', 'orderDurationMode', 'resetOrderEndTime', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'confirmQueuePayment', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };
@@ -426,7 +427,8 @@
         // Lighting belongs to this browser. All other choices follow the account.
         if (name === 'daytime') daytime.choose(select.value);
         else if (name === 'orderEndTime') {
-          await saveLook(select.value === 'inherit' ? { resetOrderEndTime: true } : { orderEndTime: select.value === 'finish' });
+          await saveLook(select.value === 'inherit' ? { resetOrderEndTime: true }
+            : ['total', 'both'].includes(select.value) ? { orderDurationMode: select.value } : { orderEndTime: select.value === 'finish' });
           answers.drop('/api/themes/current');
           answers.drop('/api/themes/user/preferences');
           select.value = selected(name);

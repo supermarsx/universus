@@ -37,6 +37,7 @@
     const energy = $('.energy-mark button', pay)?.getAttribute('aria-label');
     const timing = $('.order-time [aria-description]', pay);
     const mode = timing?.getAttribute('aria-description');
+    const total = $('[data-including-queue]', pay);
     const effects = $$('.forecast-badge, .research-benefits', source).map(node => {
       const copy = node.cloneNode(true);
       $('.sr-only', copy)?.classList.replace('sr-only', 'effect-name');
@@ -47,7 +48,7 @@
       <h3>${escapeHtml(title)} · ${escapeHtml(t('gameplay.once'))}</h3>
       ${price.outerHTML}
       <p class="summary-wait" hidden></p>
-      <p>${escapeHtml(t('gameplay.duration'))} <strong>${escapeHtml(formatDuration(numeric(pay.dataset.duration)))}</strong></p>
+      <p>${escapeHtml(t(total ? 'gameplay.with_queue' : 'gameplay.duration'))} <strong>${total?.outerHTML || escapeHtml(formatDuration(numeric(pay.dataset.duration)))}</strong></p>
       ${$('[data-queue-tail]', pay)?.outerHTML || ''}
       ${effects || energy ? `<h3>${escapeHtml(t('gameplay.upgraded'))}${mode ? ' · ' + escapeHtml(mode) : ''}</h3>
         ${effects}${energy ? `<p class="energy-impact">${escapeHtml(energy)}</p>` : ''}` : ''}

@@ -130,6 +130,7 @@ pub struct PlayerLook {
     pub eligible_staff_role: Option<String>,
     pub eligible_staff_badge: Option<String>,
     pub queue_forecasts: bool,
+    pub order_time_display: String,
     pub order_end_time: bool,
     pub order_end_time_override: Option<bool>,
     pub compare_forecasts: bool,
@@ -180,6 +181,7 @@ pub struct LookChange {
     pub review_mode: Option<String>,
     pub staff_badge_places: Option<Vec<String>>,
     pub queue_forecasts: Option<bool>,
+    pub order_duration_mode: Option<String>,
     pub order_end_time: Option<bool>,
     pub reset_order_end_time: bool,
     pub compare_forecasts: Option<bool>,
@@ -231,6 +233,7 @@ fn read(row: Option<Row>) -> PlayerLook {
             eligible_staff_role: None,
             eligible_staff_badge: None,
             queue_forecasts: true,
+            order_time_display: "duration".into(),
             order_end_time: false,
             order_end_time_override: None,
             compare_forecasts: true,
@@ -327,7 +330,14 @@ fn read(row: Option<Row>) -> PlayerLook {
         eligible_staff_role: row.get("eligible_role"),
         eligible_staff_badge: row.get("eligible_badge"),
         queue_forecasts: row.get("queue_forecasts"),
-        order_end_time: row.get("order_end_time"),
+        order_time_display: match row.get::<_, &str>("order_time_display") {
+            "true" => "finish",
+            "both" => "both",
+            "total" => "total",
+            _ => "duration",
+        }
+        .into(),
+        order_end_time: row.get::<_, &str>("order_time_display") == "true",
         order_end_time_override: row.get("order_end_time_override"),
         compare_forecasts: row.get("compare_forecasts"),
         show_shop_notice: row.get("show_shop_notice"),
@@ -432,10 +442,10 @@ impl Database {
                         eligible_staff_role(users.id) AS eligible_role,
                         eligible_staff_badge(users.id) AS eligible_badge,
                         look.order_end_time AS order_end_time_override,
-                        COALESCE(look.order_end_time,
-                            (scope.game_settings ->> 'buildings.order_end_time') = 'true',
-                            (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.order_end_time'),
-                            FALSE) AS order_end_time,
+                        COALESCE(look.order_duration_mode, look.order_end_time::text,
+                            scope.game_settings ->> 'buildings.order_end_time',
+                            (SELECT current_value FROM config_parameters WHERE parameter_key = 'buildings.order_end_time'),
+                            'false') AS order_time_display,
                         COALESCE(look.queue_forecasts,
                             (scope.game_settings ->> 'buildings.queue_forecasts') = 'true',
                             (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.queue_forecasts'),
@@ -523,6 +533,7 @@ impl Database {
             }
         }
         for (chosen, known) in [
+            (&change.order_duration_mode, ["both", "total"].as_slice()),
             (&change.theme_mode, THEME_MODES.as_slice()),
             (&change.sidebar_mode, ["fixed", "manual", "auto"].as_slice()),
             (&change.page_header, PAGE_HEADERS.as_slice()),
@@ -653,7 +664,7 @@ impl Database {
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
                      queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
-                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup, sidebar_mode, sidebar_items, order_end_time, confirm_queue_payment)
+                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup, sidebar_mode, sidebar_items, order_end_time, confirm_queue_payment, order_duration_mode)
                  VALUES ($1, COALESCE($2::TEXT, (SELECT NULLIF(current_value, '') FROM config_parameters
                          WHERE parameter_key = 'branding.theme' AND retired_at IS NULL), 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
@@ -671,10 +682,13 @@ impl Database {
                          COALESCE($28::TEXT, 'role'), COALESCE($29::TEXT, 'normal'), $30::BOOLEAN,
                          COALESCE($32::TEXT, 'fixed'),
                          COALESCE($33::JSONB, jsonb_build_object('hidden','[]'::jsonb,'order','[]'::jsonb)),
-                         CASE WHEN NOT $35::BOOLEAN THEN $34::BOOLEAN END, CASE WHEN NOT $17 THEN $36::BOOLEAN END)
+                         CASE WHEN NOT $35::BOOLEAN THEN $34::BOOLEAN END, CASE WHEN NOT $17 THEN $36::BOOLEAN END,
+                         CASE WHEN NOT $35 THEN $37::TEXT END)
                  ON CONFLICT (user_id) DO UPDATE SET
                     confirm_queue_payment = CASE WHEN $17 THEN NULLIF(theme_preferences.confirm_queue_payment, FALSE)
                                                  ELSE COALESCE($36, theme_preferences.confirm_queue_payment) END,
+                    order_duration_mode = CASE WHEN $35 OR $34 IS NOT NULL THEN EXCLUDED.order_duration_mode
+                                               ELSE theme_preferences.order_duration_mode END,
                     order_end_time = CASE WHEN NOT $35 THEN COALESCE($34, theme_preferences.order_end_time) END,
                     sidebar_items = COALESCE($33, theme_preferences.sidebar_items),
                     sidebar_mode = COALESCE($32, theme_preferences.sidebar_mode),
@@ -744,9 +758,10 @@ impl Database {
                     &change.notification_popup.is_some(),
                     &change.sidebar_mode,
                     &change.sidebar_items,
-                    &change.order_end_time,
+                    &change.order_duration_mode.as_ref().map(|_| false).or(change.order_end_time),
                     &change.reset_order_end_time,
                     &change.confirm_queue_payment,
+                    &change.order_duration_mode,
                 ],
             )
             .await?;

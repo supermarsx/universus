@@ -66,6 +66,15 @@ test('player can show only the next standalone level and no queue countdown', as
   assert.equal(item.quote.metal, 300);
 });
 
+test('total mode includes the live queue even when comparing unqueued output', () => {
+  const { buildingPlan, buildingEstimates, advance } = harness({ orderTimeDisplay: 'total', queueForecasts: false });
+  const plan = buildingPlan(queue);
+  const render = () => buildingEstimates(item, 'metal_mine', energy, plan).time;
+  assert.match(render(), /data-including-queue="155000" data-work="60">115s</);
+  advance();
+  assert.match(render(), />106s</);
+});
+
 test('finish time uses the cumulative queue once and keeps the actual order independent of the output comparison', () => {
   for (const queueForecasts of [true, false]) {
     const { buildingPlan, buildingEstimates, advance } = harness({ orderEndTime: true, queueForecasts });

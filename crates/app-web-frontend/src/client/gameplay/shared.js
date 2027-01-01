@@ -86,9 +86,12 @@
   }
 
   let orderEndTime = false;
+  let orderDurationMode = 'duration';
   let confirmQueuePayment = true;
   function setOrderTiming(answer) {
-    orderEndTime = answer?.ok && answer.value?.orderEndTime === true;
+    const mode = answer?.ok && answer.value?.orderTimeDisplay;
+    orderEndTime = mode ? mode === 'finish' : answer?.ok && answer.value?.orderEndTime === true;
+    orderDurationMode = mode === 'both' || mode === 'total' ? mode : 'duration';
     confirmQueuePayment = !answer?.ok || answer.value?.confirmQueuePayment !== false;
   }
   function showOrderEndTime() { return orderEndTime; }
@@ -103,7 +106,13 @@
   }
 
   // The tail is an absolute instant. Only the wait shrinks before submission.
+  function totalTimeMarkup(seconds, until) {
+    const wait = Math.max(0, Math.ceil((until - serverNow()) / 1000));
+    return `<span data-including-queue="${until}" data-work="${numeric(seconds)}">${escapeHtml(formatDuration(wait + numeric(seconds)))}</span>`;
+  }
+
   function queueBreakdown(seconds, until) {
+    if (orderDurationMode !== 'both') return '';
     const wait = Math.ceil((until - serverNow()) / 1000);
     if (!(wait > 0)) return '';
     return `<span class="order-breakdown" aria-live="off" data-queue-tail="${until}" data-work="${numeric(seconds)}">
@@ -119,10 +128,11 @@
     const picture = portrait || (key ? art.html(key, { level, place, size: panoramic ? 360 : 88, catalogue: panoramic, destination: thing.startsWith('b-') && numeric(level) > 0 ? facilityDestination(key, place) : null }) : '');
     const caption = key => `<span class="order-caption">${escapeHtml(t('gameplay.' + key))}</span>`;
     const endTime = cost && seconds && panoramic && until !== null && showOrderEndTime();
-    const timingLabel = endTime ? (units ? 'first_finish' : 'finish_time')
+    const totalTime = seconds && until > 0 && !units && orderDurationMode === 'total';
+    const timingLabel = totalTime ? 'with_queue' : endTime ? (units ? 'first_finish' : 'finish_time')
       : units ? 'per_unit_time' : thing.startsWith('b-') ? 'build_time' : thing.startsWith('t-') ? 'research_time' : 'duration';
     const breakdown = cost && seconds && until > 0 && !units ? queueBreakdown(seconds, until) : '';
-    const duration = cost && (forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.' + timingLabel))}</span>${endTime ? orderFinishMarkup(seconds, until) : escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), until, planet: stock?.planet ?? null }))}</span>` : ''));
+    const duration = cost && (forecastTime || (seconds ? `<span class="order-time">${tipWord(`${icon('clock')}<span class="sr-only">${escapeHtml(t('gameplay.' + timingLabel))}</span>${endTime ? orderFinishMarkup(seconds, until) : totalTime ? totalTimeMarkup(seconds, until) : escapeHtml(formatDuration(seconds))}`, orderTip({ title, symbol, cost, seconds: numeric(seconds), until, planet: stock?.planet ?? null }))}</span>` : ''));
     const waiting = cost && stock && !locked ? priceLine(cost, stock, units, key) : '';
     const payment = cost ? `<div class="order-pay"${targetLevel ? ` data-target-level="${numeric(targetLevel)}" data-duration="${numeric(seconds)}"` : ''}>
       <div class="order-prices">${caption('levels.cost')}${costList(cost, stock, mark)}</div>
@@ -539,13 +549,14 @@
 
   function unitTotals(cost, seconds, stock = null, until = 0) {
     const finish = showOrderEndTime() && until !== null && seconds > 0;
+    const totalTime = until > 0 && orderDurationMode === 'total';
     const duration = formatDuration(seconds);
     const tip = finish ? t('gameplay.total_duration') + ' · ' + duration : '';
     return `<div class="unit-totals">
       <span class="order-caption">${escapeHtml(t('gameplay.total_cost'))}</span>${costList(cost, stock)}
-      <span class="order-caption">${escapeHtml(t(finish ? 'gameplay.finish_time' : 'gameplay.total_duration'))}</span>
+      <span class="order-caption">${escapeHtml(t(finish ? 'gameplay.finish_time' : totalTime ? 'gameplay.with_queue' : 'gameplay.total_duration'))}</span>
       ${finish ? `<span class="order-time" aria-live="off" tabindex="0" aria-description="${escapeHtml(tip)}"${tipText(tip)}>${icon('clock')}${orderFinishMarkup(seconds, until)}</span>`
-        : `<span class="order-time">${icon('clock')}${escapeHtml(duration)}</span>`}
+        : `<span class="order-time">${icon('clock')}${totalTime ? totalTimeMarkup(seconds, until) : escapeHtml(duration)}</span>`}
       ${until > 0 ? queueBreakdown(seconds, until) : ''}
     </div>`;
   }
