@@ -48,6 +48,7 @@ mod policy;
 mod premium;
 mod privacy;
 mod promotions;
+mod queue_listener;
 mod rbac;
 mod recovery;
 mod relationships;
@@ -146,7 +147,7 @@ use deadpool_postgres::{Pool, Runtime};
 #[derive(Clone)]
 pub struct Database {
     pool: Pool,
-    tls: Option<platform_tls::PostgresTls>,
+    target: std::sync::Arc<platform_tls::PostgresTarget>,
 }
 
 pub type DbResult<T> = Result<T, String>;
@@ -172,7 +173,7 @@ impl Database {
         });
         let cancelling = unfinished.iter().map(|query| {
             tokio::time::timeout(LIMIT, async {
-                match &self.tls {
+                match &self.target.tls {
                     None => query.cancel_query(tokio_postgres::NoTls).await,
                     Some(tls) => query.cancel_query(tls.clone()).await,
                 }
@@ -206,15 +207,14 @@ impl Database {
     /// for dependency injection and isolated integration tests; production
     /// callers should normally use [`Database::try_from_env`].
     pub fn from_database_url(database_url: &str) -> DbResult<Self> {
-        let manager = connection::manager(database_url, |_| {})
+        let (manager, target) = connection::manager(database_url, |_| {})
             .map_err(|error| format!("invalid DATABASE_URL: {error}"))?;
         let pool = Pool::builder(manager)
             .max_size(16)
             .runtime(Runtime::Tokio1)
             .build()
             .map_err(|error| format!("unable to create database pool: {error}"))?;
-        let tls = connection::tls(database_url)?;
-        Ok(Self { pool, tls })
+        Ok(Self { pool, target })
     }
 
     pub async fn ping(&self) -> DbResult<()> {

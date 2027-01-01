@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Instant;
 
 use deadpool_postgres::{ConfigConnectImpl, Connect, Manager, ManagerConfig, RecyclingMethod};
@@ -10,29 +11,28 @@ use tokio_postgres::{Config, Error, NoTls};
 
 use crate::DbResult;
 
-/// How requests to cancel a query reach the server: like the connections do.
-pub(crate) fn tls(database_url: &str) -> DbResult<Option<platform_tls::PostgresTls>> {
-    Ok(platform_tls::postgres(database_url)?.tls)
-}
-
 /// Reads an address, TLS settings included (see `platform_tls`), and lets the
-/// caller set limits. Errors never hold the address.
-pub(crate) fn manager(database_url: &str, adjust: impl FnOnce(&mut Config)) -> DbResult<Manager> {
+/// caller set limits. Listeners and cancellations use the same validated target.
+pub(crate) fn manager(
+    database_url: &str,
+    adjust: impl FnOnce(&mut Config),
+) -> DbResult<(Manager, Arc<platform_tls::PostgresTarget>)> {
     let mut target = platform_tls::postgres(database_url)?;
     adjust(&mut target.config);
     let settings = ManagerConfig {
         recycling_method: RecyclingMethod::Fast,
     };
-    Ok(match target.tls {
+    let manager = match target.tls.clone() {
         None => {
             let connect = Told(ConfigConnectImpl { tls: NoTls });
-            Manager::from_connect(target.config, connect, settings)
+            Manager::from_connect(target.config.clone(), connect, settings)
         }
         Some(tls) => {
             let connect = Told(ConfigConnectImpl { tls });
-            Manager::from_connect(target.config, connect, settings)
+            Manager::from_connect(target.config.clone(), connect, settings)
         }
-    })
+    };
+    Ok((manager, Arc::new(target)))
 }
 
 /// Writes down why a connection could not be made. The text of the error says

@@ -1837,7 +1837,7 @@ async fn maintain(router: Weak<Inner>, index: usize) {
 
 /// A pool that gives up on a server that does not answer.
 fn bounded_pool(database_url: &str, connections: usize) -> DbResult<Database> {
-    let manager = crate::connection::manager(database_url, |config| {
+    let (manager, target) = crate::connection::manager(database_url, |config| {
         config
             .connect_timeout(CONNECT_TIMEOUT)
             .keepalives_idle(Duration::from_secs(10))
@@ -1854,8 +1854,7 @@ fn bounded_pool(database_url: &str, connections: usize) -> DbResult<Database> {
         .runtime(Runtime::Tokio1)
         .build()
         .map_err(|error| format!("unable to create database pool: {error}"))?;
-    let tls = crate::connection::tls(database_url)?;
-    Ok(Database { pool, tls })
+    Ok(Database { pool, target })
 }
 
 async fn within<T>(
