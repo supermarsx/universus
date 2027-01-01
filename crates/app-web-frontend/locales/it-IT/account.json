@@ -12,6 +12,7 @@
   "account.look.review_unavailable": "Scorciatoie non disponibili. Verifica account e permessi.",
   "account.look.silo_notice": "Mostra il promemoria del silo missilistico nelle difese",
   "account.look.notices": "Avvisi",
+  "account.look.confirm_queue_payment": "Chiedi conferma se le risorse potrebbero non bastare per costruire",
   "account.look.forecast_notice": "Mostra la spiegazione delle previsioni di costruzione",
   "account.look.reset_notices": "Ripristina tutti gli avvisi nascosti",
   "account.look.reset_notices_hint": "Gli avvisi nascosti seguiranno le impostazioni predefinite del tuo universo. Le altre impostazioni resteranno invariate.",

@@ -154,7 +154,8 @@
     if (!queue.length || queue.some(row => row.isDemolition || row.status === 'paused')) return null;
     const until = serverNow() + Math.max(...queue.map(row => numeric(row.finishesInSeconds)), 0) * 1000;
     const look = preferences.ok ? preferences.value : {};
-    return { until, queued: look.queueForecasts !== false, compare: look.compareForecasts !== false, showNotice: look.showForecastNotice !== false };
+    const completion = queue.at(-1)?.resourceEstimate?.completion;
+    return { until, completion, queued: look.queueForecasts !== false, compare: look.compareForecasts !== false, showNotice: look.showForecastNotice !== false };
   }
 
   function forecastMode(plan, root) {
@@ -320,7 +321,7 @@
   function buildingCard(item, stock, { nodes, energy = null, output, plan = null, queueSize = 0, busy = false, demolishing = false } = {}) {
     const key = ruleKey(item.buildingType);
     const name = buildingName(key);
-    const action = buildingActions(item, name, busy, demolishing, output, queueSize);
+    const action = buildingActions(item, name, busy, demolishing, output, queueSize, plan);
     const node = nodes?.get(key);
     const { levels, badge, tree } = catalogueInfo(item.levels, node, name, item.currentLevel);
     const missing = node && node.requirements.some((requirement) => !requirement.met);
@@ -343,7 +344,7 @@
 
   // A capped building can still lose a level. Only the upgrade half needs a
   // quote, and stock forecasts must never re-enable it during demolition.
-  function buildingActions(item, name, busy, demolishing, output, queueSize) {
+  function buildingActions(item, name, busy, demolishing, output, queueSize, plan = null) {
     const level = numeric(item.currentLevel);
     const seconds = numeric(item.demolitionSeconds);
     const type = escapeHtml(item.buildingType);
@@ -358,7 +359,13 @@
     const state = item.upgradeBusy ? (ruleKey(item.buildingType) === 'research_lab' ? t('forecast.lab_busy') : t('forecast.in_use'))
       : demolishing ? t('forecast.demolition') : t('forecast.queue_full');
     const unavailable = reason ? ' data-queue-busy' + refusal(reason) + ' data-order-label="' + escapeHtml(state) + '"' : '';
-    const build = item.quote || item.upgradeBusy ? `<button type="button"${item.quote ? ` data-build="${type}"` : ''}${unavailable} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
+    // Only orders behind a live construction queue are paid later. The
+    // display preference for forecasts must never change admission rules.
+    const deferred = !reason && item.quote && queueSize && plan && !meta('staff-view');
+    const risk = deferred && plan.completion && STOCKS.some(key =>
+      numeric(item.quote[key]) > numeric(plan.completion[key]));
+    const payment = deferred ? ` data-pay-later="${risk ? 'risk' : 'check'}"` : '';
+    const build = item.quote || item.upgradeBusy ? `<button type="button"${item.quote ? ` data-build="${type}"` : ''}${unavailable}${payment} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
     const adjust = output && level > 0 ? buildingOutput(ruleKey(item.buildingType), name, output) : '';
     const canDemolish = item.demolitionEnabled && level > 0 && seconds > 0;
     if (!adjust && !canDemolish) return build;

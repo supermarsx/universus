@@ -79,6 +79,17 @@ test('orders are unavailable until the last unit arrives and a later shortage bl
   assert.equal(note.textContent, 'Missing: 1 deuterium.');
   assert.equal(attrs.get('aria-disabled'), 'true');
   assert.equal(orderShortfall(waitFor({ metal: 356, energy: 16 }, outlook, 0)), 'Missing: 346 metal and 11 energy.');
+  button.dataset.payLater = 'check';
+  describeOrder(line, mark, 'Missing: 1 metal.', true);
+  assert.ok(attrs.has('data-payment-warning') && !attrs.has('aria-disabled'));
+  assert.match(note.textContent, /Missing: 1 metal. Payment is due/);
+  describeOrder(line, mark, '', true);
+  assert.ok(!attrs.has('data-payment-warning') && !button.dataset.tip);
+  button.dataset.payLater = 'risk';
+  describeOrder(line, mark, '', true);
+  assert.ok(attrs.has('data-payment-warning'));
+  describeOrder(line, mark, 'Storage too small', false);
+  assert.ok(attrs.has('aria-disabled') && !attrs.has('data-payment-warning'));
   button.dataset.pending = 'true';
   draw(2000);
   assert.equal(attrs.get('aria-disabled'), 'true', 'the pending command owns the lock');

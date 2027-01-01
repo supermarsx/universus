@@ -12,6 +12,7 @@
   "account.look.review_unavailable": "Schnellzugriff nicht verfügbar. Prüfe dein Konto und deine Berechtigungen.",
   "account.look.silo_notice": "Hinweis zum Raketensilo in der Verteidigung anzeigen",
   "account.look.notices": "Hinweise",
+  "account.look.confirm_queue_payment": "Vor dem Einreihen bei möglichem Rohstoffmangel nachfragen",
   "account.look.forecast_notice": "Erklärung zur Bauprognose anzeigen",
   "account.look.reset_notices": "Alle ausgeblendeten Hinweise zurücksetzen",
   "account.look.reset_notices_hint": "Für ausgeblendete Hinweise gelten wieder die Standardwerte deines Universums. Andere Einstellungen bleiben erhalten.",

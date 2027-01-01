@@ -405,6 +405,8 @@
   "gameplay.buildings.fields_text": "Cada nível de edifício ocupa um campo.",
   "gameplay.buildings.fields_full": "Não há campos livres. Um terraformador acrescenta mais.",
   "gameplay.buildings.started": "Em construção: {name}, nível {level}. Pronto daqui a {time}.",
+  "gameplay.buildings.payment_warning": "O pagamento é feito quando a construção começa. Se nessa altura faltarem recursos, esta ordem e os níveis seguintes que dependam dela serão removidos.",
+  "gameplay.buildings.queue_anyway": "Adicionar à fila mesmo assim",
   "gameplay.buildings.waits": "Em espera: {name}, nível {level}.",
   "gameplay.buildings.demolish": "Demolir um nível",
   "gameplay.buildings.demolish_title": "Reduzir {name} em {place} do nível {from} para o nível {to}?",

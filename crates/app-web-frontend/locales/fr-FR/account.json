@@ -12,6 +12,7 @@
   "account.look.review_unavailable": "Raccourcis indisponibles. Vérifiez votre compte et vos autorisations.",
   "account.look.silo_notice": "Afficher le rappel du silo à missiles dans les défenses",
   "account.look.notices": "Avis",
+  "account.look.confirm_queue_payment": "Demander confirmation si les ressources risquent de manquer",
   "account.look.forecast_notice": "Afficher l’explication des prévisions de construction",
   "account.look.reset_notices": "Réinitialiser tous les avis masqués",
   "account.look.reset_notices_hint": "Les avis masqués suivront les réglages par défaut de votre univers. Vos autres préférences resteront inchangées.",

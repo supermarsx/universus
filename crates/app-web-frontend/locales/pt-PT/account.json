@@ -12,6 +12,7 @@
   "account.look.review_unavailable": "Atalhos indisponíveis. Verifica a tua conta e as tuas permissões.",
   "account.look.silo_notice": "Mostrar o aviso do silo de mísseis nas Defesas",
   "account.look.notices": "Avisos",
+  "account.look.confirm_queue_payment": "Pedir confirmação se puderem faltar recursos para a construção",
   "account.look.forecast_notice": "Mostrar a explicação da previsão de construção",
   "account.look.reset_notices": "Repor todos os avisos ocultos",
   "account.look.reset_notices_hint": "Os avisos ocultos seguirão as predefinições do universo. As restantes definições não mudam.",

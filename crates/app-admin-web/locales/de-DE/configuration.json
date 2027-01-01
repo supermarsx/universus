@@ -296,6 +296,8 @@
   "configuration.preset.essentials": "Wichtiges",
   "configuration.preset.everything": "Alle mit Ton",
   "configuration.preset.quiet": "Nur Pflichtmeldungen",
+  "configuration.settings.confirm_queue_payment": "Bauaufträge bei möglichem Rohstoffmangel bestätigen",
+  "configuration.settings.confirm_queue_payment_hint": "Standardmäßig nachfragen, wenn bei Baubeginn Rohstoffe fehlen könnten. Spieler können dies unter Darstellung ändern.",
   "configuration.settings.forecast_notice": "Hinweis zur Bauprognose",
   "configuration.settings.forecast_notice_hint": "Die Erklärung über den Gebäudekarten standardmäßig anzeigen. Spieler können sie ausblenden oder unter Darstellung wieder einblenden.",
   "configuration.bots.generate_names": "Namen generieren",

@@ -204,6 +204,10 @@
         setting.name = t('configuration.settings.forecast_notice');
         setting.description = t('configuration.settings.forecast_notice_hint');
       }
+      if (setting.key === 'buildings.confirm_queue_payment') {
+        setting.name = t('configuration.settings.confirm_queue_payment');
+        setting.description = t('configuration.settings.confirm_queue_payment_hint');
+      }
       if (setting.key === 'buildings.order_end_time') {
         setting.name = t('configuration.settings.order_end_time');
         setting.description = t('configuration.settings.order_end_time_hint');

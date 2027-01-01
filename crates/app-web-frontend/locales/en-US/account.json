@@ -12,6 +12,7 @@
   "account.look.review_unavailable": "Review shortcuts are unavailable. Check your account and permissions.",
   "account.look.silo_notice": "Show the missile silo reminder on Defences",
   "account.look.notices": "Notices",
+  "account.look.confirm_queue_payment": "Ask before queuing a building that may lack resources",
   "account.look.forecast_notice": "Show the construction forecast explanation",
   "account.look.reset_notices": "Reset all dismissed notices",
   "account.look.reset_notices_hint": "Hidden notices will use your universe’s defaults. Your other settings stay the same.",

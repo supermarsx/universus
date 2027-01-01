@@ -136,6 +136,7 @@ pub struct PlayerLook {
     pub show_shop_notice: bool,
     pub show_silo_notice: bool,
     pub show_forecast_notice: bool,
+    pub confirm_queue_payment: bool,
     /// As the player typed it. It must pass the filter before anybody uses it.
     pub custom_css: String,
     pub custom_css_enabled: bool,
@@ -186,6 +187,7 @@ pub struct LookChange {
     pub show_shop_notice: Option<bool>,
     pub show_silo_notice: Option<bool>,
     pub show_forecast_notice: Option<bool>,
+    pub confirm_queue_payment: Option<bool>,
     pub reset_dismissed_notices: bool,
 }
 
@@ -235,6 +237,7 @@ fn read(row: Option<Row>) -> PlayerLook {
             show_shop_notice: true,
             show_silo_notice: true,
             show_forecast_notice: true,
+            confirm_queue_payment: true,
             custom_css: String::new(),
             custom_css_enabled: false,
         };
@@ -330,6 +333,7 @@ fn read(row: Option<Row>) -> PlayerLook {
         show_shop_notice: row.get("show_shop_notice"),
         show_silo_notice: row.get("show_silo_notice"),
         show_forecast_notice: row.get("show_forecast_notice"),
+        confirm_queue_payment: row.get("confirm_queue_payment"),
         custom_css: row.get("custom_css"),
         custom_css_enabled: row.get("custom_css_enabled"),
     }
@@ -446,6 +450,10 @@ impl Database {
                             (scope.game_settings ->> 'buildings.forecast_notice') = 'true',
                             (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.forecast_notice'),
                             TRUE) AS show_forecast_notice,
+                        COALESCE(look.confirm_queue_payment,
+                            (scope.game_settings ->> 'buildings.confirm_queue_payment') = 'true',
+                            (SELECT current_value = 'true' FROM config_parameters WHERE parameter_key = 'buildings.confirm_queue_payment'),
+                            TRUE) AS confirm_queue_payment,
                         COALESCE(look.custom_css, '') AS custom_css,
                         COALESCE(look.custom_css_enabled, FALSE) AS custom_css_enabled
                  FROM users
@@ -645,7 +653,7 @@ impl Database {
                     (user_id, theme_key, motion, motion_asked, reduce_motion, high_contrast,
                      page_header, backdrop, floating_chat, chat_position, chat_unread, chat_auto_scroll,
                      queue_forecasts, compare_forecasts, dm_privacy, show_staff_badge, show_forecast_notice, theme_mode, show_silo_notice, chat_dock_x, chat_dock_y, show_shop_notice, keyboard_navigation, keyboard_keys,
-                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup, sidebar_mode, sidebar_items, order_end_time)
+                     chat_dock_width, chat_dock_height, staff_badge_places, staff_badge_style, review_mode, notification_popup, sidebar_mode, sidebar_items, order_end_time, confirm_queue_payment)
                  VALUES ($1, COALESCE($2::TEXT, (SELECT NULLIF(current_value, '') FROM config_parameters
                          WHERE parameter_key = 'branding.theme' AND retired_at IS NULL), 'command'), COALESCE($3::TEXT, 'auto'),
                          $3::TEXT IS NOT NULL, COALESCE($3::TEXT = 'reduced', FALSE),
@@ -663,8 +671,10 @@ impl Database {
                          COALESCE($28::TEXT, 'role'), COALESCE($29::TEXT, 'normal'), $30::BOOLEAN,
                          COALESCE($32::TEXT, 'fixed'),
                          COALESCE($33::JSONB, jsonb_build_object('hidden','[]'::jsonb,'order','[]'::jsonb)),
-                         CASE WHEN NOT $35::BOOLEAN THEN $34::BOOLEAN END)
+                         CASE WHEN NOT $35::BOOLEAN THEN $34::BOOLEAN END, CASE WHEN NOT $17 THEN $36::BOOLEAN END)
                  ON CONFLICT (user_id) DO UPDATE SET
+                    confirm_queue_payment = CASE WHEN $17 THEN NULLIF(theme_preferences.confirm_queue_payment, FALSE)
+                                                 ELSE COALESCE($36, theme_preferences.confirm_queue_payment) END,
                     order_end_time = CASE WHEN NOT $35 THEN COALESCE($34, theme_preferences.order_end_time) END,
                     sidebar_items = COALESCE($33, theme_preferences.sidebar_items),
                     sidebar_mode = COALESCE($32, theme_preferences.sidebar_mode),
@@ -736,6 +746,7 @@ impl Database {
                     &change.sidebar_items,
                     &change.order_end_time,
                     &change.reset_order_end_time,
+                    &change.confirm_queue_payment,
                 ],
             )
             .await?;

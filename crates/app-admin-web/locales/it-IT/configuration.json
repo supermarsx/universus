@@ -296,6 +296,8 @@
   "configuration.preset.essentials": "Essenziali",
   "configuration.preset.everything": "Tutte con audio",
   "configuration.preset.quiet": "Solo obbligatorie",
+  "configuration.settings.confirm_queue_payment": "Conferma delle costruzioni a rischio",
+  "configuration.settings.confirm_queue_payment_hint": "Chiedi conferma per impostazione predefinita se all’inizio della costruzione potrebbero mancare risorse. I giocatori possono modificare la scelta in Aspetto.",
   "configuration.settings.forecast_notice": "Avviso sulle previsioni di costruzione",
   "configuration.settings.forecast_notice_hint": "Mostra per impostazione predefinita la spiegazione sopra gli edifici. I giocatori possono nasconderla o ripristinarla in Aspetto.",
   "configuration.bots.generate_names": "Genera nomi",

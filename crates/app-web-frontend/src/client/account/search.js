@@ -45,6 +45,7 @@
     look('compare_forecasts', '[data-flag="compareForecasts"]', 'account.look.building_forecasts');
     look('notices', '#dismissed-notices', 'account.look.reset_notices');
     look('forecast_notice', '[data-flag="showForecastNotice"]');
+    look('confirm_queue_payment', '[data-flag="confirmQueuePayment"]');
     look('silo_notice', '[data-flag="showSiloNotice"]');
     add('appearance', 'shop', 'commerce.shop_notice', '[data-flag="showShopNotice"]');
     look('dm', '#look-dm', 'account.look.messages', 'dms', 'direct messages');

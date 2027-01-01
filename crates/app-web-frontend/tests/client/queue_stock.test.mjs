@@ -85,9 +85,14 @@ test('construction capacity includes bonus slots, stays visible at zero and prev
   assert.match(panel({ items: [1], limit: 3, bonus: 2 }), /shell.queueBonus/);
   assert.match(panel({ items: [1,2], limit: 2 }), /queue-capacity is-full/);
   assert.doesNotMatch(panel({ items: [1] }), /queue-capacity/);
-  const action = new Function('numeric', 'escapeHtml', 't', 'refusal',
+  const action = new Function('numeric', 'escapeHtml', 't', 'refusal', 'meta', 'STOCKS',
     buildings.slice(buildings.indexOf('function buildingActions'), buildings.indexOf('function wireDemolition')) + 'return buildingActions;')
-    (Number, String, key => key, reason => ' disabled ' + reason);
+    (Number, String, key => key, reason => ' disabled ' + reason, () => '', ['metal']);
+  const deferred = (n, metal) => action({ quote: {metal: 100}, queueLimit: 2 }, 'Mine', true, false, null, n, {completion: {metal}});
+  assert.doesNotMatch(deferred(0, 50), /data-pay-later/);
+  assert.match(deferred(1, 50), /data-pay-later="risk"/);
+  assert.match(deferred(1, 100), /data-pay-later="check"/);
+  assert.doesNotMatch(deferred(2, 50), /data-pay-later/);
   const build = n => action({ quote: {}, queueLimit: 2 }, 'Mine', true, false, null, n);
   assert.doesNotMatch(build(1), /disabled/);
   assert.match(build(2), /data-queue-busy disabled refusals.building_queue_full/);

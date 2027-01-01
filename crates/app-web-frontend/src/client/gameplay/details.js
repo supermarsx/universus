@@ -133,7 +133,9 @@
         clone.setAttribute('aria-disabled', String(blocked));
         clone.toggleAttribute('data-tip-refused', blocked);
         const title = clone.getAttribute('aria-label');
-        const reason = blocked && control?.dataset.tip;
+        const warned = !blocked && control.hasAttribute('data-payment-warning');
+        clone.toggleAttribute('data-payment-warning', warned);
+        const reason = (blocked || warned) && control?.dataset.tip;
         clone.dataset.tip = reason && reason !== title ? title + ' · ' + reason : title;
         clone.onclick = () => {
           if (blocked || !source.isConnected || !control.isConnected) return;
@@ -143,7 +145,7 @@
       }
     }
     sync();
-    observer.observe(source, { attributes: true, childList: true, subtree: true, attributeFilter: ['data-level', 'aria-label', 'disabled', 'aria-disabled', 'data-pending', 'data-tip'] });
+    observer.observe(source, { attributes: true, childList: true, subtree: true, attributeFilter: ['data-level', 'aria-label', 'disabled', 'aria-disabled', 'data-pending', 'data-tip', 'data-payment-warning'] });
     dialog.addEventListener('close', () => observer.disconnect(), { once: true });
     const area = $('.level-scroll', dialog);
     const row = $('[data-step="current"]', area);

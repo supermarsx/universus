@@ -181,6 +181,7 @@ async fn current_theme_handler(
         "showShopNotice": look.show_shop_notice,
         "showSiloNotice": look.show_silo_notice,
         "showForecastNotice": look.show_forecast_notice,
+        "confirmQueuePayment": look.confirm_queue_payment,
         "chatAutoScroll": chat.auto_scroll,
         "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "customCss": css,
@@ -244,6 +245,7 @@ async fn preferences(
         "showShopNotice": look.show_shop_notice,
         "showSiloNotice": look.show_silo_notice,
         "showForecastNotice": look.show_forecast_notice,
+        "confirmQueuePayment": look.confirm_queue_payment,
         "chatAutoScroll": chat.auto_scroll,
         "chatAutoScrollAllowed": chat.auto_scroll_allowed,
         "dmPrivacy": look.dm_privacy,
@@ -323,6 +325,7 @@ struct UpdateThemePreferencesRequest {
     show_shop_notice: Option<bool>,
     show_silo_notice: Option<bool>,
     show_forecast_notice: Option<bool>,
+    confirm_queue_payment: Option<bool>,
     #[serde(default)]
     reset_dismissed_notices: bool,
 }
@@ -374,6 +377,7 @@ async fn update_preferences_handler(
                 show_shop_notice: input.show_shop_notice,
                 show_silo_notice: input.show_silo_notice,
                 show_forecast_notice: input.show_forecast_notice,
+                confirm_queue_payment: input.confirm_queue_payment,
                 reset_dismissed_notices: input.reset_dismissed_notices,
             },
         )

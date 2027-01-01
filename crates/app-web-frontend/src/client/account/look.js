@@ -356,6 +356,7 @@
         <button type="button" class="secondary compact-button" data-reset-forecasts>${text('account.look.reset_forecasts')}</button></section>
       <section id="dismissed-notices" class="panel stacked-form"><h2>${text('account.look.notices')}</h2>
         ${switchRow({ label: t('account.look.forecast_notice'), checked: look.showForecastNotice !== false, data: { flag: 'showForecastNotice' } })}
+        ${switchRow({ label: t('account.look.confirm_queue_payment'), checked: look.confirmQueuePayment !== false, data: { flag: 'confirmQueuePayment' } })}
         ${switchRow({ label: t('account.look.silo_notice'), checked: look.showSiloNotice !== false, data: { flag: 'showSiloNotice' } })}
         ${switchRow({ label: t('commerce.shop_notice'), checked: look.showShopNotice !== false, data: { flag: 'showShopNotice' } })}
         <button type="button" class="secondary compact-button" data-reset-notices>${text('account.look.reset_notices')}</button>
@@ -385,7 +386,7 @@
       look = await api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody(change) });
       floatingChat.apply(look);
       if (change.reviewMode) staffReview.apply(look.reviewMode);
-      if (!['reviewMode', 'dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'orderEndTime', 'resetOrderEndTime', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
+      if (!['reviewMode', 'dmPrivacy', 'showStaffBadge', 'staffBadgePlaces', 'staffBadgeStyle', 'floatingChat', 'chatPosition', 'chatUnread', 'chatAutoScroll', 'orderEndTime', 'resetOrderEndTime', 'queueForecasts', 'compareForecasts', 'resetBuildingForecasts', 'showForecastNotice', 'confirmQueuePayment', 'showSiloNotice', 'showShopNotice', 'resetDismissedNotices'].some((key) => key in change)) refreshLook();
       showDevice();
       if (look.motionAsked) $('[data-motion-hint]', root)?.remove();
     };

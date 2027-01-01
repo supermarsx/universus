@@ -220,7 +220,8 @@ test('queued upgrade details separate a single payment from running demand and s
   assert.deepEqual(result, ['200 metal','Enough in 20s','Uses 7 energy','Metal/h','4 Next','Change +6']);
 });
 
-test('a busy lab explains the lock without ordering, even after prices update', async t => {
+test('building orders keep busy locks and confirm deferred payment until dismissed', async t => {
+  const components = read('src/client/components.js');
   const chrome = await browser();
   t.after(() => chrome.close());
   const page = await chrome.tab();
@@ -237,14 +238,24 @@ test('a busy lab explains the lock without ordering, even after prices update', 
     ${shared.slice(shared.indexOf('  function wireOrder'), shared.indexOf('  // --- Unit orders'))}
     ${buildings.slice(buildings.indexOf('  function buildingActions'), buildings.indexOf('  function wireDemolition'))}
     ${forecast.slice(forecast.indexOf('  function describeOrder'), forecast.indexOf('  function drawWays'))}
-    const drawWait = line => describeOrder(line, {}, '');
+    ${shared.slice(shared.indexOf('  let orderEndTime'), shared.indexOf('  function showOrderEndTime'))}
+    ${components.slice(components.indexOf('  function confirmAction'), components.indexOf('  const NOTICE_ICONS'))}
+    texts['shell.cancel'] = 'Cancel';
+    const openDialog = dialog => {
+      $('[data-close]', dialog).onclick = () => dialog.close();
+      dialog.showModal();
+    };
+    const meta = () => '', answers = {drop() {}}, jsonBody = JSON.stringify;
+    const api = async (_, options) => operations.push(JSON.parse(options.body));
+    const drawWait = line => describeOrder(line, {}, line.dataset.missing || '', true);
     const withButtonLock = (_, send) => send(), shell = { refresh() {} };
     window.operations = [];
     const notify = () => operations.push('notice');
-    window.showLab = upgradeBusy => {
-      const lab = buildingActions({ buildingType: 'researchLab', currentLevel: 3, nextLevel: 4, quote: {}, upgradeBusy }, 'Laboratory', false, false, null, 0);
+    window.showLab = (upgradeBusy, waiting = 0) => {
+      const lab = buildingActions({ buildingType: 'researchLab', currentLevel: 3, nextLevel: 4, quote: {}, upgradeBusy }, 'Laboratory', false, false, null, waiting, {});
       document.body.innerHTML = '<div class="order-card"><div class="order-action"><p data-shortfall></p>' + lab + '</div><div data-wait></div></div>';
       wireOrder(document.body, '[data-build]', () => operations.push('order'), () => {});
+      if (waiting) $('[data-wait]').dataset.missing = 'Missing: 40 metal.';
       drawWait($('[data-wait]'));
     };
     showLab(true);
@@ -257,6 +268,24 @@ test('a busy lab explains the lock without ordering, even after prices update', 
   assert.deepEqual(await page.js('operations'), []);
   await page.js("showLab(false), document.querySelector('[data-build]').click()");
   assert.deepEqual(await page.js('operations'), ['order', 'notice']);
+  const click = selector => page.js(`document.querySelector('${selector}').click()`);
+  const normal = await page.js("getComputedStyle(document.querySelector('[data-build]')).backgroundColor");
+  await page.js('operations.length = 0, showLab(false, 1)');
+  assert.notEqual(await page.js("getComputedStyle(document.querySelector('[data-build]')).backgroundColor"), normal);
+  await click('[data-build]');
+  assert.match(await page.js("document.querySelector('dialog').innerText"), /Missing: 40 metal. Payment is due/);
+  await click('[data-remember]');
+  await click('[data-close]');
+  await page.until("!document.querySelector('dialog')");
+  assert.deepEqual(await page.js('operations'), []);
+  await click('[data-build]');
+  await click('[data-remember]');
+  await click('[data-confirm]');
+  await page.until("operations.length === 3");
+  assert.deepEqual(await page.js('operations'), [{confirmQueuePayment:false}, 'order', 'notice']);
+  await click('[data-build]');
+  assert.deepEqual(await page.js('operations.slice(3)'), ['order', 'notice']);
+  assert.ok(await page.js("!!document.querySelector('[data-payment-warning]')"));
   assert.deepEqual(page.errors, []);
 });
 

@@ -296,6 +296,8 @@
   "configuration.preset.essentials": "Essentials",
   "configuration.preset.everything": "All with sound",
   "configuration.preset.quiet": "Required only",
+  "configuration.settings.confirm_queue_payment": "Confirm at-risk construction orders",
+  "configuration.settings.confirm_queue_payment_hint": "Ask by default when resources may be short at the start of construction. Players can change this in Appearance.",
   "configuration.settings.forecast_notice": "Construction forecast notice",
   "configuration.settings.forecast_notice_hint": "Show the explanation above building cards by default. Players can dismiss it or restore it in Appearance.",
   "configuration.bots.generate_names": "Generate names",

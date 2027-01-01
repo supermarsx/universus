@@ -323,7 +323,9 @@
     if (storage) drawWays(storage, ways.filter(way => way.key.startsWith('raise-')));
     drawWays($('[data-ways]', line), storage ? ways.filter(way => !way.key.startsWith('raise-')) : ways);
     const shortfall = orderShortfall(wait, missing);
-    describeOrder(line, mark, blocked || shortfall);
+    const canDefer = !units && !outlook.onVacation &&
+      !reasons.some(reason => reason.why === 'energy' || reason.why === 'storage');
+    describeOrder(line, mark, blocked || shortfall, canDefer);
     drawPrice(line, cost, { ...present, energy: outlook.energy });
     if (units) drawMost(line, most, outlook.onVacation ? t('refusals.on_vacation') : unitBlock(units, 1));
   }
@@ -340,12 +342,15 @@
   }
 
   /** The mark gives the time and the line gives the amount, also when reached by keyboard. */
-  function describeOrder(line, mark, reason) {
+  function describeOrder(line, mark, reason, canDefer = false) {
     const card = line.closest('.order-card');
     const button = $('.order-action :is([data-build], [data-research], [type="submit"])', card);
     if (!button) return;
     const note = $('[data-shortfall]', card);
-    if (note.textContent !== reason) note.textContent = reason;
+    const later = canDefer && button.dataset.payLater && (reason || button.dataset.payLater === 'risk');
+    const warning = later ? t('gameplay.buildings.payment_warning') : '';
+    const description = [reason, warning].filter(Boolean).join(' ');
+    if (note.textContent !== description) note.textContent = description;
     if (mark.id && !note.id) {
       note.id = `${mark.id}-missing`;
       const known = (button.getAttribute('aria-describedby') || '').split(' ').filter(Boolean);
@@ -353,7 +358,13 @@
     }
     // A stock update cannot cancel a queue restriction or a command in flight.
     if (button.dataset.pending === 'true' || button.hasAttribute('data-queue-busy')) return;
-    if ((button.dataset.tip ?? '') !== reason || (button.getAttribute('aria-disabled') === 'true') !== Boolean(reason)) refuse(button, reason);
+    const refusal = later ? '' : reason;
+    if ((button.dataset.tip ?? '') !== (warning || refusal) ||
+        (button.getAttribute('aria-disabled') === 'true') !== Boolean(refusal)) {
+      refuse(button, refusal);
+      if (warning) button.dataset.tip = warning;
+    }
+    button.toggleAttribute('data-payment-warning', Boolean(warning));
   }
 
   /** Recheck at activation too. A reactor can burn fuel between two clock ticks. */

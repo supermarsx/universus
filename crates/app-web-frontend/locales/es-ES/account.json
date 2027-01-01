@@ -12,6 +12,7 @@
   "account.look.review_unavailable": "Accesos no disponibles. Comprueba tu cuenta y tus permisos.",
   "account.look.silo_notice": "Mostrar el aviso del silo de misiles en Defensas",
   "account.look.notices": "Avisos",
+  "account.look.confirm_queue_payment": "Pedir confirmación si pueden faltar recursos para construir",
   "account.look.forecast_notice": "Mostrar la explicación de la previsión de construcción",
   "account.look.reset_notices": "Restablecer todos los avisos ocultos",
   "account.look.reset_notices_hint": "Los avisos ocultos usarán los valores predeterminados del universo. Los demás ajustes no cambiarán.",

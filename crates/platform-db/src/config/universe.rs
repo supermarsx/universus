@@ -139,6 +139,7 @@ fn keys() -> Vec<&'static str> {
             "buildings.order_end_time",
             "buildings.compare_forecasts",
             "buildings.forecast_notice",
+            "buildings.confirm_queue_payment",
         ])
         .collect()
 }

@@ -86,8 +86,10 @@
   }
 
   let orderEndTime = false;
+  let confirmQueuePayment = true;
   function setOrderTiming(answer) {
     orderEndTime = answer?.ok && answer.value?.orderEndTime === true;
+    confirmQueuePayment = !answer?.ok || answer.value?.confirmQueuePayment !== false;
   }
   function showOrderEndTime() { return orderEndTime; }
 
@@ -300,8 +302,30 @@
   function wireOrder(root, selector, placeOrder, reload) {
     $$(selector, root).forEach((button) => {
       // The button survives price and queue changes. Replace its handler.
-      button.onclick = () => {
+      button.onclick = async function submitOrder() {
         if (!readyToOrder(button)) return;
+        if (confirmQueuePayment && button.hasAttribute('data-payment-warning')) {
+          const remember = { label: t('forecast.build.always') };
+          const confirmed = await confirmAction({
+            title: button.getAttribute('aria-label'),
+            text: $('[data-shortfall]', button.closest('.order-card')).textContent,
+            confirm: t('gameplay.buildings.queue_anyway'), remember
+          });
+          if (!confirmed) return;
+          // A live update can replace the order while the dialog is open.
+          if (!button.isConnected || button.onclick !== submitOrder || !button.dataset.payLater || !readyToOrder(button)) {
+            return notify({ tone: 'warn', id: 'order', text: t('refusals.changed_meanwhile') });
+          }
+          if (remember.checked) {
+            api('/api/themes/user/preferences', { method: 'PUT', body: jsonBody({ confirmQueuePayment: false }) })
+              .then(() => {
+                confirmQueuePayment = false;
+                answers.drop('/api/themes/current');
+                answers.drop('/api/themes/user/preferences');
+              })
+              .catch(error => notify({ tone: 'danger', id: 'account', text: error.message }));
+          }
+        }
         return withButtonLock(button, async () => {
           try {
             notify({ tone: 'good', id: 'order', text: await placeOrder(button) });

@@ -779,6 +779,21 @@ td .storage-line { min-width: 6.5rem; }
   padding: .375rem .5rem; font-size: .875rem; line-height: 1.2;
 }
 /* Independent controls share an edge. Price hints belong only to Build. */
+button[data-payment-warning]:not([aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--sun) 40%, var(--warn));
+  border-color: var(--warn);
+}
+button[data-build][data-payment-warning]::before {
+  content: "!";
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.15em;
+  block-size: 1.15em;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: .9em;
+  line-height: 1;
+}
 .building-actions { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: 2.75rem; }
 .production-summary dl {
   display: grid; gap: .3rem; margin-block: .6rem;

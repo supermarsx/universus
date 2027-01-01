@@ -237,15 +237,19 @@
    * Asks before something that cannot be undone. Resolves to true or false.
    * `confirm` names the action ("Recall fleet"), not "OK".
    */
-  function confirmAction({ title, text, confirm, danger = false }) {
+  function confirmAction({ title, text, confirm, danger = false, remember = null }) {
     return new Promise((resolve) => {
       const dialog = document.createElement('dialog');
       dialog.setAttribute('aria-labelledby', 'confirm-title');
       dialog.setAttribute('aria-describedby', 'confirm-text');
-      dialog.innerHTML = `<h2 id="confirm-title">${escapeHtml(title)}</h2><p id="confirm-text">${escapeHtml(text)}</p><div class="dialog-actions"><button type="button" class="secondary" data-close autofocus>${escapeHtml(t('shell.cancel'))}</button><button type="button" class="${danger ? 'danger' : ''}" data-confirm>${escapeHtml(confirm)}</button></div>`;
+      dialog.innerHTML = `<h2 id="confirm-title">${escapeHtml(title)}</h2><p id="confirm-text">${escapeHtml(text)}</p>${remember ? `<label><input type="checkbox" data-remember> ${escapeHtml(remember.label)}</label>` : ''}<div class="dialog-actions"><button type="button" class="secondary" data-close autofocus>${escapeHtml(t('shell.cancel'))}</button><button type="button" class="${danger ? 'danger' : ''}" data-confirm>${escapeHtml(confirm)}</button></div>`;
       document.body.append(dialog);
       let confirmed = false;
-      $('[data-confirm]', dialog).addEventListener('click', () => { confirmed = true; dialog.close(); });
+      $('[data-confirm]', dialog).addEventListener('click', () => {
+        if (remember) remember.checked = $('[data-remember]', dialog).checked;
+        confirmed = true;
+        dialog.close();
+      });
       dialog.addEventListener('close', () => { dialog.remove(); resolve(confirmed); }, { once: true });
       openDialog(dialog);
     });
