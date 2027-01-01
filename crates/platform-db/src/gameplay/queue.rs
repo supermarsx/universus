@@ -272,6 +272,7 @@ impl Database {
     /// One policy snapshot per game-loop job. Missing settings keep the
     /// standard cadence, including during a rolling upgrade.
     pub async fn precise_queue_intervals(&self) -> DbResult<Vec<(i64, u64)>> {
+        use crate::cached::Cached;
         let client = self.pool.get().await.map_err(|error| error.to_string())?;
         let rows = client
             .query(

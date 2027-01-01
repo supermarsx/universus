@@ -97,12 +97,13 @@ macro_rules! cached {
                 &self,
                 questions: [(&str, Params<'_>); N],
             ) -> Result<[Vec<Row>; N], Error> {
-                // All are prepared before the first is sent: one that still had to
-                // be prepared would come after those that follow it.
-                let mut statements = Vec::with_capacity(N);
-                for (sql, _) in &questions {
-                    statements.push(self.kept(sql).await?);
-                }
+                // Pipeline cache misses on this connection in one preparation
+                // phase. Do not execute anything until every statement is ready,
+                // or a cache hit could run before a lock earlier in the batch.
+                let statements = futures_util::future::try_join_all(
+                    questions.iter().map(|(sql, _)| self.kept(sql)),
+                )
+                .await?;
                 let mut asked: Vec<_> = statements
                     .iter()
                     .zip(&questions)
