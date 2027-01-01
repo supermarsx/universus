@@ -248,7 +248,7 @@
    * help. Empty while all is there. `stock` is from `stockOf`; `units` says how
    * many the stock pays for, for something of which several can be ordered.
    */
-  const priceLine = (cost, stock, units = null, key = '') => `<span class="order-block" data-order-block hidden></span><div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}"><div class="order-prices order-short" hidden><span class="order-caption" data-order-short></span><div data-deficit></div></div><div data-storage-needs hidden></div><span class="order-caption wait-caption" aria-hidden="true">${escapeHtml(t('forecast.enough_in', { time: '' }).trim())}</span>${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
+  const priceLine = (cost, stock, units = null, key = '') => `<div class="order-line order-block"><span class="order-caption">${escapeHtml(t('gameplay.missing_requirements'))}</span><span data-order-block hidden></span></div><div class="order-wait" data-wait="${escapeHtml(JSON.stringify({ cost, stock, units }))}"><div class="order-prices order-short" hidden><span class="order-caption" data-order-short></span><div data-deficit></div></div><div data-storage-needs hidden></div><span class="order-caption wait-caption" aria-hidden="true">${escapeHtml(t('forecast.enough_in', { time: '' }).trim())}</span>${waitMark('wait', key && `wait-${key}`)}<span class="wait-ways" data-ways hidden></span></div>`;
 
   /** What each line shows now, for its tooltip. */
   const waits = new WeakMap();

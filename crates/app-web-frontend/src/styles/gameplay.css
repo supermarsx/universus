@@ -1061,6 +1061,8 @@ dialog.building-window { width: min(60rem, 100% - 1.25rem); }
 .order-pay :is(.order-block, .order-short) {
   color: var(--warn); font-size: .8125rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere;
 }
+.order-block:has([data-order-block][hidden]) { display: none; }
+.order-block [data-order-block] { display: inline-flex; align-items: center; gap: .3rem; }
 .order-pay .order-short { flex-basis: 100%; align-items: center; }
 .order-short [data-deficit] { min-width: 0; }
 .order-short .order-caption { color: var(--warn); }
