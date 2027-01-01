@@ -8,7 +8,7 @@ const script = shared.slice(shared.indexOf('  const shardOf'), shared.indexOf(' 
   + game.slice(game.indexOf('  const PERSONALITIES'), game.indexOf('  const BOT_TONES'))
   + game.slice(game.indexOf('  function botPeriod('), game.indexOf('  function botStagger('))
   + game.slice(game.indexOf('  const botKey'), game.indexOf("  registerView('bots'"))
-  + 'return { botSelection, botKey, botIdentity, botAction, botBatchPlan, submitBotBatch };';
+  + 'return { botMatches, botSelection, botKey, botIdentity, botAction, botBatchPlan, submitBotBatch };';
 function load(options = {}) {
   const env = {
     apiPrefix: '/staff', escapeHtml: v => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
@@ -134,4 +134,39 @@ test('each admin locale explains the timeline and distribution controls', () => 
       assert.ok(words['configuration.bots.' + key], locale + '/' + key);
     }
   }
+});
+
+test('bot page refinements match exact IDs, planets, coordinates and overnight activity', () => {
+  const { botMatches } = load();
+  const bot = { ...one, personality: 'miner', failures: 2, activeFromHour: 22, activeHours: 4,
+    worlds: [{ name: 'Talos', galaxy: 2, system: 146, position: 8 }] };
+  for (const term of [' #8 ', 'adA', 'TALOS', '2:146:8', '']) {
+    assert.ok(botMatches(bot, { term, personality: 'miner', failures: true, hour: '0' }));
+  }
+  for (const condition of [{ term: '#80' }, { term: '2:146:88' }, { personality: 'trader' }, { hour: '2' }]) {
+    assert.equal(botMatches(bot, { term: '', ...condition }), false);
+  }
+  assert.equal(botMatches({ ...bot, failures: 0 }, { term: '', failures: true }), false);
+});
+
+test('select visible bots respects refinements and clearing filters preserves previous picks', () => {
+  const input = (dataset = {}) => ({ dataset, focus() {}, addEventListener(name, act) { this[name] = act; } });
+  const all = input(), reset = input(), term = { ...input({ sift: 'term' }), type: 'search', value: '' };
+  const boxes = [input({ botIndex: 0 }), input({ botIndex: 1 })], rows = [{}, {}];
+  const list = { '[data-bot-page]': all, '[data-bot-count]': {}, '[data-bot-tools]': {},
+    '[data-act="batch-pause"]': {}, '[data-act="batch-resume"]': {}, '[data-reset-sift]': reset,
+    '[data-bot-index]': boxes, 'tbody tr': rows, '[data-sift]': [term], '[data-matches]': {} };
+  const selected = roster(two);
+  const { botSelection } = load({ $$: (selector, root) => root[selector] });
+  botSelection(list, [one, three], selected, { term: '' });
+  term.value = 'Ada';
+  term.input();
+  assert.deepEqual(rows.map(row => row.hidden), [false, true]);
+  all.checked = true;
+  all.change();
+  assert.deepEqual([...selected.values()], [two, one]);
+  reset.click();
+  assert.deepEqual(rows.map(row => row.hidden), [false, false]);
+  assert.ok(all.indeterminate);
+  assert.deepEqual([...selected.values()], [two, one]);
 });

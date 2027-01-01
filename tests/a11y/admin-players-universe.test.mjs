@@ -92,6 +92,18 @@ test('universe narrows search, counts and subsequent pages, preserving staff tar
   await page.js(`(() => {const bot = document.querySelector('[name=bot]');bot.value = 'true';bot.dispatchEvent(new Event('change'));})()`);
   assert.equal(await page.js('calls.at(-1).q.bot'), 'true');
   assert.equal(await page.js('document.querySelector("[data-filter-count]").textContent.trim()'), '(1)');
+  await page.click('[data-quick="human"]');
+  await page.click('[data-quick="banned"]');
+  await page.click('[data-quick="warnings"]');
+  assert.deepEqual(await page.js('["bot","banned","sort","direction","universeId","search"].map(k=>calls.at(-1).q[k])'), ['false','true','warnings','desc','2','absent']);
+  await page.click('[data-quick="banned"]');
+  assert.equal(await page.js('calls.at(-1).q.banned'), undefined);
+  await page.click('[data-clear-scope]');
+  assert.equal(await page.js('calls.at(-1).q.bot'), undefined);
+  assert.equal(await page.js('calls.at(-1).q.search'), undefined);
+  assert.equal(await page.js('calls.at(-1).q.sort'), 'leaderboard');
+  assert.equal(await page.js('calls.at(-1)["X-Universus-Shard"]'), 'b');
+  assert.equal(await page.js('document.querySelectorAll(".player-quick [aria-pressed=true]").length'), 0);
   await page.js('window.partial = true');
   await page.click('[data-clear-search]');
   assert.equal(await page.js('calls.at(-1).q.universeId'), undefined);

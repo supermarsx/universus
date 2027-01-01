@@ -171,6 +171,12 @@
         ${control({ name: 'universeId', label: t('people.universe'), value: before.universeId || '', options: [['', t('people.search.all')], ...choices] })}
         <div class="player-filter-actions"><button type="submit">${say('people.search')}</button>
           <button type="button" class="secondary" data-clear-search>${say('people.search.clear')}</button></div>
+        <div class="player-quick" role="group" aria-label="${say('people.search.quick')}">
+          ${[['human', 'people.human'], ['bot', 'people.bot'], ['banned', 'people.search.banned'],
+            ['registered', 'people.search.newest'], ['warnings', 'people.search.warnings']].map(([key, label]) =>
+            `<button type="button" class="secondary compact-button" data-quick="${key}" aria-pressed="false">${say(label)}</button>`).join('')}
+          <button type="button" class="secondary compact-button" data-clear-scope>${say('people.search.scoped_reset')}</button>
+        </div>
         <details class="player-more"${before.email || before.bot || before.banned || before.inactivity ? ' open' : ''}>
           <summary>${say('people.search.filters')}<span data-filter-count></span></summary>
           <div class="player-options">
@@ -209,6 +215,12 @@
       if (row?.canViewGame) return viewGame(row);
     } });
     async function show(keep = false, preserve = false) {
+      const fields = form.elements;
+      const pressed = { human: fields.bot.value === 'false', bot: fields.bot.value === 'true',
+        banned: fields.banned.value === 'true', registered: sort === 'registered' && direction === 'desc',
+        warnings: sort === 'warnings' && direction === 'desc' };
+      for (const button of $$('[data-quick]', form)) button.setAttribute('aria-pressed', String(pressed[button.dataset.quick]));
+      $('[data-clear-scope]', form).hidden = !fields.universeId.value;
       const turn = ++revision;
       const active = () => turn === revision && list.isConnected;
       if (!keep) applied = { universeId: form.elements.universeId.value, search: form.elements.search.value.trim(), email: form.elements.email?.value.trim() || '', bot: form.elements.bot.value, banned: form.elements.banned.value, inactivity: form.elements.inactivity?.value || '' };
@@ -386,13 +398,29 @@
     form.elements.search.addEventListener('compositionend', schedule);
     // Exact email lookup is explicit so incomplete addresses aren't sent on each keystroke.
     form.elements.email?.addEventListener('change', apply);
-    $('[data-clear-search]', form).addEventListener('click', () => {
-      $$('input,select', form).forEach(field => { field.value = ''; });
+    for (const button of $$('[data-quick]', form)) button.addEventListener('click', () => {
+      const key = button.dataset.quick;
+      const remove = button.getAttribute('aria-pressed') === 'true';
+      if (key === 'registered' || key === 'warnings') {
+        sort = remove ? 'leaderboard' : key;
+        direction = remove ? 'asc' : 'desc';
+      } else {
+        const field = key === 'banned' ? form.elements.banned : form.elements.bot;
+        field.value = remove ? '' : String(key !== 'human');
+      }
+      apply();
+    });
+    function clearSearch(keepUniverse) {
+      for (const field of $$('input,select', form)) {
+        if (!keepUniverse || field.name !== 'universeId') field.value = '';
+      }
       sort = 'leaderboard';
       direction = 'asc';
       form.elements.search.focus();
       apply();
-    });
+    }
+    $('[data-clear-scope]', form).addEventListener('click', () => clearSearch(true));
+    $('[data-clear-search]', form).addEventListener('click', () => clearSearch(false));
     list.addEventListener('change', event => {
       const box = event.target.closest('[data-pick],[data-select-page]');
       if (!box || !several) return;

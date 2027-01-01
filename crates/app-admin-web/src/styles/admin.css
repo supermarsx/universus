@@ -98,6 +98,11 @@ dialog.editor { width: min(46rem, 100% - 2rem); }
 .lines, .comparison td { white-space: pre-line; }
 .admin table code { font-size: var(--text-s); overflow-wrap: anywhere; }
 .row-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.admin .bot-refine { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-bottom: 1rem; }
+.admin .bot-refine label { min-width: 0; color: var(--muted); font-size: .875rem; }
+.admin .bot-refine label:first-child { flex: 1 1 16rem; }
+.admin .bot-refine :is(select, input[type="search"]) { display: block; width: 100%; margin-top: .25rem; }
+.admin .bot-refine :is(label:has(input[type="checkbox"]), [data-matches]) { display: flex; align-items: center; gap: .4rem; min-height: 2.75rem; }
 .admin .bot-player { font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
 .admin .row-actions:has(.bot-action) { gap: .125rem; flex-wrap: nowrap; }
 .admin .row-actions .bot-action {
@@ -379,6 +384,10 @@ html:has(body.app.admin) { scroll-padding-block-end: calc(var(--admin-bottom, 3r
 .bot-choices svg { margin-inline-end: .375rem; }
 .bot-choices { display: flex; flex-wrap: wrap; gap: .35rem; }
 .bot-choices button { flex: 1; min-height: 2rem; padding: .3rem .5rem; }
+.queue-timing { padding-block: .6rem; font-variant-numeric: tabular-nums; }
+.queue-timing .field-hint { display: inline-block; margin: 0 .4rem; }
+.queue-presets { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .4rem; }
+.queue-presets button[aria-pressed=true] { border-color: var(--sun-bright); text-decoration: underline; text-underline-offset: .2em; }
 .bot-choices [aria-pressed=true] { border-color: var(--good); background: color-mix(in srgb, var(--good) 14%, var(--surface)); }
 .bot-window { padding: .8rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
 .bot-clock { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin-block: .6rem .25rem; }

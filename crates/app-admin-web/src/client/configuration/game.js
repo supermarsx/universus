@@ -157,7 +157,7 @@
         setting.name = t(label);
         setting.description = t(label + '_hint');
       }
-      if (setting.key === 'gameplay.precise_queue_timing' || setting.key === 'fleet.expedition_outcomes' || setting.key === 'gameplay.multiplier_schedule' || setting.key === 'gameplay.galaxy_shape' || browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.overall_') || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
+      if (setting.key === 'gameplay.precise_queue_timing' || setting.key === 'gameplay.queue_interval_ms' || setting.key === 'fleet.expedition_outcomes' || setting.key === 'gameplay.multiplier_schedule' || setting.key === 'gameplay.galaxy_shape' || browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.overall_') || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);
@@ -221,6 +221,57 @@
   }
   const readSetting = async (key, category, scope = {}) => (await readSettings(scope, category)).settings.find((setting) => setting.key === key);
 
+  function screeningPanel(settings, table) {
+    const key = name => 'security.scanner_' + name;
+    const value = name => settings.find(row => row.key === key(name))?.value;
+    const limits = ['enabled','observe','threshold','window','hold'].map(name => settings.find(row => row.key === key(name))).filter(Boolean);
+    const checks = settings.filter(row => !limits.includes(row));
+    const mode = value('enabled') !== 'true' ? 'disabled' : value('observe') === 'true' ? 'monitor' : 'enforce';
+    const detail = mode === 'enforce' && limits.length === 5
+      ? escapeHtml(t('configuration.guard.policy', {hits:value('threshold'), window:value('window'), hold:value('hold')})) : '';
+    return `<p><strong>${escapeHtml(t('configuration.guard.' + mode))}</strong> ${detail}</p>`
+      + table(limits, t('configuration.guard.limits')) + table(checks, t('configuration.guard.checks'));
+  }
+
+  function queueTimingSummary(toggle, interval, preview = false) {
+    const enabled = toggle.value === 'true';
+    const ms = Number(interval.value);
+    if (!/^\d+$/.test(interval.value) || ms < 10 || ms > 250) return escapeHtml(t('configuration.settings.range', {min:10, max:250}));
+    const actual = enabled ? ms : 250;
+    // Every 250 ms full pass checks this universe and resets its next deadline.
+    const rate = new Intl.NumberFormat(language).format(4 * Math.ceil(250 / actual));
+    const label = t(preview ? 'configuration.settings.queue_preview' : 'configuration.settings.queue_current');
+    const detail = enabled ? t('configuration.settings.queue_rate', {rate}) : t('configuration.settings.queue_paused', {ms});
+    return `<strong>${escapeHtml(label)} · ${actual} ms</strong> <span class="field-hint">${escapeHtml(detail)}</span>`;
+  }
+
+  function wireQueueTiming(dialog, key, toggle, interval) {
+    const input = $('#edit-value', dialog);
+    const numeric = key === interval.key;
+    const presets = [10, 25, 50, 100, 250];
+    if (numeric) {
+      // Keep the normal string-based settings validation, diff and PATCH payload.
+      Object.assign(input, {type:'number', min:'10', max:'250', step:'1'});
+      input.insertAdjacentHTML('afterend', `<div class="queue-presets" role="group" aria-label="${escapeHtml(interval.name)}">${presets.map(ms =>
+        `<button type="button" class="secondary compact-button" data-interval="${ms}">${ms} ms</button>`).join('')}</div>`);
+    }
+    const field = input.closest('.field');
+    field.insertAdjacentHTML('beforeend', `<div class="queue-timing">${queueTimingSummary(toggle, interval)}<div role="status" data-queue-preview></div></div>`);
+    const buttons = $$('[data-interval]', field);
+    const render = () => {
+      for (const button of buttons) button.setAttribute('aria-pressed', String(Number(input.value) === Number(button.dataset.interval)));
+      $('[data-queue-preview]', field).innerHTML = numeric
+        ? queueTimingSummary(toggle, {...interval, value:input.value}, true)
+        : queueTimingSummary({...toggle, value:input.value}, interval, true);
+    };
+    for (const button of buttons) button.addEventListener('click', () => {
+      input.value = button.dataset.interval;
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    });
+    input.addEventListener(numeric ? 'input' : 'change', render);
+    render();
+  }
+
   function showSettings(target, category, universe, scope, catalog) {
     const shard = universeOf(scope);
     const reset = t(universe ? 'configuration.settings.use_global' : 'configuration.settings.use_default');
@@ -232,6 +283,8 @@
     return loadPanel(target, () => readSettings(scope, category.category), ({ settings, scanner, loginLimits }, seen, reload) => {
       const options = { seen, command: true, reload, shard, seenOnShard: true };
       const find = (key) => settings.find((setting) => setting.key === key);
+      const timing = find('gameplay.precise_queue_timing');
+      const interval = find('gameplay.queue_interval_ms');
       const modified = settings.filter((setting) => setting.modified && !setting.secret);
       const limits = loginLimits ? `<dl class="facts">${['accounts','addresses'].map(key =>
         `<div><dt>${escapeHtml(t('configuration.guard.' + key))}</dt><dd>${formatNumber(loginLimits[key])}</dd></div>`).join('')}</dl>` : '';
@@ -278,6 +331,12 @@
           const title = t('configuration.browser.other');
           body += `<h3>${escapeHtml(title)}</h3>` + table(other, title);
         }
+      } else if (category.category === 'scanner_guard') {
+        body = screeningPanel(settings, table);
+      } else if (timing && interval) {
+        const rest = settings.filter(row => row !== timing && row !== interval);
+        body = `<div class="queue-timing">${queueTimingSummary(timing, interval)}</div>`
+          + table([timing, interval], timing.name) + (rest.length ? table(rest) : '');
       } else body = table(settings);
       target.innerHTML = section(category.displayName, counts + body, {
         text: category.description,
@@ -297,6 +356,7 @@
           return changeSomething({
             ...options, title: named(setting.name), text: setting.description,
             fields: [field],
+            ...(timing && interval && [timing, interval].includes(setting) ? { wire: dialog => wireQueueTiming(dialog, key, timing, interval) } : {}),
             ...(key === 'fleet.expedition_outcomes' ? { wire: dialog => wireExpeditionChances(dialog, field) } : {}),
             ...(key === 'gameplay.multiplier_schedule' ? { wire: dialog => wireMultiplierSchedule(dialog, field) } : {}),
             ...(key === 'content.blocks' ? { wire: dialog => wireContent(dialog,setting.value,worlds) } : {}),
@@ -1953,9 +2013,22 @@
     return `${link}<span class="row-note">${escapeHtml(t('configuration.bots.universe'))} #${escapeHtml(bot.universeId)}</span>`;
   }
 
-  function botSelection(list, found, selected) {
+  // The API pages by universe and state. These refinements apply only to
+  // the current page, never fetching every bot on every shard.
+  function botMatches(bot, filter) {
+    if (filter.personality && filter.personality !== bot.personality) return false;
+    if (filter.failures && !bot.failures) return false;
+    if (filter.hour && (Number(filter.hour) - bot.activeFromHour + 24) % 24 >= bot.activeHours) return false;
+    const term = filter.term.trim().toLowerCase();
+    if (/^#\d+$/.test(term)) return String(bot.id) === term.slice(1);
+    return !term || bot.username.toLowerCase().includes(term) || !!bot.worlds?.some(world =>
+      world.name.toLowerCase().includes(term) || `${world.galaxy}:${world.system}:${world.position}` === term);
+  }
+
+  function botSelection(list, found, selected, filter) {
     const all = $('[data-bot-page]', list);
-    const boxes = $$('[data-bot-index]', list);
+    const inputs = $$('[data-bot-index]', list);
+    let boxes = inputs;
     const refresh = () => {
       for (const box of boxes) box.checked = selected.has(botKey(found[box.dataset.botIndex]));
       all.disabled = boxes.length === 0;
@@ -1972,9 +2045,36 @@
       if (checked) selected.set(botKey(bot), bot);
       else selected.delete(botKey(bot));
     };
-    for (const box of boxes) box.addEventListener('change', () => { mark(box, box.checked); refresh(); });
+    if (filter) {
+      const rows = $$('tbody tr', list);
+      const fields = $$('[data-sift]', list);
+      const draw = () => {
+        const matches = found.map(bot => botMatches(bot, filter));
+        rows.forEach((row, i) => { row.hidden = !matches[i]; });
+        boxes = inputs.filter(box => matches[box.dataset.botIndex]);
+        $('[data-matches]', list).textContent = t('configuration.bots.matches', {
+          count: formatNumber(matches.filter(Boolean).length), total: formatNumber(found.length)
+        });
+        refresh();
+      };
+      for (const field of fields) {
+        field.addEventListener(field.type === 'search' ? 'input' : 'change', () => {
+          filter[field.dataset.sift] = field.type === 'checkbox' ? field.checked : field.value;
+          draw();
+        });
+      }
+      $('[data-reset-sift]', list).addEventListener('click', () => {
+        for (const field of fields) {
+          if (field.type === 'checkbox') field.checked = filter[field.dataset.sift] = false;
+          else field.value = filter[field.dataset.sift] = '';
+        }
+        draw();
+        fields[0].focus();
+      });
+      draw();
+    } else refresh();
+    for (const box of inputs) box.addEventListener('change', () => { mark(box, box.checked); refresh(); });
     all.addEventListener('change', () => { boxes.forEach(box => mark(box, all.checked)); refresh(); });
-    refresh();
     return () => { selected.clear(); refresh(); all.focus(); };
   }
 
@@ -2116,6 +2216,7 @@
   registerView('bots', (root) => {
     root.innerHTML = '<div data-overview></div><div data-list></div>';
     const filter = { universeId: '', state: '' };
+    const sift = { term: '', personality: '', hour: '', failures: false };
     const selected = new Map();
     const list = $('[data-list]', root);
     const both = () => {
@@ -2223,13 +2324,24 @@
             can('bot:config') && actButton('batch-schedule', '', batchLabel('schedule')), actButton('batch-clear', '', batchLabel('clear'))
           )}</div></div>`;
         const select = (name, label, options) => `<label for="bots-${name}">${escapeHtml(label)}<select id="bots-${name}" data-filter="${name}"><option value="">${escapeHtml(t('configuration.all'))}</option>${options.map(([value, text]) => `<option value="${escapeHtml(value)}"${String(value) === filter[name] ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>`;
-        list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}</div>${controls}${dataTable({
+        const pageFilter = (key, label, options) => `<label>${escapeHtml(t('configuration.bots.' + label))}
+          <select data-sift="${key}"><option value="">${escapeHtml(t('configuration.all'))}</option>
+          ${options.map(([value, name]) => `<option value="${value}"${sift[key] === String(value) ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select></label>`;
+        const refinements = `<div class="bot-refine" role="group" aria-label="${escapeHtml(t('configuration.bots.refine'))}">
+          <label>${escapeHtml(t('configuration.bots.refine'))}<input type="search" data-sift="term" autocomplete="off" maxlength="64" placeholder="${escapeHtml(t('configuration.bots.find'))}" value="${escapeHtml(sift.term)}"></label>
+          ${pageFilter('personality', 'personality', personalityOptions())}
+          ${pageFilter('hour', 'at_hour', Array.from({ length: 24 }, (_, hour) => [hour, String(hour).padStart(2, '0') + ':00']))}
+          <label><input type="checkbox" data-sift="failures"${sift.failures ? ' checked' : ''}> ${escapeHtml(t('configuration.bots.errors_only'))}</label>
+          <button type="button" class="secondary compact-button" data-reset-sift>${escapeHtml(t('configuration.bots.reset_page'))}</button>
+          <span role="status" data-matches></span>
+        </div>`;
+        list.innerHTML = section(t('configuration.bots.list'), `<div class="toolbar">${select('universeId', t('configuration.bots.universe'), universes.map((one) => [one.universeId, one.name]))}${select('state', t('configuration.bots.state'), Object.keys(BOT_TONES).map((state) => [state, t(`configuration.bots.state.${state}`)]))}${actButton('refresh-bots', '', t('configuration.refresh'))}</div>${refinements}${controls}${dataTable({
           caption: t('configuration.bots.list_caption'),
           rows: found,
           empty: t('configuration.bots.none'),
           columns: [
             { label: t('configuration.name'), html: (bot) => `${manageableBot(bot) ? `<input type="checkbox" data-bot-index="${found.indexOf(bot)}" aria-label="${escapeHtml(batchLabel('select', { name: bot.username }))}"> ` : ''}${botIdentity(bot)}` },
-            { label: t('configuration.bots.state'), html: (bot) => statusChip(t(`configuration.bots.state.${bot.state}`), BOT_TONES[bot.state]) },
+            { label: t('configuration.bots.state'), html: (bot) => statusChip(t(`configuration.bots.state.${bot.state}`), BOT_TONES[bot.state]) + `<small class="row-note">${escapeHtml(botPeriod(bot.activeFromHour, bot.activeHours))}</small>` },
             { label: t('configuration.bots.personality'), value: (bot) => t(`configuration.bots.personality.${bot.personality}`) },
             { label: t('configuration.bots.difficulty'), number: true, value: (bot) => formatNumber(bot.difficulty) },
             { label: t('configuration.bots.score'), number: true, value: (bot) => formatNumber(bot.score) },
@@ -2247,9 +2359,10 @@
           ]
         })}${pageButtons(number, more)}`);
         $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; bots(); }));
-        const clearSelection = botSelection(list, found, selected);
+        const clearSelection = botSelection(list, found, selected, sift);
         const find = (id) => found.find((bot) => botKey(bot) === id);
         wireActions(list, {
+          'refresh-bots': both,
           'batch-clear': clearSelection,
           'batch-pause': () => manageBots('pause', selected, both),
           'batch-resume': () => manageBots('resume', selected, both),

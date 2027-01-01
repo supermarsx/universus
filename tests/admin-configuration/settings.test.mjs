@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { browser } from './driver.mjs';
 
 const read = file => readFileSync(new URL(`../../crates/app-admin-web/${file}`, import.meta.url), 'utf8');
 const source = read('src/client/configuration/game.js');
@@ -73,19 +74,78 @@ test('precise queue timing is a localized gameplay switch in the platform and un
   for (const language of ['en-US', 'pt-PT', 'de-DE', 'fr-FR', 'es-ES', 'it-IT']) {
     const texts = JSON.parse(read(`locales/${language}/configuration.json`));
     const env = {
-      FIELD_TYPES: {}, registerView() {}, texts, t:key => texts[key], universeOf:scope => scope,
+      FIELD_TYPES: {}, registerView() {}, texts, language, t:key => texts[key], universeOf:scope => scope,
       can:key => ['game:config', 'game:config:features'].includes(key),
       staffApi: async (_, { headers }) => ({ settings: [{
         key:'gameplay.precise_queue_timing', category:'gameplay', editable:true, dataType:'boolean',
         value:'false', defaultValue:'false', minValue:null, maxValue:null, ...headers
+      }, {
+        key:'gameplay.queue_interval_ms', category:'gameplay', editable:true, dataType:'number', integer:true,
+        value:'25', defaultValue:'25', minValue:10, maxValue:250, inherited:!!headers.universeId, ...headers
       }] })
     };
     const game = new Function(...Object.keys(env), source + '\nreturn {readSettings,settingField,mayChangeSetting};')(...Object.values(env));
     for (const scope of [{}, {universeId:3}]) {
-      const { settings:[setting] } = await game.readSettings(scope);
+      const { settings:[setting, interval] } = await game.readSettings(scope);
       assert.ok(setting.name && game.mayChangeSetting(setting));
-      assert.match(setting.description, /25 ms.*250 ms/);
+      assert.match(setting.description, /250 ms/);
+      assert.doesNotMatch(setting.description, /25 ms/);
+      assert.ok(interval.name && interval.description && game.mayChangeSetting(interval));
+      const field = game.settingField(interval);
+      for (const invalid of ['9','251','10.5','2e1']) assert.ok(field.check(invalid));
+      for (const valid of ['10','25','39','250']) assert.equal(field.check(valid), '');
+      for (const key of ['queue_current','queue_preview','queue_rate','queue_paused']) assert.ok(texts['configuration.settings.' + key]);
       assert.deepEqual(game.settingField(setting).options.map(([value]) => value), ['true','false']);
     }
+  }
+});
+
+test('queue presets and custom intervals preview active and inactive checks without changing saved values in Chrome', async context => {
+  const chrome = await browser();
+  context.after(() => chrome.close());
+  const tab = await chrome.tab();
+  const common = read('src/client/configuration/common.js').split('  function choose(')[0];
+  await tab.js(`(()=>{
+    const language='en-US', registerView=()=>{}, texts=${read('locales/en-US/configuration.json')}, escapeHtml=String,
+       t=(key,args)=>texts[key]?.replace(/\\{(\\w+)\\}/g,(_,name)=>args[name]),
+       $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+    ${common}
+    ${source}
+    const toggle={key:'gameplay.precise_queue_timing',name:'Precision',dataType:'boolean',value:'false',defaultValue:'false',minValue:null,maxValue:null};
+    const interval={key:'gameplay.queue_interval_ms',name:'Interval',dataType:'number',integer:true,value:'50',defaultValue:'50',minValue:10,maxValue:250,universeId:7,inherited:true};
+    window.editor=(numeric,on)=>{
+      toggle.value=String(on);
+      const setting=numeric?interval:toggle;
+      document.body.innerHTML=fieldHtml(settingField(setting),setting.value,'edit');
+      wireQueueTiming(document,setting.key,toggle,interval);
+      return document.body.textContent;
+    };
+    window.saved=()=>interval.value;
+    window.preview=()=>document.querySelector('[data-queue-preview]').textContent;
+    window.change=(value,event='input')=>{const el=$('#edit-value'); el.value=value; el.dispatchEvent(new Event(event));return preview()};
+  })()`);
+  assert.match(await tab.js('editor(true,false)'), /Global value is 50.*Current target · 250 ms/s);
+  assert.deepEqual(await tab.js('[...document.querySelectorAll("[data-interval]")].map(b=>b.dataset.interval)'), ['10','25','50','100','250']);
+  assert.match(await tab.js('document.querySelector("[data-interval]").click(),preview()'), /250 ms.*10 ms when enabled/);
+  assert.equal(await tab.js('document.querySelector("[aria-pressed=true]").dataset.interval'), '10');
+  assert.match(await tab.js('editor(true,true),change(40)'), /40 ms.*28 checks/);
+  assert.equal(await tab.js('document.querySelector("[aria-pressed=true]")===null'),true);
+  assert.match(await tab.js('change(100)'), /100 ms.*12 checks/);
+  assert.match(await tab.js('change(10.5)'), /From 10 to 250/);
+  assert.match(await tab.js('editor(false,false),change("true","change")'), /50 ms.*20 checks/);
+  assert.equal(await tab.js('saved()'),'50');
+});
+
+test('scanner policy shows the active mode and keeps every check editable exactly once', () => {
+  const panel = new Function('t', 'escapeHtml', 'FIELD_TYPES', 'registerView', source + '\nreturn screeningPanel;')(
+    (key, values) => key + (values ? Object.values(values).join('/') : ''), String, {}, () => {});
+  for (const [enabled, observe, mode] of [['false','true','disabled'], ['true','true','monitor'], ['true','false','enforce']]) {
+    const seen = [];
+    const rows = Object.entries({enabled,observe,threshold:'3',window:'90',hold:'600',files:'true',auth_bots:'false'})
+      .map(([name,value]) => ({key:'security.scanner_'+name,value}));
+    const html = panel(rows, group => {seen.push(...group); return '';});
+    assert.ok(html.includes('guard.' + mode));
+    assert.equal(html.includes('3/90/600'), mode === 'enforce');
+    assert.deepEqual(seen, rows);
   }
 });

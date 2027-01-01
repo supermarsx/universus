@@ -2,6 +2,10 @@
 .player-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .85rem; }
 .player-filters > .field { flex: 1 1 13rem; }
 .player-filters > [data-field="search"] { flex: 2 1 18rem; }
+.player-quick { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: .45rem; }
+.player-quick button { min-height: 2.5rem; }
+.player-quick [aria-pressed="true"] { border-color: var(--ice); background: var(--tint); color: var(--ice); }
+.player-quick [aria-pressed="true"]::before { content: "✓ "; }
 .player-more { flex: 1 0 100%; min-width: 0; }
 .player-more summary { width: fit-content; padding-block: .45rem; color: var(--muted); cursor: pointer; font-size: .875rem; }
 .player-more summary:hover, .player-more[open] summary { color: inherit; }
