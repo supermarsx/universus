@@ -995,6 +995,21 @@ async fn find_idempotent_mission(
     Ok(Some(row.get("id")))
 }
 
+// Each of the four lock queries has a fixed projection. Build its text once
+// per call site; the transaction still binds and locks the current rows.
+macro_rules! location_sql {
+    ($select:literal, $alias:literal) => {{
+        static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                $select,
+                location_ship_select($alias),
+                location_defense_select($alias)
+            )
+        });
+        SQL.as_str()
+    }};
+}
+
 pub(crate) async fn lock_source_location(
     transaction: &Transaction<'_>,
     input: &FleetLaunchInput,
@@ -1005,7 +1020,7 @@ pub(crate) async fn lock_source_location(
         FleetSourceKind::Planet => {
             let row = transaction
                 .query_opt(
-                    &format!(
+                    location_sql!(
                         "SELECT p.id AS planet_id, NULL::INTEGER AS moon_id, p.user_id,
                                 p.universe_id, p.galaxy, p.system, p.position,
                                 COALESCE(p.metal, 0)::BIGINT AS metal,
@@ -1022,8 +1037,7 @@ pub(crate) async fn lock_source_location(
                          LEFT JOIN player_scores AS score ON score.user_id = u.id
                          WHERE p.id = $1 AND p.user_id = $2 AND p.universe_id = $3
                          FOR UPDATE OF p",
-                        location_ship_select("p"),
-                        location_defense_select("p")
+                        "p"
                     ),
                     &[&planet_id, &account.user_id, &account.universe_id],
                 )
@@ -1036,7 +1050,7 @@ pub(crate) async fn lock_source_location(
             let moon_id = parse_i32(input.origin_moon_id.as_deref().unwrap_or_default())?;
             let row = transaction
                 .query_opt(
-                    &format!(
+                    location_sql!(
                         "SELECT p.id AS planet_id, m.id AS moon_id, m.user_id,
                                 m.universe_id, p.galaxy, p.system, p.position,
                                 m.metal, m.crystal, m.deuterium, m.diameter AS moon_diameter,
@@ -1054,8 +1068,7 @@ pub(crate) async fn lock_source_location(
                            AND m.user_id = $3 AND m.universe_id = $4
                            AND m.destroyed_at IS NULL
                          FOR UPDATE OF m",
-                        location_ship_select("m"),
-                        location_defense_select("m")
+                        "m"
                     ),
                     &[&moon_id, &planet_id, &account.user_id, &account.universe_id],
                 )
@@ -1297,7 +1310,7 @@ pub(crate) async fn lock_target_planet(
 ) -> Result<LocationState, FleetWriteError> {
     let row = transaction
         .query_opt(
-            &format!(
+            location_sql!(
                 "SELECT p.id AS planet_id, NULL::INTEGER AS moon_id, p.user_id,
                         p.universe_id, p.galaxy, p.system, p.position,
                         COALESCE(p.metal, 0)::BIGINT AS metal,
@@ -1318,8 +1331,7 @@ pub(crate) async fn lock_target_planet(
                  WHERE p.universe_id = $1 AND p.galaxy = $2
                    AND p.system = $3 AND p.position = $4
                  FOR NO KEY UPDATE OF p, u",
-                location_ship_select("p"),
-                location_defense_select("p")
+                "p"
             ),
             &[
                 &universe_id,
@@ -1341,7 +1353,7 @@ pub(crate) async fn lock_target_moon(
 ) -> Result<LocationState, FleetWriteError> {
     let row = transaction
         .query_opt(
-            &format!(
+            location_sql!(
                 "SELECT p.id AS planet_id, m.id AS moon_id, m.user_id,
                         m.universe_id, p.galaxy, p.system, p.position,
                         m.metal, m.crystal, m.deuterium, m.diameter AS moon_diameter,
@@ -1362,8 +1374,7 @@ pub(crate) async fn lock_target_moon(
                    AND p.system = $3 AND p.position = $4
                    AND m.destroyed_at IS NULL
                  FOR NO KEY UPDATE OF m, u",
-                location_ship_select("m"),
-                location_defense_select("m")
+                "m"
             ),
             &[
                 &universe_id,

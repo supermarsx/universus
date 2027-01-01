@@ -1131,6 +1131,35 @@ pub(crate) async fn add_ships(
     }
 }
 
+// Only SQL text is shared; stock deltas and the nonnegative check are
+// evaluated on every call in the same transaction as the fleet transfer.
+fn ship_update_sql(table: &str) -> std::borrow::Cow<'static, str> {
+    use std::borrow::Cow;
+    use std::sync::LazyLock;
+    static PLANETS: LazyLock<String> = LazyLock::new(|| build_ship_update("planets"));
+    static MOONS: LazyLock<String> = LazyLock::new(|| build_ship_update("moons"));
+    match table {
+        "planets" => Cow::Borrowed(PLANETS.as_str()),
+        "moons" => Cow::Borrowed(MOONS.as_str()),
+        _ => Cow::Owned(build_ship_update(table)),
+    }
+}
+
+fn build_ship_update(table: &str) -> String {
+    let new = |(index, ship_type): (usize, &&str)| format!("{ship_type} + ${}", index + 2);
+    let values = SHIP_TYPES.iter().enumerate().map(new).collect::<Vec<_>>();
+    let settings = SHIP_TYPES
+        .iter()
+        .zip(&values)
+        .map(|(ship_type, value)| format!("{ship_type} = {value}"))
+        .collect::<Vec<_>>();
+    format!(
+        "UPDATE {table} SET {settings} WHERE id = $1 AND LEAST({values}) >= 0",
+        settings = settings.join(", "),
+        values = values.join(", ")
+    )
+}
+
 /// Changes all kinds of ships at a place with one statement, which is the same
 /// text for every fleet. False if there is no such place or too few ships.
 pub(crate) async fn change_ships(
@@ -1140,24 +1169,13 @@ pub(crate) async fn change_ships(
     change: impl Fn(&str) -> i64,
 ) -> Result<bool, tokio_postgres::Error> {
     let changes = SHIP_TYPES.map(change);
-    let new = |(index, ship_type): (usize, &&str)| format!("{ship_type} + ${}", index + 2);
-    let values = SHIP_TYPES.iter().enumerate().map(new).collect::<Vec<_>>();
-    let settings = SHIP_TYPES
-        .iter()
-        .zip(&values)
-        .map(|(ship_type, value)| format!("{ship_type} = {value}"))
-        .collect::<Vec<_>>();
-    let mut params: Vec<&(dyn ToSql + Sync)> = vec![&location_id];
-    params.extend(changes.iter().map(|change| change as &(dyn ToSql + Sync)));
+    let mut params: [&(dyn ToSql + Sync); SHIP_TYPES.len() + 1] =
+        [&location_id; SHIP_TYPES.len() + 1];
+    for (param, change) in params[1..].iter_mut().zip(&changes) {
+        *param = change;
+    }
     transaction
-        .execute(
-            &format!(
-                "UPDATE {table} SET {settings} WHERE id = $1 AND LEAST({values}) >= 0",
-                settings = settings.join(", "),
-                values = values.join(", ")
-            ),
-            &params,
-        )
+        .execute(&ship_update_sql(table), &params)
         .await
         .map(|updated| updated == 1)
 }
@@ -1238,6 +1256,27 @@ mod tests {
     use platform_testkit::TestDatabase;
 
     use crate::{AccountCreateInput, Database, FleetLaunchInput, FleetSourceKind};
+
+    #[test]
+    fn fleet_inventory_statements_reuse_the_right_table_and_every_stock_guard() {
+        for table in ["planets", "moons"] {
+            let sql = super::ship_update_sql(table);
+            assert!(std::ptr::eq(
+                sql.as_ref(),
+                super::ship_update_sql(table).as_ref()
+            ));
+            assert!(sql.starts_with(&format!("UPDATE {table} SET ")));
+            let (updates, guard) = sql.split_once(" WHERE id = $1 AND LEAST(").unwrap();
+            assert!(guard.ends_with(") >= 0"));
+            for (index, ship) in super::SHIP_TYPES.iter().enumerate() {
+                let value = format!("{ship} + ${}", index + 2);
+                assert!(updates.contains(&format!("{ship} = {value}")));
+                assert!(guard
+                    .split(", ")
+                    .any(|part| part.trim_end_matches(") >= 0") == value));
+            }
+        }
+    }
 
     /// A worker that was too slow holds a claim on a fleet that another one has
     /// brought home, to a colony that is given up since.
