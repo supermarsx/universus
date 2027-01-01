@@ -48,6 +48,10 @@ macro_rules! units {
             pub const fn key(self) -> &'static str {
                 match self { $(Unit::$variant => $key),+ }
             }
+
+            fn from_key(key: &str) -> Option<Self> {
+                match key { $($key => Some(Self::$variant),)+ _ => None }
+            }
         }
     };
 }
@@ -178,7 +182,10 @@ impl Unit {
     /// Look a unit up by name. `small_cargo`, `smallCargo`, `SmallCargo` and
     /// `Small Cargo` are the same unit; anything unlisted is an error.
     pub fn parse(name: &str) -> Result<Unit, RulesError> {
-        let token = crate::tech::normalized(name);
+        if let Some(unit) = Self::from_key(name) {
+            return Ok(unit);
+        }
+        let token = crate::tech::token(name);
         let token = match token.as_str() {
             "abm" | "antiballisticmissiles" => "antiballisticmissile",
             "ipm" | "interplanetarymissiles" => "interplanetarymissile",
@@ -189,7 +196,7 @@ impl Unit {
         Unit::ALL
             .iter()
             .copied()
-            .find(|unit| crate::tech::normalized(unit.key()) == token)
+            .find(|unit| crate::tech::normalized(unit.key()).eq(token.bytes()))
             .ok_or_else(|| RulesError::UnknownUnit(name.to_string()))
     }
 

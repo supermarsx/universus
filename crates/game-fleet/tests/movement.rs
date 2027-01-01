@@ -210,6 +210,35 @@ fn fuel_follows_the_classic_formula() {
 }
 
 #[test]
+fn all_mobile_ships_contribute_once_in_catalogue_order() {
+    let mut flight = Flight::transport(&[]).drives(13, 11, 9);
+    flight.to = (2, 134, 7);
+    flight.settings.planning.speed_percent = 70;
+    let ships: Vec<_> = Unit::ALL
+        .iter()
+        .copied()
+        .filter(|unit| unit.spec().is_mobile())
+        .map(|unit| (unit.key(), 100 + unit as i64))
+        .collect();
+    flight.ships = fleet(&ships);
+    let expected = flight.plan().unwrap();
+    let capacity: i64 = ships
+        .iter()
+        .map(|(key, count)| Unit::parse(key).unwrap().spec().cargo * count)
+        .sum();
+    assert_eq!(expected.base.cargo_capacity, capacity);
+    assert_eq!(expected.base.distance, 20_000);
+    // Alternate spellings and insertion order must not affect fuel rounding.
+    flight.ships = FleetComposition::new();
+    for (key, count) in ships.iter().rev() {
+        flight
+            .ships
+            .add(&key.replace('_', " ").to_uppercase(), *count);
+    }
+    assert_eq!(flight.plan().unwrap(), expected);
+}
+
+#[test]
 fn a_moon_is_five_from_its_planet() {
     let here = Coordinates::new(1, 2, 3);
     assert_eq!(flight_distance(&here, &here), 5);

@@ -15,8 +15,6 @@
 //! throttle back and burn less. Only addition, multiplication, division and
 //! square root are used, which IEEE 754 rounds identically on every platform.
 
-use std::collections::BTreeMap;
-
 use game_economy::{Drive, Unit, UnitClass};
 use serde::{Deserialize, Serialize};
 
@@ -215,8 +213,10 @@ pub fn plan_mission(
         config,
     )?;
 
-    // Keyed by unit so that the floating-point sum has a fixed order.
-    let mut ships: BTreeMap<Unit, (i64, ShipMovement)> = BTreeMap::new();
+    // The catalogue is small and dense. Slots in enum order retain the exact
+    // order of floating-point additions without building a tree per preview.
+    let mut ships = [None; Unit::ALL.len()];
+    let mut fleet_speed = i64::MAX;
     for (name, &count) in &request.composition.ships {
         let unit = Unit::parse(name).map_err(|error| invalid(error.to_string()))?;
         if unit.class() != UnitClass::Ship {
@@ -228,15 +228,14 @@ pub fn plan_mission(
             )));
         }
         let movement = ship_movement(unit, drives, settings.ship_speed_multiplier_milli)?;
-        if ships.insert(unit, (count, movement)).is_some() {
+        if ships[unit as usize].replace((count, movement)).is_some() {
             return Err(invalid(format!("{unit} is listed twice")));
         }
+        fleet_speed = fleet_speed.min(movement.speed);
     }
-    let fleet_speed = ships
-        .values()
-        .map(|(_, movement)| movement.speed)
-        .min()
-        .ok_or_else(|| invalid("fleet has no ships"))?;
+    if request.composition.ships.is_empty() {
+        return Err(invalid("fleet has no ships"));
+    }
     require_mission_ship(request.mission_type, request.composition)?;
 
     let distance = flight_distance(request.origin, request.target);
@@ -256,7 +255,10 @@ pub fn plan_mission(
     let mut burn = 0.0_f64;
     let mut fuel_rate = 0_i128;
     let mut hold = 0_i128;
-    for (unit, (count, movement)) in &ships {
+    for (unit, slot) in Unit::ALL.iter().zip(&ships) {
+        let Some((count, movement)) = slot else {
+            continue;
+        };
         let consumption = i128::from(movement.fuel) * i128::from(*count);
         let throttle = 1.0 + chosen_speed * (fleet_speed as f64 / movement.speed as f64).sqrt();
         burn += consumption as f64 * fuel_multiplier * f64::from(distance) / 35_000.0

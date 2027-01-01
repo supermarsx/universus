@@ -97,6 +97,10 @@ macro_rules! names {
             pub const fn key(self) -> &'static str {
                 match self { $($name::$variant => $key),+ }
             }
+
+            fn from_key(key: &str) -> Option<Self> {
+                match key { $($key => Some(Self::$variant),)+ _ => None }
+            }
         }
 
         impl fmt::Display for $name {
@@ -187,11 +191,17 @@ pub fn missing_requirements(
         .collect()
 }
 
-pub(crate) fn normalized(name: &str) -> String {
-    name.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|character| character.to_ascii_lowercase())
-        .collect()
+// A UTF-8 byte outside ASCII can never be part of a recognized name.
+// Compare catalogue keys lazily so fallback spellings allocate only the
+// input token, not another String for every candidate in the table.
+pub(crate) fn normalized(name: &str) -> impl Iterator<Item = u8> + '_ {
+    name.bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|byte| byte.to_ascii_lowercase())
+}
+
+pub(crate) fn token(name: &str) -> String {
+    normalized(name).map(char::from).collect()
 }
 
 /// `base * factor^(level - 1)`, rounded down. Energy has its own factor.
@@ -222,11 +232,14 @@ fn cost_at(base: Cost, factor: f64, energy_factor: f64, level: i32) -> Result<Co
 impl Building {
     /// Look a building up by name in any common spelling.
     pub fn parse(name: &str) -> Result<Building, RulesError> {
-        let token = normalized(name);
+        if let Some(building) = Self::from_key(name) {
+            return Ok(building);
+        }
+        let token = token(name);
         Building::ALL
             .iter()
             .copied()
-            .find(|building| normalized(building.key()) == token)
+            .find(|building| normalized(building.key()).eq(token.bytes()))
             .ok_or_else(|| RulesError::UnknownBuilding(name.to_string()))
     }
 
@@ -328,17 +341,20 @@ impl Technology {
     /// Look a technology up by name in any common spelling, including the
     /// short `..._tech` form and American `armor`.
     pub fn parse(name: &str) -> Result<Technology, RulesError> {
-        let token = normalized(name);
-        let token = match token.as_str() {
-            "armortechnology" | "armortech" => "armourtechnology".to_string(),
-            "igrn" => "intergalacticresearchnetwork".to_string(),
-            other if other.ends_with("tech") => format!("{other}nology"),
-            other => other.to_string(),
-        };
+        if let Some(technology) = Self::from_key(name) {
+            return Ok(technology);
+        }
+        let mut token = token(name);
+        match token.as_str() {
+            "armortechnology" | "armortech" => return Ok(Self::ArmourTechnology),
+            "igrn" => return Ok(Self::IntergalacticResearchNetwork),
+            other if other.ends_with("tech") => token.push_str("nology"),
+            _ => {}
+        }
         Technology::ALL
             .iter()
             .copied()
-            .find(|technology| normalized(technology.key()) == token)
+            .find(|technology| normalized(technology.key()).eq(token.bytes()))
             .ok_or_else(|| RulesError::UnknownTechnology(name.to_string()))
     }
 

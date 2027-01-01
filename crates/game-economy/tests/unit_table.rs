@@ -197,6 +197,49 @@ fn common_spellings_are_accepted() {
 }
 
 #[test]
+fn canonical_and_flexible_catalogue_names_agree() {
+    // The fallback historically strips everything except ASCII letters and
+    // digits, including separators outside the ASCII range.
+    fn alternate(key: &str) -> String {
+        format!(" {}! ", key.to_uppercase().replace('_', "–"))
+    }
+    for &building in Building::ALL {
+        assert_eq!(Building::parse(building.key()), Ok(building));
+        assert_eq!(Building::parse(&alternate(building.key())), Ok(building));
+    }
+    for &technology in Technology::ALL {
+        assert_eq!(
+            Technology::parse(&alternate(technology.key())),
+            Ok(technology)
+        );
+        let short = technology.key().replace("_technology", "_tech");
+        assert_eq!(Technology::parse(&short), Ok(technology));
+    }
+    for &unit in Unit::ALL {
+        assert_eq!(Unit::parse(&alternate(unit.key())), Ok(unit));
+    }
+    assert_eq!(
+        Technology::parse("IGRN"),
+        Ok(Technology::IntergalacticResearchNetwork)
+    );
+    assert_eq!(Unit::parse("IPM"), Ok(Unit::InterplanetaryMissile));
+    assert_eq!(Unit::parse("Large Cargo Vessel"), Ok(Unit::LargeCargo));
+    assert_eq!(Unit::parse("Small Cargo Vessel"), Ok(Unit::SmallCargo));
+    assert_eq!(
+        Unit::parse("Anti-Ballistic Missiles"),
+        Ok(Unit::AntiBallisticMissile)
+    );
+    assert_eq!(
+        Unit::parse("Interplanetary Missiles"),
+        Ok(Unit::InterplanetaryMissile)
+    );
+    assert_eq!(
+        Technology::parse("armor_techs"),
+        Err(RulesError::UnknownTechnology("armor_techs".into()))
+    );
+}
+
+#[test]
 fn classes_decide_debris_combat_and_limits() {
     assert_eq!(Unit::of_class(UnitClass::Ship).count(), 17);
     assert_eq!(Unit::of_class(UnitClass::Defence).count(), 8);
