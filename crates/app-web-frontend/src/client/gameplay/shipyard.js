@@ -49,6 +49,11 @@
     </section>`;
   }
 
+  function cargoSummary(key, stats) {
+    if (!['small_cargo', 'large_cargo'].includes(key) || stats.cargo == null) return '';
+    return `<div class="cargo-capacity"><dt>${statLabel('cargo', 'spec.cargo')}</dt><dd>${statNumber(stats.cargo)}</dd></div>`;
+  }
+
   function unitProduction(key, planet, count, quantity = 1) {
     if (key === 'solar_satellite' && Number.isFinite(planet.satelliteOutput)) {
       const each = formatNumber(planet.satelliteOutput);
@@ -245,7 +250,7 @@
         const data = { option, options, held: view.held, output };
         unitDetails.set(card, data);
         $('.order-about', card)?.insertAdjacentHTML('afterend', `<dl class="unit-summary">${combatFields.map(([field, name]) =>
-          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${option.crawlerProgression ? '' : output}</dl>`);
+          `<div><dt>${statLabel(field, name)}</dt><dd>${statNumber(option.stats[field])}</dd></div>`).join('')}${cargoSummary(card.dataset.card, option.stats)}${option.crawlerProgression ? '' : output}</dl>`);
         if (option.crawlerProgression?.length && output) {
           const payment = $('.order-pay', card);
           if (payment) payment.insertAdjacentHTML('beforeend', output);

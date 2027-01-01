@@ -8,6 +8,17 @@ const render = new Function('icon','t','escapeHtml','formatNumber','tipText',
   source.slice(source.indexOf('function unitProduction'), source.indexOf('async function loadUnits')) + '\nreturn unitProduction;'
 )(String,String,String,String,() => '');
 
+test('cargo ship cards show the per-ship capacity supplied for Details', () => {
+  const cargo = new Function('statLabel', 'statNumber',
+    source.slice(source.indexOf('function cargoSummary'), source.indexOf('function unitProduction')) + 'return cargoSummary;'
+  )((field, key) => key, value => value.toLocaleString('en-US'));
+  for (const key of ['small_cargo', 'large_cargo']) {
+    assert.match(cargo(key, {cargo: 37500}), /<dt>spec.cargo<\/dt><dd>37,500<\/dd>/);
+    assert.equal(cargo(key, {}), '');
+  }
+  assert.equal(cargo('light_fighter', {cargo: 50}), '');
+});
+
 test('planet-specific output is shown only for the corresponding unit', () => {
   const planet = {temperatureMin:44, temperatureMax:84, satelliteOutput:37, crawlerCapacity:5, crawlerBonus:1, crawlerEnergy:10};
   const output = render('solar_satellite', planet, 1);
