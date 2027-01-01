@@ -2311,11 +2311,17 @@
         return { ...rows.value, universes, enabled };
       };
       const show = shared => loadPanel(list, read, ({ rows: found, more, universes, enabled }, seen) => {
-        const paused = bot => enabled === false || universes.some(one => one.universeId === bot.universeId && one.paused);
+        const pausedWorlds = new Set(universes.filter(one => one.paused).map(one => one.universeId));
+        const paused = bot => enabled === false || pausedWorlds.has(bot.universeId);
         const reload = () => bots();
-        for (const bot of found) {
-          if (!manageableBot(bot)) selected.delete(botKey(bot));
-          else if (selected.has(botKey(bot))) selected.set(botKey(bot), bot);
+        const indexes = new Map();
+        const byKey = new Map();
+        for (const [index, bot] of found.entries()) {
+          const key = botKey(bot);
+          indexes.set(bot, index);
+          byKey.set(key, bot);
+          if (!manageableBot(bot)) selected.delete(key);
+          else if (selected.has(key)) selected.set(key, bot);
         }
         const controls = `<div class="toolbar"><label><input type="checkbox" data-bot-page> ${escapeHtml(batchLabel('page'))}</label>
           <span role="status" data-bot-count></span><div data-bot-tools hidden>${actions(
@@ -2340,7 +2346,7 @@
           rows: found,
           empty: t('configuration.bots.none'),
           columns: [
-            { label: t('configuration.name'), html: (bot) => `${manageableBot(bot) ? `<input type="checkbox" data-bot-index="${found.indexOf(bot)}" aria-label="${escapeHtml(batchLabel('select', { name: bot.username }))}"> ` : ''}${botIdentity(bot)}` },
+            { label: t('configuration.name'), html: (bot) => `${manageableBot(bot) ? `<input type="checkbox" data-bot-index="${indexes.get(bot)}" aria-label="${escapeHtml(batchLabel('select', { name: bot.username }))}"> ` : ''}${botIdentity(bot)}` },
             { label: t('configuration.bots.state'), html: (bot) => statusChip(t(`configuration.bots.state.${bot.state}`), BOT_TONES[bot.state]) + `<small class="row-note">${escapeHtml(botPeriod(bot.activeFromHour, bot.activeHours))}</small>` },
             { label: t('configuration.bots.personality'), value: (bot) => t(`configuration.bots.personality.${bot.personality}`) },
             { label: t('configuration.bots.difficulty'), number: true, value: (bot) => formatNumber(bot.difficulty) },
@@ -2349,7 +2355,7 @@
             { label: t('configuration.bots.next'), value: (bot) => bot.state !== 'active' ? '–' : paused(bot) ? t('configuration.bots.state.paused') : seconds(bot.nextTurnAt) },
             { label: t('configuration.bots.failures'), html: (bot) => bot.failures ? `${statusChip(formatNumber(bot.failures), 'danger')} ${escapeHtml(bot.lastError || '')}` : '–' },
             { label: t('configuration.actions'), html: (bot) => actions(
-              bot.canViewGame && botAction('inspect', found.indexOf(bot) + 1, t('admin.view_bot'), bot.username),
+              bot.canViewGame && botAction('inspect', indexes.get(bot) + 1, t('admin.view_bot'), bot.username),
               botAction('turns', botKey(bot), t('configuration.bots.what'), bot.username),
               can('bot:config') && ['active', 'paused'].includes(bot.state) && botAction('edit', botKey(bot), t('configuration.change'), bot.username),
               bot.state === 'active' && botAction('pause', botKey(bot), t('configuration.bots.pause_one'), bot.username),
@@ -2360,7 +2366,7 @@
         })}${pageButtons(number, more)}`);
         $$('[data-filter]', list).forEach((input) => input.addEventListener('change', () => { filter[input.dataset.filter] = input.value; bots(); }));
         const clearSelection = botSelection(list, found, selected, sift);
-        const find = (id) => found.find((bot) => botKey(bot) === id);
+        const find = id => byKey.get(id);
         wireActions(list, {
           'refresh-bots': both,
           'batch-clear': clearSelection,
