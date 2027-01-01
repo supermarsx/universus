@@ -21,7 +21,9 @@ Podes perder toda a frota em combate. Os piratas copiam {expedition_pirates} de 
 
 Os sobreviventes regressam automaticamente. Consulta os pormenores do voo em [<page.fleet>](/fleet).
 
+Consulta as regras deste universo no simulador de expedições. Alguns universos permitem recuperar naves no regresso ou têm buracos negros que destroem a frota e a carga. Os valores acima são de base, antes dos bónus.
+
 ## #tips Bom saber
-- As naves regressam assim que acabam de explorar. Se devem ficar fora mais tempo, escolhe uma velocidade mais baixa. Isso não muda as probabilidades.
+- Escolhe a duração da exploração antes de partir. As buscas mais longas gastam mais combustível. Se o bónus horário estiver ativo, só as primeiras doze horas completas aumentam os recursos encontrados.
 - Não envies naves que te façam falta.
 - Um sistema ao lado é tão bom como um distante.

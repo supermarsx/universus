@@ -393,12 +393,11 @@ pub const FACTS: &[Fact] = &[
         50.0,
         "fleet.expedition_alien_percent",
     ),
-    constant(
+    setting(
         "expedition_dark_matter",
+        Number,
         255.0,
-        "platform-db/src/fleet/expedition.rs",
-        "LARGEST_DARK_MATTER_FIND",
-        1.0,
+        "fleet.expedition_max_dark_matter",
     ),
     // Alliances and joint attacks
     rule("alliance_name_min", Number, || {

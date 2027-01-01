@@ -21,7 +21,9 @@ Im Kampf kannst du die gesamte Flotte verlieren. Piraten übernehmen {expedition
 
 Überlebende kehren automatisch zurück. Einzelheiten zum Flug findest du auf [<page.fleet>](/fleet).
 
+Im Expeditionsplaner findest du die Regeln dieses Universums. In manchen Universen kannst du Schiffe bergen oder die gesamte Flotte samt Ladung durch ein schwarzes Loch verlieren. Oben stehen die Grundwerte vor Boni.
+
 ## #tips Gut zu wissen
-- Die Schiffe kehren um, sobald sie sich umgesehen haben. Sollen sie länger fort sein, wähle eine niedrigere Geschwindigkeit. An den Chancen ändert das nichts.
+- Wähle die Suchdauer vor dem Start. Eine längere Suche kostet mehr Treibstoff. Bei aktivem Stundenbonus erhöhen nur die ersten zwölf vollen Stunden die Ressourcenfunde.
 - Schick keine Schiffe los, auf die du nicht verzichten kannst.
 - Ein System nebenan ist genauso gut wie ein weit entferntes.

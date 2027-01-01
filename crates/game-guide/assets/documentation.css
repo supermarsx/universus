@@ -3,3 +3,13 @@
 .docs-demo { padding:clamp(.85rem,3vw,1.5rem); background:var(--deck) url(static:brushed-metal.webp); border-block:1px solid var(--line); }
 .guide-article .docs-demo :is(h2,p) { flex:1 0 100%; margin:0; }
 .docs-demo p { color:var(--muted); }
+
+.guide-example { display: block; width: 100%; max-width: 90rem; height: auto; margin: 1rem 0 1.5rem; }
+
+.docs-gallery { max-width: 90rem; margin-inline: auto; padding: clamp(1rem, 3vw, 2.5rem); }
+.docs-gallery h2 { margin: 2rem 0 1rem; }
+.docs-gallery > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.5rem; }
+.docs-gallery figure { margin: 0; }
+.docs-gallery img { display: block; width: 100%; height: auto; border-radius: var(--radius); }
+.docs-gallery strong { display: block; margin-block: .75rem .25rem; color: var(--text); }
+.docs-gallery figcaption { color: var(--muted); line-height: 1.5; }

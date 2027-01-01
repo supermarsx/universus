@@ -2,6 +2,8 @@
 
 Everything you need to play, chapter by chapter. The numbers come from the rules of the game itself. The game shows the same chapters in six languages under "Help" (`/help`).
 
+![Buildings on Talos, with construction, production rates and free building fields](../images/buildings.webp)
+
 ## Getting started
 
 - [First steps](first-steps.md): Your first day: what to build, in which order, and what to do before you leave.

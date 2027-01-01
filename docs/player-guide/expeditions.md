@@ -26,16 +26,18 @@ The more Astrophysics, the more expeditions can be under way at once. The [table
 | Aliens | 4% |
 
 - Free cargo space limits the find to one resource. The most you can bring back is 655,350\* metal, 327,675\* crystal or 218,450\* deuterium.
-- **Dark Matter** is found in small amounts, at most 255 at a time.
+- **Dark Matter** is found in small amounts, at most 255\* at a time.
 - **A loss** takes a quarter of one kind of your ships, at least one.
 
 A battle can cost the entire fleet. Pirates copy 30%\* of each ship type and aliens copy 50%\*. Both bring an extra light fighter. Strong and elite enemies bring larger fleets.
 
 Survivors return automatically. See the flight details on Fleet.
 
+Check the expedition planner for the rules of this universe. Some universes allow ship recovery on return or black holes that destroy the fleet and its cargo. The figures above are base values before bonuses.
+
 ## Good to know
 
-- The ships turn back as soon as they have looked around. If they should be away for longer, choose a lower speed. It does not change the chances.
+- Choose a search duration before departure. Longer searches consume extra fuel. If the hourly bonus is enabled, only the first twelve full hours increase resource finds.
 - Do not send ships that you cannot do without.
 - A system next door is as good as one far away.
 

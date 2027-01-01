@@ -30,6 +30,11 @@ pub(crate) fn example_url(key: &str) -> String {
     format!("/static/object-{key}-512.{}.webp", *DIGEST)
 }
 
+/// Compact object portraits for the player guide and resource details.
+pub(crate) fn guide_url(key: &str) -> String {
+    format!("/static/object-{key}-128.{}.webp", *DIGEST)
+}
+
 /// Tiny resource portraits reuse the same files as the resource details.
 pub(crate) fn resource_url(name: &str) -> Option<String> {
     let key = match name {
@@ -37,7 +42,7 @@ pub(crate) fn resource_url(name: &str) -> Option<String> {
         "darkMatter" => "dark_matter",
         _ => return None,
     };
-    Some(format!("/static/object-{key}-128.{}.webp", *DIGEST))
+    Some(guide_url(key))
 }
 
 /// The address of a sprite names only the size for sharp screens.

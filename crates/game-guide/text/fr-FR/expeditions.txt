@@ -21,7 +21,9 @@ Un combat peut détruire toute la flotte. Les pirates reprennent {expedition_pir
 
 Les survivants rentrent automatiquement. Consultez les détails du vol dans [<page.fleet>](/fleet).
 
+Consultez le simulateur d’expéditions pour connaître les règles de cet univers. Certains univers permettent de récupérer des vaisseaux au retour ou comportent des trous noirs qui détruisent la flotte et sa cargaison. Les valeurs ci-dessus précèdent les bonus.
+
 ## #tips Bon à savoir
-- Les vaisseaux font demi-tour dès qu’ils ont fini d’explorer. S’ils doivent rester absents plus longtemps, choisissez une vitesse plus basse. Cela ne change pas les chances.
+- Choisissez la durée de recherche avant le départ. Une recherche prolongée consomme plus de carburant. Si le bonus horaire est actif, seules les douze premières heures complètes augmentent les ressources trouvées.
 - N’envoyez pas de vaisseaux dont vous ne pouvez pas vous passer.
 - Un système voisin vaut autant qu’un système lointain.

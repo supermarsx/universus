@@ -21,7 +21,9 @@ A battle can cost the entire fleet. Pirates copy {expedition_pirates} of each sh
 
 Survivors return automatically. See the flight details on [<page.fleet>](/fleet).
 
+Check the expedition planner for the rules of this universe. Some universes allow ship recovery on return or black holes that destroy the fleet and its cargo. The figures above are base values before bonuses.
+
 ## #tips Good to know
-- The ships turn back as soon as they have looked around. If they should be away for longer, choose a lower speed. It does not change the chances.
+- Choose a search duration before departure. Longer searches consume extra fuel. If the hourly bonus is enabled, only the first twelve full hours increase resource finds.
 - Do not send ships that you cannot do without.
 - A system next door is as good as one far away.

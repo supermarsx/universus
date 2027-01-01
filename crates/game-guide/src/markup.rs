@@ -50,6 +50,7 @@ pub struct Table {
     pub(crate) head: Vec<String>,
     /// The first cell of a row names it.
     pub(crate) rows: Vec<Vec<String>>,
+    pub(crate) portraits: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,6 +284,14 @@ impl Text {
     /// HTML of the contents, without the title. `address` gives the address of
     /// a link; a link without one becomes plain text.
     pub fn html(&self, address: &dyn Fn(&Target) -> Option<String>) -> String {
+        self.illustrated(address, None)
+    }
+
+    pub(crate) fn illustrated(
+        &self,
+        address: &dyn Fn(&Target) -> Option<String>,
+        portrait: Option<&dyn Fn(&str) -> String>,
+    ) -> String {
         let line = |line: &Line| -> String {
             line.iter()
                 .map(|part| match part {
@@ -319,7 +328,7 @@ impl Text {
                         .collect();
                     format!("<{tag}>{entries}</{tag}>")
                 }
-                Block::Table(table) => table.html(),
+                Block::Table(table) => table.html(portrait),
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -376,7 +385,7 @@ impl Table {
         })
     }
 
-    fn html(&self) -> String {
+    fn html(&self, portrait: Option<&dyn Fn(&str) -> String>) -> String {
         let kind = |column| {
             if column > 0 && self.numbers(column) {
                 r#" class="number""#
@@ -394,12 +403,16 @@ impl Table {
         let rows: String = self
             .rows
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(i, row)| {
+                let picture = self.portraits.get(i).zip(portrait).map_or_else(String::new, |(key, url)| {
+                    format!(r#"<img class="guide-object" src="{}" width="48" height="48" alt="" loading="lazy"> "#, escape(&url(key)))
+                });
                 let cells: String = row
                     .iter()
                     .enumerate()
                     .map(|(index, cell)| match index {
-                        0 => format!(r#"<th scope="row">{}</th>"#, escape(cell)),
+                        0 => format!(r#"<th scope="row">{picture}{}</th>"#, escape(cell)),
                         _ => format!("<td{}>{}</td>", kinds[index], escape(cell)),
                     })
                     .collect();
@@ -430,7 +443,13 @@ impl Table {
             })
             .collect();
         lines.push(format!("| {} |", columns.join(" | ")));
-        lines.extend(self.rows.iter().map(|cells| row(cells)));
+        lines.extend(self.rows.iter().enumerate().map(|(i,cells)| {
+            let mut line = row(cells);
+            if let Some(key) = self.portraits.get(i) {
+                line.insert_str(2,&format!(r#"<img src="../../crates/app-web-frontend/static/objects/{key}-128.webp" width="48" height="48" alt=""> "#));
+            }
+            line
+        }));
         lines.join("\n")
     }
 }

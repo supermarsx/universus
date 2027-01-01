@@ -26,6 +26,10 @@ fn values<'a>(html: &'a str, attribute: &str) -> Vec<&'a str> {
         .collect()
 }
 
+fn root_capture(name: &str) -> bool {
+    include_str!("../../../docs/images/README.md").contains(&format!("]({name})"))
+}
+
 #[test]
 fn the_guides_stand_on_their_own() {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("guides");
@@ -64,6 +68,7 @@ fn the_guides_stand_on_their_own() {
             "js" if name == "search/server.js" => 170,
             "js" if name.starts_with("search/") => 80,
             "js" => 22,
+            "webp" if !name.contains('/') && root_capture(&name) => 240,
             _ => 100,
         };
         assert!(size <= most * 1024, "{name} has {} KiB", size / 1024);
@@ -76,6 +81,7 @@ fn the_guides_stand_on_their_own() {
 
     for link in [
         "standalone.html",
+        "gallery.html",
         "https://supermarsx.github.io/universus/demo/",
         "https://supermarsx.github.io/universus/demo/admin/",
     ] {
@@ -83,10 +89,54 @@ fn the_guides_stand_on_their_own() {
     }
     for (name, html) in &pages {
         assert_eq!(html.matches("<h1").count(), 1, "{name}");
-        assert!(
-            !html.contains(" style=") && !html.contains("<img"),
-            "{name}"
-        );
+        assert!(!html.contains(" style="), "{name}");
+        let images = html.matches("<img").count();
+        let example = match name.as_str() {
+            "player/en-US/index.html" => Some("../../buildings.webp"),
+            "moderator-guide/start.html" => Some("../admin-players.webp"),
+            _ => None,
+        };
+        if name == "gallery.html" {
+            assert_eq!(images, 12);
+            assert_eq!(html.matches("<figcaption>").count(), images);
+            for src in values(html, "src")
+                .into_iter()
+                .filter(|s| s.ends_with(".webp"))
+            {
+                assert!(root_capture(src));
+                assert!(values(html, "href").contains(&src));
+            }
+        } else if let Some(src) = example {
+            assert_eq!(images, 1, "{name}");
+            assert!(html.contains(&format!(r#"<img class="guide-example" src="{src}" alt=""#)));
+            assert!(html.contains(r#"width="1440" height="940" loading="lazy">"#));
+        } else if name.starts_with("player/")
+            && matches!(
+                name.rsplit('/').next().unwrap(),
+                "ships.html" | "defences.html" | "research.html" | "buildings.html"
+            )
+        {
+            assert!(images > 0, "{name}");
+            assert_eq!(
+                images,
+                html.matches(r#"<th scope="row">"#).count(),
+                "{name}"
+            );
+            assert_eq!(
+                images,
+                html.matches(r#"<img class="guide-object" src="../../objects/"#)
+                    .count(),
+                "{name}"
+            );
+            assert_eq!(
+                images,
+                html.matches(r#"-128.webp" width="48" height="48" alt="" loading="lazy">"#)
+                    .count(),
+                "{name}"
+            );
+        } else {
+            assert_eq!(images, 0, "{name}");
+        }
         assert!(!html.contains("\"guide:"), "{name}");
         // Nothing is loaded from anywhere else.
         for source in values(html, "src") {

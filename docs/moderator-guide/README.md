@@ -4,6 +4,8 @@ You keep the game friendly. Players report what bothers them, checks report what
 
 How the admin site works in general is in the [admin guide](../admin-guide.md). What players may do is in [Fair play](../player-guide/fair-play.md); read that first, because it is what players were promised.
 
+![The admin Players page with account filters and a sortable list of sample players](../images/admin-players.webp)
+
 ## What matters most
 
 - **Look before you act.** A report is the view of one person. Read the text itself, and what was written before it.

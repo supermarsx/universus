@@ -349,6 +349,13 @@ impl Plan {
                     wrong.push(format!("{path} is missing"));
                     continue;
                 };
+                // The example screenshot is a repository and standalone-site asset.
+                // Leave the in-game text renderer's rejection of arbitrary images intact.
+                let source = if *path == "docs/moderator-guide/README.md" {
+                    source.replace("![The admin Players page with account filters and a sortable list of sample players](../images/admin-players.webp)", "")
+                } else {
+                    source
+                };
                 let link = |target: &str| resolve(path, target, &known);
                 match markdown::page(&id_of(path), summary, &source, &link) {
                     Ok(page) => pages.push(page),

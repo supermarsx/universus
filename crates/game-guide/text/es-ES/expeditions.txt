@@ -21,7 +21,9 @@ Puedes perder toda la flota en combate. Los piratas copian el {expedition_pirate
 
 Los supervivientes regresan automáticamente. Consulta los detalles del vuelo en [<page.fleet>](/fleet).
 
+Consulta las reglas de este universo en el simulador de expediciones. En algunos universos puedes recuperar naves al volver o perder toda la flota y la carga en un agujero negro. Las cifras anteriores son valores base sin bonificaciones.
+
 ## #tips Conviene saber
-- Las naves regresan en cuanto terminan de explorar. Si quieres que estén fuera más tiempo, elige una velocidad más baja. Eso no cambia las probabilidades.
+- Elige la duración de la búsqueda antes de partir. Buscar durante más tiempo consume más combustible. Si hay una bonificación por hora, solo las primeras doce horas completas aumentan los recursos encontrados.
 - No envíes naves de las que no puedas prescindir.
 - Un sistema vecino es tan bueno como uno lejano.

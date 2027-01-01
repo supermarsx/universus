@@ -62,6 +62,7 @@ static HELPS: LazyLock<Vec<Help>> = LazyLock::new(|| {
                 locale.text("help.lead"),
                 locale.text("help.setting"),
                 &|path| Some(path.to_string()),
+                &crate::objects::guide_url,
             );
             Help { guide, book }
         })
@@ -408,6 +409,7 @@ mod tests {
             "# Player guide\n\n{} The game shows the same chapters in six languages under \"Help\" (`/help`).\n",
             locale.text("help.lead")
         );
+        list += "\n![Buildings on Talos, with construction, production rates and free building fields](../images/buildings.webp)\n";
         for ((_, chapters), heading) in GROUPS.iter().zip(&guide.groups) {
             list += &format!("\n## {heading}\n\n");
             for chapter in chapters.iter().filter_map(|id| guide.chapter(id)) {

@@ -21,7 +21,9 @@ In battaglia puoi perdere l’intera flotta. I pirati copiano il {expedition_pir
 
 I superstiti tornano automaticamente. Consulta i dettagli del volo su [<page.fleet>](/fleet).
 
+Consulta le regole di questo universo nel simulatore di spedizioni. In alcuni universi puoi recuperare navi al ritorno o perdere la flotta e il carico in un buco nero. I valori indicati sopra non includono i bonus.
+
 ## #tips Buono a sapersi
-- Le navi tornano indietro appena hanno finito di esplorare. Se devono restare fuori più a lungo, scegli una velocità più bassa. Le probabilità non cambiano.
+- Scegli la durata della ricerca prima della partenza. Cercare più a lungo richiede più carburante. Se il bonus orario è attivo, solo le prime dodici ore complete aumentano le risorse trovate.
 - Non mandare navi di cui non puoi fare a meno.
 - Un sistema vicino va bene quanto uno lontano.

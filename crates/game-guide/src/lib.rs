@@ -89,6 +89,7 @@ pub fn table(caption: String, head: Vec<String>, rows: Vec<Vec<String>>) -> Tabl
         caption,
         head,
         rows,
+        portraits: Vec::new(),
     }
 }
 
@@ -231,6 +232,7 @@ impl Guide {
         lead: &str,
         note: &str,
         page: &dyn Fn(&str) -> Option<String>,
+        portrait: &dyn Fn(&str) -> String,
     ) -> site::Book {
         let address = |target: &Target| match target {
             Target::Chapter(id, None) => Some(format!("{}player/{id}", site::SCHEME)),
@@ -244,7 +246,7 @@ impl Guide {
             id: format!("player/{}", chapter.id),
             title: chapter.text.title.clone(),
             summary: chapter.text.summary.clone(),
-            html: chapter.text.html(&address),
+            html: chapter.text.illustrated(&address, Some(portrait)),
             note: (chapter.text.has_settings()).then(|| format!("* {note}")),
             sections: chapter
                 .text

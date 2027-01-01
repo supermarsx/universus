@@ -234,10 +234,31 @@ impl Maker<'_> {
             _ => return None,
         };
         let caption = self.text(&format!("help.table.{name}"));
+        // Use the canonical keys from the same catalogue order in every
+        // language. Names such as Reaper and Crawler differ from the keys.
+        let portraits: Vec<_> = match name {
+            "buildings" | "building_costs" => Building::ALL.iter().map(|b| b.key()).collect(),
+            "technologies" | "technology_costs" => {
+                Technology::ALL.iter().map(|t| t.key()).collect()
+            }
+            "ships" | "ship_costs" => units(&[UnitClass::Ship]).map(Unit::key).collect(),
+            "defences" | "defence_costs" => units(&[UnitClass::Defence, UnitClass::Missile])
+                .map(Unit::key)
+                .collect(),
+            "strength" => units(&[UnitClass::Ship, UnitClass::Defence])
+                .map(Unit::key)
+                .collect(),
+            "engines" => units(&[UnitClass::Ship])
+                .flat_map(|unit| unit.spec().engines.iter().map(move |_| unit.key()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        debug_assert!(portraits.is_empty() || portraits.len() == rows.len());
         Some(Table {
             caption,
             head,
             rows,
+            portraits,
         })
     }
 

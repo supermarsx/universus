@@ -161,7 +161,24 @@ impl Site {
             script: format!("{up}guide.js"),
             icon: &icon,
         };
-        let contents = draw(&frame);
+        let mut contents = draw(&frame);
+        let example = match name {
+            "player/en-US/index.html" => Some((
+                "buildings.webp",
+                "Buildings on Talos, with construction, production rates and free building fields",
+            )),
+            "moderator-guide/start.html" => Some((
+                "admin-players.webp",
+                "The admin Players page with account filters and a sortable list of sample players",
+            )),
+            _ => None,
+        };
+        if let Some((file, alt)) = example {
+            let image = format!(
+                r#"</h1><img class="guide-example" src="{up}{file}" alt="{alt}" width="1440" height="940" loading="lazy">"#
+            );
+            contents = contents.replacen("</h1>", &image, 1);
+        }
         // The same chapter in the other languages.
         let languages = if is_player || name == "index.html" {
             let links: String = LANGUAGES
@@ -186,8 +203,14 @@ impl Site {
                 format!("{}: {}", text("help.guide"), text("shell.language.label"))
             };
             format!(
-                "<nav class=\"languages\" aria-label=\"{}\"><ul>{links}</ul></nav>",
-                escape(&label)
+                r#"<nav class="languages guide-locales" aria-label="{}"><details><summary lang="{tag}">{}</summary><ul>{links}</ul></details></nav>"#,
+                escape(&label),
+                escape(
+                    NAMES[LANGUAGES
+                        .iter()
+                        .position(|other| *other == tag)
+                        .unwrap_or(0)]
+                )
             )
         } else {
             String::new()
@@ -226,6 +249,7 @@ impl Site {
 pub fn build(out: &Path) -> Result<usize, Vec<String>> {
     let mut wrong = Vec::new();
     let mut players = Vec::new();
+    let portraits = std::cell::RefCell::new(BTreeSet::new());
     for tag in LANGUAGES {
         let texts = texts(tag);
         // Pages of the game are not here, so links to them become text.
@@ -238,6 +262,11 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
                     text("help.lead"),
                     text("help.setting"),
                     &|_| None,
+                    &|key| {
+                        let file = format!("objects/{key}-128.webp");
+                        portraits.borrow_mut().insert(file.clone());
+                        format!("../../{file}")
+                    },
                 );
                 players.push((book, texts));
             }
@@ -301,6 +330,7 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
                 "Universus documentation",
                 r#"<nav class="docs-start" aria-label="Get started">
 <a href="player/en-US/index.html">Player guide</a>
+<a href="gallery.html">Screenshot gallery</a>
 <a href="standalone.html">Quick start</a>
 <a href="server-admin/install.html">Host a universe</a>
 </nav>
@@ -331,6 +361,15 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
         let index = site::index(book, &|id| file_of(id, "en-US"));
         site.write(&index_of(book), index.as_bytes());
     }
+    let gallery = gallery(&mut site);
+    site.page(
+        "gallery.html",
+        "Screenshot gallery",
+        english_texts,
+        "en-US",
+        &books,
+        &|_| gallery.clone(),
+    );
     site.write("guide.js", site::SCRIPT.as_bytes());
     site.write("base.css", style().as_bytes());
     site.write(
@@ -341,6 +380,10 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
             .as_bytes(),
     );
     let pictures = root().join("crates/app-web-frontend/static");
+    for file in portraits.into_inner() {
+        let bytes = std::fs::read(pictures.join(&file)).expect(&file);
+        site.write(&file, &bytes);
+    }
     for (name, from) in [
         ("archivo.woff2", "fonts/archivo.woff2"),
         // The licence asks to come along with the font.
@@ -359,6 +402,48 @@ pub fn build(out: &Path) -> Result<usize, Vec<String>> {
     // GitHub Pages leaves out nothing then.
     site.write(".nojekyll", b"");
     Ok(site.written.len())
+}
+
+// Keep the GitHub gallery and the downloaded site in sync. Accept only the
+// local WebP filenames in the gallery, never arbitrary Markdown or HTML.
+fn gallery(site: &mut Site) -> String {
+    let mut html = String::from(
+        r#"<article class="docs-gallery"><h1>Screenshot gallery</h1>
+<p>Explore the fictional Aurora universe. Select an image for a full-size view.</p>
+<nav class="docs-start"><a href="index.html">Documentation</a>
+<a href="player/en-US/index.html">Player guide</a>
+<a href="moderator-guide/start.html">Moderator guide</a></nav>"#,
+    );
+    for section in include_str!("../../../docs/images/README.md")
+        .split("\n## ")
+        .skip(1)
+    {
+        let mut items = section.split("\n### ");
+        let group = items.next().expect("gallery heading").trim();
+        html.push_str(&format!("<h2>{}</h2><div>", escape(group)));
+        for item in items {
+            let mut lines = item.lines().map(str::trim).filter(|line| !line.is_empty());
+            let title = escape(lines.next().expect("gallery title"));
+            let caption = escape(lines.next().expect("gallery caption"));
+            let (_, image) = lines
+                .next()
+                .expect("gallery image")
+                .split_once("](")
+                .expect("image path");
+            let file = image.strip_suffix(')').expect("image path");
+            let stem = file.strip_suffix(".webp").expect("WebP image");
+            assert!(stem.bytes().all(|c| c.is_ascii_lowercase() || c == b'-'));
+            let bytes = std::fs::read(root().join("docs/images").join(file)).expect(file);
+            site.write(file, &bytes);
+            html.push_str(&format!(
+                r#"<figure><a href="{file}"><img src="{file}" alt="{title}" width="1440" height="940" loading="lazy"></a>
+<figcaption><strong>{title}</strong>{caption}</figcaption></figure>"#
+            ));
+        }
+        html.push_str("</div>");
+    }
+    html.push_str("</article>");
+    html
 }
 
 fn style() -> String {
