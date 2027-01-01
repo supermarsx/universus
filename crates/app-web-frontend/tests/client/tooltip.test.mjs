@@ -142,6 +142,17 @@ test('resource details show the material while compact tips keep their symbol', 
   }
 });
 
+test('energy shows actual source contributions including a stopped reactor', () => {
+  const { resourceCard } = scripts();
+  const energy = { supply: 100, demand: 80, net: 20, sources: { solarPlant: 65, solarSatellite: 35, fusionReactor: 0 } };
+  const rows = rowsOf(resourceCard('energy', { projection: projection({ energy }) }));
+  assert.equal(rows['Solar plant'], '65');
+  assert.equal(rows['Solar satellite'], '35');
+  assert.equal(rows['Fusion reactor'], '0');
+  assert.equal(rows[texts['tooltips.energy.supply']], '100');
+  assert.ok(!('Solar plant' in rowsOf(resourceCard('energy', { projection: projection() }))));
+});
+
 test('the parts of a production add up to what the bar shows', () => {
   const { resourceCard } = scripts();
   const metal = rowsOf(resourceCard('metal', { projection: projection(), stock: stock() }));

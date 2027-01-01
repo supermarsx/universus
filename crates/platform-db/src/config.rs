@@ -168,6 +168,9 @@ pub struct FleetSettings {
     pub expedition_max_crystal: i64,
     pub expedition_max_deuterium: i64,
     pub expedition_pirate_percent: i64,
+    pub expedition_hourly_bonus: i64,
+    pub expedition_max_dark_matter: i64,
+    pub expedition_max_ships: i64,
     pub expedition_max_metal: i64,
 }
 
@@ -290,6 +293,9 @@ pub(crate) const BALANCE_KEYS: &[&str] = &[
     "fleet.expedition_max_crystal",
     "fleet.expedition_max_deuterium",
     "fleet.expedition_pirate_percent",
+    "fleet.expedition_hourly_bonus",
+    "fleet.expedition_max_dark_matter",
+    "fleet.expedition_max_ships",
     "fleet.expedition_max_metal",
     "fleet.expedition_outcomes",
     "fleet.fuel_consumption_multiplier",
@@ -515,6 +521,9 @@ impl BalanceValues {
                 expedition_max_crystal: self.get("fleet.expedition_max_crystal")?,
                 expedition_max_deuterium: self.get("fleet.expedition_max_deuterium")?,
                 expedition_pirate_percent: self.get("fleet.expedition_pirate_percent")?,
+                expedition_hourly_bonus: self.get("fleet.expedition_hourly_bonus")?,
+                expedition_max_dark_matter: self.get("fleet.expedition_max_dark_matter")?,
+                expedition_max_ships: self.get("fleet.expedition_max_ships")?,
                 expedition_max_metal: self.get("fleet.expedition_max_metal")?,
             },
             economy: EconomySettings {

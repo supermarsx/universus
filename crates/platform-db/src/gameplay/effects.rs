@@ -24,6 +24,7 @@ pub enum ModifierEffect {
     Deuterium,
     /// Solar plants, fusion reactors and solar satellites.
     Energy,
+    Crawler,
     BuildingTime,
     ResearchTime,
     /// Ships, defences and missiles.
@@ -47,6 +48,7 @@ impl ModifierEffect {
             Self::Crystal => "crystal",
             Self::Deuterium => "deuterium",
             Self::Energy => "energy",
+            Self::Crawler => "crawler",
             Self::BuildingTime => "building_time",
             Self::ResearchTime => "research_time",
             Self::UnitTime => "unit_time",
@@ -54,6 +56,9 @@ impl ModifierEffect {
     }
 
     fn parse(key: &str) -> Option<Self> {
+        if key == "crawler" {
+            return Some(Self::Crawler);
+        }
         Self::ALL.into_iter().find(|effect| effect.key() == key)
     }
 }
@@ -138,6 +143,7 @@ pub(crate) struct ProductionBonuses {
     pub(crate) crystal: f64,
     pub(crate) deuterium: f64,
     pub(crate) energy: f64,
+    pub(crate) crawler: f64,
 }
 
 impl ProductionBonuses {
@@ -146,13 +152,14 @@ impl ProductionBonuses {
         crystal: 1.0,
         deuterium: 1.0,
         energy: 1.0,
+        crawler: 1.0,
     };
 }
 
 /// Sum of the percentages in force for each resource and energy. Millionths are
 /// added as whole numbers, so that starting and ending a bonus leaves nothing.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct BonusSums([i64; 4]);
+pub(crate) struct BonusSums([i64; 5]);
 
 impl BonusSums {
     pub(crate) fn add(&mut self, bonus: &TimedBonus) {
@@ -169,6 +176,7 @@ impl BonusSums {
             ModifierEffect::Crystal => 1,
             ModifierEffect::Deuterium => 2,
             ModifierEffect::Energy => 3,
+            ModifierEffect::Crawler => 4,
             ModifierEffect::BuildingTime
             | ModifierEffect::ResearchTime
             | ModifierEffect::UnitTime => return,
@@ -177,7 +185,7 @@ impl BonusSums {
     }
 
     pub(crate) fn factors(self) -> ProductionBonuses {
-        let [metal, crystal, deuterium, energy] = self
+        let [metal, crystal, deuterium, energy, crawler] = self
             .0
             .map(|millionths| bonus_factor(millionths as f64 / 1e6));
         ProductionBonuses {
@@ -185,6 +193,7 @@ impl BonusSums {
             crystal,
             deuterium,
             energy,
+            crawler,
         }
     }
 }
@@ -520,7 +529,7 @@ pub(crate) async fn active_production_bonuses(
              JOIN planets AS planet
                ON planet.user_id = modifier.user_id OR planet.universe_id = modifier.universe_id
              WHERE planet.user_id = ANY($1)
-               AND modifier.effect IN ('metal', 'crystal', 'deuterium', 'energy')
+               AND modifier.effect IN ('metal', 'crystal', 'deuterium', 'energy', 'crawler')
                AND modifier.starts_at <= clock_timestamp()
                AND (modifier.ends_at IS NULL OR modifier.ends_at > clock_timestamp())",
             &[&user_ids],
@@ -582,7 +591,8 @@ pub(crate) async fn load_work_speeds(
             ModifierEffect::Metal
             | ModifierEffect::Crystal
             | ModifierEffect::Deuterium
-            | ModifierEffect::Energy => {}
+            | ModifierEffect::Energy
+            | ModifierEffect::Crawler => {}
         }
     }
     Ok(speeds)

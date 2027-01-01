@@ -68,6 +68,10 @@ fn parse(parameters: &RankingParameters) -> Result<(ScoreCategory, Option<i64>),
         Some(key) => ScoreCategory::parse(key)
             .ok_or_else(|| Rejection::from(bad_request("Unknown ranking category")))?,
     };
+    Ok((category, parse_page(parameters)?))
+}
+
+fn parse_page(parameters: &RankingParameters) -> Result<Option<i64>, Rejection> {
     let page = match parameters.page.as_deref() {
         None => Some(1),
         Some("own") => None,
@@ -79,7 +83,7 @@ fn parse(parameters: &RankingParameters) -> Result<(ScoreCategory, Option<i64>),
                 .ok_or_else(|| Rejection::from(bad_request("Invalid page")))?,
         ),
     };
-    Ok((category, page))
+    Ok(page)
 }
 
 async fn players_handler(
@@ -133,6 +137,29 @@ async fn board(
         View::Universe => (Board::Players, "universe"),
         View::Full(board) => (board, board.key()),
     };
+    if matches!(view, View::Full(Board::Players))
+        && matches!(parameters.category.as_deref(), Some("honor" | "bandit"))
+    {
+        let page = match parse_page(&parameters) {
+            Ok(page) => page,
+            Err(refused) => return refused.into_response(),
+        };
+        let (database, viewer, _) = match player(subject, db).await {
+            Ok(player) => player,
+            Err(refused) => return refused.into_response(),
+        };
+        return match database
+            .honor_board(
+                viewer,
+                parameters.category.as_deref() == Some("bandit"),
+                page,
+            )
+            .await
+        {
+            Ok(answer) => success(answer),
+            Err(error) => unavailable("honor", &error).into_response(),
+        };
+    }
     let (category, page) = match ranking(board, subject, db.clone(), accounts, &parameters).await {
         Ok(answer) => answer,
         Err(refused) => return refused.into_response(),
@@ -163,6 +190,12 @@ async fn board(
         "ownRank": page.own_rank,
         "entries": entries,
     });
+    if let Some(database) = &db {
+        payload["honorEnabled"] = match database.honor_enabled(subject).await {
+            Ok(enabled) => json!(enabled),
+            Err(error) => return unavailable("honor policy", &error).into_response(),
+        };
+    }
     // This comparison includes unranked players. Resolve only the authenticated
     // subject and never put that result into the shared ordering cache.
     if let (Board::Players, Some(database)) = (board, db) {

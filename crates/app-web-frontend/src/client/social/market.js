@@ -8,9 +8,26 @@
 
   const tradeLine = (listing) => `<span class="trade-line">${amountOf(listing.offered)}<span class="trade-arrow">${icon('swap')}<span class="sr-only">${escapeHtml(t('social.market.for'))}</span></span>${amountOf(listing.wanted)}</span>`;
 
-  function offerRow(listing, me) {
-    const isOwn = String(listing.seller.userId) === String(me.id);
-    return `<li class="trade" data-listing="${escapeHtml(listing.id)}"><div>${tradeLine(listing)}<small>${playerLink(listing.seller.userId, listing.seller.username)}${listing.place ? ` · ${galaxyLink(listing.place)}` : ''} · ${priceWord(listing.priceMilli)}</small></div><div class="trade-end"><small>${escapeHtml(t('social.market.ends_in'))}</small>${countdown(listing.expiresAt)}</div>${isOwn ? `<span class="status-chip">${escapeHtml(t('social.market.yours'))}</span>` : `<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${escapeHtml(t('social.market.accept'))}</button>`}</li>`;
+  function offerTable(listings, me) {
+    const headers = ['social.player', 'social.market.you_get', 'social.market.you_give',
+      'social.market.price', 'social.market.ends_in', 'social.market.accept'].map(key => escapeHtml(t(key)));
+    const offers = listings.map(listing => {
+      const own = String(listing.seller.userId) === String(me.id);
+      const action = own ? `<span class="status-chip">${escapeHtml(t('social.market.yours'))}</span>`
+        : `<button type="button" data-accept="${escapeHtml(listing.id)}" aria-label="${escapeHtml(t('social.market.accept_named', { offered: amountText(listing.offered), wanted: amountText(listing.wanted) }))}">${headers[5]}</button>`;
+      return `<tr data-listing="${escapeHtml(listing.id)}">
+        <th scope="row">${playerLink(listing.seller.userId, listing.seller.username)}${listing.place ? `<small>${galaxyLink(listing.place)}</small>` : ''}</th>
+        <td data-label="${headers[1]}">${amountOf(listing.offered)}</td>
+        <td data-label="${headers[2]}">${amountOf(listing.wanted)}</td>
+        <td data-label="${headers[3]}">${priceWord(listing.priceMilli)}</td>
+        <td data-label="${headers[4]}">${countdown(listing.expiresAt)}</td>
+        <td>${action}</td>
+      </tr>`;
+    });
+    return `<div class="offer-sheet"><table class="offer-table">
+      <caption class="sr-only">${escapeHtml(t('social.market.offers'))}</caption>
+      <thead><tr>${headers.map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${offers.join('')}</tbody></table></div>`;
   }
 
   /** One of the two flights of a trade: whose goods, and how far they are. */
@@ -67,8 +84,8 @@
     const filters = root._market ||= { offered: '', wanted: '', page: 1, keys: orderKeys(), acceptKeys: orderKeys() };
     try {
       const address = `/api/marketplace/listings?page=${filters.page}&pageSize=${MARKET_PAGE}${filters.offered ? `&offered=${filters.offered}` : ''}${filters.wanted ? `&wanted=${filters.wanted}` : ''}`;
-      const [{ planet, planets }, me, found, mine, past] = await Promise.all([
-        chosenPlanet(root), api('/api/users/me'), api(address), api('/api/marketplace/my-listings'), api(`/api/marketplace/my-history?limit=${MARKET_PAGE}`)
+      const [{ planet, planets }, me, found, mine, past, sale] = await Promise.all([
+        chosenPlanet(root), api('/api/users/me'), api(address), api('/api/marketplace/my-listings'), api(`/api/marketplace/my-history?limit=${MARKET_PAGE}`), captureApi('/api/marketplace/auction')
       ]);
       const open = mine.listings;
       pageHead.fill({ place: planet, facts: [['market', t('social.market.offers'), formatNumber(found.total)], ['fleet', t('social.market.mine'), formatNumber(open.length)]] });
@@ -76,14 +93,44 @@
       const trades = [...open, ...past.transactions.filter((listing) => !seen.has(listing.id))];
       const underWay = trades.filter((listing) => [listing.goodsDelivery, listing.paymentDelivery].some((delivery) => delivery && delivery.delivered === null));
       const tabs = [['offers', t('social.market.offers')], ['mine', t('social.market.mine'), open.length + underWay.length], ['sell', t('social.market.sell')]];
+      const auction = sale?.ok && sale.value?.enabled ? sale.value : null;
+      if (auction) tabs.push(['auction', t('gameplay.classes.auctioneer')]);
       const chosen = wantedTab(root, tabs);
       const pages = Math.max(1, Math.ceil(numeric(found.total) / MARKET_PAGE));
       const filter = (name, label) => choiceHtml({ fieldId: `filter-${name}`, name, label, value: filters[name], empty: t('social.market.any'), options: goodsOptions(), required: false });
       root.innerHTML = `${tabStrip(t('page.marketplace'), tabs, chosen)}
-        ${tabPanel('offers', chosen, `<form method="post" class="market-filter" id="market-filter">${filter('offered', t('social.market.you_get'))}${filter('wanted', t('social.market.you_give'))}</form><section class="panel">${panelHead(t('social.market.offers'), numeric(found.total))}${found.listings.length ? `<ul class="trade-list">${found.listings.map((listing) => offerRow(listing, me)).join('')}</ul>${pages > 1 ? `${pager(filters.page, pages)}` : ''}` : emptyState(t('social.market.empty'))}</section>`)}
+        ${auction ? tabPanel('auction', chosen, `<section class="panel">
+          ${panelHead(t('gameplay.classes.auctioneer'))}
+          <p>${escapeHtml(t('gameplay.classes.auctioneer_hint'))}</p>
+          ${auction.won ? `<p class="callout">${escapeHtml(t('gameplay.classes.won'))}</p>` : ''}
+          <div class="panel-heading"><strong>${escapeHtml(t('gameplay.classes.current'))} · ${icon('metal')} ${formatNumber(auction.bid)}</strong>
+            <span>${escapeHtml(t('gameplay.classes.closes'))} · ${escapeHtml(shortMoment(auction.close))}</span></div>
+          <form id="auction-bid" class="field-grid" method="post">
+            ${planetChoice('bid-from', planets, planet)}
+            ${fieldHtml({fieldId:'bid-metal',name:'bid',label:t('gameplay.classes.metal'),kind:'number',more:`min="${auction.bid+1}" step="1" inputmode="numeric" required`})}
+            <button type="submit"${auction.leading ? ' disabled' : ''}>${escapeHtml(t(auction.leading ? 'gameplay.classes.leading' : 'gameplay.classes.bid'))}</button>
+            <button type="button" class="secondary" data-auction-refresh>${icon('refresh')}${escapeHtml(t('gameplay.classes.refresh'))}</button>
+          </form></section>`) : ''}
+        ${tabPanel('offers', chosen, `<form method="post" class="market-filter" id="market-filter">${filter('offered', t('social.market.you_get'))}${filter('wanted', t('social.market.you_give'))}</form><section class="panel">${panelHead(t('social.market.offers'), numeric(found.total))}${found.listings.length ? `${offerTable(found.listings, me)}${pages > 1 ? `${pager(filters.page, pages)}` : ''}` : emptyState(t('social.market.empty'))}</section>`)}
         ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('social.market.mine'))}${trades.length ? `<ul class="trade-list">${trades.map((listing) => myTradeRow(listing, me)).join('')}</ul>${olderButton(past.transactions, MARKET_PAGE)}` : emptyState(t('social.market.none_mine'))}</section>`)}
         ${tabPanel('sell', chosen, `<div class="fleet-layout sell-layout"><section class="panel"><h2>${escapeHtml(t('social.market.sell'))}</h2><p>${escapeHtml(t('social.market.sell_text'))}</p><form method="post" id="sell-form" class="roomy-form" novalidate>${planetChoice('sell-from', planets, planet)}<div class="field-grid">${choiceHtml({ fieldId: 'sell-goods', name: 'offered', label: t('social.market.offered'), empty: t('social.choose'), options: goodsOptions() })}${fieldHtml({ fieldId: 'sell-amount', name: 'offeredAmount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div><div class="field-grid">${choiceHtml({ fieldId: 'want-goods', name: 'wanted', label: t('social.market.wanted'), empty: t('social.choose'), options: goodsOptions() })}${fieldHtml({ fieldId: 'want-amount', name: 'wantedAmount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div><fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('sell', planet)}</fieldset><p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.market.offer'))}</button></form></section><aside class="panel" aria-label="${escapeHtml(t('social.market.costs'))}"><h2>${escapeHtml(t('social.market.costs'))}</h2><div id="sell-quote" aria-live="polite"></div><p class="field-hint">${escapeHtml(t('social.market.costs_text'))}</p></aside></div>`)}`;
       keepTab(root);
+      $('[data-auction-refresh]',root)?.addEventListener('click',reload);
+      $('#auction-bid',root)?.addEventListener('submit', event => {
+        event.preventDefault();
+        const fields = event.currentTarget.elements;
+        const bid = Number(fields.bid.value);
+        const planetId = Number(fields.from.value);
+        if (!Number.isSafeInteger(bid) || bid <= auction.bid || auction.leading) return;
+        withButtonLock(event.currentTarget.querySelector('button[type="submit"]'), async () => {
+          if (!await confirmAction({title:t('gameplay.classes.bid') + ' · ' + formatNumber(bid),text:t('gameplay.classes.auctioneer_hint'),confirm:t('gameplay.classes.bid')})) return;
+          try {
+            await send('/api/marketplace/auction', {planetId, close:auction.close, bid});
+            shell.refresh();
+            await reload();
+          } catch (error) { notify({tone:'danger',text:error.message}); }
+        });
+      });
       const filterForm = $('#market-filter', root);
       filterForm.addEventListener('submit', (event) => event.preventDefault());
       filterForm.addEventListener('change', (event) => {

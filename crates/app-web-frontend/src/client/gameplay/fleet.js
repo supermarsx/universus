@@ -325,6 +325,7 @@
               <p class="mission-about" id="mission-about" aria-live="polite"></p>
               <div class="target-row">${number('galaxy', t('gameplay.galaxy.galaxy'), target?.galaxy ?? from.galaxy, 'required')}${number('system', t('gameplay.galaxy.system'), target?.system ?? from.system, 'required')}${number('position', t('gameplay.galaxy.position'), target?.position ?? '', 'required')}<div class="field own-target"><label for="fleet-own">${escapeHtml(t('gameplay.fleet.own_target'))}</label><select id="fleet-own"><option value="">${escapeHtml(t('gameplay.fleet.choose'))}</option>${targets}</select></div></div>
               <fieldset id="kind-choice" class="segmented"><legend>${escapeHtml(t('gameplay.fleet.target'))}</legend>${['planet', 'moon'].map((kind) => `<label><input type="radio" name="kind" value="${kind}"${(wanted.get('kind') === 'moon') === (kind === 'moon') ? ' checked' : ''}><span>${icon(kind === 'moon' ? 'moons' : 'planet')}${escapeHtml(placeKind(kind))}</span></label>`).join('')}</fieldset>
+              <div class="field hold-field" id="expedition-choice" hidden><label for="expedition-stay">${escapeHtml(t('gameplay.simulator.exp_stay'))}</label><input id="expedition-stay" name="explore" type="number" inputmode="numeric" min="0" max="48" step="1" value="0" disabled></div>
               <div class="field hold-field" id="hold-choice" hidden><label for="fleet-hold"></label><input id="fleet-hold" name="hold" type="number" inputmode="numeric" min="1" step="1"></div></div></section>
             <section class="panel"><h2>${escapeHtml(t('gameplay.fleet.cargo'))}</h2><div class="cargo-row">${['metal', 'crystal', 'deuterium'].map((name) => `<div class="field resource-${name}"><label for="fleet-${name}">${icon(name)}${escapeHtml(RESOURCE_LABELS[name]())}</label><div class="with-button"><input id="fleet-${name}" name="${name}" type="number" inputmode="numeric" min="0" step="1" value="${Math.floor(numeric(wanted.get(name))) || ''}" placeholder="0"><button type="button" class="secondary compact-button" data-load="${name}" aria-label="${escapeHtml(t('gameplay.fleet.load_named', { name: RESOURCE_LABELS[name]() }))}">${escapeHtml(t('gameplay.fleet.load'))}</button></div></div>`).join('')}</div>
               <div class="field speed-field"><label for="fleet-speed">${escapeHtml(t('gameplay.fleet.speed'))} <output for="fleet-speed" id="fleet-speed-text"></output></label><input id="fleet-speed" name="speed" type="range" min="10" max="100" step="10" value="100"></div></section>
@@ -380,7 +381,7 @@
       return {
         ...fleet, mission,
         targetKind: kindOf(), targetGalaxy: Math.floor(numeric(fields.galaxy.value)), targetSystem: Math.floor(numeric(fields.system.value)), targetPosition: Math.floor(numeric(fields.position.value)),
-        holdSeconds: MISSIONS[mission].holds ? numeric(fields.hold.value) * 60 : 0
+        holdSeconds: mission === 'expedition' ? numeric(fields.explore.value) * 3600 : MISSIONS[mission].holds ? numeric(fields.hold.value) * 60 : 0
       };
     }
     const path = (action) => (state.group ? `/api/acs/${id(state.group.groupId)}/${action === 'send' ? 'join' : action}` : `/api/fleet/${action}`);
@@ -389,6 +390,7 @@
     function problem(wanted) {
       const missing = missingShips(missionOf(), Object.fromEntries(counts().map((ship) => [ship.key, ship.count])), Object.fromEntries(presentUnits(origin().ships)));
       if (state.group) return jointBlock(state.group, state.rules) || missing;
+      if (wanted.mission === 'expedition' && (!fields.explore.validity.valid || fields.explore.value === '')) return t('gameplay.simulator.exp_stay');
       if (MISSIONS[wanted.mission].holds) {
         const problem = defenceProblem(numeric(fields.hold.value), state.rules);
         if (problem) return problem;
@@ -441,6 +443,9 @@
       flight = { ...trip, offset: numeric(trip.now) - serverNow() / 1000 };
       const row = (symbol, label, value) => `<div>${icon(symbol)}<dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`;
       plan.innerHTML = `<p class="arrival"><span>${escapeHtml(t('gameplay.fleet.arrives'))}</span><strong data-arrival></strong><small>${escapeHtml(t('gameplay.fleet.after', { time: formatDuration(flightTimes(trip, trip.now).arrival - trip.now) }))}</small></p><dl class="plan-facts">${trip.returnsAt ? row('m-return', t('gameplay.fleet.back_at'), '<span data-return></span>') : row('m-deploy', t('gameplay.fleet.back_at'), escapeHtml(t('gameplay.fleet.stays')))}${trip.latestDepartureAt ? row('clock', t('gameplay.joint.latest_departure'), escapeHtml(shortMoment(trip.latestDepartureAt))) : ''}${row('deuterium', t('gameplay.fleet.fuel'), formatNumber(trip.fuelRequired))}${row('m-transport', t('gameplay.fleet.free_cargo'), escapeHtml(t('gameplay.of', { amount: numeric(trip.freeCargo), total: numeric(trip.cargoCapacity) })))}${row('galaxy', t('gameplay.fleet.distance'), formatNumber(trip.distance))}${odds?.ok ? row('m-destroy', t('gameplay.fleet.destroy_chance'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.destroyChancePercent) }))) + row('u-deathstar', t('gameplay.fleet.deathstar_risk'), escapeHtml(t('gameplay.percent', { percent: numeric(odds.value.deathstarLossPercent) }))) : ''}</dl>`;
+      if (trip.blackHolePercent > 0) {
+        plan.insertAdjacentHTML('beforeend', `<p class="plan-hint is-error">${icon('warning')}<span>${escapeHtml(t('gameplay.simulator.exp_risk', { percent: trip.blackHolePercent }))}</span></p>`);
+      }
       plan.dataset.ready = 'true';
       drawClock();
     }
@@ -516,6 +521,7 @@
       }
       $('#mission-about', form).textContent = [hint, extra].filter(Boolean).join(' ');
       $('#kind-choice', form).hidden = MISSIONS[mission].kinds.length < 2;
+      $('#expedition-choice', form).hidden = fields.explore.disabled = mission !== 'expedition';
       $('#hold-choice', form).hidden = !MISSIONS[mission].holds || !rules.acsDefendEnabled;
       // The place behind the last planet belongs to expeditions alone.
       if (mission === 'expedition') { fields.position.value = state.outside; } else if (fields.position.readOnly && numeric(fields.position.value) === state.outside) fields.position.value = '';

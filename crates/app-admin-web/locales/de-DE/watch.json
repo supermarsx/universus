@@ -48,6 +48,7 @@
   "watch.monitoring.job.scheduler.anticheat": "Prüfungen auf Regelverstöße",
   "watch.monitoring.job.scheduler.fleet": "Ankunft und Rückkehr von Flotten",
   "watch.monitoring.job.scheduler.game_loop": "Bau-, Forschungs- und Werftaufträge",
+  "watch.monitoring.job.scheduler.storage": "Lagerstände prüfen",
   "watch.monitoring.job.scheduler.market": "Inaktive Marktangebote entfernen",
   "watch.monitoring.job.scheduler.missiles": "Einschläge von Interplanetarraketen",
   "watch.monitoring.job.scheduler.moon_destroy": "Missionen zur Mondzerstörung",

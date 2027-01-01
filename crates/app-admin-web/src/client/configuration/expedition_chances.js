@@ -1,7 +1,7 @@
-  const outcomeKeys = ['nothing', 'metal', 'crystal', 'deuterium', 'darkMatter', 'shipLoss', 'pirates', 'aliens'];
+  const outcomeKeys = ['nothing', 'metal', 'crystal', 'deuterium', 'darkMatter', 'shipLoss', 'pirates', 'aliens', 'ships', 'blackHole'];
   const outcomeLabel = key => t('configuration.outcomes.' + key);
 
-  // The original four-outcome configuration omitted the other four chances.
+  // The original four- and eight-outcome tables keep later outcomes disabled.
   function expeditionChances(value) {
     let source;
     try { source = JSON.parse(value); } catch { return null; }

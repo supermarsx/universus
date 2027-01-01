@@ -225,6 +225,7 @@ pub struct FleetLaunchResult {
 /// What a launch would do, from the calculation the launch itself uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetPreview {
+    pub black_hole_percent: Option<u8>,
     /// Server time the other times are counted from.
     pub now_unix: i64,
     pub arrives_at_unix: i64,

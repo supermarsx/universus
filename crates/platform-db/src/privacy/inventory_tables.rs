@@ -1183,7 +1183,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             Erase::Kept("The alliance belongs to its members."),
         ])
         .account()
-        .codes(&["name", "tag", "monitoring_status", "verification_status", "logo_url", "banner_url", "color_primary", "color_secondary", "logo_preset"]),
+        .codes(&["name", "tag", "alliance_class", "monitoring_status", "verification_status", "logo_url", "banner_url", "color_primary", "color_secondary", "logo_preset"]),
     table("diplomatic_proposals", "Proposals between alliances.")
         .people(&["proposed_by", "reviewed_by"])
         .personal(&["terms"])
@@ -2255,7 +2255,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("planets", "Planets with buildings, ships and resources.")
         .people(&["user_id"])
         .personal(&["name", "icon_url", "banner_url", "admin_flags"])
-        .rows("planets", MINE, &["admin_flags", "visual_seed", "merge_id"])
+        .rows("planets", MINE, &["admin_flags", "visual_seed", "merge_id", "storage_due", "storage_bands"])
         .erase(&[
             Erase::Change(
                 "name = 'Erased planet ' || id::TEXT, icon_url = NULL, banner_url = NULL,
@@ -2436,7 +2436,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
     table("users", "The account.")
         .people(&["id", "season_owner_id"])
         .personal(&[
-            "username", "bio", "profile_flag", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
+            "username", "commander_class", "bio", "profile_flag", "email", "password_hash", "prize_proof_hash", "admin_notes", "admin_flags", "last_ip",
             "helpbot_requests", "universe_feed_seen", "lobby_universe_id",
             "country_code", "preferred_currency", "referral_source", "locked_reason", "deletion_reason",
             "last_login_ip", "ban_reason", "phone_number", "privacy_subject_hmac", "language",
@@ -2445,7 +2445,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
             "profile",
             "SELECT jsonb_build_object(
                 'id', id, 'universeId', universe_id, 'username', username, 'bio', bio, 'profileFlag', profile_flag, 'email', email,
-                'profileViews', profile_views, 'viewVisibility', profile_view_visibility, 'showRelationships', show_relationships,
+                'honorPoints', honor_points, 'profileViews', profile_views, 'viewVisibility', profile_view_visibility, 'showRelationships', show_relationships,
                 'phoneNumber', phone_number, 'language', language, 'badgeVisibility', badge_visibility, 'createdAt', created_at,
                 'lastLogin', COALESCE(last_login_at, last_login), 'lastAddress',
                 COALESCE(last_login_ip, last_ip), 'countryCode', country_code, 'preferredCurrency', preferred_currency, 'lobbyUniverseId', lobby_universe_id,
@@ -2456,7 +2456,7 @@ pub const DATA_INVENTORY: &[DataTable] = &[
                 'phoneVerified', phone_verified, 'phoneVerifiedAt', phone_verified_at,
                 'verificationDueAt', verification_due_at,
                 'verificationWarnedAt', verification_warned_at,
-                'allianceId', alliance_id, 'darkMatter', dark_matter,
+                'allianceId', alliance_id, 'commanderClass', commander_class, 'darkMatter', dark_matter,
                 'vacationMode', vacation_mode, 'vacationStartedAt', vacation_started_at,
                 'banned', is_banned, 'banReason', ban_reason, 'bannedAt', banned_at,
                 'privacyRestricted', privacy_restriction_active,

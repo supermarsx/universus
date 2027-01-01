@@ -13,6 +13,14 @@ pub struct GameplayResourcesRow {
     pub dark_matter: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameplayEnergySources {
+    pub solar_plant: i64,
+    pub solar_satellite: i64,
+    pub fusion_reactor: i64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameplayResourceProjectionRow {
     /// Operating percentages for each mine and energy source on this planet.
@@ -31,6 +39,7 @@ pub struct GameplayResourceProjectionRow {
     pub crystal_storage: i64,
     pub deuterium_storage: i64,
     pub energy_supply: i64,
+    pub energy_sources: GameplayEnergySources,
     pub energy_demand: i64,
     /// Signed surplus (positive) or deficit (negative).
     pub energy_net: i64,

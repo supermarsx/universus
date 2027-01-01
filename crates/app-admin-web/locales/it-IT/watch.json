@@ -48,6 +48,7 @@
   "watch.monitoring.job.scheduler.anticheat": "Controlli anti-cheat",
   "watch.monitoring.job.scheduler.fleet": "Arrivi e rientri delle flotte",
   "watch.monitoring.job.scheduler.game_loop": "Code di costruzione, ricerca e cantiere spaziale",
+  "watch.monitoring.job.scheduler.storage": "Verifica depositi",
   "watch.monitoring.job.scheduler.market": "Rimozione delle offerte inattive dal mercato",
   "watch.monitoring.job.scheduler.missiles": "Impatti dei missili interplanetari",
   "watch.monitoring.job.scheduler.moon_destroy": "Missioni di distruzione lunare",

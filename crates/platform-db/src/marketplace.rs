@@ -13,6 +13,8 @@
 //!
 //! Lock order: the listing, accounts by id, planets by id.
 
+mod specializations;
+
 use game_fleet::movement::flight_distance;
 use game_fleet::{Coordinates, FleetMissionType, Resources};
 use game_marketplace::{fee, Resource, Terms};

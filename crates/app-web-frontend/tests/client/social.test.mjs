@@ -157,6 +157,8 @@ test('a notice says what happened in the language of the player', () => {
   assert.equal(told({ event: 'expedition_result', outcome: 'resources', metal: 7, target: { galaxy: 1, system: 2, position: 16 } }), 'The expedition found 7 metal.');
   assert.equal(told({ event: 'expedition_result', facts: { outcome: 'resources', crystal: 12 } }), 'The expedition found 12 crystal.');
   assert.equal(told({ event: 'expedition_result', facts: { outcome: 'resources', deuterium: 8 } }), 'The expedition found 8 deuterium.');
+  assert.match(told({ event: 'expedition_result', facts: { outcome: 'ships', amount: 3, shipType: 'light_fighter' } }), /3 × Light fighter.*return/);
+  assert.match(told({ event: 'expedition_result', facts: { outcome: 'black_hole', lost: 11 } }), /black hole.*11 ships/);
   for (const outcome of ['pirates', 'aliens']) {
     const report = told({ event: 'expedition_result', facts: { outcome, lost: 1, enemyLost: 6, rounds: 3, strengthPercent: 75 } });
     assert.equal(report, texts['gameplay.simulator.exp_' + outcome] + ' (75%) · Rounds 3 · Ships lost 1 · Enemy ships lost 6');
@@ -692,7 +694,9 @@ test('Positions shows rank, player and points in this universe and preserves exi
       if (path.includes('/history')) return { days: [] };
       if (unranked && path.includes('page=own')) throw { status: 404 };
       const first = path.includes('page=1');
-      return { personalPosition, ownRank: unranked ? null : 51, total: 70, pages: 2, page: first ? 1 : 2,
+      if (path.includes('category=bandit')) return { honorEnabled: true, honorRatio: 5, banditThreshold: 100, honorCap: 500,
+        honorPoints: -150, ownRank: 1, total: 1, pages: 1, page: 1, entries: [{ id: 8, rank: 1, name: 'Alfa<', points: -150 }] };
+      return { honorEnabled: true, personalPosition, ownRank: unranked ? null : 51, total: 70, pages: 2, page: first ? 1 : 2,
         entries: [{ rank: first ? 1 : 51, name: 'Alfa<', points: 210, ...(path.includes('/players') ? { id: 8 } : {}) }] };
     },
     pageHead: { fill({ facts }) { lastFacts = facts; } },
@@ -746,6 +750,16 @@ test('Positions shows rank, player and points in this universe and preserves exi
   await tab('global');
   assert.deepEqual(lastFacts[0], ['trophy', 'Your universe position', '53 out of 72']);
   assert.match(table.innerHTML, /data-global-rank>Public rank 51/);
+  await tab('players');
+  category.value = 'bandit';
+  await category.change();
+  assert.equal(history.hidden, true);
+  assert.equal(calls.at(-1), '/api/leaderboard/players?category=bandit&page=1');
+  assert.match(table.innerHTML, /-150/);
+  assert.match(table.innerHTML, /Alfa&lt;/);
+  assert.equal(rankColumns('honor').length, 3);
+  await tab('global');
+  assert.equal(calls.at(-1), '/api/leaderboard/global?category=total&page=1');
 });
 
 test('personal positions require valid figures and never apply to alliance standings', () => {

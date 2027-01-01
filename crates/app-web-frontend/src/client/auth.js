@@ -631,6 +631,9 @@
       ['fleet.espionage_launches_per_minute', 'spies'],
       ['fleet.espionage_launches_per_target', 'targets'],
       ['expeditions'],
+      ['fleet.expedition_max_dark_matter', 'find_dm'],
+      ['fleet.expedition_max_ships', 'find_ships'],
+      ['fleet.expedition_hourly_bonus', 'find_hours', 'percent'],
       ['fleet.expedition_max_metal', 'find'],
       ['fleet.expedition_max_crystal', 'find_crystal'],
       ['fleet.expedition_max_deuterium', 'find_deuterium'],
@@ -747,7 +750,7 @@
     }
     const weights = rules['fleet.expedition_outcomes'];
     if (weights) {
-      const chances = ['metal','crystal','deuterium','darkMatter','nothing','shipLoss','pirates','aliens'];
+      const chances = ['metal','crystal','deuterium','darkMatter','nothing','shipLoss','pirates','aliens','ships','blackHole'];
       const rows = chances.filter(key => Number.isFinite(weights[key])).map(key => row('odds_' + key, number.format(weights[key]) + '%'));
       if (rows.length) groups.push({ title: label('odds'), rows });
     }

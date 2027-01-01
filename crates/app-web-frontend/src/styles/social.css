@@ -473,6 +473,36 @@ button[data-review] .icon { width: 1rem; height: 1rem; }
 .new-dot[hidden] { display: none; }
 
 /* Market and depot. */
+/* Offers share a column grid until the panel itself gets too narrow. */
+.offer-sheet { container-type: inline-size; }
+.offer-table { table-layout: fixed; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.offer-table th { text-align: start; white-space: normal; }
+.offer-table thead th { width: 18%; }
+.offer-table thead th:nth-child(5) { width: 15%; }
+.offer-table thead th:last-child { width: 13%; }
+.offer-table :is(th, td) { padding: .5rem; }
+.offer-table :is(th, td):last-child { text-align: end; }
+.offer-table :is(button, .status-chip, .amount, .queue-time) { white-space: normal; max-width: 100%; }
+.offer-table .amount { font-weight: 600; }
+.offer-table small { display: block; font-weight: 400; }
+.offer-table small a { color: var(--muted); }
+.offer-table tbody tr:is(:hover, :focus-within) { background: color-mix(in srgb, var(--sun) 5%, transparent); }
+@container (max-width: 53rem) {
+  .offer-table, .offer-table tbody { display: block; }
+  .offer-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .offer-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .8rem; align-items: center; padding-block: .65rem; }
+  .offer-table tbody tr + tr { border-top: 1px solid var(--line); }
+  .offer-table tbody tr > * { min-width: 0; padding: 0; border: 0; }
+  .offer-table td:last-child { grid-column: 2; grid-row: 1; }
+  .offer-table [data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: .78rem; }
+  .offer-table .amount { font-size: .95rem; }
+}
+@container (min-width: 34rem) and (max-width: 53rem) {
+  .offer-table tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .offer-table th[scope="row"] { grid-row: span 2; }
+  .offer-table td:last-child { grid-column: 4; grid-row: 1 / span 2; }
+}
+
 .trade { display: grid; grid-template-columns: minmax(0, 1fr) auto auto;align-items: center; gap: var(--space-2) var(--space-5); padding: .75rem 0; }
 .trade + .trade { border-block-start: 1px solid var(--line); }
 .trade small { display: block; }

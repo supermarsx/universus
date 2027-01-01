@@ -35,12 +35,12 @@ test('global and scoped expedition percentages retain legacy chances until delib
       const field = app.settingField(row);
       const html = app.fieldHtml(field, row.value, 'edit');
       assert.doesNotMatch(html, /configuration\.|textarea/);
-      assert.equal(html.match(/type="number"/g).length, 8);
+      assert.equal(html.match(/type="number"/g).length, 10);
       assert.match(html, /data-outcome-total/);
-      const legacy = { ...old, crystal: 0, deuterium: 0, pirates: 0, aliens: 0 };
+      const legacy = { ...old, crystal: 0, deuterium: 0, pirates: 0, aliens: 0, ships: 0, blackHole: 0 };
       for (const [name, value] of Object.entries(legacy)) assert.ok(html.includes('name="' + name + '" value="' + value + '"'));
       assert.equal(app.chances.read(field, legacy), row.value);
-      assert.deepEqual(JSON.parse(app.chances.read(field, current)), current);
+      assert.deepEqual(JSON.parse(app.chances.read(field, { ...current, nothing:19, ships:5, blackHole:1 })), { ...current, nothing:19, ships:5, blackHole:1 });
       assert.equal(app.chances.problem(field, null, row.value), '');
       assert.equal(app.chances.problem(field, null, row.defaultValue), '');
       assert.doesNotMatch(app.chances.show(field, row.defaultValue), /configuration\.|[{}]/);
@@ -51,7 +51,7 @@ test('global and scoped expedition percentages retain legacy chances until delib
 test('missing, fractional, negative and unbalanced percentages cannot proceed', () => {
   const { chances } = load('en-US');
   for (const values of [{ nothing: '' },{ crystal: 14.5, aliens: 4.5 },{ shipLoss: -1, pirates: 12 },{ metal: 101 },{ aliens: 3 },{ nothing: 26 }]) {
-    const encoded = chances.read({ original: setting.value }, { ...current, ...values });
+    const encoded = chances.read({ original: setting.value }, { ...current, ships:0, blackHole:0, ...values });
     assert.ok(chances.problem({}, null, encoded));
   }
 });

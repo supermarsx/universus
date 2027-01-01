@@ -491,7 +491,14 @@ mod tests {
         let effects = include_str!("../../platform-db/src/gameplay/effects.rs");
         let effects = effects.split("const fn key").nth(1).unwrap();
         let effects = effects.split("fn parse").next().unwrap();
-        let effects: Vec<_> = effects.split('"').skip(1).step_by(2).collect();
+        // The Crawler factor is reserved for Collector membership. Only
+        // ModifierEffect::ALL can be awarded as an achievement booster.
+        let effects: Vec<_> = effects
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .filter(|key| *key != "crawler")
+            .collect();
         let form = include_str!("client/configuration/achievements.js");
         let form = form.split("BOOST_EFFECTS = [").nth(1).unwrap();
         let form = form.split(']').next().unwrap();

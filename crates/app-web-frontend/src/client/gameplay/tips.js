@@ -18,10 +18,15 @@
     const factor = numeric(projection.productionFactor);
     const isSlightly = hardlyShort(projection);
     if (name === 'energy') {
-      const { supply, demand, net } = projection.energy;
+      const { supply, demand, net, sources } = projection.energy;
+      if (sources) card.rows.push(
+        [buildingName('solar_plant'), formatNumber(sources.solarPlant)],
+        [buildingName('fusion_reactor'), formatNumber(sources.fusionReactor)],
+        [t('gameplay.unit.solar_satellite'), formatNumber(sources.solarSatellite)]
+      );
       card.text = isSlightly ? t('forecast.short.slight', { amount: -net }) : t(net < 0 ? 'tooltips.energy.short' : 'tooltips.energy.enough');
       card.rows.push(
-        [t('tooltips.energy.supply'), formatNumber(supply)], [t('tooltips.energy.demand'), formatNumber(demand)],
+        [t('tooltips.energy.supply'), formatNumber(supply), sources ? 'total' : ''], [t('tooltips.energy.demand'), formatNumber(demand)],
         [t('tooltips.energy.net'), signed(net), isSlightly ? 'total' : net < 0 ? 'total danger' : 'total good'],
         [t('tooltips.energy.mines'), percentText(factor * 100), factor < 1 && !isSlightly ? 'warn' : '']
       );

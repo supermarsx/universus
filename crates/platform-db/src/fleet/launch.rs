@@ -46,6 +46,7 @@ pub(crate) struct AccountState {
 
 /// A launch that has passed every check. Nothing has been taken yet.
 struct PreparedLaunch {
+    black_hole_percent: u8,
     bashing: Option<serde_json::Value>,
     mission_type: FleetMissionType,
     target_kind: FleetTargetKind,
@@ -90,7 +91,6 @@ impl Database {
         input.mission_type = "expedition".to_string();
         input.target_kind = "expedition_slot".to_string();
         input.acs_group_id = None;
-        input.hold_seconds = 0;
         input.cargo_metal = 0;
         input.cargo_crystal = 0;
         input.cargo_deuterium = 0;
@@ -118,6 +118,7 @@ impl Database {
         )
         .await?;
         let launch = PreparedLaunch {
+            black_hole_percent: config.rules.expedition_weights.black_hole,
             bashing: None,
             mission_type,
             target_kind,
@@ -127,10 +128,15 @@ impl Database {
             plan,
         };
         let preview = preview_schedule(&transaction, &input, &launch).await?;
-        let (slots, active) = expedition_slots(&transaction, &account).await?;
+        let (slots, active, discoverer) = expedition_slots(&transaction, &account).await?;
         transaction.rollback().await.map_err(map_fleet_db_error)?;
-        let mut estimates =
-            super::expedition::estimates(&config.rules, &input.ships, preview.cargo_capacity);
+        let mut estimates = super::expedition::estimates(
+            &config.rules,
+            &input.ships,
+            preview.cargo_capacity,
+            preview.hold_seconds,
+            discoverer,
+        );
         estimates["expeditionSlots"] = slots.into();
         estimates["activeExpeditions"] = active.into();
         estimates["targetPosition"] = input.target_position.into();
@@ -200,6 +206,7 @@ impl Database {
         }
 
         let PreparedLaunch {
+            black_hole_percent: _,
             bashing,
             mission_type,
             target_kind,
@@ -612,6 +619,7 @@ async fn prepare_launch(
         }
     }
     Ok(PreparedLaunch {
+        black_hole_percent: config.rules.expedition_weights.black_hole,
         bashing,
         mission_type,
         target_kind,
@@ -646,6 +654,8 @@ async fn preview_schedule(
         ).await.map_err(map_fleet_db_error)?;
     let arrives_at_unix = deadlines.get(0);
     Ok(FleetPreview {
+        black_hole_percent: (launch.mission_type == FleetMissionType::Expedition)
+            .then_some(launch.black_hole_percent),
         now_unix,
         arrives_at_unix,
         returns_at_unix: (launch.mission_type != FleetMissionType::Deploy)
@@ -1198,8 +1208,32 @@ async fn lock_and_validate_target(
                     "hostile mission cannot target self or an ally".to_string(),
                 ));
             }
-            if is_score_protected(account.score, target.owner_score, config) {
-                return Err(FleetWriteError::TargetProtected);
+            if config.rules.noob_protection_enabled {
+                let policy = transaction.query_one(
+                    "SELECT c.*, c.truce_hours > 0 AND
+                         GREATEST(a.created_at, d.created_at) > now() - c.truce_hours * interval '1 hour' AS truce,
+                         c.inactive_days > 0 AND
+                         GREATEST(d.last_login_at, d.last_login, d.created_at)
+                             <= now() - c.inactive_days * interval '1 day' AS inactive
+                     FROM combat_policy($1) c, users a, users d
+                     WHERE a.id = $2 AND d.id = $3",
+                    &[&account.universe_id, &account.user_id, &target.owner_id],
+                ).await.map_err(map_fleet_db_error)?;
+                let low = account.score.min(target.owner_score).max(0);
+                let high = account.score.max(target.owner_score);
+                let second_tier = low >= config.rules.noob_protection_points
+                    && low < i64::from(policy.get::<_, i32>("extended_points"))
+                    && high
+                        > low
+                            .saturating_mul(i64::from(policy.get::<_, i32>("extended_multiplier")));
+                if (mission_type != FleetMissionType::Espionage || policy.get("espionage"))
+                    && !policy.get::<_, bool>("inactive")
+                    && (policy.get("truce")
+                        || second_tier
+                        || is_score_protected(account.score, target.owner_score, config))
+                {
+                    return Err(FleetWriteError::TargetProtected);
+                }
             }
         }
         if matches!(mission_type, FleetMissionType::Deploy) && target.owner_id != account.user_id {
@@ -1467,19 +1501,20 @@ pub(crate) async fn ensure_fleet_slots(
 async fn expedition_slots(
     transaction: &Transaction<'_>,
     account: &AccountState,
-) -> Result<(i64, i64), FleetWriteError> {
+) -> Result<(i64, i64, bool), FleetWriteError> {
     let limit = i64::from(account.astrophysics.max(0).unsigned_abs().isqrt());
-    let active = transaction
+    let slots = transaction
         .query_one(
-            "SELECT COUNT(*)::BIGINT AS count FROM fleets
+            "SELECT COUNT(*)::BIGINT AS count, active_player_class($2)='discoverer' AS discoverer FROM fleets
              WHERE universe_id = $1 AND user_id = $2 AND mission_type = 'expedition'
                AND status IN ('outbound', 'holding', 'returning')",
             &[&account.universe_id, &account.user_id],
         )
         .await
-        .map_err(map_fleet_db_error)?
-        .get::<_, i64>("count");
-    Ok((limit, active))
+        .map_err(map_fleet_db_error)?;
+    let discoverer: bool = slots.get("discoverer");
+    let bonus = if limit > 0 && discoverer { 2 } else { 0 };
+    Ok((limit + bonus, slots.get("count"), discoverer))
 }
 
 /// EXP-001: astrophysics 1 for one expedition, 4 for two, 9 for three.
@@ -1487,7 +1522,7 @@ async fn ensure_expedition_slot(
     transaction: &Transaction<'_>,
     account: &AccountState,
 ) -> Result<(), FleetWriteError> {
-    let (limit, active) = expedition_slots(transaction, account).await?;
+    let (limit, active, _) = expedition_slots(transaction, account).await?;
     if limit == 0 {
         return Err(FleetWriteError::Invalid(
             "an expedition needs astrophysics level 1".to_string(),

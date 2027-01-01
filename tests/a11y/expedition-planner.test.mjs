@@ -55,7 +55,9 @@ test('expedition planner uses editable mobile fleets and discards stale estimate
   }});
   await js('(change("[name=speed]",50,"change"),reply())');
   assert.equal(await js('q("#expedition-result").textContent'),'');
+  await js('change("[name=explore]",12)');
   await submit();
+  assert.equal(await js('calls[1].body.holdSeconds'),43200);
   await js('reply()');
   assert.equal(await js('calls[1].body.speedPercent'),50);
   assert.match(await js('q("#expedition-result").textContent'),/40%.*980.5.*19.2.*Pathfinder.*−17/s);
@@ -65,14 +67,16 @@ test('expedition planner uses editable mobile fleets and discards stale estimate
   await js('change("[data-exp-ship=surveyor]",0)');
   assert.equal(await js('q("#expedition-result").textContent'),'');
   await js(`q('#expedition-result').innerHTML=preview({
-    weights:{metal:30,crystal:15,deuterium:10,nothing:25,darkMatter:5,shipLoss:5,pirates:6,aliens:4},
+    weights:{metal:30,crystal:15,deuterium:10,nothing:19,darkMatter:5,shipLoss:5,pirates:6,aliens:4,ships:5,blackHole:1},
+    hourlyBonus:2,holdBonus:24,classBonus:75,maxShips:5,expectedShips:0.15,salvage:['light_fighter','large_cargo'],
     maxMetal:800,maxCrystal:700,maxDeuterium:600,maxDarkMatter:255,
     expectedMetal:140,expectedCrystal:84,expectedDeuterium:51,expectedDarkMatter:6.4,
     metalLimit:1000,crystalLimit:700,deuteriumLimit:600,piratePercent:32,alienPercent:48,
     activeExpeditions:1,expeditionSlots:3,targetPosition:16,fuelRequired:20,cargoCapacity:800,
     arrivesAt:230,returnsAt:350,now:100,distance:250,losses:[]
   },calls[1].body)`);
-  assert.equal(await js('document.querySelectorAll(".exp-odds meter").length'),8);
+  assert.equal(await js('document.querySelectorAll(".exp-odds meter").length'),10);
+  assert.match(await js('q("#expedition-result").textContent'), /75%.*24%.*5 ships.*entire fleet.*1%/s);
   assert.match(await js('q(".exp-finds").textContent'),/Crystal700.*Deuterium600.*Crystal84.*Deuterium51/s);
   assert.match(await js('q("#expedition-result").textContent'),/Pirates copy 32%.*Aliens copy 48%.*light fighter/s);
   assert.equal(await js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'),true);

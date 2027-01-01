@@ -41,6 +41,7 @@ fn needs(path: &str) -> &'static [&'static str] {
     match path.trim_end_matches(".html") {
         "/overview" => &[
             "/api/acs/settings",
+            "/api/marketplace/classes",
             "/api/planets",
             "/api/planets/{planet}/build-queue",
             "/api/research/queue",
@@ -70,6 +71,7 @@ fn needs(path: &str) -> &'static [&'static str] {
         ],
         "/shipyard" | "/defences" => &[
             "/api/planets",
+            "/api/planets/{planet}/scrap",
             "/api/shipyard/{planet}/build-options?locked=true",
             "/api/shipyard/{planet}/queue",
             "/api/research/tech-tree?planetId={planet}",
@@ -134,6 +136,7 @@ fn needs(path: &str) -> &'static [&'static str] {
             "/api/users/me",
             "/api/marketplace/listings?page=1&pageSize=20",
             "/api/marketplace/my-listings",
+            "/api/marketplace/auction",
             "/api/marketplace/my-history?limit=20",
         ],
         "/achievements" => &[

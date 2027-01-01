@@ -31,7 +31,7 @@ pub struct BuildingLevel {
 #[serde(rename_all = "camelCase")]
 pub struct CrawlerStep {
     pub active: i64,
-    pub bonus: i64,
+    pub bonus: f64,
     pub power: f64,
     pub net_energy: i64,
     pub metal: i64,

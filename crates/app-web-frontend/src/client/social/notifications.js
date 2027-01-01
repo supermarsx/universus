@@ -39,10 +39,17 @@
 
   const ORDER_EVENTS = ['building_complete', 'research_complete', 'shipyard_complete', 'order_failed', 'order_not_started'];
 
+  const STORAGE_EVENTS = ['storage_near_full', 'storage_full'];
+  const storageResource = key => ['metal', 'crystal', 'deuterium'].includes(key) ? key : null;
+
   /** The page where the subject of a notice is. */
   function noticeAddress({ type, referenceType, referenceId, metadata }) {
     const facts = metadata || {};
     const event = facts.event || '';
+    if (STORAGE_EVENTS.includes(event || type)) {
+      const planet = facts.planetId ?? facts.facts?.planetId;
+      return Number.isSafeInteger(planet) && planet > 0 ? `/buildings?planet=${planet}` : '/buildings';
+    }
     if (facts.combatReportId) return `/reports?battle=${id(facts.combatReportId)}`;
     if (facts.espionageReportId) return `/reports?spy=${id(facts.espionageReportId)}`;
     if (facts.missileReportId) return `/reports?missile=${id(facts.missileReportId)}`;
@@ -94,6 +101,8 @@
         if (facts.crystal != null) return t('gameplay.result.crystal', { amount: numeric(facts.crystal) });
         if (facts.deuterium != null) return t('gameplay.result.deuterium', { amount: numeric(facts.deuterium) });
         return t('gameplay.result.resources', { amount: numeric(facts.metal) });
+      case 'ships': return t('gameplay.result.salvage', { amount: numeric(facts.amount), name: unitName(facts.shipType) });
+      case 'black_hole': return t('gameplay.result.black_hole', { amount: formatNumber(facts.lost) });
       case 'empty': return t('gameplay.result.empty');
       case 'dark_matter': return t('gameplay.result.dark_matter', { amount: numeric(facts.amount) });
       case 'damage': return t('gameplay.result.damage', { amount: numeric(facts.lost), name: unitName(facts.shipType) });
@@ -132,6 +141,7 @@
       until: facts.dueAt && formatDateTime(facts.dueAt * 1000),
       moves: facts.planets && listFormat.format(facts.planets.map(({ name, from, to }) => t('social.notice_move', { name, from: where(from), to: where(to) })))
     };
+    if (STORAGE_EVENTS.includes(event)) values.resource = storageResource(facts.resource) && resourceName(facts.resource);
     if (event === 'account_banned' && facts.reason) values.reason = banReason(facts.reason);
     if (event === 'shop_granted') values.item = facts.cosmetic ? cosmeticName(facts) : premiumName(facts);
     if (event === 'dark_matter_adjusted') values.amount = signed(facts.amount);
@@ -169,7 +179,10 @@
     building_complete: 'buildings', research_complete: 'research', shipyard_complete: 'shipyard', order_failed: 'error', achievement_unlocked: 'trophy', private_message: 'messages', chat_mention: 'chat',
     trade_offer: 'market', trade_complete: 'market', purchase_receipt: 'shop', purchase_notice: 'shop', security_notice: 'lock', privacy_notice: 'privacy', joint_attack_invitation: 'm-attack'
   };
-  const noticeSymbol = (type) => NOTICE_SYMBOLS[type] || (type.startsWith('alliance') ? 'alliance' : 'info');
+  function noticeSymbol(type, metadata) {
+    if (STORAGE_EVENTS.includes(type)) return storageResource(metadata?.resource ?? metadata?.facts?.resource) || 'storage';
+    return NOTICE_SYMBOLS[type] || (type.startsWith('alliance') ? 'alliance' : 'info');
+  }
   const noticeType = (type) => named(`social.notice_type.${type}`, type);
 
   function noticeContent(notice) {
@@ -218,7 +231,7 @@
     const group = items.length > 1;
     const content = group ? `<details><summary><strong>${escapeHtml(subject)}</strong>${unread.length ? `<small>${escapeHtml(t('social.notices.group_unread', { count: unread.length }))}</small>` : ''}</summary><ul>${items.map(item => noticeRow(item, archived)).join('')}</ul></details>` : noticeContent(first);
     return `<tr${group ? '' : ` data-notice-id="${escapeHtml(first.id)}"`} class="${group ? 'notice-group ' : ''}${unread.length ? 'is-unread' : ''}">
-      <th scope="row"><div class="notice-subject"><span class="order-icon${first.type === 'under_attack' ? ' is-bad' : ''}">${icon(noticeSymbol(first.type))}</span>${content}</div></th>
+      <th scope="row"><div class="notice-subject"><span class="order-icon${first.type === 'under_attack' || first.type === 'storage_full' ? ' is-bad' : ''}">${icon(noticeSymbol(first.type, first.metadata))}</span>${content}</div></th>
       <td>${escapeHtml(shortOf(first.createdAt))}</td>
       <td><span class="notice-priority${priority >= 4 ? ' is-bad' : ''}"><span class="sr-only">${escapeHtml(t('social.notices.priority'))} </span>${escapeHtml(formatNumber(priority))} / 5</span></td>
       <td>${unread.length ? `<span class="sr-only">${escapeHtml(t('social.messages.unread'))}</span>` : ''}${noticeReadButton(unread, subject)}${group ? '' : noticeActions(first, archived)}</td></tr>`;
@@ -594,7 +607,7 @@
   function previewNotices(items) {
     if (!items.length) return emptyState(t('social.notices.none'));
     return `<ul>${items.slice(0, 5).map(item => `<li class="${item.isRead ? '' : 'is-unread'}">
-      <span class="order-icon${item.priority >= 4 ? ' is-bad' : ''}">${icon(noticeSymbol(item.type))}</span>
+      <span class="order-icon${item.priority >= 4 || item.type === 'storage_full' ? ' is-bad' : ''}">${icon(noticeSymbol(item.type, item.metadata))}</span>
       <div>${noticeContent(item)}<div class="notice-preview-meta"><small>${escapeHtml(shortOf(item.createdAt))}</small>
       ${noticeReadButton(item.isRead ? [] : [item], noticeTitle(item))}</div></div></li>`).join('')}</ul>`;
   }

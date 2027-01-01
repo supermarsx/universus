@@ -1,6 +1,7 @@
   // --- Rankings ---------------------------------------------------------------
 
   const SCORE_KINDS = ['total', 'economy', 'research', 'military'];
+  const HONOR_KINDS = ['honor', 'bandit'];
   const scoreName = (kind) => t(`social.score.${kind}`);
 
   /** Places won or lost since the last daily count. */
@@ -22,6 +23,11 @@
     };
     const ranked = (entry, content) => `<span class="ranked"><span class="rank-badge">${formatNumber(entry.rank)}</span>${content}</span>`;
     const points = { label: t('social.points'), number: true, about: t(alliance ? 'tooltips.alliance_points' : 'tooltips.points'), value: (entry) => formatNumber(entry.points) };
+    if (HONOR_KINDS.includes(board)) return [
+      { label: t('social.rank.position'), number: true, value: (entry) => formatNumber(entry.rank) },
+      { label: t('social.player'), html: (entry) => playerLink(entry.id, entry.name) },
+      { label: scoreName('honor'), number: true, value: (entry) => formatNumber(entry.points) }
+    ];
     // Keep existing links to the compact positions view working.
     if (board === 'global') return [
       { label: t('social.rank.position'), number: true, value: (entry) => formatNumber(entry.rank) },
@@ -55,13 +61,14 @@
     const boards = [['players', t('social.rank.players')], ['alliances', t('social.rank.alliances')], ['global', t('social.rank.positions')]];
     const state = {
       board: boards.find(([name]) => name === wanted.get('board'))?.[0] || 'players',
-      category: SCORE_KINDS.includes(wanted.get('category')) ? wanted.get('category') : 'total',
+      category: (SCORE_KINDS.includes(wanted.get('category'))
+        || [null, 'players'].includes(wanted.get('board')) && HONOR_KINDS.includes(wanted.get('category'))) ? wanted.get('category') : 'total',
       page: wanted.get('page') || '1'
     };
     root.innerHTML = `
       <div class="tabs" role="tablist" aria-label="${escapeHtml(t('page.leaderboard'))}">${boards.map(([name, label]) => `<button type="button" class="tab" role="tab" id="tab-${name}" aria-controls="ranking" aria-selected="${name === state.board}" data-board="${name}">${escapeHtml(label)}</button>`).join('')}</div>
       <div id="ranking" role="tabpanel" aria-labelledby="tab-${state.board}">
-        <div class="ranking-tools"><fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('social.rank.category'))}</legend>${SCORE_KINDS.map((kind) => `<label><input type="radio" name="category" value="${kind}"${kind === state.category ? ' checked' : ''}><span>${escapeHtml(scoreName(kind))}</span></label>`).join('')}</fieldset><button type="button" class="secondary" data-own>${escapeHtml(t('social.rank.own'))}</button></div>
+        <div class="ranking-tools"><fieldset class="segmented"><legend class="sr-only">${escapeHtml(t('social.rank.category'))}</legend>${[...SCORE_KINDS, ...HONOR_KINDS].map((kind) => `<label${HONOR_KINDS.includes(kind) ? ' data-honor hidden' : ''}><input type="radio" name="category" value="${kind}"${kind === state.category ? ' checked' : ''}><span>${escapeHtml(scoreName(kind))}</span></label>`).join('')}</fieldset><button type="button" class="secondary" data-own>${escapeHtml(t('social.rank.own'))}</button></div>
         <section class="panel" id="ranking-table"></section><section class="panel" id="ranking-history"></section>
       </div>`;
     const table = $('#ranking-table', root);
@@ -73,6 +80,10 @@
 
     function choose(changes) {
       Object.assign(state, changes);
+      if (state.board !== 'players' && HONOR_KINDS.includes(state.category)) {
+        state.category = 'total';
+        for (const radio of $$('[name="category"]', root)) radio.checked = radio.value === 'total';
+      }
       const address = playerPaths.expand();
       for (const [key, fallback] of [['board', 'players'], ['category', 'total'], ['page', '1']]) {
         if (state[key] === fallback) address.searchParams.delete(key);
@@ -96,6 +107,12 @@
       try {
         const board = await api(`/api/leaderboard/${name}?category=${category}&page=${id(wantedPage)}`);
         if (!isCurrent()) return;
+        const special = HONOR_KINDS.includes(category);
+        for (const label of $$('[data-honor]', root)) label.hidden = name !== 'players' || !board.honorEnabled;
+        if (special && !board.honorEnabled) {
+          for (const radio of $$('[name="category"]', root)) radio.checked = radio.value === 'total';
+          return choose({ category: 'total', page: '1' });
+        }
         const positions = name === 'global';
         const ownRank = board.ownRank ? formatNumber(board.ownRank) : t('social.rank.none');
         const position = universePosition(name, board);
@@ -107,7 +124,9 @@
           ['ranking', t(name === 'alliances' ? 'social.rank.alliances' : 'social.rank.players'), formatNumber(board.total)],
           ['trophy', t(positions ? 'social.rank.your_rank' : 'social.rank.rank'), ownRank]
         ] });
-        const summary = positions ? panelHead(t('social.rank.this_universe'), null,
+        const summary = special ? `<p class="rank-context">${escapeHtml(t('social.rank.honor_rules', {
+          ratio: board.honorRatio, threshold: board.banditThreshold, cap: board.honorCap, points: board.honorPoints
+        }))}</p>` : positions ? panelHead(t('social.rank.this_universe'), null,
           `<span class="rank-badge" data-global-rank>${escapeHtml(t(position ? 'social.rank.public' : 'social.rank.your_rank'))} ${escapeHtml(ownRank)}</span>`) : '';
         const different = position && (board.personalPosition.rank !== board.ownRank || board.personalPosition.total !== board.total);
         const note = different ? `<p class="rank-context">${escapeHtml(t('social.rank.includes_private'))}</p>` : '';
@@ -116,7 +135,7 @@
         table.innerHTML = `${summary}${note}${dataTable({
           caption: t('social.rank.caption', { category: scoreName(category), count: Number(board.total) }), rows: board.entries, empty: t('social.rank.empty'),
           isOwn: (entry) => board.ownRank && entry.rank === board.ownRank,
-          columns: rankColumns(name)
+          columns: rankColumns(special ? category : name)
         })}${pager(current, pages)}`;
         $$('[data-page]', table).forEach((button) => button.addEventListener('click', () => choose({ page: button.dataset.page })));
         finish(table);
@@ -135,7 +154,7 @@
 
     async function drawHistory() {
       const request = ++historyRequest;
-      history.hidden = state.board === 'global';
+      history.hidden = state.board === 'global' || HONOR_KINDS.includes(state.category);
       if (history.hidden) {
         historySnapshot = null;
         return;

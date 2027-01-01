@@ -25,6 +25,10 @@ const UNAVAILABLE: &str = "The marketplace is unavailable";
 const DEFAULT_PAGE_SIZE: i64 = 20;
 
 pub const POLICIES: &[RouteAuthorization] = &[
+    rule!("GET", "/api/marketplace/classes", ActorPolicy::Player),
+    rule!("POST", "/api/marketplace/classes", ActorPolicy::Player),
+    rule!("GET", "/api/marketplace/auction", ActorPolicy::Player),
+    rule!("POST", "/api/marketplace/auction", ActorPolicy::Player),
     rule!("GET", "/api/marketplace/listings", ActorPolicy::Player),
     rule!("POST", "/api/marketplace/listings", ActorPolicy::Player),
     rule!(
@@ -64,6 +68,8 @@ pub const POLICIES: &[RouteAuthorization] = &[
 
 pub fn router() -> Router {
     Router::new()
+        .route("/api/marketplace/classes", get(classes).post(choose_class))
+        .route("/api/marketplace/auction", get(auction).post(bid))
         .route("/api/marketplace/listings", get(listings_handler))
         .route("/api/marketplace/listings", post(create_handler))
         .route(
@@ -90,6 +96,52 @@ pub fn router() -> Router {
 }
 
 type Handled = Result<Response, Rejection>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClassChoice {
+    choice: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Offer {
+    planet_id: i32,
+    close: i64,
+    bid: i64,
+}
+
+async fn classes(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+    let (id, db) = caller(&user, db)?;
+    Ok(success(db.specializations(id).await.map_err(refuse)?))
+}
+
+async fn choose_class(
+    AuthUser(user): AuthUser,
+    Extension(db): Db,
+    payload: Body<ClassChoice>,
+) -> Handled {
+    let (id, db) = caller(&user, db)?;
+    db.specialize(id, &body(payload)?.choice)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({"ok":true})))
+}
+
+async fn auction(AuthUser(user): AuthUser, Extension(db): Db) -> Handled {
+    let (id, db) = caller(&user, db)?;
+    Ok(success(db.auction(id).await.map_err(refuse)?))
+}
+
+async fn bid(AuthUser(user): AuthUser, Extension(db): Db, payload: Body<Offer>) -> Handled {
+    let (id, db) = caller(&user, db)?;
+    let offer = body(payload)?;
+    db.auction_bid(id, offer.planet_id, offer.close, offer.bid)
+        .await
+        .map_err(refuse)?;
+    Ok(success(json!({"ok":true})))
+}
+
 type Db = Extension<Option<Database>>;
 type Body<T> = Result<Json<T>, JsonRejection>;
 

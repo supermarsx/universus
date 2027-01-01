@@ -264,7 +264,20 @@ BEGIN
     IF NEW.result IS DISTINCT FROM OLD.result THEN
         IF NEW.result ->> 'mission' = 'expedition' AND NEW.result ->> 'outcome' = 'resources'
            AND OLD.result ->> 'outcome' IS DISTINCT FROM 'resources' THEN
-            PERFORM load_ledger.note('found', NEW.id, -(NEW.result ->> 'metal')::NUMERIC, 0, 0);
+            PERFORM load_ledger.note('found', NEW.id, -(NEW.result ->> 'metal')::NUMERIC,
+                -(NEW.result ->> 'crystal')::NUMERIC, -(NEW.result ->> 'deuterium')::NUMERIC);
+        ELSIF NEW.mission_type = 'expedition' AND OLD.status = 'returning'
+              AND NEW.status = 'completed' AND NEW.result @> '{"outcome":"ships","returned":true}'
+              AND OLD.result ->> 'outcome' = 'ships' THEN
+            -- The salvage is credited only on the exact-once landing.
+            PERFORM load_ledger.note_units('found', NEW.id, jsonb_build_object(
+                OLD.result ->> 'shipType', (OLD.result ->> 'amount')::BIGINT), -1);
+        ELSIF NEW.mission_type = 'expedition' AND NEW.result ->> 'outcome' IN ('black_hole','pirates','aliens')
+              AND OLD.status IN ('outbound','holding') AND NEW.status IN ('destroyed','returning') THEN
+            PERFORM load_ledger.note_units('lost', NEW.id, NEW.result -> 'losses', 1);
+            IF NEW.status = 'destroyed' THEN
+                PERFORM load_ledger.note('lost', NEW.id, OLD.cargo_metal, OLD.cargo_crystal, OLD.cargo_deuterium);
+            END IF;
         ELSIF NEW.result ->> 'mission' = 'expedition' AND NEW.result ->> 'outcome' = 'damage'
               AND OLD.result ->> 'outcome' IS DISTINCT FROM 'damage' THEN
             PERFORM load_ledger.note_units('lost', NEW.id, jsonb_build_object(

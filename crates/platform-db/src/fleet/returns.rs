@@ -204,6 +204,9 @@ pub(crate) async fn restore_returning_fleet(
     )
     .await?;
     add_ships(transaction, table, location_id, &mission.ships).await?;
+    if mission.mission_type == game_fleet::FleetMissionType::Expedition {
+        super::expedition::recover_ships(transaction, mission, table, location_id).await?;
+    }
     transaction
         .execute(
             "UPDATE fleet_mission_ships SET current_count = 0 WHERE fleet_id = $1",

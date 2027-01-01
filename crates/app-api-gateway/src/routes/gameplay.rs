@@ -59,6 +59,86 @@ pub(super) struct DemolitionRequest {
     command_id: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ScrapRequest {
+    unit: String,
+    quantity: i64,
+    command_id: Option<String>,
+    expected_owned: Option<i64>,
+    percent: Option<i32>,
+}
+
+fn scrap_response(result: Result<Value, GameplayWriteError>) -> Response {
+    match result.map_err(map_write_error) {
+        Ok(data) => success(data),
+        Err(GatewayGameplayError::NotFound) => crate::response::not_found("Planet not found"),
+        Err(GatewayGameplayError::BadRequest(reason)) => bad_request(&reason),
+        Err(GatewayGameplayError::Conflict(reason)) if reason.starts_with("scrap_") => {
+            use axum::response::IntoResponse;
+            (
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({
+                    "success":false,"error":reason,"code":reason
+                })),
+            )
+                .into_response()
+        }
+        Err(GatewayGameplayError::Conflict(reason)) => conflict(&reason),
+        Err(GatewayGameplayError::Unavailable) => {
+            service_unavailable("Gameplay repository is unavailable")
+        }
+    }
+}
+
+pub(super) async fn scrap_rate(
+    axum::extract::Path(site): axum::extract::Path<String>,
+    crate::auth_guard::AuthUser(user): crate::auth_guard::AuthUser,
+    axum::Extension(database): axum::Extension<Option<Database>>,
+) -> Response {
+    let Some(database) = database else {
+        return service_unavailable("Gameplay repository is unavailable");
+    };
+    scrap_response(
+        database
+            .scrap_percent(&user.user_id, &site)
+            .await
+            .map(|percent| serde_json::json!({"percent":percent})),
+    )
+}
+
+pub(super) async fn scrap<const COMMIT: bool>(
+    axum::extract::Path(site): axum::extract::Path<String>,
+    crate::auth_guard::AuthUser(user): crate::auth_guard::AuthUser,
+    axum::Extension(database): axum::Extension<Option<Database>>,
+    payload: Result<axum::Json<ScrapRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(axum::Json(input)) = payload else {
+        return bad_request("Invalid scrap order");
+    };
+    let Some(unit) = parse_unit(&input.unit) else {
+        return bad_request("Invalid scrap unit");
+    };
+    let confirmation = match (
+        COMMIT,
+        input.command_id.as_deref(),
+        input.expected_owned,
+        input.percent,
+    ) {
+        (false, None, None, None) => None,
+        (true, Some(id), Some(owned), Some(percent)) => Some((id, owned, percent)),
+        _ => return bad_request("Invalid scrap confirmation"),
+    };
+    let Some(database) = database else {
+        return service_unavailable("Gameplay repository is unavailable");
+    };
+    scrap_response(
+        database
+            .gameplay_scrap(&user.user_id, &site, unit, input.quantity, confirmation)
+            .await,
+    )
+}
+
 /// A separate endpoint prevents a downgrade from ever being read as a build.
 pub(super) async fn demolish<const MOON: bool>(
     axum::extract::Path(site): axum::extract::Path<String>,

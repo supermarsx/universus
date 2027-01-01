@@ -9,6 +9,7 @@
       <p class="field-hint">${text('gameplay.simulator.exp_about')}</p>
       <div class="exp-route"><label>${text('gameplay.fleet.from')}<select name="origin">${choices}</select></label>
         ${coord('galaxy',planet.galaxy)}${coord('system',planet.system)}
+        <label>${text('gameplay.simulator.exp_stay')}<input type="number" name="explore" min="0" max="48" step="1" inputmode="numeric" value="0" required></label>
         <label>${text('gameplay.fleet.speed')}<select name="speed">${Array.from({length:10},(_,i)=>`<option value="${100-i*10}">${escapeHtml(t('gameplay.percent',{percent:100-i*10}))}</option>`).join('')}</select></label>
       </div>
       <div class="sim-tools">
@@ -32,12 +33,15 @@
     const odds = [
       ...goods.map(key => [key, labelOf(key)]),
       ['nothing',t('gameplay.simulator.exp_empty')], ['shipLoss',t('gameplay.simulator.exp_loss')],
+      ['ships',t('gameplay.simulator.exp_ships')], ['blackHole',t('gameplay.simulator.exp_hole')],
       ['pirates',t('gameplay.simulator.exp_pirates')], ['aliens',t('gameplay.simulator.exp_aliens')]
     ].filter(([key]) => trip.weights[key] != null);
     const finds = (title, prefix) => `<div><dt>${text(title)}</dt>${goods.map(key => {
       const field = prefix + key[0].toUpperCase() + key.slice(1);
       return `<dd>${icon(key)}<span>${escapeHtml(labelOf(key))}</span><strong>${formatNumber(trip.weights[key] ? trip[field] : 0)}</strong></dd>`;
     }).join('')}</div>`;
+    const hours = (trip.returnsAt - trip.now) / 3600;
+    const net = numeric(trip.expectedDeuterium) - numeric(trip.fuelRequired);
     const enemies = [['pirates',trip.piratePercent],['aliens',trip.alienPercent]].filter(([key]) => trip.weights[key] > 0);
     return `<section class="panel">
       <h2 tabindex="-1">${text('gameplay.simulator.exp_odds')}</h2>
@@ -45,6 +49,10 @@
         <meter aria-hidden="true" min="0" max="100" value="${numeric(trip.weights[key])}"></meter></li>`).join('')}</ul>
       <dl class="exp-finds">${finds('gameplay.simulator.exp_max','max')}${finds('gameplay.simulator.exp_average','expected')}</dl>
       <p class="field-hint">${trip.surveyorBonus ? statusChip(t('gameplay.simulator.exp_bonus'),'good') : ''} ${text('gameplay.unit_about.surveyor')}</p>
+      ${trip.classBonus || trip.hourlyBonus ? `<p class="field-hint">${escapeHtml(t('gameplay.simulator.exp_boosts', { bonus: numeric(trip.classBonus), rate: numeric(trip.hourlyBonus), percent: numeric(trip.holdBonus) }))}</p>` : ''}
+      ${trip.weights.ships ? `<h3>${text('gameplay.simulator.exp_ships')}</h3><p>${escapeHtml(t('gameplay.simulator.exp_salvage',{max: trip.maxShips, average: formatNumber(trip.expectedShips)}))}</p>
+        <ul class="exp-loss">${trip.salvage.map(key=>`<li>${simulatorImage(key)}<span>${escapeHtml(unitName(key))}</span></li>`).join('')}</ul>` : ''}
+      ${trip.weights.blackHole ? `<p class="field-hint">${escapeHtml(t('gameplay.simulator.exp_risk', {percent: trip.weights.blackHole}))}</p>` : ''}
       <h3>${text('gameplay.fleet.summary')}</h3>
       <dl class="plan-facts">
         ${fact('m-expedition','gameplay.simulator.exp_slots',t('gameplay.of',{amount:trip.activeExpeditions,total:trip.expeditionSlots}))}
@@ -53,6 +61,7 @@
         ${fact('clock','gameplay.fleet.arrives',t('gameplay.fleet.after',{time:formatDuration(trip.arrivesAt-trip.now)}))}
         ${fact('m-return','gameplay.fleet.back_at',t('gameplay.fleet.after',{time:formatDuration(trip.returnsAt-trip.now)}))}
         ${fact('deuterium','gameplay.fleet.fuel',formatNumber(trip.fuelRequired))}
+        ${trip.expectedDeuterium != null && hours > 0 ? fact('deuterium','gameplay.simulator.exp_net',formatNumber(net / hours)) : ''}
         ${fact('m-transport','gameplay.spec.cargo',formatNumber(trip.cargoCapacity))}
         ${fact('metal','gameplay.simulator.exp_limit',formatNumber(trip.metalLimit))}
         ${trip.crystalLimit != null ? fact('crystal','gameplay.simulator.exp_crystal_cap',formatNumber(trip.crystalLimit)) : ''}
@@ -101,6 +110,7 @@
       if (!ships.length) return feedback(form,t('gameplay.fleet.pick_ships'),true);
       const request = {originPlanetId:String(origin().id),targetGalaxy:Number(fields.galaxy.value),
         targetSystem:Number(fields.system.value),speedPercent:Number(fields.speed.value),ships};
+      if (Number(fields.explore.value)) request.holdSeconds = Number(fields.explore.value)*3600;
       const current = revision;
       withButtonLock($('[type="submit"]',form),async()=>{
         feedback(form,t('gameplay.loading'));

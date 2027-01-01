@@ -48,6 +48,7 @@
   "watch.monitoring.job.scheduler.anticheat": "Anti-cheat checks",
   "watch.monitoring.job.scheduler.fleet": "Fleet arrivals and returns",
   "watch.monitoring.job.scheduler.game_loop": "Building, research and shipyard queues",
+  "watch.monitoring.job.scheduler.storage": "Check storage levels",
   "watch.monitoring.job.scheduler.market": "Remove inactive market listings",
   "watch.monitoring.job.scheduler.missiles": "Interplanetary missile impacts",
   "watch.monitoring.job.scheduler.moon_destroy": "Moon destruction missions",

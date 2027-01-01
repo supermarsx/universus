@@ -439,6 +439,7 @@ With `deploy.sh`, the same goes into `.deploy.local/compose.yml`.
 | `GAME_LOOP_INTERVAL_SECS` | `5` in Compose | Seconds between two looks for finished building, research and ship orders |
 | `FLEET_SCHEDULER_INTERVAL_SECS` | `1` in Compose | The same for fleets |
 | `MOON_DESTROY_INTERVAL_SECS` | `10` in Compose | The same for attacks on moons |
+| `STORAGE_ALERT_INTERVAL_SECS` | `15` | Seconds between checks for planets due for a storage warning |
 | `MISSILE_SCHEDULER_INTERVAL_SECS`, `MARKET_INTERVAL_SECS`, `ALLIANCE_WARS_INTERVAL_SECS`, `UNIVERSE_MERGE_INTERVAL_SECS` | `10`, `60`, `60`, `5` | The same for missiles, trades, wars and merges |
 | `SHARD_HEALTH_INTERVAL_SECS` | `60` in Compose | Seconds between two looks at the databases |
 | `SCHED_TASK_LEASE_SECS`, `SCHED_TASK_RETRY_DELAY_SECS`, `SCHED_TASK_MAX_ATTEMPTS` | `30`, `15`, `3` in Compose | When a task is taken over, tried again and given up |

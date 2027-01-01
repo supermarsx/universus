@@ -191,6 +191,9 @@ pub(crate) async fn resolve_combat_arrival(
     // collect old fields, dock repairs or more than fits after loot. ACS fleets
     // use their stable combat order, starting with the leader.
     let mut available = [debris.metal / 10, debris.crystal / 10];
+    // A second tenth is available only to surviving General Reapers.
+    // Allocate it once per debris field, even with multiple ACS participants.
+    let mut specialist = available;
     let mut recovered = BTreeMap::new();
     for ((mission, fleet), left) in attackers.iter().zip(&report.attackers).zip(&survivors) {
         let [metal, crystal, deuterium] = cargo_that_fits(loaded(mission), fleet.cargo_capacity);
@@ -204,7 +207,22 @@ pub(crate) async fn resolve_combat_arrival(
         if left.get("salvager").is_some_and(|count| *count > 0) {
             let holds = hold_of(mission, left.iter().filter(|(ship, _)| *ship == "salvager"))?;
             let free = holds.min(capacity - cargo.iter().sum::<i64>());
-            let [metal, crystal] = salvage(&mut available, free);
+            let [mut metal, mut crystal] = salvage(&mut available, free);
+            if free > metal + crystal
+                && specialist != [0, 0]
+                && transaction
+                    .query_one(
+                        "SELECT active_player_class($1)='general'",
+                        &[&mission.user_id],
+                    )
+                    .await
+                    .map_err(db_error_text)?
+                    .get::<_, bool>(0)
+            {
+                let extra = salvage(&mut specialist, free - metal - crystal);
+                metal += extra[0];
+                crystal += extra[1];
+            }
             cargo[0] += metal;
             cargo[1] += crystal;
             debris.metal -= metal;
@@ -290,13 +308,17 @@ pub(crate) async fn resolve_combat_arrival(
     let defending_players = std::iter::once(target.owner_id)
         .chain(holders.iter().map(|mission| mission.user_id))
         .collect::<Vec<_>>();
-    record_war_losses(
+    let attack = per_player(&attacking_players, &attacker_losses);
+    let defence = per_player(&defending_players, &defender_losses);
+    record_honor(
         transaction,
-        report_id,
-        &per_player(&attacking_players, &attacker_losses),
-        &per_player(&defending_players, &defender_losses),
+        lead.universe_id,
+        target.owner_id,
+        &attack,
+        &defence,
     )
     .await?;
+    record_war_losses(transaction, report_id, &attack, &defence).await?;
     // Several players: always in the order of their ids. A player with two
     // fleets in the battle loses the points of both at once.
     let everyone = [attacking_players.as_slice(), defending_players.as_slice()].concat();
@@ -418,6 +440,92 @@ fn per_player(players: &[i32], lost: &[Losses]) -> BTreeMap<i32, Losses> {
         }
     }
     sums
+}
+
+/// One award per side in the same transaction as the battle. Count permanent
+/// losses only and split by distinct player, never by number of ACS fleets.
+async fn record_honor(
+    transaction: &Transaction<'_>,
+    universe: i64,
+    target: i32,
+    attackers: &BTreeMap<i32, Losses>,
+    defenders: &BTreeMap<i32, Losses>,
+) -> DbResult<()> {
+    let players = attackers
+        .keys()
+        .chain(defenders.keys())
+        .copied()
+        .collect::<Vec<_>>();
+    let rows = transaction
+        .query(
+            "SELECT u.id, u.honor_points, COALESCE(s.total_score, 0)::bigint AS score,
+                c.honor_ratio, c.honor_cap, c.bandit_threshold
+         FROM combat_policy($1) c CROSS JOIN users u
+         LEFT JOIN player_scores s ON s.user_id = u.id
+         WHERE c.honor_enabled AND u.universe_id = $1 AND u.id = ANY($2)
+           AND NOT u.is_bot AND u.privacy_erased_at IS NULL
+         ORDER BY u.id FOR NO KEY UPDATE OF u",
+            &[&universe, &players],
+        )
+        .await
+        .map_err(db_error_text)?;
+    // No bot farms or participants on both sides.
+    if rows.len() != players.len() || rows.is_empty() {
+        return Ok(());
+    }
+    let policy = &rows[0];
+    let mut attack_score = 0_i128;
+    let mut defence_score = 0_i128;
+    let mut bandit = false;
+    for row in &rows {
+        let id = row.get::<_, i32>("id");
+        let score = i128::from(row.get::<_, i64>("score").max(0));
+        if attackers.contains_key(&id) {
+            attack_score += score;
+        } else {
+            defence_score += score;
+        }
+        if id == target {
+            bandit = row.get::<_, i64>("honor_points")
+                <= -i64::from(policy.get::<_, i32>("bandit_threshold"));
+        }
+    }
+    let award = |side: &BTreeMap<i32, Losses>, recipients: usize| {
+        let lost: i128 = side
+            .values()
+            .flatten()
+            .map(|(unit, count)| {
+                let cost = &unit.spec().cost;
+                i128::from(cost.metal + cost.crystal + cost.deuterium) * i128::from(*count)
+            })
+            .sum();
+        let capped = (lost / 1000).min(i128::from(policy.get::<_, i32>("honor_cap")));
+        i64::try_from(capped).unwrap_or_default() / i64::try_from(recipients).unwrap_or(1).max(1)
+    };
+    let mut attack = award(defenders, attackers.len());
+    if !bandit && attack_score > defence_score * i128::from(policy.get::<_, i32>("honor_ratio")) {
+        attack = -attack;
+    }
+    let defence = award(attackers, defenders.len());
+    if attack != 0 || defence != 0 {
+        let deltas = players
+            .iter()
+            .map(|id| {
+                if attackers.contains_key(id) {
+                    attack
+                } else {
+                    defence
+                }
+            })
+            .collect::<Vec<_>>();
+        transaction.execute(
+            "UPDATE users SET honor_points = GREATEST(-9000000000000000, LEAST(9000000000000000, honor_points + delta))
+             FROM unnest($1::int[], $2::bigint[]) AS changes(player,delta)
+             WHERE users.id = player AND delta <> 0",
+            &[&players, &deltas],
+        ).await.map_err(db_error_text)?;
+    }
+    Ok(())
 }
 
 /// Count the battle for every war between an alliance on one side and one on the

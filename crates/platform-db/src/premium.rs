@@ -1301,15 +1301,19 @@ pub async fn premium_bonuses(
                  WHERE bought.user_id = $1 AND bought.starts_at <= clock_timestamp()
                    AND bought.ends_at > clock_timestamp()
                  GROUP BY bought.effect_group, effect.key
-             ) AS strongest GROUP BY key",
+             ) AS strongest GROUP BY key
+             UNION ALL
+             SELECT 'general', 1::DOUBLE PRECISION WHERE active_player_class($1)='general'",
             &[&user_id],
         )
         .await?;
     let mut bonuses = PremiumBonuses::default();
+    let mut general = false;
     for row in &rows {
         let total: f64 = row.get("total");
         match row.get("key") {
             "building_queue" => bonuses.building_queue = total as i32,
+            "general" => general = true,
             "fleet_slots" => bonuses.fleet_slots = total as i32,
             "fleet_speed" => bonuses.fleet_speed_percent = total,
             "ship_losses" => bonuses.ship_losses_percent = total,
@@ -1318,6 +1322,10 @@ pub async fn premium_bonuses(
             // Those in gameplay_modifiers.
             _ => {}
         }
+    }
+    if general {
+        bonuses.fleet_slots += 2;
+        bonuses.fleet_speed_percent += 20.0;
     }
     Ok(bonuses)
 }

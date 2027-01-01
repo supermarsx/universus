@@ -48,6 +48,7 @@
   "watch.monitoring.job.scheduler.anticheat": "Détection de la triche",
   "watch.monitoring.job.scheduler.fleet": "Arrivées et retours des flottes",
   "watch.monitoring.job.scheduler.game_loop": "Files de construction, de recherche et du chantier spatial",
+  "watch.monitoring.job.scheduler.storage": "Vérifier les stocks",
   "watch.monitoring.job.scheduler.market": "Retrait des offres inactives du marché",
   "watch.monitoring.job.scheduler.missiles": "Impacts des missiles interplanétaires",
   "watch.monitoring.job.scheduler.moon_destroy": "Missions de destruction de lune",

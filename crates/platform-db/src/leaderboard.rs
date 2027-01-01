@@ -196,6 +196,53 @@ fn order_sql(board: Board, category: ScoreCategory) -> String {
 }
 
 impl Database {
+    /// Resolve the viewer's own universe rather than trusting a request parameter.
+    pub async fn honor_board(
+        &self,
+        viewer: i32,
+        bandits: bool,
+        page: Option<i64>,
+    ) -> DbResult<serde_json::Value> {
+        let client = self.pool.get().await.map_err(text)?;
+        let row = client.query_one(
+            "WITH rules AS MATERIALIZED (
+                 SELECT u.universe_id, c.*, u.honor_points FROM users u
+                 CROSS JOIN LATERAL combat_policy(u.universe_id) c
+                 WHERE u.id = $1 AND u.privacy_erased_at IS NULL
+             ), ranked AS MATERIALIZED (
+                 SELECT u.id, u.username, u.honor_points,
+                        ROW_NUMBER() OVER (ORDER BY CASE WHEN $2 THEN u.honor_points ELSE -u.honor_points END, u.id) AS place
+                 FROM rules r JOIN leaderboard_accounts a ON a.universe_id = r.universe_id
+                 JOIN users u ON u.id = a.user_id
+                 WHERE r.honor_enabled AND NOT u.is_bot
+                   AND CASE WHEN $2 THEN u.honor_points <= -r.bandit_threshold ELSE u.honor_points > 0 END
+             ), totals AS (
+                 SELECT COUNT(*) AS n, MAX(place) FILTER (WHERE id = $1) AS own FROM ranked
+             ), summary AS (
+                 SELECT *, (n+$4::bigint-1)/$4 AS pages,
+                     GREATEST(1, LEAST((n+$4-1)/$4, COALESCE($3::bigint,(own-1)/$4+1,1))) AS page
+                 FROM totals
+             )
+             SELECT jsonb_build_object(
+                 'scope','players','category',CASE WHEN $2 THEN 'bandit' ELSE 'honor' END,
+                 'page',s.page,'pages',s.pages,'total',s.n,'pageSize',$4,'ownRank',s.own,
+                 'honorEnabled',r.honor_enabled,'honorRatio',r.honor_ratio,'honorCap',r.honor_cap,
+                 'banditThreshold',r.bandit_threshold,'honorPoints',CASE WHEN r.honor_enabled THEN r.honor_points END,
+                 'entries',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                      'id', id, 'name', username, 'rank', place, 'points', honor_points) ORDER BY place)
+                    FROM ranked WHERE place > (s.page-1)*$4 AND place <= s.page*$4),'[]'::jsonb)
+             ) FROM rules r CROSS JOIN summary s",
+            &[&viewer, &bandits, &page, &game_leaderboard::PAGE_SIZE],
+        ).await.map_err(text)?;
+        Ok(row.get(0))
+    }
+
+    pub async fn honor_enabled(&self, user: &str) -> DbResult<bool> {
+        let id = user.parse::<i32>().map_err(text)?;
+        let client = self.pool.get().await.map_err(text)?;
+        client.query_one("SELECT c.honor_enabled FROM users u CROSS JOIN LATERAL combat_policy(u.universe_id) c WHERE u.id=$1", &[&id]).await.map(|row| row.get(0)).map_err(text)
+    }
+
     /// The caller's private position among people playing in their universe.
     /// Includes players with planets even without a score row. Use the same tie-break as the board, with
     /// missing scores behind recorded zeroes and then ordered by account id.

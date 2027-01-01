@@ -274,6 +274,24 @@
     if (root.isConnected && root._overview) return loadOverview(root, true);
   }
 
+  function specializationPanel(info) {
+    if (!info?.playerEnabled && !info?.allianceEnabled) return '';
+    const group = (scope, choices, mayChoose) => {
+      if (!(scope === 'player' ? info.playerEnabled : info.allianceEnabled)) return '';
+      const selected = info[scope];
+      const active = selected ? [selected] : choices;
+      return `<section class="panel"><div class="panel-heading"><h2>${escapeHtml(t('gameplay.classes.' + scope))}</h2></div>
+        ${!mayChoose && !selected ? `<p>${escapeHtml(t('gameplay.classes.founder'))}</p>` : ''}
+        <div class="class-choices">${active.map(key => `<div>
+          <strong>${escapeHtml(t('gameplay.classes.' + key))}</strong>
+          <p>${escapeHtml(t('gameplay.classes.' + key + '_hint'))}</p>
+          ${!selected && mayChoose ? `<button type="button" class="secondary compact-button" data-specialize="${key}">${escapeHtml(t('gameplay.classes.choose'))}</button>` : ''}
+        </div>`).join('')}</div></section>`;
+    };
+    return group('player', ['collector','general','discoverer'], true)
+      + group('alliance', ['trader','warrior','researcher'], info.founder);
+  }
+
   async function loadOverview(root, updating = false) {
     const request = root._overviewRequest = {};
     const current = () => root.isConnected && root._overviewRequest === request;
@@ -283,9 +301,9 @@
       const { planet, planets } = await chosenPlanet(root);
       if (!current()) return;
       const at = `/api/planets/${id(planet.id)}`;
-      const [projection, builds, research, units, fleets, moons, dock, vacation, attacks, rules, entry] = await Promise.all([
+      const [projection, builds, research, units, fleets, moons, dock, vacation, attacks, rules, entry, classes] = await Promise.all([
         planet.resources ?? api(`${at}/resources`), api(`${at}/build-queue`), api('/api/research/queue'), api(`/api/shipyard/${id(planet.id)}/queue`),
-        api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks(), jointRules(), captureApi('/api/season-pass')
+        api('/api/fleet'), api('/api/moons'), api(`${at}/space-dock`), api('/api/account/vacation'), incomingAttacks(), jointRules(), captureApi('/api/season-pass'), captureApi('/api/marketplace/classes')
       ]);
       if (!current() || String(planet.id) !== String(root.dataset.selectedPlanet)) return;
       const moon = moons.find((item) => String(item.planetId) === String(planet.id));
@@ -297,6 +315,7 @@
         ${seasonPanel(season)}
         ${planetHero(planet, moon)}
         ${energyStrip(shortageOf(projection), waysLink())}
+        ${specializationPanel(classes?.ok && classes.value)}
         ${vacation.active ? `<p class="callout">${escapeHtml(t('gameplay.vacation.on'))} <a href="/vacation">${escapeHtml(t('gameplay.vacation.open'))}</a></p>` : ''}
         ${delay ? `<p class="callout plan-hint is-error" role="status">${icon('warning')}<span>${escapeHtml(delay)} <a href="/vacation">${escapeHtml(t('gameplay.vacation.open'))}</a></span></p>` : ''}
         <div class="play-columns">
@@ -330,6 +349,15 @@
         browserAlerts.invite($('.browser-suggestion', root));
       }
       root._overview = { planet: planet.id, controller };
+      $$('[data-specialize]', root).forEach(button => button.addEventListener('click', () => withButtonLock(button, async () => {
+        const choice = button.dataset.specialize;
+        if (!await confirmAction({ title:t('gameplay.classes.' + choice), text:t('gameplay.classes.permanent'), confirm:t('gameplay.classes.choose') })) return;
+        try {
+          await send('/api/marketplace/classes', {choice});
+          shell.refresh();
+          await reload();
+        } catch (error) { notify({tone:'danger',text:error.message}); }
+      }), listeners));
       $('[data-season-pass]',root)?.addEventListener('click', event => withButtonLock(event.currentTarget, async () => {
         if (!await confirmAction({title: season.name, text: t('shell.pass', {amount: formatNumber(season.price)}) + ' · ' + t('shell.season_pass_terms'), confirm: t('shell.purchase')})) return;
         try {

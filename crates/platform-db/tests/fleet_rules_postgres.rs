@@ -1931,3 +1931,108 @@ async fn expedition_resource_caps_and_hostile_fleets() {
         assert_eq!(world.tick().await.failed, 0);
     }
 }
+
+#[tokio::test]
+async fn expedition_optional_finds_land_once_and_black_holes_destroy_every_ship() {
+    let world = World::create().await;
+    world
+        .stock(world.attacker.planet_id, "small_cargo=20, light_fighter=20")
+        .await;
+    world.research(&world.attacker, "astrophysics=4").await;
+    let (galaxy, system, _) = world.attacker.coordinates;
+    let order = |name: &str| {
+        towards(
+            world.mission(
+                name,
+                "expedition",
+                "expedition_slot",
+                &[("small_cargo", 3), ("light_fighter", 2)],
+            ),
+            (galaxy, system, 16),
+        )
+    };
+    let before = world.holdings(&world.attacker).await.ships;
+    let mut table = serde_json::json!({"nothing":0,"metal":0,"crystal":0,"deuterium":0,"shipLoss":0,
+        "darkMatter":0,"pirates":0,"aliens":0,"ships":100,"blackHole":0});
+    world
+        .setting("fleet.expedition_outcomes", &table.to_string())
+        .await;
+    world.setting("fleet.expedition_max_ships", "1").await;
+    let fleet = world.launch(order("recover")).await.unwrap();
+    world.make_due().await;
+    assert_eq!(world.tick().await.failed, 0);
+    let found = world.fleet(&fleet.id).await;
+    assert_eq!(found.result["outcome"], "ships");
+    assert_eq!(found.result["amount"], 1);
+    assert_eq!(world.holdings(&world.attacker).await.ships, before);
+    world.make_due().await;
+    assert_eq!(world.tick().await.returns, 1);
+    assert_eq!(world.tick().await.returns, 0);
+    assert_eq!(world.holdings(&world.attacker).await.ships, before + 1);
+    table["ships"] = 0.into();
+    table["blackHole"] = 100.into();
+    world
+        .setting("fleet.expedition_outcomes", &table.to_string())
+        .await;
+    let preview = world.database.preview_fleet(order("risk")).await.unwrap();
+    assert_eq!(preview.black_hole_percent, Some(100));
+    let fleet = world.launch(order("black-hole")).await.unwrap();
+    world.make_due().await;
+    assert_eq!(world.tick().await.failed, 0);
+    let lost = world.fleet(&fleet.id).await;
+    assert_eq!(lost.status, "destroyed");
+    assert_eq!(lost.result["outcome"], "black_hole");
+    assert_eq!(lost.result["lost"], 5);
+    assert_eq!(world.holdings(&world.attacker).await.ships, before + 1 - 5);
+    assert_eq!(world.tick().await.returns, 0);
+}
+
+#[tokio::test]
+async fn expedition_planner_respects_class_switch_pathfinder_and_time() {
+    let world = World::create().await;
+    let (galaxy, system, _) = world.attacker.coordinates;
+    let mut input = towards(
+        world.mission(
+            "explore",
+            "expedition",
+            "expedition_slot",
+            &[("small_cargo", 2), ("surveyor", 1)],
+        ),
+        (galaxy, system, 16),
+    );
+    input.hold_seconds = 7200;
+    world
+        .client
+        .execute(
+            "UPDATE users SET commander_class='discoverer' WHERE id=$1",
+            &[&world.attacker.user_id],
+        )
+        .await
+        .unwrap();
+    world.setting("fleet.expedition_max_metal", "1000").await;
+    world
+        .setting("fleet.expedition_max_dark_matter", "100")
+        .await;
+    let (plan, off) = world
+        .database
+        .calculate_expedition(input.clone())
+        .await
+        .unwrap();
+    assert_eq!(plan.hold_seconds, 7200);
+    assert_eq!(off["classBonus"], 0);
+    assert_eq!(off["holdBonus"], 0);
+    assert_eq!(off["maxMetal"], 1000);
+    world.setting("gameplay.player_classes", "true").await;
+    world.setting("fleet.expedition_hourly_bonus", "2").await;
+    let (_, active) = world
+        .database
+        .calculate_expedition(input.clone())
+        .await
+        .unwrap();
+    assert_eq!(active["maxMetal"], 1790);
+    assert_eq!(active["maxDarkMatter"], 175);
+    input.ships.remove("surveyor");
+    let (_, solo) = world.database.calculate_expedition(input).await.unwrap();
+    assert_eq!(solo["maxMetal"], 1540);
+    assert_eq!(solo["maxDarkMatter"], 150);
+}

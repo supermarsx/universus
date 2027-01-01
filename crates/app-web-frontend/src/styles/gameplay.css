@@ -143,6 +143,12 @@ a.compact .icon { width: 1.05rem; height: 1.05rem; }
 /* Something that can be ordered. */
 .order-section { margin-block-start: var(--space-5); }
 .order-section > h2 { margin-block-end: var(--space-3); }
+.scrap-merchant { margin-block-start: var(--space-4); }
+.scrap-merchant form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
+.scrap-merchant .field { min-width: 0; flex: 1 1 10rem; }
+.scrap-merchant .field:first-child { flex-basis: 18rem; }
+.scrap-merchant :is(input, select) { width: 100%; }
+.scrap-merchant .form-feedback { flex-basis: 100%; }
 .order-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: var(--space-3); }
 .order-card { display: grid; grid-template-columns: 3rem minmax(0, 1fr); grid-auto-rows: max-content; gap: .3rem var(--space-3); padding: var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .order-card > :not(.order-icon, .art) { grid-column: 2; }
@@ -414,6 +420,9 @@ td .storage-line { min-width: 6.5rem; }
 .timeline time { color: var(--muted); }
 
 /* The fleet form: three steps, and the plan beside them. */
+.class-choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: var(--gap); }
+.class-choices > div { display: flex; flex-direction: column; align-items: start; gap: .45rem; }
+.class-choices p { flex: 1; margin: 0; font-size: var(--text-s); color: var(--muted); }
 .fleet-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 20rem); gap: var(--gap); align-items: start; margin-block-start: var(--gap); }
 .fleet-layout .panel { margin: 0; }
 .fleet-steps { display: grid; gap: var(--gap); min-width: 0; }

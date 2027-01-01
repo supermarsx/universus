@@ -17,6 +17,7 @@ pub mod payments;
 pub mod queues;
 pub mod rankings;
 pub mod staff;
+pub mod storage;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -88,7 +89,7 @@ pub struct Job {
 }
 
 /// Every job, in the order in which a single run starts them.
-pub const JOBS: [Job; 16] = [
+pub const JOBS: [Job; 17] = [
     accounts::VACATIONS,
     queues::JOB,
     fleet::JOB,
@@ -97,6 +98,7 @@ pub const JOBS: [Job; 16] = [
     alliances::JOB,
     shards::JOB,
     market::JOB,
+    storage::JOB,
     merges::JOB,
     rankings::JOB,
     rankings::ACHIEVEMENTS_JOB,

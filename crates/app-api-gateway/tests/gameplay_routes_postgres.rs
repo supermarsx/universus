@@ -1501,6 +1501,114 @@ async fn stored_planet_types_are_those_of_the_renderer() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scrap_merchant_is_opt_in_atomic_and_uses_owned_units_and_real_storage() {
+    let api = Api::create().await;
+    let route = "/api/planets/:planet/scrap";
+    let quote = "/api/planets/:planet/scrap/quote";
+    let input = json!({"unit":"solar_satellite","quantity":2});
+    let order = json!({"unit":"solar_satellite","quantity":2,"percent":35,"expectedOwned":3,"commandId":"scrap-1"});
+    assert_eq!(api.data("GET", route, None).await["percent"], 0);
+    assert_eq!(
+        api.conflict(route, Some(order.clone())).await,
+        "scrap_disabled"
+    );
+    api.set("gameplay.scrap_enabled", "true").await;
+    api.client
+        .batch_execute("UPDATE planets SET solar_satellite=3,rocket_launcher=1")
+        .await
+        .unwrap();
+    assert_eq!(
+        api.data("POST", quote, Some(input.clone())).await["fits"],
+        false
+    );
+    assert_eq!(
+        api.conflict(route, Some(order.clone())).await,
+        "scrap_storage"
+    );
+    api.client
+        .batch_execute("UPDATE planets SET metal=10,crystal=20,deuterium=30")
+        .await
+        .unwrap();
+    let before = api
+        .client
+        .query_one("SELECT xmin::text FROM planets", &[])
+        .await
+        .unwrap()
+        .get::<_, String>(0);
+    let price = api.data("POST", quote, Some(input)).await;
+    assert_eq!(
+        price["refund"],
+        json!({"metal":0,"crystal":1400,"deuterium":350})
+    );
+    assert_eq!(price["fits"], true);
+    assert_eq!(
+        api.client
+            .query_one("SELECT xmin::text FROM planets", &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        before
+    );
+    assert_eq!(
+        api.send(
+            "POST",
+            route,
+            Some(json!({"unit":"solar_satellite","quantity":2}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    for (unit, n) in [
+        ("interplanetary_missile", 1),
+        ("light_fighter", 0),
+        ("solar_satellite", -1),
+    ] {
+        assert_eq!(
+            api.send("POST", quote, Some(json!({"unit":unit,"quantity":n})))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let mut stale = order.clone();
+    stale["expectedOwned"] = json!(4);
+    assert_eq!(api.conflict(route, Some(stale)).await, "scrap_changed");
+    let (a, b) = tokio::join!(
+        api.data("POST", route, Some(order.clone())),
+        api.data("POST", route, Some(order))
+    );
+    assert_eq!(a, b);
+    let row = api
+        .client
+        .query_one(
+            "SELECT solar_satellite::BIGINT,crystal::BIGINT,deuterium::BIGINT FROM planets",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            row.get::<_, i64>(0),
+            row.get::<_, i64>(1),
+            row.get::<_, i64>(2)
+        ),
+        (1, 1420, 380)
+    );
+    api.client.batch_execute("UPDATE universes SET game_settings = game_settings || '{\"gameplay.scrap_percent\":\"20\"}'::jsonb WHERE id=1").await.unwrap();
+    let mut defence = json!({"unit":"rocket_launcher","quantity":1,"percent":35,"expectedOwned":1,"commandId":"scrap-2"});
+    assert_eq!(
+        api.conflict(route, Some(defence.clone())).await,
+        "scrap_changed"
+    );
+    defence["percent"] = json!(20);
+    assert_eq!(
+        api.data("POST", route, Some(defence)).await["refund"]["metal"],
+        400
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn demolition_requires_an_explicit_level_and_obeys_the_admin_switch() {
     let api = Api::create().await;
     api.client
@@ -1615,6 +1723,10 @@ async fn production_preview_validates_balances_and_never_saves() {
     let raw = api.data("POST", route, Some(input.clone())).await;
     assert_eq!(raw["settings"], expected);
     assert!(number(&raw["energy"], "net") < 0);
+    assert_eq!(
+        raw["energy"]["sources"],
+        json!({"solarPlant":96,"solarSatellite":0,"fusionReactor":0})
+    );
     input["autoBalance"] = json!(true);
     let preview = api.data("POST", route, Some(input)).await;
     assert!(number(&preview["energy"], "net") >= 0);

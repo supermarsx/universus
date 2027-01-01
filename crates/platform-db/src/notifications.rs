@@ -119,6 +119,8 @@ pub const NOTICE_EVENTS: &[&str] = &[
     "shipyard_complete",
     "shop_granted",
     "shop_refund",
+    "storage_full",
+    "storage_near_full",
     "target_moon_gone",
     "trade_completed",
     "trade_delivery_received",

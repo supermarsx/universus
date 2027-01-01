@@ -2,6 +2,27 @@
 
 For the staff of a game. How to make the first administrator and find the address of the site is in [Installing](server-admin/install.md#first-administrator). Moderators find their daily work in the [moderator guide](moderator-guide/README.md).
 
+## Optional universe rules
+
+Set a server default in **Game settings** or override it in the universe editor. Reset an override to follow the server again. Existing universes start without the following additions.
+
+| Setting | What players see |
+| --- | --- |
+| Player classes | A permanent choice on Overview. Collectors improve mining, energy and Crawlers. Generals improve fleet slots, speed, shipyard speed and Reaper salvage. Discoverers improve research, expedition capacity and finds. |
+| Alliance classes | The founder chooses Trader for mining, Warrior for shipyard speed or Researcher for research speed. Membership determines who receives the bonus. |
+| Honor and bandit standings | Battles against players can change honor. Configure the score ratio, per-battle limit and bandit threshold before opening these boards. |
+| Scrap merchant | Shipyard and Defenses offer a preview before selling stationed units. The initial return rate is 35%. Storage must fit the whole return. |
+| Auctioneer | Marketplace opens a metal auction every hour. Every bid costs its full amount. At the hour, the highest bidder receives one hour of 20% faster research. |
+| Expedition outcomes | Set positive odds for recovered ships or black holes to introduce them. Keep the total at 100%. The exploration time bonus starts at zero. |
+
+Disabling classes suspends their effects and keeps selections. A later change of the rules does not recalculate past production. Auction prizes already scheduled remain valid if an administrator closes bidding.
+
+For additional newcomer protection, configure a truce in hours, a second score tier and its ratio, or an inactive-target exception in days. Zero hours, points or days leaves that extension inactive. Existing protection still applies.
+
+## Storage notifications
+
+Metal, crystal and deuterium have separate warnings at 90% and 100%. A direct jump to full generates only the full warning. Spending below 95% rearms the full warning. Spending below 85% rearms both. Players can change the two alerts in notification settings. The scheduler looks for due planets every 15 seconds by default, including while players are offline. Set `STORAGE_ALERT_INTERVAL_SECS` to change this interval.
+
 ## Player-site scanner protection
 
 Open **Security / scanner protection** in server settings. Review the counts for path probes, scanner user agents, requests without browser identity, temporary blocks and denials. Counts start again whenever the player web process starts. They count requests and blocks, so a single visitor can account for several events.

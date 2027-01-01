@@ -226,10 +226,19 @@ mod tests {
                 .split(", ")
                 .map(|key| key.trim_matches('\''))
                 .collect();
-            let rules: Vec<_> = Unit::of_class(class)
+            let mut rules: Vec<_> = Unit::of_class(class)
                 .filter(|unit| class != UnitClass::Ship || unit.spec().is_mobile())
                 .map(Unit::key)
                 .collect();
+            // The catalogue presents Ion before Gauss. Keep the simulation's
+            // original unit order for deterministic battle replays.
+            if class == UnitClass::Defence {
+                let ion = rules.iter().position(|key| *key == "ion_cannon").unwrap();
+                let gauss = rules.iter().position(|key| *key == "gauss_cannon").unwrap();
+                if gauss < ion {
+                    rules.swap(gauss, ion);
+                }
+            }
             assert_eq!(listed, rules, "{list}");
         }
     }

@@ -48,6 +48,7 @@
   "watch.monitoring.job.scheduler.anticheat": "Detección de trampas",
   "watch.monitoring.job.scheduler.fleet": "Llegadas y regresos de flotas",
   "watch.monitoring.job.scheduler.game_loop": "Colas de construcción, investigación y astillero",
+  "watch.monitoring.job.scheduler.storage": "Comprobar almacenes",
   "watch.monitoring.job.scheduler.market": "Retirada de ofertas inactivas del mercado",
   "watch.monitoring.job.scheduler.missiles": "Impactos de misiles interplanetarios",
   "watch.monitoring.job.scheduler.moon_destroy": "Misiones de destrucción lunar",

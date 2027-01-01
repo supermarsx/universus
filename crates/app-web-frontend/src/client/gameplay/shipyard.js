@@ -122,20 +122,86 @@
     update();
   }
 
+  function scrapPanel(planet, stock, percent) {
+    const choices = stock.map(([key, count]) => `<option value="${escapeHtml(key)}">${escapeHtml(t('gameplay.count_of', {amount:formatNumber(count),name:unitName(key)}))}</option>`).join('');
+    return `<section class="panel scrap-merchant">
+      <div class="panel-heading"><h2>${escapeHtml(t('gameplay.scrap.title'))}</h2><strong>${escapeHtml(planet.name)} · ${escapeHtml(place(planet))}</strong></div>
+      <p>${escapeHtml(t('gameplay.scrap.about',{percent}))}</p>
+      <form method="post">
+        <div class="field"><label for="scrap-unit">${escapeHtml(t('gameplay.spec.unit'))}</label><select id="scrap-unit" name="unit">${choices}</select></div>
+        <div class="field"><label for="scrap-count">${escapeHtml(t('gameplay.scrap.quantity'))}</label><input id="scrap-count" name="quantity" type="number" step="1" min="1" required value="1"></div>
+        <button type="submit" class="secondary">${escapeHtml(t('gameplay.scrap.quote'))}</button>
+        <p class="form-feedback" role="status"></p>
+      </form></section>`;
+  }
+
+  function wireScrap(root, planet, stock, reload) {
+    const form = $('.scrap-merchant form', root);
+    if (!form) return;
+    const {unit, quantity} = form.elements;
+    const button = $('button[type="submit"]', form);
+    const update = () => {
+      quantity.max = Math.min(1000000000, stock.get(unit.value) || 0);
+      if (Number(quantity.value) > Number(quantity.max)) quantity.value = quantity.max;
+      feedback(form, '');
+    };
+    update();
+    unit.addEventListener('change', update);
+    quantity.addEventListener('input', () => feedback(form, ''));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!form.reportValidity() || meta('staff-view')) return;
+      const request = {unit: unit.value, quantity: Number(quantity.value)};
+      const path = `/api/planets/${id(planet.id)}/scrap`;
+      withButtonLock(button, async () => {
+        unit.disabled = quantity.disabled = true;
+        try {
+          const quote = await send(`${path}/quote`, request);
+          if (!form.isConnected) return;
+          const amounts = amountsText(Object.fromEntries(Object.entries(quote.refund).filter(([,n]) => n > 0)));
+          feedback(form, t('gameplay.scrap.return', {amounts}));
+          if (!quote.fits) {
+            feedback(form, t('gameplay.scrap.storage', {amounts}), true);
+            return;
+          }
+          const units = t('gameplay.count_of', {amount:formatNumber(request.quantity),name:unitName(request.unit)});
+          if (!await confirmAction({
+            title: t('gameplay.scrap.confirm', {units,planet:planet.name}),
+            text: t('gameplay.scrap.warning', {percent:quote.percent, amounts}),
+            confirm: t('gameplay.scrap.action'), danger:true
+          }) || !form.isConnected) return;
+          await sendOnce(path, {...request,expectedOwned:quote.owned,percent:quote.percent});
+          notify({tone:'good', id:'order',text:t('gameplay.scrap.done',{units,amounts})});
+          quantity.value = '1';
+          shell.refresh();
+          if (root.isConnected && root._orderSite === planet.id) await reload();
+        } catch (error) {
+          const message = error.code === 'scrap_changed' ? t('gameplay.scrap.changed')
+            : error.code === 'scrap_storage' ? t('gameplay.scrap.full')
+            : error.code === 'scrap_disabled' ? t('gameplay.scrap.disabled') : error.message;
+          if (form.isConnected) feedback(form, message, true);
+          else notify({tone:'danger',id:'order',text:message});
+        } finally { unit.disabled = quantity.disabled = false; }
+      });
+    });
+  }
+
   async function loadUnits(root, view) {
     const reload = () => loadUnits(root, view);
     const current = beginOrders(root);
     try {
       const { planet } = await chosenPlanet(root);
       const at = `/api/shipyard/${id(planet.id)}`;
-      const [options, queue, tree, builds, preferences] = await Promise.all([
+      const held = new Map(presentUnits(view.held(planet)));
+      const scrapStock = [...held].filter(([key]) => view.show.includes(key));
+      const [options, queue, tree, builds, preferences, merchant] = await Promise.all([
         api(`${at}/build-options?locked=true`), api(`${at}/queue`), api(`/api/research/tech-tree?planetId=${id(planet.id)}`),
         api(`/api/planets/${id(planet.id)}/build-queue`),
-        view.note && !root.dataset.siloDismissed && captureApi('/api/themes/current')
+        view.note && !root.dataset.siloDismissed && captureApi('/api/themes/current'),
+        scrapStock.length && !meta('staff-view') && captureApi(`/api/planets/${id(planet.id)}/scrap`)
       ]);
       if (!current()) return;
       const stock = stockOf(planet);
-      const held = new Map(presentUnits(view.held(planet)));
       const byKey = new Map(options.map((option) => [ruleKey(option.shipType), option]));
       const nodes = new Map(tree.nodes.map((node) => [ruleKey(node.id), node]));
       const running = queue.find(isRunning);
@@ -148,6 +214,8 @@
       const ready = view.show.filter((key) => byKey.get(key)?.available);
       const locked = view.show.filter((key) => byKey.get(key)?.available === false && nodes.has(key));
       const tabs = [['units', view.title()], ['bulk', t('social.bulk.title')]];
+      const percent = merchant?.value?.percent;
+      if (percent > 0) tabs.push(['scrap', t('gameplay.scrap.title')]);
       const chosen = wantedTab(root, tabs);
       const orders = queuePanel({ title: t('gameplay.shipyard.queue'), empty: view.empty(), unitOrders: queue, items: queue.map(unitQueueItem) });
       orderBoard(root, planet.id, `
@@ -156,8 +224,10 @@
         ${tabStrip(view.title(), tabs, chosen)}
         ${tabPanel('units', chosen, `        <section class="order-section"><h2>${escapeHtml(view.title())}</h2>${ready.length ? `<ul class="order-grid">${ready.map((key) => unitCard(byKey.get(key), stock, held.get(key) || 0, { queue, builds })).join('')}</ul>` : emptyState(t('gameplay.shipyard.nothing_open'))}</section>
         ${locked.length ? `<section class="order-section"><h2>${escapeHtml(t('gameplay.shipyard.locked'))}</h2><ul class="order-grid is-compact">${locked.map((key) => lockedCard(`u-${key}`, nodes.get(key), unitName(key), aboutUnit(key), byKey.get(key), stock)).join('')}</ul></section>` : ''}`)}
-        ${tabPanel('bulk', chosen, bulkTable(ready, byKey, held, { queue, builds }, view.title()))}`);
+        ${tabPanel('bulk', chosen, bulkTable(ready, byKey, held, { queue, builds }, view.title()))}
+        ${percent > 0 ? tabPanel('scrap', chosen, scrapPanel(planet, scrapStock, percent)) : ''}`);
       keepTab(root);
+      if (percent > 0) wireScrap(root, planet, held, reload);
       wireBulk(root, byKey, held, { queue, builds }, stock, reload);
       const notice = $('[data-silo-notice]', root);
       if (notice) wireDismissibleNotice(notice, 'showSiloNotice', () => {

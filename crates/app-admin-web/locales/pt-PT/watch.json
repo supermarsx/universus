@@ -48,6 +48,7 @@
   "watch.monitoring.job.scheduler.anticheat": "Deteção de batota",
   "watch.monitoring.job.scheduler.fleet": "Chegadas e regressos de frotas",
   "watch.monitoring.job.scheduler.game_loop": "Filas de construção, investigação e estaleiro",
+  "watch.monitoring.job.scheduler.storage": "Verificar armazéns",
   "watch.monitoring.job.scheduler.market": "Remoção de ofertas inativas do mercado",
   "watch.monitoring.job.scheduler.missiles": "Impactos de mísseis interplanetários",
   "watch.monitoring.job.scheduler.moon_destroy": "Missões de destruição de luas",

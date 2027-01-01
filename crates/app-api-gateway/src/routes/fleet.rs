@@ -321,6 +321,8 @@ async fn send_fleet_handler(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExpeditionQuestion {
+    #[serde(default)]
+    hold_seconds: i64,
     origin_planet_id: String,
     target_galaxy: i32,
     target_system: i32,
@@ -353,7 +355,7 @@ async fn expedition_calculator_handler(
         ships: question.ships,
         cargo: FleetCargoRequest::default(),
         speed_percent: question.speed_percent,
-        hold_seconds: 0,
+        hold_seconds: question.hold_seconds,
     };
     let launch = match launch_input(user.user_id, universe_id, input) {
         Ok(launch) => launch,
@@ -437,7 +439,7 @@ pub(super) fn launch_input(
 }
 
 pub(super) fn preview_payload(preview: &FleetPreview) -> serde_json::Value {
-    serde_json::json!({
+    let mut payload = serde_json::json!({
         "now": preview.now_unix,
         "arrivesAt": preview.arrives_at_unix,
         "returnsAt": preview.returns_at_unix,
@@ -449,7 +451,11 @@ pub(super) fn preview_payload(preview: &FleetPreview) -> serde_json::Value {
         "fuelRequired": preview.fuel_required,
         "cargoCapacity": preview.cargo_capacity,
         "freeCargo": preview.free_cargo
-    })
+    });
+    if let Some(percent) = preview.black_hole_percent.filter(|chance| *chance > 0) {
+        payload["blackHolePercent"] = percent.into();
+    }
+    payload
 }
 
 pub(super) fn fleet_payload(fleet: FleetMissionRow, now: i64, detailed: bool) -> serde_json::Value {

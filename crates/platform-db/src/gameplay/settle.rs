@@ -393,6 +393,8 @@ pub(crate) struct ResourceMaterialization {
     pub(crate) deuterium_gross_per_hour: f64,
     pub(crate) fusion_fuel_per_hour: f64,
     pub(crate) energy_supply: f64,
+    // Plant, satellites and fuel-limited fusion, after active energy modifiers.
+    energy_sources: [f64; 3],
     pub(crate) energy_demand: f64,
     pub(crate) fusion_online: bool,
     /// The rates after the reactor has emptied the stock, if it is about to.
@@ -416,7 +418,8 @@ impl ResourceAccrualSnapshot {
                 let output = calculate_resource_materialization(self)?;
                 Ok(super::CrawlerStep {
                     active,
-                    bonus: active * game_economy::EXCAVATOR_BONUS_PERCENT,
+                    bonus: (active * game_economy::EXCAVATOR_BONUS_PERCENT) as f64
+                        * self.bonuses.crawler,
                     power: (self.mine_demand().iter().sum::<f64>() - baseline).max(0.0),
                     net_energy: finite_floor_to_i64(output.energy_supply - output.energy_demand)?,
                     metal: finite_floor_to_i64(output.metal_per_hour)?,
@@ -511,6 +514,7 @@ struct FacilityCache {
 struct FacilityOutput {
     mines: [f64; 3],
     solar: f64,
+    satellites: f64,
     fusion: f64,
     fuel: f64,
     demand: f64,
@@ -531,13 +535,12 @@ impl ResourceAccrualSnapshot {
                     1,
                 ),
             ],
-            solar: (game_economy::solar_plant_energy(self.solar_plant) * solar
-                + game_economy::solar_satellite_energy_in_range(
-                    self.solar_satellites,
-                    self.min_temperature,
-                    self.max_temperature,
-                ) * satellites)
-                .max(0.0),
+            solar: game_economy::solar_plant_energy(self.solar_plant) * solar,
+            satellites: game_economy::solar_satellite_energy_in_range(
+                self.solar_satellites,
+                self.min_temperature,
+                self.max_temperature,
+            ) * satellites,
             fusion: game_economy::fusion_reactor_energy(
                 self.fusion_reactor,
                 self.energy_technology,
@@ -671,8 +674,10 @@ fn materialize_interval(
     let output = facilities.output.get_or_init(|| snapshot.facility_output());
     let [metal_mine, crystal_mine, synthesizer] = output.mines;
     let speed = f64::from(snapshot.universe_speed);
-    let mining =
-        1.0 + (snapshot.active_excavators() * game_economy::EXCAVATOR_BONUS_PERCENT) as f64 / 100.0;
+    let mining = 1.0
+        + (snapshot.active_excavators() * game_economy::EXCAVATOR_BONUS_PERCENT) as f64
+            * bonuses.crawler
+            / 100.0;
     let metal_rate = finite_nonnegative(
         "metal production",
         metal_mine * speed * metal * mining * production * settings.metal * bonuses.metal,
@@ -691,7 +696,10 @@ fn materialize_interval(
             * bonuses.deuterium,
     )?;
 
-    let solar_energy = finite_nonnegative("solar energy", output.solar * bonuses.energy)?;
+    let solar_energy = finite_nonnegative(
+        "solar energy",
+        (output.solar + output.satellites).max(0.0) * bonuses.energy,
+    )?;
     let fusion_energy = finite_nonnegative("fusion energy", output.fusion * bonuses.energy)?;
     let fusion_fuel_rate = finite_nonnegative("fusion deuterium consumption", output.fuel)?;
     let energy_demand = finite_nonnegative("mine energy demand", output.demand)?;
@@ -813,6 +821,11 @@ fn materialize_interval(
         deuterium_gross_per_hour: deuterium_rate * current_factor,
         fusion_fuel_per_hour: current_fuel_rate,
         energy_supply: current_supply,
+        energy_sources: [
+            output.solar * bonuses.energy,
+            output.satellites * bonuses.energy,
+            fusion_share * fusion_energy,
+        ],
         energy_demand,
         fusion_online,
         drained_per_hour: (runs_down && deuterium > 0.0).then_some(ExactResources {
@@ -967,10 +980,40 @@ pub(super) fn finite_floor_to_i64(value: f64) -> Result<i64, String> {
     }
 }
 
+/// Apportion the displayed whole units by largest remainder. Keep the
+/// unrounded production calculation untouched, including partial reactor duty.
+fn source_totals(sources: [f64; 3], supply: i64) -> super::types::GameplayEnergySources {
+    let mut left = supply;
+    let mut values = sources.map(|value| {
+        let whole = (value as i64).clamp(0, left);
+        left -= whole;
+        whole
+    });
+    if left > 0 {
+        let mut order = [0_usize, 1, 2];
+        order.sort_unstable_by(|&a, &b| sources[b].fract().total_cmp(&sources[a].fract()));
+        for index in order {
+            if left == 0 {
+                break;
+            }
+            if sources[index] > 0.0 {
+                values[index] += 1;
+                left -= 1;
+            }
+        }
+    }
+    super::types::GameplayEnergySources {
+        solar_plant: values[0],
+        solar_satellite: values[1],
+        fusion_reactor: values[2],
+    }
+}
+
 pub(super) fn resource_projection_row(
     materialized: ResourceMaterialization,
     on_vacation: bool,
 ) -> Result<GameplayResourceProjectionRow, String> {
+    let energy_supply = finite_floor_to_i64(materialized.energy_supply)?;
     Ok(GameplayResourceProjectionRow {
         percentages: materialized.settled.percentages.named(),
         base_metal_per_hour: finite_floor_to_i64(materialized.base_metal_per_hour)?,
@@ -983,7 +1026,8 @@ pub(super) fn resource_projection_row(
         metal_storage: materialized.metal_storage,
         crystal_storage: materialized.crystal_storage,
         deuterium_storage: materialized.deuterium_storage,
-        energy_supply: finite_floor_to_i64(materialized.energy_supply)?,
+        energy_supply,
+        energy_sources: source_totals(materialized.energy_sources, energy_supply),
         energy_demand: finite_floor_to_i64(materialized.energy_demand)?,
         energy_net: finite_floor_to_i64(materialized.energy_supply - materialized.energy_demand)?,
         production_factor: materialized.production_factor,
@@ -1054,7 +1098,7 @@ pub(super) async fn preview_snapshot(
     Ok((current.settled, planet.loot_fraction))
 }
 
-async fn planet_accrual(
+pub(super) async fn planet_accrual(
     transaction: &Transaction<'_>,
     user_id: i32,
     planet_id: i32,
@@ -1606,7 +1650,7 @@ pub(super) mod tests {
             snapshot.excavators = i as i64;
             let actual = calculate_resource_materialization(snapshot).unwrap();
             approx(step.power, i as f64 * 10.0);
-            assert_eq!(step.bonus, i as i64);
+            assert_eq!(step.bonus, i as f64);
             assert_eq!(step.metal, actual.metal_per_hour.floor() as i64);
             assert_eq!(step.crystal, actual.crystal_per_hour.floor() as i64);
             assert_eq!(step.deuterium, actual.deuterium_per_hour.floor() as i64);
@@ -2117,6 +2161,35 @@ pub(super) mod tests {
         approx(output.solar_only_hours, 0.0);
         assert!(exact(output.deuterium) > 1.0);
         assert!(output.energy > 0);
+    }
+
+    #[test]
+    fn energy_sources_include_modifiers_and_available_fuel() {
+        let mut snapshot = accrual_snapshot();
+        snapshot.solar_satellites = 2;
+        snapshot.fusion_reactor = 5;
+        snapshot.bonuses.energy = 1.5;
+        snapshot.elapsed_seconds = 0.0;
+        let generation = calculate_resource_materialization(snapshot).unwrap();
+        let [plant, satellites, reactor] = generation.energy_sources;
+        approx(plant, game_economy::solar_plant_energy(1) * 1.5);
+        approx(
+            satellites,
+            game_economy::solar_satellite_energy_in_range(2, -20, 20) * 1.5,
+        );
+        approx(reactor, game_economy::fusion_reactor_energy(5, 0) * 1.5);
+        let projection = resource_projection_row(generation, false).unwrap();
+        let s = projection.energy_sources;
+        assert_eq!(
+            s.solar_plant + s.solar_satellite + s.fusion_reactor,
+            projection.energy_supply
+        );
+        snapshot.deuterium = 0;
+        let partial = calculate_resource_materialization(snapshot).unwrap();
+        assert!(partial.energy_sources[2] > 0.0 && partial.energy_sources[2] < reactor);
+        snapshot.deuterium_synthesizer = 0;
+        let empty = calculate_resource_materialization(snapshot).unwrap();
+        assert_eq!(empty.energy_sources[2], 0.0);
     }
 
     #[test]

@@ -130,6 +130,7 @@ struct ProductionBreakdown {
 #[derive(Debug, Serialize)]
 struct EnergyBreakdown {
     supply: i64,
+    sources: platform_db::GameplayEnergySources,
     demand: i64,
     net: i64,
 }
@@ -243,6 +244,13 @@ struct ClaimedShipsPayload {
 pub const POLICIES: &[RouteAuthorization] = &[
     rule!("GET", "/api/planets", ActorPolicy::Player),
     rule!("GET", "/api/planets/:planet_id", ActorPolicy::Player),
+    rule!("GET", "/api/planets/:planet_id/scrap", ActorPolicy::Player),
+    rule!(
+        "POST",
+        "/api/planets/:planet_id/scrap/quote",
+        ActorPolicy::Player
+    ),
+    rule!("POST", "/api/planets/:planet_id/scrap", ActorPolicy::Player),
     rule!(
         "POST",
         "/api/planets/:planet_id/demolish",
@@ -347,6 +355,14 @@ pub fn router() -> Router {
         .route(
             "/api/planets/:planet_id/demolish",
             post(super::gameplay::demolish::<false>),
+        )
+        .route(
+            "/api/planets/:planet_id/scrap",
+            get(super::gameplay::scrap_rate).post(super::gameplay::scrap::<true>),
+        )
+        .route(
+            "/api/planets/:planet_id/scrap/quote",
+            post(super::gameplay::scrap::<false>),
         )
         .route("/api/planets/:planet_id/build", post(build_planet_handler))
         .route(
@@ -501,6 +517,7 @@ async fn preview_production(
             "settings": production_rates(projection.percentages),
             "energy": EnergyBreakdown {
                 supply: projection.energy_supply,
+                sources: projection.energy_sources,
                 demand: projection.energy_demand,
                 net: projection.energy_net,
             },
@@ -603,6 +620,7 @@ fn planet_resources(
         },
         energy: EnergyBreakdown {
             supply: projection.energy_supply,
+            sources: projection.energy_sources,
             demand: projection.energy_demand,
             net: projection.energy_net,
         },

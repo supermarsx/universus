@@ -157,7 +157,7 @@
         setting.name = t(label);
         setting.description = t(label + '_hint');
       }
-      if (setting.key === 'gameplay.precise_queue_timing' || setting.key === 'gameplay.queue_interval_ms' || setting.key === 'fleet.expedition_outcomes' || setting.key === 'gameplay.multiplier_schedule' || setting.key === 'gameplay.galaxy_shape' || browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.overall_') || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
+      if (['gameplay.player_classes','gameplay.alliance_classes','gameplay.auctioneer'].includes(setting.key) || setting.key.startsWith('gameplay.scrap_') || setting.key === 'gameplay.precise_queue_timing' || setting.key === 'gameplay.queue_interval_ms' || setting.key.startsWith('fleet.expedition_') || setting.key === 'gameplay.multiplier_schedule' || setting.key === 'gameplay.galaxy_shape' || browserSettings.includes(setting.key) || ['acs', 'account_age', 'inactivity', 'navigation', 'planets'].includes(setting.category) || setting.key.startsWith('gameplay.overall_') || setting.key.startsWith('gameplay.daily_') || setting.key === 'gameplay.gift_code_days') {
         const label = `configuration.settings.${setting.key.split('.').pop()}`;
         if (texts[label]) {
           setting.name = t(label);

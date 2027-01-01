@@ -108,7 +108,7 @@ fn balanced(mut snapshot: ResourceAccrualSnapshot) -> Result<ResourceMaterializa
     best.ok_or_else(|| "No feasible production percentages".to_string())
 }
 
-async fn active_owner(
+pub(super) async fn active_owner(
     transaction: &crate::cached::Transaction<'_>,
     owner: i32,
     lock: bool,
