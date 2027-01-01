@@ -346,15 +346,35 @@ impl Force<'_> {
         if units == 0 || volley.is_empty() {
             return 0;
         }
-        let full_hull = self.stats.hull;
-        let mut standing = units;
-        let mut absorbed = 0_u128;
+        // A single firing group needs no ordering tree. Mixed::next also
+        // consumes no ordering draws in this case, preserving seeded battles.
+        if let &[(weapon, shots)] = volley {
+            let mut left = rng.scale(shots, units, self.count);
+            return self.apply_shots(rng, |_| {
+                left = left.checked_sub(1)?;
+                Some(weapon)
+            });
+        }
         let mut incoming = BTreeMap::new();
         for (weapon, shots) in volley {
             *incoming.entry(*weapon).or_default() += rng.scale(*shots, units, self.count);
         }
         let mut incoming = Mixed::new(incoming);
-        while let Some(weapon) = incoming.next(rng) {
+        self.apply_shots(rng, |rng| incoming.next(rng))
+    }
+
+    fn apply_shots(
+        &mut self,
+        rng: &mut BattleRng,
+        mut next: impl FnMut(&mut BattleRng) -> Option<u64>,
+    ) -> u128 {
+        let units = self.tracked.len() as u64;
+        let full_hull = self.stats.hull;
+        // For integer hulls, h < ceil(7H / 10) is exactly 10h < 7H.
+        let danger = (u128::from(full_hull) * 7).div_ceil(10) as u64;
+        let mut standing = units;
+        let mut absorbed = 0_u128;
+        while let Some(weapon) = next(rng) {
             let unit = &mut self.tracked[rng.below(units) as usize];
             if unit.hull == 0 {
                 continue;
@@ -363,9 +383,8 @@ impl Force<'_> {
             unit.shield -= blocked;
             absorbed += u128::from(blocked);
             unit.hull = unit.hull.saturating_sub(weapon - blocked);
-            let damaged = u128::from(unit.hull) * 10 < u128::from(full_hull) * 7;
             // Also true for a hull of zero.
-            if damaged && rng.below(full_hull) >= unit.hull {
+            if unit.hull < danger && rng.below(full_hull) >= unit.hull {
                 unit.hull = 0;
                 standing -= 1;
                 if standing == 0 {
@@ -410,6 +429,18 @@ fn count_shots(
     enemies: &[u64],
     rng: &mut BattleRng,
 ) -> Vec<u64> {
+    if shooters == 0 {
+        return vec![0; enemies.len()];
+    }
+    // Without rapid fire the stopping weights are just the enemy counts.
+    // Neither the guaranteed stop nor a sole target needs a random draw.
+    if rapid_fire.iter().all(|&value| value <= 1) {
+        if enemies.len() == 1 && enemies[0] > 0 {
+            return vec![shooters];
+        }
+        let weights: Vec<_> = enemies.iter().copied().map(u128::from).collect();
+        return rng.multinomial(shooters, &weights);
+    }
     // Weights over a common denominator keep every probability exact.
     let common = rapid_fire.iter().fold(1_u128, |common, value| {
         let value = u128::from((*value).max(1));
@@ -517,6 +548,48 @@ pub(crate) fn fight(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_rapid_fire_draws_only_the_target_split() {
+        for enemies in [vec![17], vec![0, 7, 3, 10], vec![12, 0]] {
+            let weights: Vec<_> = enemies.iter().copied().map(u128::from).collect();
+            let mut rng = BattleRng::from_seed(&[34; 32]);
+            let mut reference = rng.clone();
+            for shooters in [0, 1, 100, 200_000] {
+                assert_eq!(
+                    count_shots(shooters, &vec![1; enemies.len()], &enemies, &mut rng),
+                    reference.multinomial(shooters, &weights)
+                );
+                assert_eq!(rng.next_u64(), reference.next_u64());
+            }
+        }
+    }
+
+    #[test]
+    fn one_volley_matches_split_fire_and_leaves_the_same_random_stream() {
+        let groups = [Group {
+            count: 100,
+            weapon: 10,
+            shield: 7,
+            hull: 30,
+            rapid_fire: vec![1],
+        }];
+        for shots in [2, 50, 180, 4000] {
+            let mut a = Side::new(&groups);
+            let mut b = Side::new(&groups);
+            let mut rng = BattleRng::from_seed(&[7; 32]);
+            let mut reference = rng.clone();
+            a.track(&Limits::default(), &mut rng);
+            b.track(&Limits::default(), &mut reference);
+            assert_eq!(
+                a.forces[0].receive(&[(17, shots)], &mut rng),
+                b.forces[0].receive(&[(17, 1), (17, shots - 1)], &mut reference)
+            );
+            assert_eq!(a.counts(), b.counts());
+            assert_eq!(a.hulls(), b.hulls());
+            assert_eq!(rng.next_u64(), reference.next_u64());
+        }
+    }
 
     #[test]
     fn mixed_shots_land_in_random_order_and_all_of_them() {
