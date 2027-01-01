@@ -46,6 +46,13 @@ Aus einem sehr großen Trümmerfeld kann ein [Mond](moons) entstehen.
 Wenn nach der letzten Runde beide Seiten noch Einheiten haben oder beide gleichzeitig alles verlieren, endet der Kampf unentschieden. Niemand macht Beute, die Trümmer bleiben, und der Angreifer fliegt mit dem Rest nach Hause.
 
 ## #simulator Probier es vorher aus
+Vergleiche Pläne vor dem Start oder einer Produktionsänderung. Beim Wechsel der Registerkarte bleiben deine Flotten erhalten.
+
+- Kampf: Importiere einen Spionagebericht oder kombiniere Flotten. Vergleiche deinen Angriff mit einer kleineren Flotte, ohne Transporter oder mit einer zusätzlichen Waffenstufe. Jeder Plan simuliert einen zufälligen Kampf. Wiederhole knappe Kämpfe.
+- Expedition: Teste beliebige Schiffszahlen. Die Kolonie und ihre Forschung bestimmen die Schätzung für Flug, Erträge und Verluste. Die Mittelwerte gelten für viele Reisen. Du kannst leer zurückkehren.
+- Flugplan: Vergleiche Flugdauer, Treibstoff und freien Frachtraum deiner stationierten Schiffe bei verschiedenen Geschwindigkeiten. Die Flotte startet dabei nicht.
+- Produktion: Vergleiche die aktuelle und geplante Produktion im gewählten Zeitraum. Die Rechnung geht von konstanter Produktion ohne Lagergrenzen aus. Speichere Änderungen unter Gebäude.
+
 Der [<page.simulator>](/simulator) trägt einen Kampf ohne Risiko aus, mit den echten Regeln deines Universums. Trag deine Schiffe ein und was deine [Sonden](espionage) gesehen haben, und drücke auf <gameplay.simulator.fight>. Mach das mehrmals: Wenn du nur manchmal gewinnst, hast du nicht genug. Eine Seite kann bis zu {simulator_fleets} Flotten und {simulator_units} Einheiten haben.
 
 ## #report Der Bericht

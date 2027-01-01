@@ -3,6 +3,8 @@
 
 Avoir plus de planètes est la meilleure façon de grandir. Chacune a ses propres mines, sa file d’attente et son chantier spatial.
 
+Dans <page.galaxy>, sélectionnez une position puis <gameplay.galaxy.save_address>. Ajoutez une note si nécessaire. Recherchez les coordonnées dans <gameplay.galaxy.addresses> et sélectionnez-les pour revoir le système actuel. Enregistrez à nouveau pour actualiser les données. Ces entrées restent dans ce navigateur pour ce joueur et cet univers. Effacer les données du site les supprime.
+
 ## #number Combien de planètes
 Leur nombre dépend de l’<astrophysics>. Un niveau sur deux apporte une planète de plus.
 

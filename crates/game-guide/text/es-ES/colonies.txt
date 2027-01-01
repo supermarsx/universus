@@ -3,6 +3,8 @@
 
 Tener más planetas es la mejor forma de crecer. Cada uno tiene sus propias minas, su cola y su astillero.
 
+En <page.galaxy>, selecciona una posición y pulsa <gameplay.galaxy.save_address>. Puedes añadir una nota. Busca en <gameplay.galaxy.addresses> y pulsa las coordenadas para visitar el sistema actual. Vuelve a guardar para actualizar los datos. Las entradas son de este jugador y universo en este navegador. Se pierden si borras los datos del sitio.
+
 ## #number Cuántos
 El número depende de la <astrophysics>. Cada dos niveles tienes derecho a un planeta más.
 

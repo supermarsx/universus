@@ -12,6 +12,8 @@ The goods, the ships, their fuel and the fee are set aside until somebody accept
 
 ## Accepting an offer
 
+Choose Simulator beside an offer to compare speeds with the seller’s coordinates and your payment already filled in. Choose Use ships for this trade to copy the colony and cargo ships back. Check the actual quote before accepting. A simulation sends no ships.
+
 Press Trade. You need the goods the seller wants, cargo ships and a free place for a fleet. Then both deliveries leave at once. What arrives can be used at once, even if the other delivery is still on its way.
 
 ## Prices and fee

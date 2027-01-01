@@ -46,6 +46,13 @@ Un campo de escombros muy grande puede convertirse en una [luna](moons).
 Si a los dos bandos les quedan unidades después de la última ronda, o si ambos lo pierden todo a la vez, hay empate. Nadie se lleva botín, los escombros se quedan y el atacante vuelve a casa con lo que le quede.
 
 ## #simulator Pruébalo antes
+Compara planes antes de enviar naves o cambiar la producción. Las flotas se conservan al cambiar de pestaña.
+
+- Combate: importa un informe de espionaje o combina flotas. Compara el ataque con una flota menor, sin cargueros o con un nivel adicional de armas. Cada plan simula una batalla aleatoria. Repite los resultados ajustados.
+- Expedición: prueba cantidades de naves para estimar el vuelo, los premios y las pérdidas según la colonia y su investigación. Las medias abarcan muchos viajes. Puedes volver sin nada.
+- Plan de vuelo: compara tiempo, combustible y espacio de carga a distintas velocidades con las naves disponibles. La flota no despega.
+- Producción: compara la producción actual con la propuesta durante el período elegido. Se supone una producción constante sin límites de almacenamiento. Guarda los cambios en Edificios.
+
 El [<page.simulator>](/simulator) libra una batalla sin riesgo, con las reglas reales de tu universo. Rellena tus naves y lo que han visto tus [sondas](espionage), y pulsa <gameplay.simulator.fight>. Hazlo varias veces: si solo ganas a veces, no llevas suficiente. Un bando puede tener hasta {simulator_fleets} flotas y {simulator_units} unidades.
 
 ## #report El informe

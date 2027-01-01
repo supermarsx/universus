@@ -11,6 +11,8 @@ On the [<page.marketplace>](/marketplace) you swap one resource for another. Not
 The goods, the ships, their fuel and the fee are set aside until somebody accepts. You cannot use them meanwhile. If nobody accepts within {market_hours} hours, or if you withdraw the offer, you get all of it back.
 
 ## #buy Accepting an offer
+Choose <page.simulator> beside an offer to compare speeds with the seller’s coordinates and your payment already filled in. Choose <gameplay.simulator.use_trade> to copy the colony and cargo ships back. Check the actual quote before accepting. A simulation sends no ships.
+
 Press <social.market.accept>. You need the goods the seller wants, cargo ships and a free place for a fleet. Then both deliveries leave at once. What arrives can be used at once, even if the other delivery is still on its way.
 
 ## #price Prices and fee

@@ -46,6 +46,13 @@ Um campo de destroços muito grande pode dar origem a uma [lua](moons).
 Se os dois lados ainda tiverem unidades depois da última ronda, ou se ambos perderem tudo ao mesmo tempo, há empate. Ninguém leva saque, os destroços ficam e o atacante volta para casa com o que lhe resta.
 
 ## #simulator Experimenta primeiro
+Compara planos antes de enviar naves ou alterar a produção. Ao mudares de separador, manténs as frotas introduzidas.
+
+- Combate: importa um relatório de espionagem ou combina frotas. Compara o ataque com uma frota menor, sem cargueiros ou com mais um nível de armas. Cada plano simula uma batalha aleatória. Repete os resultados renhidos.
+- Expedição: experimenta quantidades de naves e estima o voo, as recompensas e as perdas com base na colónia e nas suas pesquisas. As médias abrangem muitas viagens. Podes regressar de mãos vazias.
+- Plano de voo: compara tempo, combustível e espaço de carga a diferentes velocidades com as naves disponíveis. A frota não parte.
+- Produção: compara a produção atual com a proposta num período à escolha. Os totais pressupõem produção constante e ignoram os limites de armazenamento. Guarda as alterações em Edifícios.
+
 O [<page.simulator>](/simulator) trava uma batalha sem risco, com as regras reais do teu universo. Preenche as tuas naves e o que as tuas [sondas](espionage) viram, e carrega em <gameplay.simulator.fight>. Repete várias vezes: se só ganhas às vezes, não tens força suficiente. Cada lado pode ter até {simulator_fleets} frotas. Limite de unidades por lado: {simulator_units}.
 
 ## #report O relatório

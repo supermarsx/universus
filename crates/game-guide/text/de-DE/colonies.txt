@@ -3,6 +3,8 @@
 
 Mehr Planeten sind der beste Weg, um zu wachsen. Jeder hat eigene Minen, eine eigene Warteschlange und eine eigene Werft.
 
+Wähle unter <page.galaxy> eine Position und dann <gameplay.galaxy.save_address>. Du kannst eine Notiz ergänzen. Suche im Bereich <gameplay.galaxy.addresses> nach Koordinaten und öffne das aktuelle System. Erneutes Speichern aktualisiert die Daten. Die Einträge gelten für Spieler und Universum in diesem Browser. Beim Löschen der Websitedaten gehen sie verloren.
+
 ## #number Wie viele
 Die Zahl hängt von <astrophysics> ab. Jede zweite Stufe bringt einen Planeten mehr.
 

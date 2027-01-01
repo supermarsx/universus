@@ -46,6 +46,13 @@ Un très grand champ de débris peut devenir une [lune](moons).
 Si les deux camps ont encore des unités après le dernier round, ou si tous deux perdent tout en même temps, c’est un match nul. Personne n’emporte de butin, les débris restent, et l’attaquant rentre avec ce qui lui reste.
 
 ## #simulator Essayez d’abord
+Comparez vos plans avant de lancer une flotte ou de modifier la production. Vos flottes restent en mémoire quand vous changez d’onglet.
+
+- Combat : importez un rapport d’espionnage ou combinez vos flottes. Comparez votre attaque à une flotte réduite, sans transporteurs ou avec un niveau d’armes supplémentaire. Chaque plan simule une bataille aléatoire. Répétez les combats serrés.
+- Expédition : essayez différents effectifs pour estimer le vol, les gains et les pertes selon la colonie et ses recherches. Les moyennes portent sur de nombreux voyages. Vous pouvez rentrer les mains vides.
+- Plan de vol : comparez durée, carburant et capacité disponible à plusieurs vitesses avec vos vaisseaux sur place. Aucun départ n’est lancé.
+- Production : comparez la production actuelle et proposée sur la durée choisie. Le calcul suppose une production constante et ignore les limites de stockage. Enregistrez les modifications dans Bâtiments.
+
 Le [<page.simulator>](/simulator) livre une bataille sans risque, avec les vraies règles de votre univers. Indiquez vos vaisseaux et ce que vos [sondes](espionage) ont vu, puis cliquez sur « <gameplay.simulator.fight> ». Recommencez plusieurs fois : si vous ne gagnez que de temps en temps, votre flotte est trop faible. Maximum par camp : {simulator_fleets} flottes ; nombre total d’unités : {simulator_units}.
 
 ## #report Le rapport

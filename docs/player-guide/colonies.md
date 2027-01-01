@@ -2,6 +2,8 @@
 
 More planets are the best way to grow. Each has its own mines, queue and shipyard.
 
+In Galaxy, select a position and choose Save coordinates. Add a note if you like. Search the Address book and select coordinates to revisit the live system. Save again to update the snapshot. Entries stay in this browser for this player and universe. Clearing site data removes them.
+
 ## How many
 
 The number depends on Astrophysics. Every second level brings one more planet.

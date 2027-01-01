@@ -46,6 +46,13 @@ Un campo di detriti molto grande può diventare una [luna](moons).
 Se dopo l’ultimo round entrambe le parti hanno ancora unità, o se entrambe perdono tutto nello stesso momento, è un pareggio. Nessuno prende bottino, i detriti restano e l’attaccante torna a casa con ciò che gli rimane.
 
 ## #simulator Prima prova
+Confronta i piani prima di inviare navi o cambiare la produzione. Le flotte inserite restano disponibili quando cambi scheda.
+
+- Combattimento: importa un rapporto di spionaggio o combina le flotte. Confronta il tuo attacco con una flotta ridotta, senza cargo o con un livello di armi in più. Ogni piano simula una battaglia casuale. Ripeti gli scontri incerti.
+- Spedizione: prova diverse quantità di navi per stimare volo, premi e perdite in base alla colonia e alle ricerche. Le medie riguardano molti viaggi. Puoi tornare a mani vuote.
+- Piano di volo: confronta tempo, carburante e spazio di carico a velocità diverse con le navi disponibili. La flotta non parte.
+- Produzione: confronta la produzione attuale e quella proposta nel periodo scelto. Il calcolo presuppone una produzione costante e ignora i limiti di stoccaggio. Salva le modifiche in Edifici.
+
 Il [<page.simulator>](/simulator) svolge una battaglia senza rischi, con le vere regole del tuo universo. Inserisci le tue navi e ciò che hanno visto le tue [sonde](espionage), poi premi «<gameplay.simulator.fight>». Fallo più volte: se vinci solo ogni tanto, non hai abbastanza navi. Ogni parte può avere al massimo {simulator_fleets} flotte; il limite di unità è {simulator_units}.
 
 ## #report Il rapporto

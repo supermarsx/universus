@@ -11,6 +11,8 @@ Sur le [<page.marketplace>](/marketplace), vous échangez une ressource contre u
 Les marchandises, les vaisseaux, leur carburant et les frais sont mis de côté jusqu’à ce que quelqu’un accepte. En attendant, vous ne pouvez pas les utiliser. Si personne n’accepte dans les {market_hours} heures, ou si vous retirez l’offre, vous récupérez tout.
 
 ## #buy Accepter une offre
+Choisissez <page.simulator> à côté de l’offre pour comparer les vitesses. La destination et le paiement sont déjà saisis. Utilisez <gameplay.simulator.use_trade> pour reprendre la colonie et les transporteurs. Vérifiez le coût réel avant d’accepter. La simulation n’envoie aucun vaisseau.
+
 Cliquez sur « <social.market.accept> ». Il vous faut les marchandises que veut le vendeur, des cargos et un emplacement de flotte libre. Les deux livraisons partent alors aussitôt. Ce qui arrive est utilisable tout de suite, même si l’autre livraison est encore en route.
 
 ## #price Prix et frais

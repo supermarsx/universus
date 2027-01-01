@@ -3,6 +3,8 @@
 
 More planets are the best way to grow. Each has its own mines, queue and shipyard.
 
+In <page.galaxy>, select a position and choose <gameplay.galaxy.save_address>. Add a note if you like. Search the <gameplay.galaxy.addresses> and select coordinates to revisit the live system. Save again to update the snapshot. Entries stay in this browser for this player and universe. Clearing site data removes them.
+
 ## #number How many
 The number depends on <astrophysics>. Every second level brings one more planet.
 

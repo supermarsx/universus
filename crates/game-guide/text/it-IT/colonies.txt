@@ -3,6 +3,8 @@
 
 Avere più pianeti è il modo migliore per crescere. Ognuno ha le sue miniere, la sua coda e il suo cantiere.
 
+In <page.galaxy> seleziona una posizione e scegli <gameplay.galaxy.save_address>. Puoi aggiungere una nota. Cerca in <gameplay.galaxy.addresses> e seleziona le coordinate per visitare il sistema attuale. Salva di nuovo per aggiornare i dati. Le voci restano nel browser per questo giocatore e universo. Se cancelli i dati del sito le perderai.
+
 ## #number Quanti pianeti
 Il numero dipende dall’<astrophysics>. Ogni due livelli ottieni un pianeta in più.
 

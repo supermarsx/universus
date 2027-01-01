@@ -11,6 +11,8 @@ En el [<page.marketplace>](/marketplace) cambias un recurso por otro. Nada sale 
 Las mercancías, las naves, su combustible y la comisión quedan reservados hasta que alguien acepte. Mientras tanto no puedes usarlos. Si nadie acepta en {market_hours} horas, o si retiras la oferta, lo recuperas todo.
 
 ## #buy Aceptar una oferta
+Elige <page.simulator> junto a la oferta. El destino y el pago ya están indicados para comparar velocidades. Con <gameplay.simulator.use_trade> copias la colonia y las naves de carga. Revisa el coste real antes de aceptar. La simulación no envía naves.
+
 Pulsa <social.market.accept>. Necesitas las mercancías que quiere el vendedor, naves de carga y un espacio de flota libre. Entonces salen las dos entregas a la vez. Lo que llega se puede usar al momento, aunque la otra entrega siga en camino.
 
 ## #price Precios y comisión

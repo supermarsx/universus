@@ -11,6 +11,8 @@ Nel [<page.marketplace>](/marketplace) scambi una risorsa con un’altra. Nulla 
 Le merci, le navi, il loro carburante e la commissione vengono messi da parte finché qualcuno non accetta. Nel frattempo non puoi usarli. Se nessuno accetta entro {market_hours} ore, o se ritiri l’offerta, riavrai tutto.
 
 ## #buy Accettare un’offerta
+Scegli <page.simulator> accanto all’offerta per confrontare le velocità con destinazione e pagamento già inseriti. Usa <gameplay.simulator.use_trade> per copiare colonia e cargo. Controlla il costo effettivo prima di accettare. La simulazione non invia navi.
+
 Premi «<social.market.accept>». Ti servono le merci che vuole il venditore, navi cargo e uno slot flotta libero. Poi le due consegne partono subito. Ciò che arriva si può usare subito, anche se l’altra consegna è ancora in viaggio.
 
 ## #price Prezzi e commissione

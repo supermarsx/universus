@@ -11,6 +11,8 @@ Auf dem [<page.marketplace>](/marketplace) tauschst du einen Rohstoff gegen eine
 Die Waren, die Schiffe, ihr Treibstoff und die Gebühr werden zurückgelegt, bis jemand annimmt. So lange kannst du sie nicht benutzen. Nimmt innerhalb von {market_hours} Stunden niemand an oder ziehst du das Angebot zurück, bekommst du alles wieder.
 
 ## #buy Ein Angebot annehmen
+Wähle neben dem Angebot <page.simulator>. Ziel und Zahlung sind für den Geschwindigkeitsvergleich eingetragen. Mit <gameplay.simulator.use_trade> übernimmst du Kolonie und Frachter. Prüfe vor der Annahme die tatsächlichen Kosten. Die Simulation startet keine Schiffe.
+
 Drücke auf <social.market.accept>. Du brauchst die Waren, die der Verkäufer haben will, Frachter und einen freien Flottenplatz. Dann starten beide Lieferungen sofort. Was ankommt, kannst du gleich verwenden, auch wenn die andere Lieferung noch unterwegs ist.
 
 ## #price Preise und Gebühr
