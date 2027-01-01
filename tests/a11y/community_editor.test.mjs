@@ -44,7 +44,7 @@ test('public bios preserve artwork, preview internal references on demand and sa
     const api = async (path, opts) => {
       if (path === '/api/users/8/profile?intel=true' && opts?.cache === 'no-store') return {
         id:8, username:'Lyra', badges:[], ranks:{total:62},
-        recentAchievements:[{code:'new',name:'Default name',names:{'en-US':'Explorer <img>'},points:10,unlockedAt:12}],
+        recentAchievements:Array.from({length:175}, (_, i) => ({code:'new',name:'Default name',names:{'en-US':i ? 'Goal <img> '+i : 'Explorer <img>'},points:10,unlockedAt:12})),
         spyReports:[{id:73,createdAt:15,targetKind:'moon',galaxy:1,system:207,position:6}]
       };
       if (path === '/api/users/7/profile' && opts?.fresh) return {id:7,username:'Joe',badges:[],bio:${JSON.stringify(original)}};
@@ -132,6 +132,15 @@ test('public bios preserve artwork, preview internal references on demand and sa
   assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".profile-intel li a"),a=>a.getAttribute("href"))'), ['/galaxy?at=1:207:6','/reports?spy=73','/simulator?spy=73']);
   assert.ok(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'));
   assert.equal(await page.js('document.querySelectorAll("[data-edit-bio], img").length'), 0);
+  assert.equal(await page.js('document.querySelectorAll(".profile-milestones li").length'), 5);
+  await page.js('document.querySelector(".profile-history summary").click()');
+  assert.ok(await page.until('document.querySelectorAll(".profile-milestones li").length === 175'));
+  assert.equal(await page.js('document.querySelector(".profile-history li:last-child strong").textContent'), 'Goal <img> 174');
+  assert.equal(await page.js('document.querySelector(".profile-history img")'), null);
+  await page.js('document.querySelector(".profile-history").open = false');
+  await page.js('document.querySelector(".profile-history").open = true');
+  assert.equal(await page.js('document.querySelectorAll(".profile-milestones li").length'), 175);
+  await page.js('document.querySelector(".profile-history").open = false');
   await page.click('[data-relationship="request"]');
   assert.deepEqual(await page.js('orders.at(-1)'), {path:'/api/users/8/relationships',method:'PUT',body:JSON.stringify({action:'request'})});
 });

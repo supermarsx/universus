@@ -106,6 +106,7 @@ impl Database {
         profile: i32,
         universe: i64,
     ) -> DbResult<Value> {
+        use crate::cached::Cached;
         let client = self.pool.get().await.map_err(text)?;
         let row = client.query_opt(
             "SELECT owner.profile_views, owner.profile_view_visibility, owner.show_relationships
@@ -148,6 +149,7 @@ impl Database {
         profile: i32,
         universe: i64,
     ) -> DbResult<Option<Value>> {
+        use crate::cached::Cached;
         let client = self.pool.get().await.map_err(text)?;
         let result = client.query_opt(
             "SELECT jsonb_build_object(

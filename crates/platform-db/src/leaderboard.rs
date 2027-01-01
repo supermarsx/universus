@@ -355,9 +355,12 @@ impl Database {
 
     /// Scores and ranks of one player, by one look at the universe.
     pub async fn player_standing(&self, user_id: i32) -> DbResult<Option<PlayerStanding>> {
-        let mut client = self.pool.get().await.map_err(text)?;
-        let transaction = read_only(&mut client).await?;
-        standing(&transaction, user_id).await
+        let client = self.pool.get().await.map_err(text)?;
+        let row = client
+            .query_opt(&STANDING_SQL, &[&user_id])
+            .await
+            .map_err(text)?;
+        Ok(row.as_ref().map(read_standing))
     }
 
     /// Only the signed-in player's own public card. The inner error is safe
@@ -468,32 +471,44 @@ impl Database {
         else {
             return Ok(None);
         };
-        let badges = transaction
-            .query(
-                "SELECT badges.id, badges.code, badges.name, badges.description,
+        // Only after visibility is established, pipeline the independent
+        // details in the same repeatable-read snapshot. Never issue an intel
+        // query on public-only requests or when viewing one's own profile.
+        const BADGES: &str = "SELECT badges.id, badges.code, badges.name, badges.description,
                         EXTRACT(EPOCH FROM mine.earned_at)::BIGINT AS earned_at, mine.display_slot,
                         TRUE AS public_badge, NULL::TEXT AS badge_visibility
                  FROM shown_player_badges($1) AS mine JOIN badges ON badges.id = mine.badge_id
-                 ORDER BY mine.display_slot, mine.earned_at DESC, badges.id",
-                &[&user_id],
-            )
-            .await
-            .map_err(text)?;
-        let reports = if include_reports && user_id != viewer {
-            // Same ownership and scope as espionage_report_for_user. Take the
-            // original scan coordinates only, even after a transfer or move.
-            transaction.query(
-                "SELECT jsonb_build_object('id',r.id,'createdAt',EXTRACT(EPOCH FROM r.created_at)::BIGINT,
+                 ORDER BY mine.display_slot, mine.earned_at DESC, badges.id";
+        const REPORTS: &str = "SELECT jsonb_build_object('id',r.id,'createdAt',EXTRACT(EPOCH FROM r.created_at)::BIGINT,
                           'targetKind',r.target_kind,'galaxy',r.target_galaxy,
                           'system',r.target_system,'position',r.target_position)
                  FROM espionage_reports r
                  JOIN users spy ON spy.id=r.spy_id AND spy.universe_id=r.universe_id
                  WHERE r.universe_id=$1 AND r.spy_id=$2 AND r.target_owner_id=$3
-                 ORDER BY r.created_at DESC, r.id DESC LIMIT 10",
-                &[&universe_id,&viewer,&user_id]).await.map_err(text)?
-                .into_iter().map(|r| r.get(0)).collect()
+                 ORDER BY r.created_at DESC, r.id DESC LIMIT 10";
+        let args: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&user_id];
+        let badges_query = (BADGES, args);
+        let standing_query = (STANDING_SQL.as_str(), args);
+        let (badges, scores, reports) = if include_reports && user_id != viewer {
+            let [badges, scores, scans] = transaction
+                .query_together([
+                    badges_query,
+                    standing_query,
+                    (REPORTS, &[&universe_id, &viewer, &user_id]),
+                ])
+                .await
+                .map_err(text)?;
+            (
+                badges,
+                scores,
+                scans.into_iter().map(|r| r.get(0)).collect(),
+            )
         } else {
-            Vec::new()
+            let [badges, scores] = transaction
+                .query_together([badges_query, standing_query])
+                .await
+                .map_err(text)?;
+            (badges, scores, Vec::new())
         };
         Ok(Some((
             PlayerProfileRow {
@@ -508,7 +523,7 @@ impl Database {
                     .get::<_, Option<i32>>("alliance_id")
                     .map(|id| (id, row.get("tag"), row.get("name"))),
                 on_vacation: row.get("vacation_mode"),
-                standing: standing(&transaction, user_id).await?.unwrap_or_default(),
+                standing: scores.first().map(read_standing).unwrap_or_default(),
                 achievement_points: row.get("points"),
                 achievements_earned: row.get("number"),
                 badges: badges.iter().map(badge_row).collect(),
@@ -840,7 +855,7 @@ fn read_entries(rows: &[Row], before: i64) -> Vec<RankingEntry> {
         .collect()
 }
 
-async fn standing(transaction: &Transaction<'_>, user_id: i32) -> DbResult<Option<PlayerStanding>> {
+static STANDING_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let ahead = ScoreCategory::ALL
         .map(|category| {
             let key = category.key();
@@ -852,10 +867,8 @@ async fn standing(transaction: &Transaction<'_>, user_id: i32) -> DbResult<Optio
             )
         })
         .join(", ");
-    let Some(row) = transaction
-        .query_opt(
-            &format!(
-                "SELECT mine.total_score, mine.economy_score, mine.research_score,
+    format!(
+        "SELECT mine.total_score, mine.economy_score, mine.research_score,
                         mine.military_score, ahead.*,
                         EXISTS (SELECT 1 FROM leaderboard_accounts WHERE user_id = mine.user_id)
                             AS is_ranked
@@ -868,21 +881,17 @@ async fn standing(transaction: &Transaction<'_>, user_id: i32) -> DbResult<Optio
                      WHERE ranked.universe_id = account.universe_id
                  ) AS ahead ON TRUE
                  WHERE mine.user_id = $1"
-            ),
-            &[&user_id],
-        )
-        .await
-        .map_err(text)?
-    else {
-        return Ok(None);
-    };
+    )
+});
+
+fn read_standing(row: &Row) -> PlayerStanding {
     let is_ranked: bool = row.get("is_ranked");
-    Ok(Some(PlayerStanding {
-        scores: scores_of(&row),
+    PlayerStanding {
+        scores: scores_of(row),
         ranks: ScoreCategory::ALL.map(|category| {
             is_ranked.then(|| 1 + row.get::<_, i64>(format!("{}_ahead", category.key()).as_str()))
         }),
-    }))
+    }
 }
 
 fn scores_of(row: &Row) -> Scores {

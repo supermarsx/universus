@@ -332,6 +332,7 @@ impl Database {
     }
 
     pub async fn player_universe(&self, user_id: i32) -> Result<i64, StaffError> {
+        use crate::cached::Cached;
         self.pool
             .get()
             .await?

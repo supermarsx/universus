@@ -30,7 +30,8 @@
 
   function flagChooser(selected) {
     const names = new Intl.DisplayNames(language, { type: 'region' });
-    const flags = profileFlags.map(code => [code, names.of(code)]).sort((a,b) => a[1].localeCompare(b[1], language));
+    const { compare } = new Intl.Collator(language);
+    const flags = profileFlags.map(code => [code, names.of(code)]).sort((a, b) => compare(a[1], b[1]));
     return `<label>${escapeHtml(t('social.profile.flag'))}<select name="flag">
       <option value="">${escapeHtml(t('social.profile.no_flag'))}</option>
       <option value="XP"${selected === 'XP' ? ' selected' : ''}>${escapeHtml(t('social.profile.pirate'))}</option>
@@ -51,13 +52,16 @@
     return `<a href="/leaderboard?category=${id(category)}&amp;page=${page}">#${formatNumber(rank)}</a>`;
   }
 
-  function recentMilestones(items) {
-    if (!items?.length) return '';
-    const rows = entries => `<ul class="profile-milestones">${entries.map(item =>
+  function milestoneRows(entries) {
+    return `<ul class="profile-milestones">${entries.map(item =>
       `<li>${goalPicture(item)}<div><strong>${escapeHtml(achievementName(item))}</strong></div>
         <span>${escapeHtml(t('social.achievements.points', { count: numeric(item.points) }))}</span></li>`).join('')}</ul>`;
-    return `<h3>${escapeHtml(t('social.profile.recent'))}</h3>${rows(items.slice(0, 5))}
-      ${items.length > 5 ? `<details class="profile-history"><summary>${escapeHtml(t('social.profile.older'))} · ${formatNumber(items.length - 5)}</summary>${rows(items.slice(5))}</details>` : ''}`;
+  }
+
+  function recentMilestones(items) {
+    if (!items?.length) return '';
+    return `<h3>${escapeHtml(t('social.profile.recent'))}</h3>${milestoneRows(items.slice(0, 5))}
+      ${items.length > 5 ? `<details class="profile-history"><summary>${escapeHtml(t('social.profile.older'))} · ${formatNumber(items.length - 5)}</summary></details>` : ''}`;
   }
 
   function profileReports(reports) {
@@ -184,6 +188,16 @@
           ]
         })}</section>
         <section class="panel">${panelHead(t('page.achievements'))}<p class="big-number">${escapeHtml(t('social.achievements.points', { count: numeric(player.achievementPoints) }))}</p><p>${escapeHtml(t('social.profile.earned', { count: numeric(player.achievementsEarned) }))}</p>${recentMilestones(player.recentAchievements)}<h3>${escapeHtml(t('social.badges'))}</h3>${player.badges.length ? badgeTiles(player.badges) : emptyState(t('social.profile.no_badges'))}</section></div>`;
+      // Keep older awards in this profile's response until the disclosure opens.
+      const history = $('.profile-history', root);
+      if (history) {
+        const showOlder = () => {
+          if (!history.open) return;
+          history.removeEventListener('toggle', showOlder);
+          history.insertAdjacentHTML('beforeend', milestoneRows(player.recentAchievements.slice(5)));
+        };
+        history.addEventListener('toggle', showOlder);
+      }
       wireCommunityText(root);
       if (isMe) wireProfileEditor(root, player);
       $('[data-visibility]', root)?.addEventListener('click', () => profileVisibility(player, reload));
