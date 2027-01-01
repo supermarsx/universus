@@ -1281,14 +1281,39 @@ impl Mind<'_> {
     /// Turns what lies idle into what is short, never below its worth, so that
     /// nobody gets rich on a bot.
     fn trade(&self) -> Option<Decision> {
-        if !self.caps.trade {
+        if !self.caps.trade || self.world.free_fleet_slots < 1 {
             return None;
         }
-        let home = self.world.planets.first()?;
+        let style = self.profile.personality;
+        let chance = match style {
+            Personality::Trader => 75 + u32::from(self.profile.difficulty.min(10)) * 2,
+            Personality::Balanced | Personality::Miner => 24,
+            _ => 15,
+        };
+        if self.dice(13) % 100 >= chance {
+            return None;
+        }
+        // A trader makes one decision per turn. Prefer an executable deal
+        // over posting another offer, and never pool stock between colonies.
+        let mut best = None;
+        for (index, site) in self.world.planets.iter().enumerate() {
+            if let Some((score, decision)) = self.trade_at(site, index == 0) {
+                if best.as_ref().is_none_or(|(old, _)| score > *old) {
+                    best = Some((score, decision));
+                }
+                if self.world.market.is_empty() {
+                    break;
+                }
+            }
+        }
+        best.map(|(_, decision)| decision)
+    }
+
+    fn trade_at(&self, home: &Planet, primary: bool) -> Option<(f64, Decision)> {
         let style = self.profile.personality;
         let trader = style == Personality::Trader;
         if home.attack_in.is_some()
-            || self.world.free_fleet_slots < 1
+            || home.stock[2] <= 0
             || (home.count(Unit::SmallCargo) == 0 && home.count(Unit::LargeCargo) == 0)
         {
             return None;
@@ -1296,7 +1321,7 @@ impl Mind<'_> {
         // Work from this planet's production and plans, and the same public
         // order book a player sees. Never use another account's holdings.
         let mut wishes = Vec::new();
-        self.wishes_for(home, true, &mut wishes);
+        self.wishes_for(home, primary, &mut wishes);
         let plan = wishes
             .iter()
             .filter(|wish| wish.energy <= home.energy.max(0) && self.allowed(&wish.action))
@@ -1326,14 +1351,6 @@ impl Mind<'_> {
                 }
         };
         let room = |k: usize| home.capacity[k].saturating_sub(home.stock[k]).max(0);
-        let chance = match style {
-            Personality::Trader => 75 + u32::from(self.profile.difficulty.min(10)) * 2,
-            Personality::Balanced | Personality::Miner => 24,
-            _ => 15,
-        };
-        if self.dice(13) % 100 >= chance {
-            return None;
-        }
         // Compare executable value, not just lot size. Skip unreachable or
         // refused orders so one bad listing cannot hide the next best one.
         let mut best = None;
@@ -1356,7 +1373,7 @@ impl Mind<'_> {
             if received < paid || (need < 0.1 && !(trader && gain >= 0.05 && need > -0.15)) {
                 continue;
             }
-            let Some(ships) = carriers(home, offer.wants_amount) else {
+            let Some(ships) = trade_carriers(home, offer.wants_amount) else {
                 continue;
             };
             let action = Action::Accept {
@@ -1369,8 +1386,8 @@ impl Mind<'_> {
                 best = Some((score, action));
             }
         }
-        if let Some((_, action)) = best {
-            return Some(because("accepts_a_trade", action));
+        if let Some((score, action)) = best {
+            return Some((score, because("accepts_a_trade", action)));
         }
         if self.world.own_listings >= OPEN_LISTINGS {
             return None;
@@ -1433,7 +1450,7 @@ impl Mind<'_> {
             ships: carriers(home, gives_amount)?,
         };
         self.allowed(&action)
-            .then(|| because("offers_a_trade", action))
+            .then(|| (-1.0, because("offers_a_trade", action)))
     }
 }
 
@@ -1622,4 +1639,19 @@ fn carriers(planet: &Planet, amount: i64) -> Option<BTreeMap<Unit, i64>> {
             let needed = amount.saturating_add(amount / 4).saturating_add(each - 1) / each;
             (needed > 0 && needed <= planet.count(unit)).then(|| [(unit, needed)].into())
         })
+}
+
+// Retain the same fuel margin as single-type shipments. Only mix when
+// neither cargo class can carry the payment by itself.
+fn trade_carriers(site: &Planet, amount: i64) -> Option<BTreeMap<Unit, i64>> {
+    if let Some(ships) = carriers(site, amount) {
+        return Some(ships);
+    }
+    let large = site.count(Unit::LargeCargo);
+    let remaining =
+        i128::from(amount) * 5 / 4 - i128::from(large) * i128::from(Unit::LargeCargo.spec().cargo);
+    let each = i128::from(Unit::SmallCargo.spec().cargo);
+    let small = i64::try_from((remaining + each - 1) / each).ok()?;
+    (large > 0 && small > 0 && small <= site.count(Unit::SmallCargo))
+        .then(|| [(Unit::LargeCargo, large), (Unit::SmallCargo, small)].into())
 }

@@ -1060,6 +1060,35 @@ fn traders_compare_rates_and_skip_infeasible_lots() {
 }
 
 #[test]
+fn trader_can_pay_from_a_colony_with_a_mixed_fleet_but_cannot_pool_ships() {
+    let mut world = grown();
+    let mut colony = world.planets[0].clone();
+    colony.id = 42;
+    colony.stock = [800_000, 400_000, 10_000];
+    colony.units = [(Unit::SmallCargo, 1), (Unit::LargeCargo, 1)].into();
+    world.planets[0].units = [(Unit::SmallCargo, 1)].into();
+    world.planets.push(colony);
+    world.market = vec![MarketOffer {
+        id: 8,
+        gives: 2,
+        gives_amount: 10_000,
+        wants: 0,
+        wants_amount: 24_000,
+    }];
+    let accepts = |world: &World| {
+        decisions(world, &profile(Personality::Trader))
+            .into_iter()
+            .any(|d| {
+                matches!(d.action, Action::Accept { planet_id: 42, listing_id: 8, ships }
+            if ships == [(Unit::LargeCargo, 1), (Unit::SmallCargo, 1)].into())
+            })
+    };
+    assert!(accepts(&world));
+    world.planets[1].units.remove(&Unit::SmallCargo);
+    assert!(!accepts(&world));
+}
+
+#[test]
 fn traders_compete_on_lot_size_and_price_without_dumping_stock() {
     let mut world = grown();
     let home = &mut world.planets[0];
