@@ -188,6 +188,70 @@ async fn hour(office: &Yard) {
 }
 
 #[tokio::test]
+async fn owned_planets_settle_in_one_write_with_independent_clocks_and_carry() {
+    let (office, game) = setup().await;
+    let first = home(&game, "Settler", 1).await;
+    let owner = &first.user_id;
+    office.run(&format!(
+        "UPDATE planets SET metal=100, crystal=200, deuterium=300,
+             deuterium_production_remainder=0.125,
+             last_resource_update=clock_timestamp()-INTERVAL '2 hours' WHERE user_id={owner};
+         INSERT INTO planets (user_id,universe_id,name,galaxy,system,position,
+                              metal,crystal,deuterium,deuterium_production_remainder,last_resource_update)
+         SELECT {owner},1,'Colony',7,n,7,400,500,600,0.625,clock_timestamp()-INTERVAL '1 hour'
+         FROM generate_series(1,100) n
+         WHERE NOT EXISTS (SELECT FROM planets WHERE universe_id=1 AND galaxy=7 AND system=n AND position=7)
+         LIMIT 1;
+         CREATE FUNCTION check_stock_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF current_setting('universus.settled',true) = 'yes' THEN
+                 RAISE EXCEPTION 'more than one stock update in the transaction';
+             END IF;
+             PERFORM set_config('universus.settled','yes',true);
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER check_stock_batch AFTER UPDATE OF metal_production_remainder ON planets
+         FOR EACH STATEMENT EXECUTE FUNCTION check_stock_batch();"
+    )).await;
+    let preview = platform_db::looking_only(game.gameplay_planets_with_resources(owner))
+        .await
+        .unwrap();
+    assert_eq!(preview.resources.len(), 2);
+    let total = format!("SELECT SUM(metal)::BIGINT FROM planets WHERE user_id={owner}");
+    assert_eq!(office.number(&total).await, 500);
+    let read = game.gameplay_planets_with_resources(owner).await.unwrap();
+    assert_eq!(read.planets.len(), 2);
+    for planet in &read.planets {
+        let expected = if planet.id == first.id {
+            (160, 230, 300)
+        } else {
+            (430, 515, 600)
+        };
+        assert_eq!((planet.metal, planet.crystal, planet.deuterium), expected);
+        assert_eq!(read.resources[&planet.id].metal_per_hour, 30);
+    }
+    assert_eq!(office.number(&total).await, 590);
+    let carried = office
+        .number(&format!(
+            "SELECT COUNT(*) FROM planets WHERE user_id={owner}
+           AND deuterium_production_remainder=CASE WHEN id={} THEN 0.125 ELSE 0.625 END
+           AND last_resource_update > clock_timestamp()-INTERVAL '1 minute'",
+            first.id
+        ))
+        .await;
+    assert_eq!(carried, 2);
+    let account = game
+        .gameplay_account_resources(owner)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (account.metal, account.crystal, account.deuterium),
+        (590, 745, 900)
+    );
+}
+
+#[tokio::test]
 async fn event_rates_do_not_leak_across_time_or_universes() {
     let (office, game) = setup().await;
     let first = home(&game, "First", 1).await;

@@ -1362,27 +1362,42 @@ async fn settle_owned_planets(
     user_id: i32,
     mut read: Option<&mut GameplayPlanetRead>,
 ) -> Result<bool, GameplayWriteError> {
-    let owner = transaction
-        .query_opt(
-            "SELECT COALESCE(dark_matter,0)::BIGINT FROM users WHERE id = $1 FOR KEY SHARE",
-            &[&user_id],
-        )
+    let [owner, planet_ids] = transaction
+        .query_together([
+            (
+                "SELECT COALESCE(dark_matter,0)::BIGINT FROM users WHERE id = $1 FOR KEY SHARE",
+                &[&user_id],
+            ),
+            (
+                "SELECT id FROM planets WHERE user_id = $1 ORDER BY id",
+                &[&user_id],
+            ),
+        ])
         .await
         .map_err(map_write_db_error)?;
-    let Some(owner) = owner else { return Ok(false) };
+    let Some(owner) = owner.first() else {
+        return Ok(false);
+    };
     if let Some(read) = read.as_deref_mut() {
         read.dark_matter = owner.get(0);
     }
-    let planet_ids = transaction
-        .query(
-            "SELECT id FROM planets WHERE user_id = $1 ORDER BY id",
-            &[&user_id],
-        )
-        .await
-        .map_err(map_write_db_error)?;
+    // Keep the lock order and per-planet history reads. Only the writes can
+    // be combined: each successful accrual holds its row until commit.
+    let batch = planet_ids.len() > 1;
+    let mut stocks = StockUpdates::default();
     for row in planet_ids {
         let planet_id = row.get::<_, i32>("id");
-        match materialize_planet(transaction, user_id, planet_id, None).await {
+        let settlement = if batch {
+            planet_accrual(transaction, user_id, planet_id, None, true)
+                .await
+                .map(|(planet, stock, seconds, _)| {
+                    stocks.push(planet_id, &stock, seconds);
+                    (planet, stock)
+                })
+        } else {
+            materialize_planet(transaction, user_id, planet_id, None).await
+        };
+        match settlement {
             Ok((planet, materialized)) => {
                 if let Some(read) = read.as_deref_mut() {
                     let mut projection = resource_projection_row(materialized, planet.on_vacation)
@@ -1395,7 +1410,75 @@ async fn settle_owned_planets(
             Err(error) => return Err(error),
         }
     }
+    if !stocks.ids.is_empty() {
+        stocks.write(transaction, user_id).await?;
+    }
     Ok(true)
+}
+
+/// Typed columns for one UPDATE, including each planet's fractional carry and
+/// wall-clock offset. Row triggers still see the individual production deltas.
+#[derive(Default)]
+struct StockUpdates {
+    ids: Vec<i32>,
+    metal: Vec<i64>,
+    crystal: Vec<i64>,
+    deuterium: Vec<i64>,
+    metal_carry: Vec<f64>,
+    crystal_carry: Vec<f64>,
+    deuterium_carry: Vec<f64>,
+    energy: Vec<i64>,
+    seconds: Vec<i64>,
+}
+
+impl StockUpdates {
+    fn push(&mut self, id: i32, stock: &ResourceMaterialization, seconds: i64) {
+        self.ids.push(id);
+        self.metal.push(stock.metal.units);
+        self.crystal.push(stock.crystal.units);
+        self.deuterium.push(stock.deuterium.units);
+        self.metal_carry.push(stock.metal.remainder);
+        self.crystal_carry.push(stock.crystal.remainder);
+        self.deuterium_carry.push(stock.deuterium.remainder);
+        self.energy.push(stock.energy);
+        self.seconds.push(seconds);
+    }
+
+    async fn write(
+        self,
+        transaction: &Transaction<'_>,
+        user_id: i32,
+    ) -> Result<(), GameplayWriteError> {
+        let written = transaction
+            .execute(
+                "UPDATE planets p
+                 SET metal = s.metal, crystal = s.crystal, deuterium = s.deuterium,
+                     metal_production_remainder = s.metal_carry,
+                     crystal_production_remainder = s.crystal_carry,
+                     deuterium_production_remainder = s.deuterium_carry,
+                     energy = s.energy,
+                     last_resource_update = CASE WHEN s.elapsed > 0 THEN
+                         p.last_resource_update + s.elapsed * INTERVAL '1 second'
+                         ELSE p.last_resource_update END
+                 FROM unnest($1::INT[], $2::BIGINT[], $3::BIGINT[], $4::BIGINT[],
+                      $5::FLOAT8[], $6::FLOAT8[], $7::FLOAT8[], $8::BIGINT[], $9::BIGINT[])
+                      AS s(id,metal,crystal,deuterium,metal_carry,crystal_carry,deuterium_carry,energy,elapsed)
+                 WHERE p.id = s.id AND p.user_id = $10",
+                &[
+                    &self.ids, &self.metal, &self.crystal, &self.deuterium,
+                    &self.metal_carry, &self.crystal_carry, &self.deuterium_carry,
+                    &self.energy, &self.seconds, &user_id,
+                ],
+            )
+            .await
+            .map_err(map_write_db_error)?;
+        if written != self.ids.len() as u64 {
+            return Err(GameplayWriteError::Database(
+                "could not settle all locked planets".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn read_materialization_error(error: GameplayWriteError) -> String {
