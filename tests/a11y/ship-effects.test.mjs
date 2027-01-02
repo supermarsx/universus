@@ -1,7 +1,7 @@
 import { withFonts } from '../browser-fonts.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { browser } from '../admin-configuration/driver.mjs';
 
 const read = path => readFileSync(new URL('../../crates/app-web-frontend/' + path, import.meta.url));
@@ -41,10 +41,11 @@ test('ship portraits keep weapons and salvage aligned to stationary hulls', asyn
       track.pause();
       const peak = {'deck-salvo':.19,'destroyer-discharge':.34,'bomb-release':.25};
       track.currentTime = peak[track.animationName] ? delay + duration * (1 + peak[track.animationName]) :
-        track.animationName === 'falling-charge' ? 1400 : 1250;
+        ['falling-charge','charge-ignition'].includes(track.animationName) ? 1600 : 1250;
     }
     return {
       guns: frames.slice(0,3).map(frame=>getComputedStyle(frame,'::after').backgroundImage),
+      jets: [...frames[3].querySelectorAll('.charge-jet')].map(jet => Number(getComputedStyle(jet).opacity)),
       bombs: document.getAnimations().filter(a=>a.animationName==='falling-charge').length,
       scrap: document.getAnimations().filter(a=>a.animationName==='salvage-intake').length,
       hulls: frames.map(frame=>getComputedStyle(frame.querySelector('img')).transform)
@@ -54,6 +55,11 @@ test('ship portraits keep weapons and salvage aligned to stationary hulls', asyn
   assert.match(result.guns[1], /4\.6px/);
   assert.equal(result.guns[2].match(/radial-gradient/g)?.length, 6);
   assert.equal(result.bombs, 3);
+  assert.ok(result.jets[0] > .7 && result.jets[1] > .5 && result.jets[2] === 0);
+  if (process.env.BOMBER_SHOT) {
+    const clip = await page.js("document.querySelector('[data-art=bomber]').getBoundingClientRect().toJSON()");
+    writeFileSync(process.env.BOMBER_SHOT, Buffer.from((await page.cdp('Page.captureScreenshot', {clip:{...clip,scale:2}})).data, 'base64'));
+  }
   assert.equal(result.scrap, 5);
   assert.deepEqual(result.hulls, Array(5).fill('none'));
   await page.js("document.documentElement.dataset.motion='reduced'");

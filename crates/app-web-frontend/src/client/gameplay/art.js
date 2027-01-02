@@ -40,7 +40,18 @@
           <path d="M-2 -2 2 -1 1 1 -1 2Z"/>
           <path d="M-1 -3 1 -3 1 2 -1 3Z"/>`;
       } else if (key === 'bomber') {
-        parts = '<g><path d="M-1 -12 0 0 1 -12 0 -7Z"/><path d="M-1 -4 -2 -2 -1 3 0 4 1 3 2 -2 1 -4Z"/><path d="M-1.6 1H1.6"/></g>'.repeat(3);
+        // Local coordinates point down the casing. Draw the far side first.
+        parts = `<g>
+          <g class="charge-jet">
+            <path d="M-.9 -4 Q-1 -8 0 -16 Q1 -8 .9 -4Z"/>
+            <path d="M-.46 -4 0 -10 .46 -4Z"/>
+          </g>
+          <path class="charge-tail" d="M-1 -1 -2.35 -4.7 -1.35 -4.4 0 -2 1.4 -4.4 2.25 -4.4 1 -1Z"/>
+          <path class="charge-shell" d="M-.75 -4.5H.75L1.48 -2.5V1.6Q1.44 3.8 0 4.65Q-1.6 3.7 -1.6 1.6V-2.5Z"/>
+          <path class="charge-rim" d="M-.75 -4.35 -.2 -4.4 -.52 -2.45 -.55 1.9Q-.55 3.5 0 4.45Q-1.22 3.4 -1.22 1.6V-2.4Z"/>
+          <path class="charge-bands" d="M-1.5 -2.1Q0 -1.6 1.4 -2 M-1.5 1Q0 1.5 1.4 1"/>
+          <path class="charge-fuse" d="M-1.3 2.4Q0 2.95 1.21 2.4M-.7 -4.45H.7"/>
+        </g>`.repeat(3);
       } else return '';
       return `<svg class="ship-particles" aria-hidden="true" focusable="false" viewBox="0 0 128 85" preserveAspectRatio="xMidYMid slice">${parts}</svg>`;
     }

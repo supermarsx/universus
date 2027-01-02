@@ -270,43 +270,56 @@
   100% { transform: translate(40px, 42px) rotate(var(--spin)) scale(.27); opacity: 0; }
 }
 
-/* Three staggered drops with dark casings, burning fuses and hot exhaust. */
+/* Release from the recessed bay before igniting the motors. Each case
+   clears the portrait before the next cycle, including its exhaust. */
 .art[data-art="bomber"] {
   --munition: var(--fx-fire-2); --volley: bomb-release; --interval: 8.6s; --offset: -1.3s;
   --fuse: var(--fleet-beam, var(--munition));
 }
 :root[data-motion="full"] .art[data-art="bomber"]::after {
-  --discharge: radial-gradient(ellipse 4% 1.4% at 44% 64%, var(--hot), transparent),
-    radial-gradient(ellipse 11% 6% at 44% 64%, var(--flare), transparent);
+  --discharge: radial-gradient(ellipse 4% 1.1% at 45% 65%, var(--hot), transparent),
+    radial-gradient(ellipse 9% 9% at 45% 62%, var(--flare), transparent);
 }
 .art[data-art="bomber"] > .ship-particles > g {
-  --rack: 53px; --drop: 35px; --tilt: 23deg;
-  animation: falling-charge var(--interval) linear var(--offset) infinite;
+  --rack: 53.5px; --tilt: 28deg; --stagger: 0s;
+  animation: falling-charge var(--interval) linear calc(var(--offset) + var(--stagger)) infinite;
 }
 .art[data-art="bomber"] > .ship-particles > g:nth-child(2) {
-  --rack: 57px; --drop: 47px; --tilt: 14deg; animation-delay: calc(var(--offset) + .21s);
+  --rack: 57.5px; --tilt: 14deg; --stagger: .27s;
 }
 .art[data-art="bomber"] > .ship-particles > g:nth-child(3) {
-  --rack: 61px; --drop: 58px; --tilt: 5deg; animation-delay: calc(var(--offset) + .42s);
+  --rack: 62px; --tilt: 5deg; --stagger: .54s;
 }
-.art[data-art="bomber"] .ship-particles path:first-child {
-  fill: var(--fuse); filter: drop-shadow(0 0 1.2px var(--fuse));
+.charge-shell {
+  fill: color-mix(in srgb, var(--fx-arc-9) 22%, black);
+  stroke: color-mix(in srgb, var(--fx-core-10) 47%, black); stroke-width: .18;
 }
-.art[data-art="bomber"] .ship-particles path:nth-child(2) {
-  fill: var(--fx-laser-shadow); stroke: var(--fuse); stroke-width: .45;
+.charge-rim { fill: color-mix(in srgb, var(--fx-core-10) 69%, black); }
+.charge-bands { stroke: black; stroke-width: .35; fill: none; }
+.charge-tail { fill: color-mix(in srgb, var(--fx-arc-9) 40%, black); }
+.charge-fuse { fill: none; stroke: var(--fuse); stroke-width: .45; filter: drop-shadow(0 0 .7px var(--fuse)); }
+.charge-jet {
+  transform-origin: 0 -4px; fill: var(--fuse); filter: drop-shadow(0 0 1.3px var(--fuse));
+  animation: charge-ignition var(--interval) linear calc(var(--offset) + var(--stagger)) infinite;
 }
-.art[data-art="bomber"] .ship-particles path:last-child {
-  stroke: white; stroke-width: .8; filter: drop-shadow(0 0 1px var(--fuse));
-}
+.charge-jet path:last-child { fill: var(--fx-core-4); }
 @keyframes falling-charge {
-  0%, 22% { opacity: 0; transform: translate(var(--rack), 53px) rotate(var(--tilt)) scale(.45); }
-  25% { opacity: 1; transform: translate(calc(var(--rack) - 2px), 59px) rotate(var(--tilt)) scale(.77); animation-timing-function: ease-in; }
-  39%, 100% { opacity: 1; transform: translate(var(--drop), 105px) rotate(var(--tilt)) scale(1.25); }
+  0%, 22% { opacity: 0; transform: translate(var(--rack), 51px) rotate(9deg) scale(.58); }
+  24% { opacity: 1; transform: translate(var(--rack), 56px) rotate(9deg) scale(.69); }
+  29% { opacity: 1; transform: translate(calc(var(--rack) - 2px), 64px) rotate(var(--tilt)) scale(.89); animation-timing-function: cubic-bezier(.47,.18,.76,.62); }
+  42%, 100% { opacity: 1; transform: translate(calc(var(--rack) - 2px), 64px) rotate(var(--tilt)) translateY(49px) scale(1.38); }
+}
+@keyframes charge-ignition {
+  0%, 29%, 43%, 100% { opacity: 0; transform: scale(.3,.06); }
+  30% { opacity: 1; transform: scale(1.4,.48); }
+  31% { opacity: .73; transform: scale(.8,.32); }
+  34%, 39% { opacity: .92; transform: scale(1,.92); }
+  36%, 41% { opacity: .8; transform: scale(.85,.7); }
 }
 @keyframes bomb-release {
-  0%, 21%, 34%, 100% { --shot-power: 0; }
-  23% { --shot-power: .87; }
-  28% { --shot-power: .52; }
+  0%, 20%, 35%, 100% { --shot-power: 0; }
+  22%, 25.14%, 28.28% { --shot-power: .58; }
+  23.8%, 27%, 30% { --shot-power: .2; }
 }
 
 /* Narrow louvres and arrays reflect a moving band of light. */
