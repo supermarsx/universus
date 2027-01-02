@@ -71,6 +71,81 @@ fn offer(command: &str, planet: i32) -> Value {
 }
 
 #[tokio::test]
+async fn market_columns_and_filters_apply_across_pages() {
+    let db = TestDatabase::create().await;
+    let app = router(&db);
+    let (seller, planet) = trader(&db, "Seller", 5).await;
+    let (viewer, home) = trader(&db, "Buyer", 6).await;
+    let first = ok(&app, "POST", LISTINGS, &seller, Some(offer("one", planet))).await;
+    let mut second = offer("two", home);
+    second["offered"]["amount"] = json!(3600);
+    second["wanted"]["amount"] = json!(1800);
+    let last = ok(&app, "POST", LISTINGS, &viewer, Some(second)).await;
+    let theirs = &first["listing"]["id"];
+    let mine = &last["listing"]["id"];
+    for (sort, asc, desc) in [
+        ("created", theirs, mine),
+        ("seller", mine, theirs),
+        ("place", theirs, mine),
+        ("offered", theirs, mine),
+        ("wanted", mine, theirs),
+        ("price", mine, theirs),
+        ("expires", theirs, mine),
+        ("own", theirs, mine),
+    ] {
+        for (direction, expected) in [("asc", asc), ("desc", desc)] {
+            let uri = format!("{LISTINGS}?pageSize=1&sort={sort}&direction={direction}");
+            let data = ok(&app, "GET", &uri, &viewer, None).await;
+            assert_eq!(data["total"], 2);
+            assert_eq!(&data["listings"][0]["id"], expected, "{uri}");
+        }
+    }
+
+    let query = "minWanted=2000&maxWanted=2000&minPrice=1000&maxPrice=1000&galaxy=3&system=77&seller=eLL&hideOwn=true&expiresWithin=49";
+    let uri = format!("{LISTINGS}?pageSize=1&{query}");
+    let data = ok(&app, "GET", &uri, &viewer, None).await;
+    assert_eq!(data["total"], 1);
+    assert_eq!(&data["listings"][0]["id"], theirs);
+    for (filter, count) in [
+        ("minWanted=2001", 0),
+        ("maxWanted=1800", 1),
+        ("minPrice=1001", 0),
+        ("maxPrice=750", 1),
+        ("galaxy=4", 0),
+        ("system=78", 0),
+        ("seller=%25", 0),
+        ("seller=_", 0),
+        ("hideOwn=true", 1),
+        ("expiresWithin=1", 0),
+    ] {
+        let uri = format!("{LISTINGS}?{filter}");
+        assert_eq!(
+            ok(&app, "GET", &uri, &viewer, None).await["total"],
+            count,
+            "{uri}"
+        );
+    }
+    for filter in [
+        "sort=id",
+        "direction=reverse",
+        "expiresWithin=0",
+        "system=-1",
+        "galaxy=0",
+        "minPrice=2&maxPrice=1",
+        "maxWanted=-1",
+        "minWanted=1.5",
+        "hideOwn=maybe",
+    ] {
+        let uri = format!("{LISTINGS}?{filter}");
+        assert_eq!(
+            refused(&app, "GET", &uri, &viewer, None).await,
+            StatusCode::BAD_REQUEST,
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_trade_over_http() {
     let db = TestDatabase::create().await;
     let app = router(&db);

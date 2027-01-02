@@ -4,11 +4,74 @@
   const MARKET_PAGE = 20;
   const goodsOptions = () => TRADE_GOODS.map((name) => [name, RESOURCE_LABELS[name]()]);
   /** 1000 is the usual rate: more means the buyer pays more than usual. */
-  const priceWord = (milli) => tipWord(escapeHtml(t('social.market.rate', { percent: Math.round(numeric(milli) / 10) })), tipText(t('tooltips.market_rate')));
+  const priceWord = (milli) => tipWord(escapeHtml(t('social.market.rate', { percent: formatNumber(numeric(milli) / 10) })), tipText(t('tooltips.market_rate')));
 
   const tradeLine = (listing) => `<span class="trade-line">${amountOf(listing.offered)}<span class="trade-arrow">${icon('swap')}<span class="sr-only">${escapeHtml(t('social.market.for'))}</span></span>${amountOf(listing.wanted)}</span>`;
 
-  function offerTable(listings, me) {
+  const marketSortKeys = ['created', 'seller', 'place', 'offered', 'wanted', 'price', 'expires', 'own'];
+  const marketSortLabels = () => ['social.market.created', 'social.player', 'gameplay.galaxy.place',
+    'social.market.you_get', 'social.market.you_give', 'social.market.price', 'social.market.ends_in', 'social.market.yours'];
+  const marketDefaults = () => ({ page: 1, sort: 'created', direction: 'desc' });
+  const marketRanges = [['min','max','social.market.you_get'], ['minWanted','maxWanted','social.market.you_give'], ['minPrice','maxPrice','social.market.percent']];
+  const isMarketPrice = key => key === 'minPrice' || key === 'maxPrice';
+  const marketExtra = ['seller', 'galaxy', 'system', 'expiresWithin', 'hideOwn', ...marketRanges.flatMap(([low, high]) => [low, high])];
+
+  function marketAddress(query) {
+    const params = new URLSearchParams({ page: query.page, pageSize: MARKET_PAGE });
+    for (const key of ['offered','wanted','sort','direction', ...marketExtra]) {
+      const value = query[key];
+      if (value) params.set(key, isMarketPrice(key) ? Math.round(Number(value) * 10) : value);
+    }
+    return '/api/marketplace/listings?' + params;
+  }
+
+  function marketControls(query) {
+    const select = (name, title, options = goodsOptions(), empty = t('social.market.any')) =>
+      choiceHtml({ fieldId: 'filter-' + name, name, label: title, value: query[name], empty, options, required: false });
+    const field = (name, title, kind = 'number') => fieldHtml({
+      fieldId: 'filter-' + name, name, label: title, value: query[name], kind, required: false,
+      more: kind === 'search' ? 'maxlength="64" autocomplete="off"' : isMarketPrice(name)
+        ? 'min="0" step="0.1" inputmode="decimal"' : 'min="1" step="1" inputmode="numeric"'
+    });
+    const labels = marketSortLabels();
+    return `<form class="market-filter" id="market-filter" method="post">
+      <div class="market-quick">
+        ${select('offered', t('social.market.you_get'))}${select('wanted', t('social.market.you_give'))}
+        ${select('sort', t('social.market.sort'), marketSortKeys.map((key,i) => [key, t(labels[i])]), '')}
+        ${select('direction', t('social.market.direction'), [['asc', t('social.market.asc')],['desc', t('social.market.desc')]], '')}
+      </div>
+      <details${query.expanded ? ' open' : ''}><summary>${escapeHtml(t('social.market.filters'))} <span data-filter-count></span></summary>
+        <div class="market-ranges">
+          ${marketRanges.map(([low,high,key]) => `<fieldset><legend>${escapeHtml(t(key))}</legend>
+            ${field(low, t('social.market.min'))}${field(high, t('social.market.max'))}</fieldset>`).join('')}
+        </div>
+        <div class="market-quick">
+          ${field('seller', t('social.player'), 'search')}${field('galaxy', t('gameplay.galaxy.galaxy'))}
+          ${field('system', t('gameplay.galaxy.system'))}${field('expiresWithin', t('social.market.expires'))}
+        </div>
+        <label class="market-own"><input type="checkbox" name="hideOwn"${query.hideOwn ? ' checked' : ''}> ${escapeHtml(t('social.market.hide_own'))}</label>
+      </details>
+      <button type="button" class="link-button" data-market-reset>${escapeHtml(t('gameplay.production.reset'))}</button>
+      <p class="field-error" role="alert" hidden></p>
+    </form>`;
+  }
+
+  function marketResults(found, me, query) {
+    const pages = Math.max(1, Math.ceil(numeric(found.total) / MARKET_PAGE));
+    return panelHead(t('social.market.offers'), numeric(found.total)) + (found.listings.length
+      ? offerTable(found.listings, me, query) + (pages > 1 ? pager(query.page, pages) : '')
+      : emptyState(t('social.market.empty')));
+  }
+
+  function marketHeading(label, key, query) {
+    const current = query.sort === key;
+    const direction = current && query.direction === 'asc' ? 'desc' : 'asc';
+    const action = [t('social.market.sort'), key === 'own' ? t('social.market.yours') : t(marketSortLabels()[marketSortKeys.indexOf(key)]), t('social.market.' + direction)].join(' · ');
+    return `<th scope="col"${current ? ' aria-sort="' + (direction === 'desc' ? 'ascending' : 'descending') + '"' : ''}>
+      <button type="button" class="link-button" data-market-sort="${key}" aria-label="${escapeHtml(action)}"${tipText(action)}>${label}<span aria-hidden="true">${current ? direction === 'desc' ? '↑' : '↓' : '↕'}</span></button></th>`;
+  }
+
+  function offerTable(listings, me, query = marketDefaults()) {
     const headers = ['social.player', 'social.market.you_get', 'social.market.you_give',
       'social.market.price', 'social.market.ends_in', 'social.market.accept'].map(key => escapeHtml(t(key)));
     const offers = listings.map(listing => {
@@ -26,7 +89,7 @@
     });
     return `<div class="offer-sheet"><table class="offer-table">
       <caption class="sr-only">${escapeHtml(t('social.market.offers'))}</caption>
-      <thead><tr>${headers.map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <thead><tr>${headers.map((label, index) => marketHeading(label, ['seller','offered','wanted','price','expires','own'][index], query)).join('')}</tr></thead>
       <tbody>${offers.join('')}</tbody></table></div>`;
   }
 
@@ -81,9 +144,9 @@
   async function loadMarketplace(root) {
     const reload = () => loadMarketplace(root);
     loading(root, t('gameplay.loading'));
-    const filters = root._market ||= { offered: '', wanted: '', page: 1, keys: orderKeys(), acceptKeys: orderKeys() };
+    const filters = root._market ||= { query: marketDefaults(), keys: orderKeys(), acceptKeys: orderKeys() };
     try {
-      const address = `/api/marketplace/listings?page=${filters.page}&pageSize=${MARKET_PAGE}${filters.offered ? `&offered=${filters.offered}` : ''}${filters.wanted ? `&wanted=${filters.wanted}` : ''}`;
+      const address = marketAddress(filters.query);
       const [{ planet, planets }, me, found, mine, past, sale] = await Promise.all([
         chosenPlanet(root), api('/api/users/me'), api(address), api('/api/marketplace/my-listings'), api(`/api/marketplace/my-history?limit=${MARKET_PAGE}`), captureApi('/api/marketplace/auction')
       ]);
@@ -96,8 +159,6 @@
       const auction = sale?.ok && sale.value?.enabled ? sale.value : null;
       if (auction) tabs.push(['auction', t('gameplay.classes.auctioneer')]);
       const chosen = wantedTab(root, tabs);
-      const pages = Math.max(1, Math.ceil(numeric(found.total) / MARKET_PAGE));
-      const filter = (name, label) => choiceHtml({ fieldId: `filter-${name}`, name, label, value: filters[name], empty: t('social.market.any'), options: goodsOptions(), required: false });
       root.innerHTML = `${tabStrip(t('page.marketplace'), tabs, chosen)}
         ${auction ? tabPanel('auction', chosen, `<section class="panel">
           ${panelHead(t('gameplay.classes.auctioneer'))}
@@ -111,7 +172,7 @@
             <button type="submit"${auction.leading ? ' disabled' : ''}>${escapeHtml(t(auction.leading ? 'gameplay.classes.leading' : 'gameplay.classes.bid'))}</button>
             <button type="button" class="secondary" data-auction-refresh>${icon('refresh')}${escapeHtml(t('gameplay.classes.refresh'))}</button>
           </form></section>`) : ''}
-        ${tabPanel('offers', chosen, `<form method="post" class="market-filter" id="market-filter">${filter('offered', t('social.market.you_get'))}${filter('wanted', t('social.market.you_give'))}</form><section class="panel">${panelHead(t('social.market.offers'), numeric(found.total))}${found.listings.length ? `${offerTable(found.listings, me)}${pages > 1 ? `${pager(filters.page, pages)}` : ''}` : emptyState(t('social.market.empty'))}</section>`)}
+        ${tabPanel('offers', chosen, `${marketControls(filters.query)}<section class="panel" data-market-results>${marketResults(found, me, filters.query)}</section>`)}
         ${tabPanel('mine', chosen, `<section class="panel">${panelHead(t('social.market.mine'))}${trades.length ? `<ul class="trade-list">${trades.map((listing) => myTradeRow(listing, me)).join('')}</ul>${olderButton(past.transactions, MARKET_PAGE)}` : emptyState(t('social.market.none_mine'))}</section>`)}
         ${tabPanel('sell', chosen, `<div class="fleet-layout sell-layout"><section class="panel"><h2>${escapeHtml(t('social.market.sell'))}</h2><p>${escapeHtml(t('social.market.sell_text'))}</p><form method="post" id="sell-form" class="roomy-form" novalidate>${planetChoice('sell-from', planets, planet)}<div class="field-grid">${choiceHtml({ fieldId: 'sell-goods', name: 'offered', label: t('social.market.offered'), empty: t('social.choose'), options: goodsOptions() })}${fieldHtml({ fieldId: 'sell-amount', name: 'offeredAmount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div><div class="field-grid">${choiceHtml({ fieldId: 'want-goods', name: 'wanted', label: t('social.market.wanted'), empty: t('social.choose'), options: goodsOptions() })}${fieldHtml({ fieldId: 'want-amount', name: 'wantedAmount', label: t('social.amount'), kind: 'number', more: 'min="1" step="1" inputmode="numeric"' })}</div><fieldset><legend>${escapeHtml(t('social.market.ships'))}</legend>${shipFields('sell', planet)}</fieldset><p class="form-feedback" role="status"></p><button type="submit">${escapeHtml(t('social.market.offer'))}</button></form></section><aside class="panel" aria-label="${escapeHtml(t('social.market.costs'))}"><h2>${escapeHtml(t('social.market.costs'))}</h2><div id="sell-quote" aria-live="polite"></div><p class="field-hint">${escapeHtml(t('social.market.costs_text'))}</p></aside></div>`)}`;
       keepTab(root);
@@ -131,20 +192,104 @@
           } catch (error) { notify({tone:'danger',text:error.message}); }
         });
       });
-      const filterForm = $('#market-filter', root);
-      filterForm.addEventListener('submit', (event) => event.preventDefault());
-      filterForm.addEventListener('change', (event) => {
-        // A filter is no input that could be lost.
-        page.edited = false;
-        filters[event.target.name] = event.target.value; filters.page = 1; reload();
+      const form = $('#market-filter', root);
+      const results = $('[data-market-results]', root);
+      const fields = form.elements;
+      const advanced = $('details', form);
+      const errorLine = $('[role="alert"]', form);
+      const updateCount = () => {
+        const count = marketExtra.filter(key => filters.query[key]).length;
+        $('[data-filter-count]', form).textContent = count ? '(' + formatNumber(count) + ')' : '';
+      };
+      updateCount();
+      advanced.addEventListener('toggle', () => { filters.query.expanded = advanced.open; });
+      let request = 0, pending, listings = found.listings;
+      function readFilters(currentPage) {
+        const values = { page: currentPage, expanded: advanced.open };
+        for (const [key, value] of new FormData(form)) values[key] = value.trim();
+        values.hideOwn = fields.hideOwn.checked;
+        for (const [low, high] of marketRanges) {
+          const invalid = values[low] && values[high] && Number(values[low]) > Number(values[high]);
+          fields[high].setCustomValidity(invalid ? t('social.market.range_error') : '');
+        }
+        return values;
+      }
+      // Only replace the offer panel. Keep focus, the sale draft and the other tabs intact.
+      async function refreshOffers(currentPage = 1, focus = '') {
+        clearTimeout(pending);
+        const serial = ++request;
+        const values = readFilters(currentPage);
+        const invalid = $('input:invalid', form);
+        if (invalid) {
+          advanced.open = true;
+          errorLine.textContent = invalid.validationMessage;
+          errorLine.hidden = false;
+          results.removeAttribute('aria-busy');
+          return;
+        }
+        errorLine.hidden = true;
+        results.setAttribute('aria-busy','true');
+        try {
+          let answer = await api(marketAddress(values));
+          if (serial !== request || !form.isConnected) return;
+          const last = Math.max(1, Math.ceil(numeric(answer.total) / MARKET_PAGE));
+          if (values.page > last) {
+            values.page = last;
+            answer = await api(marketAddress(values));
+            if (serial !== request || !form.isConnected) return;
+          }
+          values.expanded = advanced.open;
+          filters.query = values;
+          listings = answer.listings;
+          updateCount();
+          results.innerHTML = marketResults(answer, me, values);
+          pageHead.fill({ place: planet, facts: [['market', t('social.market.offers'), formatNumber(answer.total)], ['fleet', t('social.market.mine'), formatNumber(open.length)]] });
+          startCountdowns(root, soon(reloadView));
+          if (focus) $(focus, results)?.focus({ preventScroll: true });
+        } catch (error) {
+          if (serial !== request || !form.isConnected) return;
+          errorLine.textContent = error.message;
+          errorLine.hidden = false;
+        } finally {
+          if (serial === request) results.removeAttribute('aria-busy');
+        }
+      }
+      form.addEventListener('submit', event => { event.preventDefault(); refreshOffers(); });
+      form.addEventListener('input', event => {
+        if (!event.target.matches('input:not([type="checkbox"])')) return;
+        ++request;
+        clearTimeout(pending);
+        pending = setTimeout(() => { if (form.isConnected) refreshOffers(); }, 320);
       });
-      $$('[data-page]', root).forEach((button) => button.addEventListener('click', () => { filters.page = numeric(button.dataset.page); reload(); }));
-      $$('[data-trade-plan]', root).forEach(button => button.addEventListener('click', () => {
-        const listing = found.listings.find(item => String(item.id) === button.dataset.tradePlan);
-        tradePlanner(listing, planets, planet, {}, (from, ships) =>
+      form.addEventListener('change', event => {
+        if (!event.target.matches('select, input[type="checkbox"]')) return;
+        if (event.target.name === 'sort') fields.direction.value = fields.sort.value === 'created' ? 'desc' : 'asc';
+        refreshOffers();
+      });
+      $('[data-market-reset]', form).addEventListener('click', () => {
+        const defaults = marketDefaults();
+        for (const input of $$('input, select', form)) {
+          if (input.type === 'checkbox') input.checked = false;
+          else input.value = defaults[input.name] || '';
+        }
+        refreshOffers();
+      });
+      results.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (!button || button.getAttribute('aria-disabled') === 'true') return;
+        const key = button.dataset.marketSort;
+        if (key) {
+          fields.direction.value = fields.sort.value === key && fields.direction.value === 'asc' ? 'desc' : 'asc';
+          fields.sort.value = key;
+          return refreshOffers(1, `[data-market-sort="${key}"]`);
+        }
+        if (button.dataset.page) return refreshOffers(numeric(button.dataset.page), '[data-page]:not([aria-disabled="true"])');
+        const listing = listings.find(item => String(item.id) === (button.dataset.tradePlan || button.dataset.accept));
+        if (!listing) return;
+        if (button.dataset.tradePlan) tradePlanner(listing, planets, planet, {}, (from, ships) =>
           openAccept(listing, planets, from, filters.acceptKeys, root, ships));
-      }));
-      $$('[data-accept]', root).forEach((button) => button.addEventListener('click', () => openAccept(found.listings.find((listing) => String(listing.id) === button.dataset.accept), planets, planet, filters.acceptKeys, root)));
+        else openAccept(listing, planets, planet, filters.acceptKeys, root);
+      });
       wireDeeds(root, '[data-withdraw]', async (button) => {
         const sure = await confirmAction({ title: t('social.market.withdraw_title'), text: t('social.market.withdraw_text'), confirm: t('social.market.withdraw'), danger: true });
         if (!sure) return '';

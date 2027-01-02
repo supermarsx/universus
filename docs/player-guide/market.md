@@ -2,6 +2,12 @@
 
 On the Marketplace you swap one resource for another. Nothing appears from nowhere: ships carry the goods in both directions.
 
+## Finding an offer
+
+Choose what you receive and what you pay. Select a column heading to sort, then select it again to reverse the order. The **Sort by** menu also offers coordinates and listing date. The trade column groups your own offers together.
+
+Open **Advanced filters** to narrow the results by quantity on either side, percentage of the usual price, seller name, galaxy, system or hours remaining. For example, set the maximum price to 100 to exclude above-rate trades. You can hide your own offers. **Reset** clears all filters and restores newest first.
+
 ## Making an offer
 
 1. Choose Make an offer, the colony, what you offer and what you want.

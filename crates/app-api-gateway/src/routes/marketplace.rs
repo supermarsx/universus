@@ -4,15 +4,15 @@
 //! `quote` answers what a listing or an acceptance would cost and when the
 //! fleets would arrive, and changes nothing (MKT-009).
 
-use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use platform_db::{
-    CargoShips, Database, MarketAcceptInput, MarketDeliveryRow, MarketError, MarketFilter,
-    MarketListingInput, MarketListingRow, MarketMatchReview,
+    CargoShips, Database, MarketAcceptInput, MarketDeliveryRow, MarketDirection, MarketError,
+    MarketFilter, MarketListingInput, MarketListingRow, MarketMatchReview, MarketSort,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -152,6 +152,20 @@ struct ListingsQuery {
     wanted: Option<String>,
     min: Option<i64>,
     max: Option<i64>,
+    min_wanted: Option<i64>,
+    max_wanted: Option<i64>,
+    min_price: Option<i64>,
+    max_price: Option<i64>,
+    galaxy: Option<i32>,
+    system: Option<i32>,
+    seller: Option<String>,
+    #[serde(default)]
+    hide_own: bool,
+    expires_within: Option<i32>,
+    #[serde(default)]
+    sort: MarketSort,
+    #[serde(default)]
+    direction: MarketDirection,
     page: Option<i64>,
     page_size: Option<i64>,
 }
@@ -382,14 +396,46 @@ fn listings_json(rows: &[MarketListingRow], viewer: i32) -> Vec<Value> {
 async fn listings_handler(
     AuthUser(user): AuthUser,
     Extension(db): Db,
-    Query(query): Query<ListingsQuery>,
+    query: Result<Query<ListingsQuery>, QueryRejection>,
 ) -> Handled {
     let (user_id, database) = caller(&user, db)?;
+    let Query(query) = query.map_err(|_| Rejection::from(bad_request("Invalid market query")))?;
+    if [query.galaxy, query.system, query.expires_within]
+        .into_iter()
+        .flatten()
+        .any(|value| value <= 0)
+        || query.seller.as_deref().is_some_and(|s| s.contains('\0'))
+    {
+        return Err(bad_request("Invalid market filter").into());
+    }
+    for (min, max) in [
+        (query.min, query.max),
+        (query.min_wanted, query.max_wanted),
+        (query.min_price, query.max_price),
+    ] {
+        if min.is_some_and(|v| v < 0)
+            || max.is_some_and(|v| v < 0)
+            || matches!((min,max), (Some(low),Some(high)) if low > high)
+        {
+            return Err(bad_request("Invalid market range").into());
+        }
+    }
     let filter = MarketFilter {
         offered_resource: query.offered,
         wanted_resource: query.wanted,
         min_amount: query.min,
         max_amount: query.max,
+        min_wanted: query.min_wanted,
+        max_wanted: query.max_wanted,
+        min_price: query.min_price,
+        max_price: query.max_price,
+        galaxy: query.galaxy,
+        system: query.system,
+        seller: query.seller,
+        hide_own: query.hide_own,
+        expires_within: query.expires_within,
+        sort: query.sort,
+        direction: query.direction,
         page: query.page.unwrap_or(1),
         page_size: query.page_size.unwrap_or(DEFAULT_PAGE_SIZE),
     };

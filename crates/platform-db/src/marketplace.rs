@@ -187,12 +187,46 @@ pub struct MarketAcceptInput {
     pub ships: CargoShips,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarketSort {
+    #[default]
+    Created,
+    Seller,
+    Place,
+    Offered,
+    Wanted,
+    Price,
+    Expires,
+    Own,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarketDirection {
+    Asc,
+    #[default]
+    Desc,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MarketFilter {
     pub offered_resource: Option<String>,
     pub wanted_resource: Option<String>,
     pub min_amount: Option<i64>,
     pub max_amount: Option<i64>,
+    pub min_wanted: Option<i64>,
+    pub max_wanted: Option<i64>,
+    pub min_price: Option<i64>,
+    pub max_price: Option<i64>,
+    pub galaxy: Option<i32>,
+    pub system: Option<i32>,
+    pub seller: Option<String>,
+    pub hide_own: bool,
+    /// Hours from now.
+    pub expires_within: Option<i32>,
+    pub sort: MarketSort,
+    pub direction: MarketDirection,
     /// From 1.
     pub page: i64,
     pub page_size: i64,
@@ -938,7 +972,7 @@ impl Database {
         Ok(sweep)
     }
 
-    /// Open listings in the caller's universe, newest first, and how many match.
+    /// Count and page the same visible snapshot, even for an empty page.
     pub async fn market_listings(
         &self,
         user_id: i32,
@@ -950,26 +984,48 @@ impl Database {
             .max(1)
             .saturating_sub(1)
             .saturating_mul(page_size);
+        let key = match filter.sort {
+            MarketSort::Created => "l.created_at",
+            MarketSort::Seller => "lower(s.username)",
+            MarketSort::Place => "ROW(p.galaxy,p.system,p.position)",
+            MarketSort::Offered => "l.offered_amount",
+            MarketSort::Wanted => "l.wanted_amount",
+            MarketSort::Price => "l.price_milli",
+            MarketSort::Expires => "l.expires_at",
+            MarketSort::Own => "(l.seller_id = $1)",
+        };
+        let direction = match filter.direction {
+            MarketDirection::Asc => "ASC",
+            MarketDirection::Desc => "DESC",
+        };
         let client = self.pool.get().await?;
-        let total = client
-            .query_one(
-                "SELECT COUNT(*) AS total FROM market_open_listings($1, $2, $3, $4, $5)",
-                &[
-                    &user_id,
-                    &filter.offered_resource,
-                    &filter.wanted_resource,
-                    &filter.min_amount,
-                    &filter.max_amount,
-                ],
-            )
-            .await?
-            .get("total");
         let rows = client
             .query(
                 &format!(
-                    "{LISTING_SELECT}
-                     WHERE listing.id IN (SELECT market_open_listings($1, $2, $3, $4, $5))
-                     ORDER BY listing.created_at DESC, listing.id DESC LIMIT $6 OFFSET $7"
+                    "WITH matches AS (
+                     SELECT l.id, {key} AS sort_key
+                     FROM market_open_listings($1,$2,$3,$4,$5) AS visible(id)
+                     JOIN market_listings l ON l.id = visible.id
+                     JOIN users s ON s.id = l.seller_id
+                     LEFT JOIN planets p ON p.id = l.planet_id
+                     WHERE ($6::bigint IS NULL OR l.wanted_amount >= $6)
+                       AND ($7::bigint IS NULL OR l.wanted_amount <= $7)
+                       AND ($8::bigint IS NULL OR l.price_milli >= $8)
+                       AND ($9::bigint IS NULL OR l.price_milli <= $9)
+                       AND ($10::int IS NULL OR p.galaxy = $10)
+                       AND ($11::int IS NULL OR p.system = $11)
+                       AND ($12::text IS NULL OR strpos(lower(s.username),lower($12)) > 0)
+                       AND (NOT $13::boolean OR l.seller_id <> $1)
+                       AND ($14::int IS NULL OR l.expires_at <= now() + make_interval(hours => $14))
+                 ), page AS (
+                     SELECT * FROM matches
+                     ORDER BY sort_key {direction}, id {direction} LIMIT $15 OFFSET $16
+                 )
+                 SELECT counts.total, details.*
+                 FROM (SELECT count(*) AS total FROM matches) counts
+                 LEFT JOIN page ON true
+                 LEFT JOIN ({LISTING_SELECT}) details ON details.id = page.id
+                 ORDER BY page.sort_key {direction}, page.id {direction}"
                 ),
                 &[
                     &user_id,
@@ -977,12 +1033,27 @@ impl Database {
                     &filter.wanted_resource,
                     &filter.min_amount,
                     &filter.max_amount,
+                    &filter.min_wanted,
+                    &filter.max_wanted,
+                    &filter.min_price,
+                    &filter.max_price,
+                    &filter.galaxy,
+                    &filter.system,
+                    &filter.seller,
+                    &filter.hide_own,
+                    &filter.expires_within,
                     &page_size,
                     &offset,
                 ],
             )
             .await?;
-        Ok((rows.iter().map(map_listing).collect(), total))
+        let total = rows[0].get("total");
+        let listings = rows
+            .iter()
+            .filter(|row| row.get::<_, Option<i64>>("id").is_some())
+            .map(map_listing)
+            .collect();
+        Ok((listings, total))
     }
 
     /// One listing. Those that are no longer open are shown to both sides only.

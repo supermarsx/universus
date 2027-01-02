@@ -10,9 +10,9 @@ use game_universe::{LocalizedText, UniverseState};
 use platform_db::{
     planet_has_open_trade, AccountCreateInput, CargoShips, CommunicationEvidenceKey, Database,
     FleetWriteError, GameplayVacationError, MarketAcceptInput, MarketError, MarketFilter,
-    MarketListingInput, MarketListingRow, PrivacyAdminDecision, PrivacyAdminDecisionInput,
-    PrivacyRequestCreateInput, PrivacyRequestType, UniverseActor, UniverseChange,
-    UniverseCreateInput,
+    MarketListingInput, MarketListingRow, MarketSort, PrivacyAdminDecision,
+    PrivacyAdminDecisionInput, PrivacyRequestCreateInput, PrivacyRequestType, UniverseActor,
+    UniverseChange, UniverseCreateInput,
 };
 
 const SHIPS: CargoShips = CargoShips {
@@ -86,6 +86,31 @@ fn offer(world: &World, command: &str) -> MarketListingInput {
         wanted_resource: "crystal".to_string(),
         wanted_amount: 20_000,
         ships: SHIPS,
+    }
+}
+
+#[tokio::test]
+async fn tied_market_prices_have_stable_pages_and_empty_pages_keep_the_count() {
+    let world = market().await;
+    let first = list(&world, "first").await;
+    let last = list(&world, "last").await;
+    for (page, expected) in [(1, Some(last.id)), (2, Some(first.id)), (3, None)] {
+        let filter = MarketFilter {
+            page,
+            page_size: 1,
+            sort: MarketSort::Price,
+            min_price: Some(1000),
+            max_price: Some(1000),
+            ..MarketFilter::default()
+        };
+        let (rows, total) = world
+            .database
+            .market_listings(world.defender.user_id, &filter)
+            .await
+            .unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(rows.len(), usize::from(expected.is_some()));
+        assert_eq!(rows.first().map(|listing| listing.id), expected);
     }
 }
 

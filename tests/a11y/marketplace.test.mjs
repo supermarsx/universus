@@ -20,7 +20,7 @@ test('market offers align on desktop, reflow on mobile and retain trade and auct
     const texts = ${JSON.stringify(words)}, t=(k,vars={})=>Object.entries(vars).reduce((s,[key,v])=>s.replace('{'+key+'}',v),texts[k]?.other||texts[k]||k);
     const $=(q,r=document)=>r.querySelector(q), $$=(q,r=document)=>[...r.querySelectorAll(q)];
     const escapeHtml=v=>String(v).replaceAll('<','&lt;').replaceAll('"','&quot;'), playerName=escapeHtml,
-      icon=()=>'<svg class="icon"></svg>', tipWord=String, tipText=String, numeric=Number, formatNumber=n=>n.toLocaleString('en-US'),
+      icon=()=>'<svg class="icon"></svg>', tipWord=String, tipText=()=>'', numeric=Number, formatNumber=n=>n.toLocaleString('en-US'),
       id=String, shortMoment=String, serverNow=Date.now, formatDuration=()=> '23:48:40', resourceName=String,
       place=()=> '[2:146:8]', galaxyLink=()=>'<a href="/galaxy">[2:146:8]</a>',
       RESOURCE_LABELS={metal:()=> 'Metal',crystal:()=> 'Crystal',deuterium:()=> 'Deuterium'};
@@ -31,7 +31,8 @@ test('market offers align on desktop, reflow on mobile and retain trade and auct
     const listings=[1,2].map(n=>({id:n, seller:{userId:n,username:n===1?'Mira':'LongPlayerNameWithoutSpaces12345'},
       place:{galaxy:2,system:146,position:8},offered:{resource:'crystal',amount:1234567890},wanted:{resource:'metal',amount:23456},priceMilli:1020,expiresAt:2000000000}));
     window.auction={enabled:true,bid:100,close:2000000000};
-    const api=async path=>path.endsWith('/me') ? {id:1}:path.includes('my-history') ? {transactions:[]}:path.includes('my-listings') ? {listings:[]}:{listings,total:2};
+    window.offerQueries=[];
+    const api=async path=>path.endsWith('/me') ? {id:1}:path.includes('my-history') ? {transactions:[]}:path.includes('my-listings') ? {listings:[]}:(offerQueries.push(Object.fromEntries(new URL(path,'https://test.invalid').searchParams)), {listings,total:2});
     const captureApi=async path=>({ok:true,value:window.auction}),send=async (path,body)=>{window.sent={path,body};window.auction.leading=true};
     ${tabs}
     ${read('src/client/social/shared.js')}
@@ -64,12 +65,33 @@ test('market offers align on desktop, reflow on mobile and retain trade and auct
     return plan.nextElementSibling.matches('[data-accept]') && !plan.textContent.trim()
       && plan.getAttribute('aria-label').includes('Simulator') && !!plan.querySelector('svg');
   })()`));
+  assert.equal(await p.js("document.querySelectorAll('[data-market-sort]').length"), 6);
+  for (const dir of ['asc', 'desc']) {
+    await p.click('[data-market-sort="price"]');
+    assert.equal(await p.js("offerQueries.at(-1).direction"),dir);
+    assert.equal(await p.js("document.querySelector('th[aria-sort]').getAttribute('aria-sort')"),dir+'ending');
+  }
+  await p.click('#market-filter summary');
+  await p.js(`(() => {
+    const f=document.querySelector('#market-filter').elements;
+    Object.entries({seller:'Mira & Co',galaxy:2,system:146,min:20,maxWanted:300,minPrice:98.5,expiresWithin:3})
+      .forEach(([key,value])=>f[key].value=value);
+    f.hideOwn.click();
+  })()`);
+  assert.deepEqual(await p.js("offerQueries.at(-1)"),{page:'1',pageSize:'20',seller:'Mira & Co',galaxy:'2',system:'146',min:'20',maxWanted:'300',minPrice:'985',expiresWithin:'3',hideOwn:'true',sort:'price',direction:'desc'});
   for (const width of [768, 390, 320]) {
     await p.size(width, 810);
     assert.ok(await p.js(`document.documentElement.scrollWidth <= innerWidth &&
       [...document.querySelectorAll('.offer-table td,.offer-table tbody th')].every(cell=>cell.scrollWidth<=cell.clientWidth+1)`), 'No overflow at '+width);
     assert.equal(await p.js(`getComputedStyle(document.querySelector('.offer-table td[data-label]'),'::before').content`),'"You get"');
   }
+  const before = await p.js('offerQueries.length');
+  await p.js("document.querySelector('#filter-max').value='10'");
+  await p.click('#market-filter input[name=hideOwn]');
+  assert.equal(await p.js("document.querySelector('#filter-max').validity.customError"),true);
+  assert.equal(await p.js('offerQueries.length'),before);
+  await p.click('[data-market-reset]');
+  assert.deepEqual(await p.js('offerQueries.at(-1)'),{page:'1',pageSize:'20',sort:'created',direction:'desc'});
   await p.click('[data-trade-plan="2"]');
   assert.deepEqual(await p.js('window.plan'),[9,{galaxy:2,system:146,position:8},{resource:'metal',amount:23456},{}]);
   await p.click('#use-plan');
