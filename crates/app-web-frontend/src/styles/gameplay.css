@@ -788,6 +788,15 @@ button[data-payment-warning]:not([aria-disabled="true"]) {
   background-color: color-mix(in srgb, var(--sun) 40%, var(--warn));
   border-color: var(--warn);
 }
+/* A shortfall now is harmless when the projected balance covers payment. */
+.order-card:has([data-payment-covered]) .order-wait .wait-mark { --badge-tone: var(--good); }
+.building-tools:has([data-payment-covered]) { flex-wrap: wrap; }
+.order-action [data-shortfall]:not(.sr-only) {
+  flex: 0 0 100%;
+  margin: 0 0 .25rem;
+  color: var(--good);
+  font-size: .8rem;
+}
 button[data-build][data-payment-warning]::before {
   content: "!";
   display: inline-grid;

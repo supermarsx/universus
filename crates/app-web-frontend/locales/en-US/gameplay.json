@@ -405,6 +405,7 @@
   "gameplay.buildings.fields_text": "Every building level uses one field.",
   "gameplay.buildings.fields_full": "No field is free. A terraformer adds more.",
   "gameplay.buildings.started": "{name} level {level} is being built. Ready in {time}.",
+  "gameplay.buildings.payment_covered": "Enough resources expected at start",
   "gameplay.buildings.payment_warning": "Payment is due when construction starts. If resources are short then, this order and any later levels that depend on it will be removed.",
   "gameplay.buildings.queue_anyway": "Queue anyway",
   "gameplay.buildings.waits": "{name} level {level} waits its turn.",

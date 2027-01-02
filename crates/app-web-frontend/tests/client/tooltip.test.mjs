@@ -60,7 +60,7 @@ test('orders are unavailable until the last unit arrives and a later shortage bl
     setAttribute: (key, value) => attrs.set(key, value), removeAttribute: (key) => attrs.delete(key),
     toggleAttribute: (key, on) => on ? attrs.set(key, '') : attrs.delete(key)
   };
-  const line = { closest: () => ({}) }, mark = { id: 'wait-shipyard' }, note = {};
+  const line = { closest: () => ({}) }, mark = { id: 'wait-shipyard' }, note = { classList: { toggle(_, hide) { note.hidden = hide; } } };
   const { describeOrder, orderShortfall, outlookOf, waitFor } = scripts({
     $: (selector) => selector === '[data-shortfall]' ? note : button,
     amountsText: (amounts) => Object.entries(amounts).map(([key, amount]) => `${amount} ${key}`).join(' and ')
@@ -85,9 +85,15 @@ test('orders are unavailable until the last unit arrives and a later shortage bl
   assert.match(note.textContent, /Missing: 1 metal. Payment is due/);
   describeOrder(line, mark, '', true);
   assert.ok(!attrs.has('data-payment-warning') && !button.dataset.tip);
+  button.dataset.payLater = 'covered';
+  describeOrder(line, mark, 'Missing: 1 metal.', true);
+  assert.ok(attrs.has('data-payment-covered') && !attrs.has('data-payment-warning'));
+  assert.ok(!attrs.has('aria-disabled') && !note.hidden);
+  assert.equal(note.textContent, texts['gameplay.buildings.payment_covered']);
   button.dataset.payLater = 'risk';
   describeOrder(line, mark, '', true);
-  assert.ok(attrs.has('data-payment-warning'));
+  assert.ok(attrs.has('data-payment-warning') && !attrs.has('data-payment-covered'));
+  assert.ok(note.hidden);
   describeOrder(line, mark, 'Storage too small', false);
   assert.ok(attrs.has('aria-disabled') && !attrs.has('data-payment-warning'));
   button.dataset.pending = 'true';

@@ -405,6 +405,7 @@
   "gameplay.buildings.fields_text": "Jede Gebäudestufe belegt ein Baufeld.",
   "gameplay.buildings.fields_full": "Kein Baufeld ist frei. Ein Terraformer schafft weitere.",
   "gameplay.buildings.started": "{name} Stufe {level} wird gebaut. Fertig in {time}.",
+  "gameplay.buildings.payment_covered": "Bei Baubeginn voraussichtlich genug Rohstoffe",
   "gameplay.buildings.payment_warning": "Die Kosten werden bei Baubeginn fällig. Fehlen dann Rohstoffe, werden dieser Auftrag und davon abhängige Folgestufen entfernt.",
   "gameplay.buildings.queue_anyway": "Trotzdem einreihen",
   "gameplay.buildings.waits": "{name} Stufe {level} steht in der Warteschlange.",

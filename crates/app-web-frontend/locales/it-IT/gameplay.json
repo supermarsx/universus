@@ -411,6 +411,7 @@
   "gameplay.buildings.fields_text": "Ogni livello di un edificio occupa un campo.",
   "gameplay.buildings.fields_full": "Nessun campo libero. Un terraformatore ne aggiunge altri.",
   "gameplay.buildings.started": "{name} livello {level}: costruzione iniziata. Fine tra {time}.",
+  "gameplay.buildings.payment_covered": "Risorse sufficienti previste all’inizio",
   "gameplay.buildings.payment_warning": "Il pagamento avviene quando inizia la costruzione. Se in quel momento mancano risorse, questo ordine e i livelli successivi che ne dipendono verranno rimossi.",
   "gameplay.buildings.queue_anyway": "Metti comunque in coda",
   "gameplay.buildings.waits": "{name} livello {level}: in coda.",

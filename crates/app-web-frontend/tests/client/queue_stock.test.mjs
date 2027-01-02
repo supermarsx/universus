@@ -91,7 +91,9 @@ test('construction capacity includes bonus slots, stays visible at zero and prev
   const deferred = (n, metal) => action({ quote: {metal: 100}, queueLimit: 2 }, 'Mine', true, false, null, n, {completion: {metal}});
   assert.doesNotMatch(deferred(0, 50), /data-pay-later/);
   assert.match(deferred(1, 50), /data-pay-later="risk"/);
-  assert.match(deferred(1, 100), /data-pay-later="check"/);
+  assert.match(deferred(1, 100), /data-pay-later="covered"/);
+  assert.match(deferred(1, 120), /data-pay-later="covered"/);
+  assert.match(deferred(1, undefined), /data-pay-later="check"/);
   assert.doesNotMatch(deferred(2, 50), /data-pay-later/);
   const build = n => action({ quote: {}, queueLimit: 2 }, 'Mine', true, false, null, n);
   assert.doesNotMatch(build(1), /disabled/);

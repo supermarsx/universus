@@ -363,9 +363,13 @@
     // Only orders behind a live construction queue are paid later. The
     // display preference for forecasts must never change admission rules.
     const deferred = !reason && item.quote && queueSize && plan && !meta('staff-view');
-    const risk = deferred && plan.completion && STOCKS.some(key =>
-      numeric(item.quote[key]) > numeric(plan.completion[key]));
-    const payment = deferred ? ` data-pay-later="${risk ? 'risk' : 'check'}"` : '';
+    // The last completion balance is the next order's starting balance.
+    // It already includes earlier payments, production and storage limits.
+    const projected = deferred && plan.completion;
+    const known = projected && STOCKS.every(key => Number.isFinite(projected[key]));
+    const paymentState = !known ? 'check' : STOCKS.some(key =>
+      numeric(item.quote[key]) > projected[key]) ? 'risk' : 'covered';
+    const payment = deferred ? ` data-pay-later="${paymentState}"` : '';
     const build = item.quote || item.upgradeBusy ? `<button type="button"${item.quote ? ` data-build="${type}"` : ''}${unavailable}${payment} aria-label="${escapeHtml(t('gameplay.build_named', { name, level: numeric(item.nextLevel) }))}">${escapeHtml(t('gameplay.build_level', { level: numeric(item.nextLevel) }))}</button>` : '';
     const adjust = output && level > 0 ? buildingOutput(ruleKey(item.buildingType), name, output) : '';
     const canDemolish = item.demolitionEnabled && level > 0 && seconds > 0;

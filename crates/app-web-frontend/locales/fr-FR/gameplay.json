@@ -411,6 +411,7 @@
   "gameplay.buildings.fields_text": "Chaque niveau de bâtiment occupe une case.",
   "gameplay.buildings.fields_full": "Aucune case n’est libre. Un terraformeur en ajoute.",
   "gameplay.buildings.started": "Construction lancée\u00a0: {name}, niveau {level}. Fin dans {time}.",
+  "gameplay.buildings.payment_covered": "Ressources suffisantes prévues au démarrage",
   "gameplay.buildings.payment_warning": "Le paiement a lieu au début de la construction. Si les ressources manquent à ce moment-là, cet ordre et les niveaux suivants qui en dépendent seront supprimés.",
   "gameplay.buildings.queue_anyway": "Ajouter quand même",
   "gameplay.buildings.waits": "En file d’attente\u00a0: {name}, niveau {level}.",

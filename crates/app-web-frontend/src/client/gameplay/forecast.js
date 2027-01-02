@@ -347,9 +347,12 @@
     const button = $('.order-action :is([data-build], [data-research], [type="submit"])', card);
     if (!button) return;
     const note = $('[data-shortfall]', card);
-    const later = canDefer && button.dataset.payLater && (reason || button.dataset.payLater === 'risk');
-    const warning = later ? t('gameplay.buildings.payment_warning') : '';
-    const description = [reason, warning].filter(Boolean).join(' ');
+    const payment = canDefer && button.dataset.payLater;
+    const covered = payment === 'covered';
+    const risk = payment === 'risk' || (payment === 'check' && reason);
+    const message = covered ? t('gameplay.buildings.payment_covered')
+      : risk ? t('gameplay.buildings.payment_warning') : '';
+    const description = covered ? message : [reason, message].filter(Boolean).join(' ');
     if (note.textContent !== description) note.textContent = description;
     if (mark.id && !note.id) {
       note.id = `${mark.id}-missing`;
@@ -358,13 +361,18 @@
     }
     // A stock update cannot cancel a queue restriction or a command in flight.
     if (button.dataset.pending === 'true' || button.hasAttribute('data-queue-busy')) return;
-    const refusal = later ? '' : reason;
-    if ((button.dataset.tip ?? '') !== (warning || refusal) ||
+    const refusal = payment ? '' : reason;
+    if ((button.dataset.tip ?? '') !== (message || refusal) ||
         (button.getAttribute('aria-disabled') === 'true') !== Boolean(refusal)) {
       refuse(button, refusal);
-      if (warning) button.dataset.tip = warning;
+      if (message) button.dataset.tip = message;
     }
-    button.toggleAttribute('data-payment-warning', Boolean(warning));
+    button.toggleAttribute('data-payment-warning', Boolean(risk));
+    const showCovered = covered && Boolean(reason);
+    if (showCovered || button.hasAttribute('data-payment-covered')) {
+      button.toggleAttribute('data-payment-covered', showCovered);
+      note.classList.toggle('sr-only', !showCovered);
+    }
   }
 
   /** Recheck at activation too. A reactor can burn fuel between two clock ticks. */

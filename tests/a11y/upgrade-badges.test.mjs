@@ -257,8 +257,9 @@ test('building orders keep busy locks and confirm deferred payment until dismiss
     const withButtonLock = (_, send) => send(), shell = { refresh() {} };
     window.operations = [];
     const notify = () => operations.push('notice');
-    window.showLab = (upgradeBusy, waiting = 0) => {
-      const lab = buildingActions({ buildingType: 'researchLab', currentLevel: 3, nextLevel: 4, quote: {}, upgradeBusy }, 'Laboratory', false, false, null, waiting, {});
+    const STOCKS = ['metal','crystal','deuterium'];
+    window.showLab = (upgradeBusy, waiting = 0, completion) => {
+      const lab = buildingActions({ buildingType: 'researchLab', currentLevel: 3, nextLevel: 4, quote: {metal:100,crystal:20,deuterium:0}, upgradeBusy }, 'Laboratory', false, false, null, waiting, {completion});
       document.body.innerHTML = '<div class="order-card"><div class="order-action"><p data-shortfall></p>' + lab + '</div><div data-wait></div></div>';
       wireOrder(document.body, '[data-build]', () => operations.push('order'), () => {});
       if (waiting) $('[data-wait]').dataset.missing = 'Missing: 40 metal.';
@@ -276,7 +277,12 @@ test('building orders keep busy locks and confirm deferred payment until dismiss
   assert.deepEqual(await page.js('operations'), ['order', 'notice']);
   const click = selector => page.js(`document.querySelector('${selector}').click()`);
   const normal = await page.js("getComputedStyle(document.querySelector('[data-build]')).backgroundColor");
-  await page.js('operations.length = 0, showLab(false, 1)');
+  await page.js('operations.length = 0, showLab(false, 1, {metal:100,crystal:20,deuterium:0})');
+  assert.match(await page.js("document.querySelector('[data-shortfall]').innerText"), /Enough resources expected at start/);
+  await click('[data-build]');
+  assert.deepEqual(await page.js('operations'), ['order','notice']);
+  assert.equal(await page.js("!!document.querySelector('dialog')"), false);
+  await page.js('operations.length = 0, showLab(false, 1, {metal:120,crystal:19,deuterium:0})');
   assert.notEqual(await page.js("getComputedStyle(document.querySelector('[data-build]')).backgroundColor"), normal);
   await click('[data-build]');
   assert.match(await page.js("document.querySelector('dialog').innerText"), /Missing: 40 metal. Payment is due/);
