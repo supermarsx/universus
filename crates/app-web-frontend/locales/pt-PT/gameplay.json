@@ -7,6 +7,8 @@
   "gameplay.galaxy.address_empty": "Sem coordenadas correspondentes. Selecione uma posição no mapa do sistema para a guardar.",
   "gameplay.galaxy.address_error": "Não foi possível aceder ao livro de endereços. Verifique o armazenamento do navegador.",
   "gameplay.galaxy.address_saved": "Coordenadas guardadas.",
+  "gameplay.galaxy.address_edit": "Editar nota",
+  "gameplay.galaxy.address_share": "Partilhar coordenadas numa mensagem",
   "gameplay.simulator.flight_about": "Compara a duração do voo, o combustível e o espaço de carga das naves estacionadas. Aplicam-se as regras atuais a cada velocidade. Nenhuma frota parte.",
   "gameplay.simulator.compare": "Comparar velocidades",
   "gameplay.simulator.route": "Comparação de voos",

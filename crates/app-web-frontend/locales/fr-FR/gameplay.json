@@ -7,6 +7,8 @@
   "gameplay.galaxy.address_empty": "Aucun résultat. Sélectionnez une position sur la carte du système pour l’enregistrer.",
   "gameplay.galaxy.address_error": "Impossible d’accéder au carnet. Vérifiez le stockage du navigateur.",
   "gameplay.galaxy.address_saved": "Coordonnées enregistrées.",
+  "gameplay.galaxy.address_edit": "Modifier la note",
+  "gameplay.galaxy.address_share": "Partager les coordonnées par message",
   "gameplay.simulator.flight_about": "Comparez les temps de vol, le carburant et la capacité de fret des vaisseaux stationnés. Les règles actuelles s’appliquent à chaque vitesse. Aucune flotte ne part.",
   "gameplay.simulator.compare": "Comparer les vitesses",
   "gameplay.simulator.route": "Comparaison des vols",

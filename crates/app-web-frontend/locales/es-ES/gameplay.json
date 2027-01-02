@@ -7,6 +7,8 @@
   "gameplay.galaxy.address_empty": "No hay coincidencias. Selecciona una posición en el mapa del sistema para guardarla.",
   "gameplay.galaxy.address_error": "No se puede acceder a la libreta. Comprueba el almacenamiento del navegador.",
   "gameplay.galaxy.address_saved": "Coordenadas guardadas.",
+  "gameplay.galaxy.address_edit": "Editar nota",
+  "gameplay.galaxy.address_share": "Compartir coordenadas en un mensaje",
   "gameplay.simulator.flight_about": "Compara tiempos de vuelo, combustible y espacio de carga de las naves estacionadas. Se aplican las reglas actuales a cada velocidad. No se envía ninguna flota.",
   "gameplay.simulator.compare": "Comparar velocidades",
   "gameplay.simulator.route": "Comparación de vuelos",

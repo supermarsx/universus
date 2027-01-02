@@ -19,6 +19,15 @@
       <p class="field-hint">${escapeHtml(label('address_hint'))}</p><div data-address-list></div></section>`;
     const search = $('input', panel);
     const list = $('[data-address-list]', panel);
+    function actions(at) {
+      const tool = text => `class="tool"${tipText(text)} aria-label="${escapeHtml(t('gameplay.galaxy.action_at', { action: text, place: '[' + at + ']' }))}"`;
+      const glyph = path => `<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+      return `<div class="slot-actions">
+        <button type="button" data-edit="${at}" ${tool(label('address_edit'))}>${glyph('M4 16 16 4a2.83 2.83 0 0 1 4 4L8 20l-5 1z M14 6l4 4')}</button>
+        <a href="/messages?coordinates=${at}" ${tool(label('address_share'))}>${icon('messages')}</a>
+        <button type="button" data-remove="${at}" ${tool(t('gameplay.simulator.remove'))}>${glyph('M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7')}</button>
+      </div>`;
+    }
     function draw() {
       const query = search.value.trim().toLowerCase();
       let rows;
@@ -35,7 +44,7 @@
             ${sum(row.debris || {}) ? costList(row.debris) : ''}` },
           { label: label('player'), value: row => [row.tag && '[' + row.tag + ']', row.player].filter(Boolean).join(' ') || '—' },
           { label: label('note'), html: row => `<button type="button" class="link-button" data-note="${row.at}">${escapeHtml(row.note || label('note'))}</button>` },
-          { label: label('actions'), html: row => `<button type="button" class="secondary compact-button" data-remove="${row.at}">${escapeHtml(t('gameplay.simulator.remove'))}</button>` }
+          { label: label('actions'), html: row => actions(row.at) }
         ]
       });
     }
@@ -60,8 +69,8 @@
       if (!action) return;
       if (action.visit) return visit(parsePlace(action.visit));
       try {
-        if (action.note) {
-          const row = read().find(item => item.at === action.note);
+        if (action.note || action.edit) {
+          const row = read().find(item => item.at === (action.note || action.edit));
           if (row) edit(row);
           else draw();
         } else if (action.remove && await confirmAction({ title, text: '[' + action.remove + ']', confirm: t('gameplay.simulator.remove'), danger: true })) {

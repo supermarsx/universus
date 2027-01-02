@@ -7,6 +7,8 @@
   "gameplay.galaxy.address_empty": "Keine passenden Einträge. Wähle eine Position auf der Systemkarte aus, um sie zu speichern.",
   "gameplay.galaxy.address_error": "Kein Zugriff auf das Adressbuch. Prüfe den Browserspeicher.",
   "gameplay.galaxy.address_saved": "Koordinaten gespeichert.",
+  "gameplay.galaxy.address_edit": "Notiz bearbeiten",
+  "gameplay.galaxy.address_share": "Koordinaten per Nachricht teilen",
   "gameplay.simulator.flight_about": "Vergleiche Flugzeiten, Treibstoff und Laderaum für stationierte Schiffe. Für jede Geschwindigkeit gelten die aktuellen Flugregeln. Es startet keine Flotte.",
   "gameplay.simulator.compare": "Geschwindigkeiten vergleichen",
   "gameplay.simulator.route": "Flugvergleich",

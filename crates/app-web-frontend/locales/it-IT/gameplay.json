@@ -7,6 +7,8 @@
   "gameplay.galaxy.address_empty": "Nessun risultato. Seleziona una posizione sulla mappa del sistema per salvarla.",
   "gameplay.galaxy.address_error": "Impossibile accedere alla rubrica. Controlla lo spazio di archiviazione del browser.",
   "gameplay.galaxy.address_saved": "Coordinate salvate.",
+  "gameplay.galaxy.address_edit": "Modifica nota",
+  "gameplay.galaxy.address_share": "Condividi le coordinate in un messaggio",
   "gameplay.simulator.flight_about": "Confronta tempi di volo, carburante e spazio di carico delle navi di stanza. A ogni velocità si applicano le regole attuali. Nessuna flotta partirà.",
   "gameplay.simulator.compare": "Confronta velocità",
   "gameplay.simulator.route": "Confronto dei voli",

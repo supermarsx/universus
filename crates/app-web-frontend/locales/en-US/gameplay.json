@@ -7,6 +7,8 @@
   "gameplay.galaxy.address_empty": "No saved coordinates match. Select a position in the system map to save it.",
   "gameplay.galaxy.address_error": "Could not access the address book. Check browser storage.",
   "gameplay.galaxy.address_saved": "Coordinates saved.",
+  "gameplay.galaxy.address_edit": "Edit note",
+  "gameplay.galaxy.address_share": "Share coordinates in a message",
   "gameplay.simulator.flight_about": "Compare travel times, fuel and cargo space for stationed ships. Each speed is checked against current flight rules. No fleet is sent.",
   "gameplay.simulator.compare": "Compare speeds",
   "gameplay.simulator.route": "Flight comparison",

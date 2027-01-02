@@ -287,7 +287,7 @@
 
     wireTabs($('.tabs', root), (tab) => {
       root.dataset.tab = tab.dataset.tab;
-      playerPaths.select('tab', tab.dataset.tab, ['message', 'to']);
+      playerPaths.select('tab', tab.dataset.tab, ['message', 'to', 'coordinates']);
       const isBlocked = tab.dataset.tab === 'blocked';
       $('#panel-inbox', root).hidden = isBlocked;
       $('#panel-blocked', root).hidden = !isBlocked;
@@ -324,5 +324,11 @@
     root.setAttribute('aria-busy', 'false');
     if (wanted.get('message')) open(wanted.get('message'));
     else if (wanted.get('to')) write(wanted.get('to'));
+    else if (wanted.has('coordinates') && chosen !== 'blocked') {
+      const at = parsePlace(wanted.get('coordinates'));
+      if (at && placeKey(at) === wanted.get('coordinates')) {
+        write('', t('gameplay.galaxy.place') + ' ' + place(at), { body: place(at) });
+      }
+    }
   }
 
