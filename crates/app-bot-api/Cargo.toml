@@ -7,6 +7,7 @@ edition = "2021"
 platform-observability = { path = "../platform-observability" }
 adapter-provider-bot = { path = "../adapter-provider-bot" }
 axum = { workspace = true }
+game-fleet = { path = "../game-fleet" }
 game-economy = { path = "../game-economy" }
 platform-auth = { path = "../platform-auth", features = ["gateway-lookup"] }
 platform-db = { path = "../platform-db" }

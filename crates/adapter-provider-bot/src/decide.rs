@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use game_economy::{Building, Requirement, Technology, Unit, UnitClass};
 use serde_json::{json, Value};
 
+use crate::pricing::Quote;
 use crate::world::{
     amounts, dice, worth, Amounts, Capabilities, Personality, Place, Planet, Profile, Report,
     Target, World, WORTH,
@@ -56,6 +57,11 @@ pub enum Action {
         wants_amount: i64,
         ships: BTreeMap<Unit, i64>,
     },
+    Reprice {
+        listing_id: i64,
+        old_amount: i64,
+        wanted_amount: i64,
+    },
     Accept {
         planet_id: i32,
         listing_id: i64,
@@ -72,6 +78,7 @@ impl Action {
             Self::Produce { .. } => "produce",
             Self::Launch { .. } => "launch",
             Self::Offer { .. } => "offer",
+            Self::Reprice { .. } => "reprice",
             Self::Accept { .. } => "accept",
         }
     }
@@ -97,6 +104,7 @@ impl Action {
                 wants,
                 ..
             } => format!("offer:{planet_id}:{gives}:{wants}"),
+            Self::Reprice { listing_id, .. } => format!("reprice:{listing_id}"),
             Self::Accept { listing_id, .. } => format!("accept:{listing_id}"),
         }
     }
@@ -145,6 +153,13 @@ impl Action {
             } => json!({
                 "planetId": planet_id, "gives": gives, "givesAmount": gives_amount,
                 "wants": wants, "wantsAmount": wants_amount,
+            }),
+            Self::Reprice {
+                listing_id,
+                old_amount,
+                wanted_amount,
+            } => json!({
+                "listingId": listing_id, "oldAmount": old_amount, "wantedAmount": wanted_amount,
             }),
             Self::Accept {
                 planet_id,
@@ -214,6 +229,16 @@ pub fn decide_with_capabilities(
         .or_else(|| mind.develop())
         .or_else(|| if fleets_first { None } else { fleet() })
         .unwrap_or_else(|| because("nothing_affordable", Action::Rest))
+}
+
+/// Let the worker skip order-book and route queries on non-trading turns.
+pub fn checks_market(profile: &Profile, turn: i64) -> bool {
+    let chance = match profile.personality {
+        Personality::Trader => 75 + u32::from(profile.difficulty.min(10)) * 2,
+        Personality::Balanced | Personality::Miner => 24,
+        _ => 15,
+    };
+    dice(profile.seed, turn, 13) % 100 < chance
 }
 
 struct Mind<'a> {
@@ -1281,16 +1306,10 @@ impl Mind<'_> {
     /// Turns what lies idle into what is short, never below its worth, so that
     /// nobody gets rich on a bot.
     fn trade(&self) -> Option<Decision> {
-        if !self.caps.trade || self.world.free_fleet_slots < 1 {
+        if !self.caps.trade || (self.world.free_fleet_slots < 1 && self.world.standing.is_empty()) {
             return None;
         }
-        let style = self.profile.personality;
-        let chance = match style {
-            Personality::Trader => 75 + u32::from(self.profile.difficulty.min(10)) * 2,
-            Personality::Balanced | Personality::Miner => 24,
-            _ => 15,
-        };
-        if self.dice(13) % 100 >= chance {
+        if !checks_market(self.profile, self.turn) {
             return None;
         }
         // A trader makes one decision per turn. Prefer an executable deal
@@ -1301,9 +1320,6 @@ impl Mind<'_> {
                 if best.as_ref().is_none_or(|(old, _)| score > *old) {
                     best = Some((score, decision));
                 }
-                if self.world.market.is_empty() {
-                    break;
-                }
             }
         }
         best.map(|(_, decision)| decision)
@@ -1312,10 +1328,7 @@ impl Mind<'_> {
     fn trade_at(&self, home: &Planet, primary: bool) -> Option<(f64, Decision)> {
         let style = self.profile.personality;
         let trader = style == Personality::Trader;
-        if home.attack_in.is_some()
-            || home.stock[2] <= 0
-            || (home.count(Unit::SmallCargo) == 0 && home.count(Unit::LargeCargo) == 0)
-        {
+        if home.attack_in.is_some() {
             return None;
         }
         // Work from this planet's production and plans, and the same public
@@ -1353,7 +1366,66 @@ impl Mind<'_> {
         let room = |k: usize| home.capacity[k].saturating_sub(home.stock[k]).max(0);
         // Compare executable value, not just lot size. Skip unreachable or
         // refused orders so one bad listing cannot hide the next best one.
+        // Re-evaluate the escrowed lot even when no idle carrier remains.
+        // Leave small changes alone and never churn the last five minutes.
+        let fuel = |id| {
+            self.world
+                .market_fuel
+                .get(&(home.id, id))
+                .copied()
+                .unwrap_or(0)
+        };
+        let aggressive = trader || style == Personality::Aggressive;
         let mut best = None;
+        for own in self
+            .world
+            .standing
+            .iter()
+            .filter(|o| o.planet_id == home.id && o.since_change >= 1800 && o.remaining > 300)
+        {
+            let item = &own.terms;
+            let (gives, wants) = (item.gives, item.wants);
+            let per_ship = fuel(0);
+            if per_ship < 0 || gives >= 3 || wants >= 3 {
+                continue;
+            }
+            let estimated = per_ship
+                .saturating_mul((item.gives_amount + 19999) / 20000)
+                .min(own.reserved);
+            let quote = Quote {
+                gives,
+                wants,
+                lot: item.gives_amount,
+                fee: own.fee,
+                fuel: estimated,
+                age: own.age,
+                urgent: fill(gives) >= 0.85 || plan[wants] > home.stock[wants],
+                aggressive,
+            };
+            let Some(price) = quote.price(self.world) else {
+                continue;
+            };
+            let difference =
+                (price - item.wants_amount).unsigned_abs() as f64 / item.wants_amount.max(1) as f64;
+            if difference < 0.01 || price > room(wants) {
+                continue;
+            }
+            let action = Action::Reprice {
+                listing_id: item.id,
+                old_amount: item.wants_amount,
+                wanted_amount: price,
+            };
+            let score = -0.5 + difference.min(0.35);
+            if self.allowed(&action) && best.as_ref().is_none_or(|(old, _)| score > *old) {
+                best = Some((score, because("reprices_a_trade", action)));
+            }
+        }
+        if self.world.free_fleet_slots < 1
+            || home.stock[2] <= 0
+            || (home.count(Unit::SmallCargo) == 0 && home.count(Unit::LargeCargo) == 0)
+        {
+            return best;
+        }
         for offer in &self.world.market {
             let (buy, sell) = (offer.gives, offer.wants);
             if buy >= 3
@@ -1368,9 +1440,26 @@ impl Mind<'_> {
             }
             let paid = i128::from(offer.wants_amount) * i128::from(WORTH[sell]);
             let received = i128::from(offer.gives_amount) * i128::from(WORTH[buy]);
-            let gain = (received - paid) as f64 / paid as f64;
+            let transport = fuel(offer.id);
+            if transport < 0
+                || transport > home.stock[2] - if sell == 2 { offer.wants_amount } else { 0 }
+            {
+                continue;
+            }
+            let landed = paid + i128::from(transport) * i128::from(WORTH[2]);
+            let gain = (received - landed) as f64 / landed as f64;
+            let premium = self
+                .world
+                .market_history
+                .get(&(buy, sell))
+                .map_or(0, crate::pricing::signal);
+            let fair_gain = gain + premium as f64 / 1000.0;
             let need = pressure(buy) - pressure(sell);
-            if received < paid || (need < 0.1 && !(trader && gain >= 0.05 && need > -0.15)) {
+            if received < paid
+                || gain < -0.025
+                || (gain < 0.0 && need < 0.3)
+                || (need < 0.1 && !(trader && gain >= 0.05 && fair_gain > 0.0 && need > -0.15))
+            {
                 continue;
             }
             let Some(ships) = trade_carriers(home, offer.wants_amount) else {
@@ -1381,76 +1470,114 @@ impl Mind<'_> {
                 listing_id: offer.id,
                 ships,
             };
-            let score = need + gain.min(1.0) + 0.1 * offer.gives_amount as f64 / room(buy) as f64;
+            let score =
+                need + fair_gain.min(1.0) + 0.1 * offer.gives_amount as f64 / room(buy) as f64;
             if self.allowed(&action) && best.as_ref().is_none_or(|(old, _)| score > *old) {
-                best = Some((score, action));
+                best = Some((score, because("accepts_a_trade", action)));
             }
         }
-        if let Some((score, action)) = best {
-            return Some((score, because("accepts_a_trade", action)));
+        if best.is_some() || self.world.own_listings >= OPEN_LISTINGS {
+            return best;
         }
-        if self.world.own_listings >= OPEN_LISTINGS {
-            return None;
-        }
-        let most = (0..3)
-            .filter(|&k| fill(k) >= if trader { 0.25 } else { 0.6 })
-            .min_by(|&a, &b| pressure(a).total_cmp(&pressure(b)))?;
-        let least = (0..3)
-            .filter(|&k| k != most && room(k) > 0)
-            .max_by(|&a, &b| pressure(a).total_cmp(&pressure(b)))?;
-        if pressure(least) - pressure(most) < if trader { 0.13 } else { 0.30 } {
-            return None;
-        }
-        // Quote below competing asks, down to reference value. Sell smaller
-        // accessible lots in crowded markets and clear more near capacity.
-        let asks = self
-            .world
-            .market
-            .iter()
-            .filter(|o| {
-                o.gives == most && o.wants == least && o.gives_amount > 0 && o.wants_amount > 0
-            })
-            .map(|o| {
-                i128::from(o.wants_amount) * i128::from(WORTH[least]) * 1000
-                    / (i128::from(o.gives_amount) * i128::from(WORTH[most]))
-            })
-            .collect::<Vec<_>>();
-        let markup = if trader && fill(most) < 0.85 && plan[least] <= home.stock[least] {
-            asks.iter()
-                .min()
-                .map_or(0, |price| (price - 10).clamp(1000, 1050) as i64 - 1000)
-        } else {
-            0
-        };
         let hold = [Unit::LargeCargo, Unit::SmallCargo]
             .into_iter()
             .map(|unit| home.count(unit).saturating_mul(unit.spec().cargo) / 5 * 4)
             .max()?;
-        let lot = spare(most).min(hold).min(300_000_000_000)
-            / if trader && asks.len() >= 2 && fill(most) < 0.85 {
-                2
-            } else {
-                1
-            };
-        let base = (lot * WORTH[most] / WORTH[least])
-            .min(room(least).saturating_mul(1000) / (1000 + markup))
-            / 300
-            * 300;
-        let wants_amount = base * (1000 + markup) / 1000;
-        let gives_amount = base * WORTH[least] / WORTH[most];
-        if gives_amount < SMALLEST_TRADE {
+        if fuel(0) < 0 || fuel(-1) < 0 {
             return None;
         }
-        let action = Action::Offer {
-            planet_id: home.id,
-            gives: most,
-            gives_amount,
-            wants: least,
-            wants_amount,
-            ships: carriers(home, gives_amount)?,
-        };
-        self.allowed(&action)
-            .then(|| (-1.0, because("offers_a_trade", action)))
+        // Compare all six directions. A thin or expensive market can make
+        // the second-largest surplus the better sale.
+        for gives in 0..3 {
+            if fill(gives) < if trader { 0.25 } else { 0.6 } {
+                continue;
+            }
+            for wants in 0..3 {
+                if gives == wants
+                    || room(wants) == 0
+                    || self
+                        .world
+                        .standing
+                        .iter()
+                        .any(|o| o.terms.gives == gives && o.terms.wants == wants)
+                {
+                    continue;
+                }
+                let need = pressure(wants) - pressure(gives);
+                if need < if trader { 0.13 } else { 0.30 } {
+                    continue;
+                }
+                let history = self.world.market_history.get(&(gives, wants));
+                let asks = history.map_or_else(
+                    || {
+                        self.world
+                            .market
+                            .iter()
+                            .filter(|o| o.gives == gives && o.wants == wants)
+                            .count() as i64
+                    },
+                    |h| h.open_count,
+                );
+                let urgent = fill(gives) >= 0.85 || plan[wants] > home.stock[wants];
+                let failures = history.is_some_and(|h| h.own_expired > h.own_sales + 1);
+                let split = !urgent && (asks >= 2 || failures);
+                let lot = spare(gives).min(hold).min(300_000_000_000) / if split { 2 } else { 1 };
+                let base = (lot * WORTH[gives] / WORTH[wants]).min(room(wants)) / 300 * 300;
+                let mut lot = base * WORTH[wants] / WORTH[gives];
+                let fee_rate = history.map_or(0, |h| h.fee_percent_milli);
+                // Resize once when the premium would overfill the destination.
+                for _ in 0..2 {
+                    if lot < SMALLEST_TRADE {
+                        break;
+                    }
+                    let loads = (lot + 19999) / 20000;
+                    let fee = (i128::from(lot) * i128::from(fee_rate) / 100_000) as i64;
+                    let reserve = fuel(-1).saturating_mul(loads);
+                    if reserve > home.stock[2]
+                        || lot + fee > home.stock[gives] - if gives == 2 { reserve } else { 0 }
+                    {
+                        break;
+                    }
+                    let quote = Quote {
+                        gives,
+                        wants,
+                        lot,
+                        fee,
+                        fuel: fuel(0).saturating_mul(loads),
+                        age: 0,
+                        urgent,
+                        aggressive,
+                    };
+                    let Some(price) = quote.price(self.world) else {
+                        break;
+                    };
+                    if price > room(wants) {
+                        lot =
+                            (i128::from(lot) * i128::from(room(wants)) / i128::from(price)) as i64;
+                        continue;
+                    }
+                    let Some(ships) = carriers(home, lot) else {
+                        break;
+                    };
+                    let action = Action::Offer {
+                        planet_id: home.id,
+                        gives,
+                        gives_amount: lot,
+                        wants,
+                        wants_amount: price,
+                        ships,
+                    };
+                    let score = -2.0
+                        + need.min(1.4) * 0.65
+                        + history.map_or(0, crate::pricing::signal) as f64 / 1000.0;
+                    if self.allowed(&action) && best.as_ref().is_none_or(|(old, _)| score > *old) {
+                        best = Some((score, because("offers_a_trade", action)));
+                    }
+                    break;
+                }
+            }
+        }
+        best
     }
 }
 
@@ -1643,7 +1770,7 @@ fn carriers(planet: &Planet, amount: i64) -> Option<BTreeMap<Unit, i64>> {
 
 // Retain the same fuel margin as single-type shipments. Only mix when
 // neither cargo class can carry the payment by itself.
-fn trade_carriers(site: &Planet, amount: i64) -> Option<BTreeMap<Unit, i64>> {
+pub fn trade_carriers(site: &Planet, amount: i64) -> Option<BTreeMap<Unit, i64>> {
     if let Some(ships) = carriers(site, amount) {
         return Some(ships);
     }

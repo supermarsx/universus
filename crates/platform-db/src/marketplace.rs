@@ -13,7 +13,11 @@
 //!
 //! Lock order: the listing, accounts by id, planets by id.
 
+mod intelligence;
+mod repricing;
 mod specializations;
+
+pub use intelligence::MarketPairStats;
 
 use game_fleet::movement::flight_distance;
 use game_fleet::{Coordinates, FleetMissionType, Resources};
@@ -226,6 +230,7 @@ pub struct MarketListingRow {
     pub status: String,
     pub end_reason: Option<String>,
     pub created_at_unix: i64,
+    pub repriced_at_unix: Option<i64>,
     pub expires_at_unix: i64,
     pub ended_at_unix: Option<i64>,
     pub buyer_id: Option<i32>,
@@ -550,13 +555,14 @@ impl Database {
         require_verified(&transaction, user_id).await?;
         if let Some(row) = transaction
             .query_opt(
-                "SELECT id FROM market_listings WHERE seller_id = $1 AND command_id = $2",
+                "SELECT id, COALESCE(original_wanted_amount, wanted_amount) AS original
+                 FROM market_listings WHERE seller_id = $1 AND command_id = $2",
                 &[&user_id, &input.command_id],
             )
             .await?
         {
             let listing = read_listing(&transaction, row.get("id")).await?;
-            return if same_listing(&listing, input) {
+            return if same_listing(&listing, input, row.get("original")) {
                 Ok(listing)
             } else {
                 Err(MarketError::Conflict(
@@ -1555,12 +1561,12 @@ async fn lock_listing(
     })
 }
 
-fn same_listing(listing: &MarketListingRow, input: &MarketListingInput) -> bool {
+fn same_listing(listing: &MarketListingRow, input: &MarketListingInput, original: i64) -> bool {
     listing.planet_id == Some(input.planet_id)
         && listing.offered_resource == input.offered_resource
         && listing.offered_amount == input.offered_amount
         && listing.wanted_resource == input.wanted_resource
-        && listing.wanted_amount == input.wanted_amount
+        && original == input.wanted_amount
         && listing.ships == input.ships
 }
 
@@ -1572,6 +1578,7 @@ const LISTING_SELECT: &str = "SELECT listing.id, listing.seller_id,
         listing.fee_amount, listing.fuel_reserved, listing.small_cargo, listing.large_cargo,
         listing.status, listing.end_reason,
         EXTRACT(EPOCH FROM listing.created_at)::BIGINT AS created_at,
+        EXTRACT(EPOCH FROM listing.repriced_at)::BIGINT AS repriced_at,
         EXTRACT(EPOCH FROM listing.expires_at)::BIGINT AS expires_at,
         EXTRACT(EPOCH FROM listing.ended_at)::BIGINT AS ended_at,
         EXTRACT(EPOCH FROM listing.accepted_at)::BIGINT AS accepted_at,
@@ -1638,6 +1645,7 @@ fn map_listing(row: &tokio_postgres::Row) -> MarketListingRow {
         status: row.get("status"),
         end_reason: row.get("end_reason"),
         created_at_unix: row.get("created_at"),
+        repriced_at_unix: row.get("repriced_at"),
         expires_at_unix: row.get("expires_at"),
         ended_at_unix: row.get("ended_at"),
         buyer_id: row.get("buyer_id"),

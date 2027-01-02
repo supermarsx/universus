@@ -196,6 +196,85 @@ async fn colony(world: &World, player: &Player) -> i32 {
 }
 
 #[tokio::test]
+async fn bot_repricing_preserves_escrow_and_invalidates_the_old_quote() {
+    let world = market().await;
+    let db = &world.database;
+    let seller = world.attacker.user_id;
+    let buyer = world.defender.user_id;
+    let original = list(&world, "post").await;
+    let reprice = |user, amount| db.reprice_bot_market_listing(user, original.id, amount, "edit");
+    assert!(matches!(
+        reprice(seller, 21_000).await,
+        Err(MarketError::Forbidden(_))
+    ));
+    world
+        .client
+        .execute(
+            "UPDATE users SET is_bot = TRUE, show_bot_badge = FALSE WHERE id = $1",
+            &[&seller],
+        )
+        .await
+        .unwrap();
+    world.client.execute(
+        "INSERT INTO bots (user_id, personality, difficulty, seed, active_from_hour, active_hours, actions_per_hour)
+         VALUES ($1, 'trader', 5, 1, 0, 24, 2)",
+        &[&seller],
+    ).await.unwrap();
+    assert!(matches!(
+        reprice(buyer, 21_000).await,
+        Err(MarketError::Forbidden(_))
+    ));
+    assert!(matches!(
+        reprice(seller, 21_000).await,
+        Err(MarketError::RateLimited { .. })
+    ));
+    world.client.execute(
+        "UPDATE market_listings SET created_at = created_at - INTERVAL '31 minutes' WHERE id = $1",
+        &[&original.id],
+    ).await.unwrap();
+    let before = seen(&world, original.id).await;
+    let held = everything(&world).await;
+    let stale = acceptance(&world.defender, original.id, "buy");
+    db.quote_market_acceptance(buyer, &stale).await.unwrap();
+    assert!(matches!(
+        reprice(seller, 1).await,
+        Err(MarketError::Invalid(_))
+    ));
+    conflict(reprice(seller, 20_000).await);
+    let edited = reprice(seller, 21_000).await.unwrap();
+    assert_ne!(before.id, edited.id);
+    assert!(edited.repriced_at_unix.is_some());
+    assert_eq!(
+        edited,
+        MarketListingRow {
+            id: edited.id,
+            wanted_amount: 21_000,
+            price_milli: 1050,
+            repriced_at_unix: edited.repriced_at_unix,
+            ..before
+        }
+    );
+    assert_eq!(list(&world, "post").await, edited);
+    assert!(matches!(
+        db.reprice_bot_market_listing(seller, edited.id, 22_000, "again")
+            .await,
+        Err(MarketError::RateLimited { .. })
+    ));
+    assert!(matches!(
+        db.accept_market_listing(buyer, &stale).await,
+        Err(MarketError::NotFound(_))
+    ));
+    assert_eq!(everything(&world).await, held);
+    assert_eq!(accept(&world, edited.id).await.wanted_amount, 21_000);
+    assert!(matches!(
+        db.reprice_bot_market_listing(seller, edited.id, 22_000, "closed")
+            .await,
+        Err(MarketError::Gone)
+    ));
+    assert_eq!(everything(&world).await, held);
+}
+
+#[tokio::test]
 async fn scoped_marketplace_fee_applies_to_quotes_and_new_orders() {
     let world = market().await;
     world.client.execute("UPDATE universes SET game_settings=game_settings||jsonb_build_object('marketplace.fee_percent','5') WHERE id=$1", &[&world.universe_id]).await.unwrap();

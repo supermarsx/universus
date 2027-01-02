@@ -399,6 +399,7 @@ dependencies = [
  "axum 0.6.20",
  "futures-util",
  "game-economy",
+ "game-fleet",
  "hyper 0.14.32",
  "platform-auth",
  "platform-db",

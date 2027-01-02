@@ -247,6 +247,34 @@ pub struct MarketOffer {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct PairHistory {
+    pub supply: i64,
+    pub demand: i64,
+    pub open_count: i64,
+    pub ask_milli: Option<i64>,
+    pub recent_trades: i64,
+    pub previous_trades: i64,
+    pub recent_price_milli: Option<i64>,
+    pub previous_price_milli: Option<i64>,
+    pub own_sales: i64,
+    pub own_expired: i64,
+    pub own_cancelled: i64,
+    pub fee_percent_milli: i64,
+    pub ratio_factor_milli: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct StandingOffer {
+    pub planet_id: i32,
+    pub terms: MarketOffer,
+    pub age: i64,
+    pub since_change: i64,
+    pub remaining: i64,
+    pub fee: i64,
+    pub reserved: i64,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct World {
     /// In the order of their ids; the first is the home planet.
     pub planets: Vec<Planet>,
@@ -264,6 +292,10 @@ pub struct World {
     pub expedition_position: i32,
     pub market: Vec<MarketOffer>,
     pub own_listings: i64,
+    pub standing: Vec<StandingOffer>,
+    pub market_history: BTreeMap<(usize, usize), PairHistory>,
+    /// Fuel for (origin, offer), with 0 for typical and -1 for reserve per large cargo.
+    pub market_fuel: BTreeMap<(i32, i64), i64>,
     /// Seconds an expedition stays.
     pub expedition_hold_seconds: i64,
     pub max_units_per_order: i64,

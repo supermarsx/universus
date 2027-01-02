@@ -570,22 +570,44 @@ pub async fn look(database: &Database, turn: &BotTurn) -> Result<Option<View>, S
             })
             .collect();
     }
-    let kind = |name: &str| GOODS.iter().position(|one| *one == name);
-    let (offers, _) = database
-        .market_listings(
-            turn.user_id,
-            &MarketFilter {
-                page: 1,
-                page_size: 50,
-                ..MarketFilter::default()
-            },
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    world.market = offers
-        .iter()
-        .filter(|listing| listing.seller_id != turn.user_id)
-        .filter_map(|listing| {
+    if turn.capabilities.trade
+        && around.trade_movement.is_some()
+        && adapter_provider_bot::checks_market(&turn.profile, turn.turn)
+    {
+        let own = database
+            .own_market_listings(turn.user_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let can_ship = world.free_fleet_slots > 0
+            && world.planets.iter().any(|planet| {
+                planet.attack_in.is_none()
+                    && planet.stock[2] > 0
+                    && (planet.count(Unit::SmallCargo) > 0 || planet.count(Unit::LargeCargo) > 0)
+            });
+        if own.is_empty() && !can_ship {
+            return Ok(Some(View {
+                scouts,
+                world,
+                contexts,
+                research: laboratory,
+            }));
+        }
+        let kind = |name: &str| GOODS.iter().position(|one| *one == name);
+        let filter = MarketFilter {
+            page: 1,
+            page_size: 50,
+            ..MarketFilter::default()
+        };
+        // Each turn holds a worker connection and borrows just one more.
+        let (offers, _) = database
+            .market_listings(turn.user_id, &filter)
+            .await
+            .map_err(|e| e.to_string())?;
+        let history = database
+            .market_intelligence(turn.user_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let terms = |listing: &platform_db::MarketListingRow| {
             Some(MarketOffer {
                 id: listing.id,
                 gives: kind(&listing.offered_resource)?,
@@ -593,13 +615,55 @@ pub async fn look(database: &Database, turn: &BotTurn) -> Result<Option<View>, S
                 wants: kind(&listing.wanted_resource)?,
                 wants_amount: listing.wanted_amount,
             })
-        })
-        .collect();
-    world.own_listings = database
-        .own_market_listings(turn.user_id)
-        .await
-        .map_err(|error| error.to_string())?
-        .len() as i64;
+        };
+        world.market = offers
+            .iter()
+            .filter(|l| l.seller_id != turn.user_id)
+            .filter_map(terms)
+            .collect();
+        crate::market_fuel::estimate(&mut world, &offers, around.trade_movement);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_secs() as i64;
+        world.own_listings = own.len() as i64;
+        world.standing = own
+            .iter()
+            .filter_map(|l| {
+                Some(adapter_provider_bot::StandingOffer {
+                    planet_id: l.planet_id?,
+                    terms: terms(l)?,
+                    age: now - l.created_at_unix,
+                    since_change: now - l.repriced_at_unix.unwrap_or(l.created_at_unix),
+                    remaining: l.expires_at_unix - now,
+                    fee: l.fee_amount,
+                    reserved: l.fuel_reserved,
+                })
+            })
+            .collect();
+        for row in history {
+            if let (Some(a), Some(b)) = (kind(&row.offered_resource), kind(&row.wanted_resource)) {
+                world.market_history.insert(
+                    (a, b),
+                    adapter_provider_bot::PairHistory {
+                        supply: row.supply,
+                        demand: row.demand,
+                        open_count: row.open_count,
+                        ask_milli: row.ask_milli,
+                        recent_trades: row.recent_trades,
+                        previous_trades: row.previous_trades,
+                        recent_price_milli: row.recent_price_milli,
+                        previous_price_milli: row.previous_price_milli,
+                        own_sales: row.own_sales,
+                        own_expired: row.own_expired,
+                        own_cancelled: row.own_cancelled,
+                        fee_percent_milli: row.fee_percent_milli,
+                        ratio_factor_milli: row.ratio_factor_milli,
+                    },
+                );
+            }
+        }
+    }
     Ok(Some(View {
         scouts,
         world,
@@ -743,6 +807,20 @@ async fn act(
                 ships: carriers(ships),
             };
             database.create_market_listing(turn.user_id, &input).await?;
+        }
+        Action::Reprice {
+            listing_id,
+            wanted_amount,
+            ..
+        } => {
+            database
+                .reprice_bot_market_listing(
+                    turn.user_id,
+                    *listing_id,
+                    *wanted_amount,
+                    &turn.command_id(),
+                )
+                .await?;
         }
         Action::Accept {
             planet_id,

@@ -270,7 +270,7 @@ fn queue_of(kind: &str) -> Option<&'static str> {
 
 // Pause-all is an emergency stop, even in a universe explicitly set to true.
 // A scoped false is independent of the operational pause/resume switch.
-const MAY_PLAY: &str = "EXISTS (
+pub(crate) const MAY_PLAY: &str = "EXISTS (
         SELECT 1 FROM config_parameters
         WHERE parameter_key = 'bots.enabled' AND current_value = 'true'
     ) AND COALESCE(universe.game_settings ->> 'bots.enabled', 'true') = 'true'
@@ -627,6 +627,7 @@ async fn settle_open_turn(connection: &Object, user_id: i32) -> DbResult<()> {
                          UNION ALL
                          SELECT 1 FROM market_listings
                          WHERE (seller_id = $1 AND command_id = $2)
+                            OR (seller_id = $1 AND reprice_command_id = $2)
                             OR (buyer_id = $1 AND buyer_command_id = $2)
                          LIMIT 1",
                         &[&user_id, &command],
@@ -670,6 +671,8 @@ pub struct BotFleetRow {
 /// its own fleet pages, apart from planets, queues and reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BotSurroundings {
+    /// Full-speed marketplace flights are unavailable during a merge.
+    pub trade_movement: Option<game_fleet::MovementSettings>,
     pub on_vacation: bool,
     /// Banned, locked or restricted: the account cannot act.
     pub restricted: bool,
@@ -701,12 +704,13 @@ impl Database {
         let mut client = self.pool.get().await.map_err(text)?;
         let transaction = client.transaction().await.map_err(text)?;
         // While a merge is announced nothing takes off, but bots build on.
-        let (rules, grounded) = match load_fleet_server_config(&transaction, universe_id).await {
-            Ok(config) => (config.rules, false),
+        let config = load_fleet_server_config(&transaction, universe_id).await;
+        let (trade_movement, rules) = match config {
+            Ok(config) => (Some(config.movement(100, 0)), config.rules),
             Err(FleetWriteError::UniverseMerging(_)) => {
                 let settings =
                     crate::config::load_balance_for(&*transaction, Some(universe_id)).await;
-                (settings.map_err(text)?.fleet, true)
+                (None, settings.map_err(text)?.fleet)
             }
             Err(error) => return Err(text(error)),
         };
@@ -747,6 +751,7 @@ impl Database {
             .map_err(text)?;
         let astrophysics: i32 = own.get("astrophysics");
         let mut around = BotSurroundings {
+            trade_movement,
             on_vacation: own.get("vacation_mode"),
             restricted: own.get("restricted"),
             free_fleet_slots: (1 + i64::from(own.get::<_, i32>("computer"))
@@ -760,7 +765,7 @@ impl Database {
             expedition_position: rules.max_positions + 1,
             ..BotSurroundings::default()
         };
-        if grounded {
+        if trade_movement.is_none() {
             around.free_fleet_slots = 0;
             around.free_expedition_slots = 0;
             around.free_colony_slots = 0;

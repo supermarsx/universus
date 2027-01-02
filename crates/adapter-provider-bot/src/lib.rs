@@ -7,7 +7,10 @@
 //! (BOT-006).
 
 mod decide;
+mod pricing;
 mod world;
 
-pub use decide::{decide, decide_with_capabilities, Action, Decision};
+pub use decide::{
+    checks_market, decide, decide_with_capabilities, trade_carriers, Action, Decision,
+};
 pub use world::*;

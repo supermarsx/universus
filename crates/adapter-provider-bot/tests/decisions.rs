@@ -176,6 +176,17 @@ fn assert_affordable(world: &World, action: &Action) {
             has(on(*planet_id), ships);
             pays(on(*planet_id), *cargo, 0);
         }
+        Action::Reprice {
+            listing_id,
+            wanted_amount,
+            ..
+        } => {
+            assert!(world
+                .standing
+                .iter()
+                .any(|offer| offer.terms.id == *listing_id));
+            assert!(*wanted_amount > 0);
+        }
         Action::Offer {
             planet_id,
             gives,
@@ -1275,4 +1286,153 @@ fn shipments_cover_actual_shortfalls_only_when_safe_and_useful() {
     world.planets[1].per_hour[0] = 0;
     world.planets[0].stock[0] = cost.metal;
     assert_eq!(decide(&world, &miner, 0).action, Action::Rest);
+}
+
+#[test]
+fn trader_learns_prices_and_respects_fuel_fees_and_market_caps() {
+    let mut world = grown();
+    let home = &mut world.planets[0];
+    home.stock = [750_000, 400_000, 100_000];
+    home.units = [(Unit::LargeCargo, 20)].into();
+    home.buildings.clear();
+    home.research.clear();
+    home.shipyard.clear();
+    let id = home.id;
+    world.market_fuel.insert((id, 0), 30);
+    let history = PairHistory {
+        ratio_factor_milli: 2000,
+        fee_percent_milli: 10_000,
+        ..Default::default()
+    };
+    let quote = |h: PairHistory| {
+        let mut w = world.clone();
+        w.market_history.insert((0, 2), h);
+        decisions(&w, &profile(Personality::Trader))
+            .into_iter()
+            .find_map(|d| match d.action {
+                Action::Offer {
+                    gives: 0,
+                    wants: 2,
+                    gives_amount,
+                    wants_amount,
+                    ..
+                } => Some(wants_amount * 3000 / gives_amount),
+                _ => None,
+            })
+    };
+    let normal = quote(history.clone()).unwrap();
+    assert!(normal > 1100);
+    let strong = PairHistory {
+        demand: 900_000,
+        recent_trades: 10,
+        recent_price_milli: Some(1100),
+        previous_trades: 10,
+        previous_price_milli: Some(1020),
+        ..history.clone()
+    };
+    let falling = PairHistory {
+        previous_price_milli: Some(1200),
+        ..strong.clone()
+    };
+    assert!(quote(strong) > quote(falling));
+    assert!(
+        quote(PairHistory {
+            own_sales: 6,
+            ..history.clone()
+        })
+        .unwrap()
+            > normal
+    );
+    assert!(
+        quote(PairHistory {
+            own_expired: 4,
+            ..history.clone()
+        })
+        .unwrap()
+            < normal
+    );
+    assert_eq!(
+        quote(PairHistory {
+            ratio_factor_milli: 1000,
+            ..history
+        }),
+        None
+    );
+}
+
+#[test]
+fn repricing_uses_escrow_and_skips_recent_or_expiring_quotes() {
+    let mut world = grown();
+    world.free_fleet_slots = 0;
+    world.planets[0].units.clear();
+    world.planets[0].stock = [500_000, 400_000, 100_000];
+    world.own_listings = 2;
+    world.standing.push(StandingOffer {
+        planet_id: world.planets[0].id,
+        age: 7200,
+        since_change: 1800,
+        remaining: 3600,
+        terms: MarketOffer {
+            id: 44,
+            gives: 0,
+            wants: 2,
+            gives_amount: 30_000,
+            wants_amount: 12000,
+        },
+        fee: 3000,
+        reserved: 200,
+    });
+    let changes = |w: &World| {
+        decisions(w, &profile(Personality::Trader))
+            .into_iter()
+            .any(|d| {
+                matches!(
+                    d.action,
+                    Action::Reprice {
+                        listing_id: 44,
+                        wanted_amount: 11000,
+                        ..
+                    }
+                )
+            })
+    };
+    assert!(changes(&world));
+    world.standing[0].since_change = 1799;
+    assert!(!changes(&world));
+    world.standing[0].since_change = 3600;
+    world.standing[0].remaining = 299;
+    assert!(!changes(&world));
+}
+
+#[test]
+fn a_better_gross_deal_can_lose_after_travel_costs() {
+    let mut w = grown();
+    let p = &mut w.planets[0];
+    p.stock = [800_000, 400_000, 10_000];
+    p.units = [(Unit::LargeCargo, 8)].into();
+    w.market = vec![
+        MarketOffer {
+            id: 1,
+            gives: 2,
+            gives_amount: 10_000,
+            wants: 0,
+            wants_amount: 27_000,
+        },
+        MarketOffer {
+            id: 2,
+            gives: 2,
+            gives_amount: 10_000,
+            wants: 0,
+            wants_amount: 28_000,
+        },
+    ];
+    w.market_fuel.insert((p.id, 1), 2000);
+    w.market_fuel.insert((p.id, 2), 5);
+    let orders = decisions(&w, &profile(Personality::Trader));
+    assert!(orders
+        .iter()
+        .any(|d| matches!(d.action, Action::Accept { listing_id: 2, .. })));
+    assert!(!orders
+        .iter()
+        .any(|d| matches!(d.action, Action::Accept { listing_id: 1, .. })));
 }

@@ -8,6 +8,7 @@
 #[cfg(test)]
 #[path = "../../platform-db/tests/bot_support/mod.rs"]
 mod bot_support;
+mod market_fuel;
 pub mod play;
 mod profile;
 mod shopping;
